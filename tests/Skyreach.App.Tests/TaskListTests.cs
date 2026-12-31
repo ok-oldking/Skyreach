@@ -23,7 +23,7 @@ public partial class CompanionOverlayTests
     private static AgentTaskView Task_(string id, AgentTaskStage stage, string summary = "修复登录页", string note = "", string problem = "", bool ended = false,
         bool canStop = false, bool canRetry = false, string app = "codex", bool followed = false, params AgentTaskChange[] changes) =>
         new(id, app, app == "codex" ? "Codex" : "Antigravity", Guid.NewGuid().ToString(), "chat", "web", summary, stage, note, problem, "准备发布", Now.AddMinutes(-75),
-            ended ? Now.AddMinutes(-5) : null, followed, canStop, canRetry, changes) { Ran = ended ? TimeSpan.FromMinutes(70) : null };
+            ended ? Now.AddMinutes(-5) : null, followed, canStop, canRetry, changes) { Ran = ended ? TimeSpan.FromMinutes(70) : null, Clock = ended ? null : new(TimeSpan.Zero, Now.AddMinutes(-75)) };
 
     [Fact]
     public Task OnlyTheReleaseDecisionStillCountsAfterTheBuildAndTakeover() => Run((_, vm, _) =>
@@ -32,10 +32,10 @@ public partial class CompanionOverlayTests
         var prs = Task_("ceeee8b2", AgentTaskStage.Unresolved, ended: true) with { Attention = "Merge two PRs" };
         var decision = Task_("7ad30ae4", AgentTaskStage.Unresolved, ended: true) with { Attention = "Decide whether to release" };
         vm.ShowTaskList([decision, prs, build], Now);
-        Assert.True(vm.TasksWaitOutside);
+        Assert.True(vm.Tasks.Single(t => t.Id == build.Id).WaitsForOutside);
+        Assert.Empty(vm.EndedTasks);
         Assert.Equal(2, vm.TasksWithNeeds.Count);
         vm.ShowTaskList([decision with { Continues = [prs.Id] }, Task_(build.Id, AgentTaskStage.Completed, ended: true)], Now);
-        Assert.False(vm.TasksWaitOutside);
         Assert.True(Assert.Single(vm.EndedTasks).IsDone);
         Assert.Equal(decision.Id, Assert.Single(vm.TasksWithNeeds));
         Assert.True(Assert.Single(vm.ActiveTasks).NeedsUser);
@@ -53,10 +53,20 @@ public partial class CompanionOverlayTests
             Pending("handling"), Pending("user"), Task_("done", AgentTaskStage.Completed, ended: true)], Now);
         Assert.Equal("user", Assert.Single(vm.TasksWithNeeds));
         Assert.Equal("user", Assert.Single(vm.ActiveTasks).Id);
-        Assert.Equal("1 finished · 4 follow-ups · 1 waiting for something outside", vm.EndedSummary);
+        Assert.Equal("done", Assert.Single(vm.EndedTasks).Id);
+        Assert.Equal("1 finished", vm.EndedSummary);
         Assert.False(vm.CanClearTasks);
         Assert.Contains("f5d778f7", vm.Tasks.Single(t => t.Id == "handling").Detail);
-        Assert.All(vm.EndedTasks, item => Assert.False(item.NeedsUser));
+        // What is not in the list is not done either, and its details still have it.
+        Assert.All(vm.Tasks.Where(t => t.Id is not ("user" or "done")), item => Assert.Equal((false, false, true), (item.IsDone, item.NeedsUser, item.Tracked)));
+        vm.ReadTask = _ => new("Request", "Result", true, true);
+        vm.ShowReportCommand.Execute(new TaskReport("optional", "completed", "Fix it", "Codex", "web", "Request", "Result", "", false) { Attention = "Check" });
+        Assert.Equal((false, "1. Optional check · Check"), (vm.OpenTask!.IsDone, vm.OpenTask.Detail));
+        vm.CloseTaskCommand.Execute(null);
+        // Nothing but follow-ups is no list at all.
+        vm.IsExpanded = true;
+        vm.ShowTaskList([Pending("agent"), Pending("optional")], Now);
+        Assert.False(vm.HasTasks || vm.ShowTasks || vm.ShowEndedTasks);
         return Task.CompletedTask;
     });
 
@@ -148,9 +158,9 @@ public partial class CompanionOverlayTests
         vm.ShowTaskList([Task_("a", AgentTaskStage.Unresolved, ended: true) with { Attention = open, Waiting = waiting }], Now);
         vm.EndedOpen = true;
         var item = vm.Tasks.Single();
-        Assert.Equal(waiting, vm.EndedTasks.Contains(item));
+        Assert.Empty(vm.EndedTasks);
         Assert.Equal(!waiting, vm.ActiveTasks.Contains(item));
-        if (waiting) Assert.Equal(("1 waiting for something outside", "The agent reports: " + open), (vm.EndedSummary, item.Remark));
+        if (waiting) Assert.Equal(("", "The agent reports: " + open), (vm.EndedSummary, item.Remark));
         else await Shown("The agent reports: " + open);
         Assert.Equal((false, !waiting, false, waiting), (item.IsDone, item.NeedsUser, item.IsRunning, item.WaitsForOutside));
         Assert.StartsWith(waiting ? "Waiting outside" : "Ended, something is open", item.State);
@@ -858,6 +868,157 @@ public partial class CompanionOverlayTests
             vm.ShowTaskList([], Now);
             window.Close();
         }
+    });
+
+    [Fact]
+    public Task TheMouseAndTheKeysGoForwardToTheLastTask() => Run(async (host, vm, _) =>
+    {
+        var window = new OverlayWindow(host, vm) { KeepPosition = true, CursorSource = () => (5, 5), ForegroundSource = () => 0 };
+        try
+        {
+            window.Show();
+            vm.IsExpanded = true;
+            var known = true;
+            vm.ReadTask = id => known ? new("Request of " + id, "Progress", false, false) : null;
+            var other = Task_("b", AgentTaskStage.Working);
+            vm.ShowTaskList([Task_("a", AgentTaskStage.Working), other], Now);
+            await Drawn();
+            var input = window.FindControl<TextBox>("Input")!;
+            void Down(PhysicalKey key, RawInputModifiers with = RawInputModifiers.None) => window.KeyPressQwerty(key, with);
+            void Up(PhysicalKey key) => window.KeyReleaseQwerty(key, RawInputModifiers.None);
+            void Press(PhysicalKey key, RawInputModifiers with = RawInputModifiers.None) { Down(key, with); Up(key); }
+            void Forward()
+            {
+                var at = window.FindControl<Control>("ActiveTaskList")!.TranslatePoint(new Point(20, 10), window)!.Value;
+                window.MouseDown(at, MouseButton.XButton2);
+                window.MouseUp(at, MouseButton.XButton2);
+            }
+            // Nothing was open yet.
+            input.Focus();
+            Press(PhysicalKey.ArrowRight);
+            Forward();
+            Assert.False(vm.HasOpenTask);
+
+            foreach (var forward in new[] { () => Press(PhysicalKey.ArrowRight), Forward })
+            {
+                vm.ShowTaskCommand.Execute(vm.Tasks.Single(t => t.Id == "a"));
+                await Drawn();
+                Press(PhysicalKey.ArrowRight);
+                Assert.Equal("a", vm.OpenTask?.Id);
+                Press(PhysicalKey.ArrowLeft);
+                Assert.False(vm.HasOpenTask);
+                await Drawn();
+                // Its state is the one that it has now.
+                vm.ShowTaskList([Task_("a", AgentTaskStage.NeedsUser), other], Now);
+                forward();
+                Assert.Equal(("a", true, "Request of a"), (vm.OpenTask?.Id, vm.OpenTask?.NeedsUser, vm.TaskRequest));
+                // The button is another way to close them.
+                vm.CloseTaskCommand.Execute(null);
+                await Drawn();
+                forward();
+                Assert.Equal("a", vm.OpenTask?.Id);
+                vm.CloseTaskCommand.Execute(null);
+                vm.ShowTaskList([Task_("a", AgentTaskStage.Working), other], Now);
+                await Drawn();
+            }
+
+            // A text field keeps the key while it does something there, and so does a modifier. A held key acts once.
+            vm.ComposerText = "ab";
+            input.Focus();
+            input.CaretIndex = 1;
+            Press(PhysicalKey.ArrowRight);
+            Assert.Equal((2, false), (input.CaretIndex, vm.HasOpenTask));
+            input.SelectAll();
+            Press(PhysicalKey.ArrowRight);
+            Assert.Equal((input.SelectionStart, false), (input.SelectionEnd, vm.HasOpenTask));
+            Press(PhysicalKey.ArrowRight, RawInputModifiers.Control);
+            Assert.False(vm.HasOpenTask);
+            input.CaretIndex = 1;
+            for (var i = 0; i < 4; i++) Down(PhysicalKey.ArrowRight);
+            Assert.Equal((2, false), (input.CaretIndex, vm.HasOpenTask));
+            Up(PhysicalKey.ArrowRight);
+            Press(PhysicalKey.ArrowRight);
+            Assert.Equal("a", vm.OpenTask?.Id);
+            Press(PhysicalKey.ArrowLeft);
+            Assert.Equal((true, 1), (vm.HasOpenTask, input.CaretIndex));
+            vm.CloseTaskCommand.Execute(null);
+            vm.ComposerText = "";
+            // A shortcut of Skyreach only does its own work.
+            host.Settings.HotkeyTalk = "Right";
+            Press(PhysicalKey.ArrowRight);
+            Assert.False(vm.HasOpenTask);
+            host.Settings.HotkeyTalk = "F9";
+
+            // What went on with the task is the same entry.
+            vm.ShowTaskList([Task_("next", AgentTaskStage.Working) with { Continues = ["a"] }, other], Now);
+            Press(PhysicalKey.ArrowRight);
+            Assert.Equal("next", vm.OpenTask?.Id);
+            vm.CloseTaskCommand.Execute(null);
+            // In the small view they stay closed.
+            vm.IsExpanded = false;
+            Press(PhysicalKey.ArrowRight);
+            Assert.False(vm.HasOpenTask);
+            vm.IsExpanded = true;
+            await Drawn();
+            // Nobody has it any more.
+            known = false;
+            Press(PhysicalKey.ArrowRight);
+            Assert.False(vm.HasOpenTask);
+            known = true;
+
+            // From a report in the conversation, also for a task that is not in the list.
+            vm.ShowReportCommand.Execute(new TaskReport("gone", "completed", "Fix it", "Codex", "web", "The request", "The result", "", false));
+            known = false;
+            Assert.Equal("gone", vm.OpenTask?.Id);
+            Press(PhysicalKey.ArrowLeft);
+            Assert.False(vm.HasOpenTask);
+            await Drawn();
+            Forward();
+            Assert.Equal(("gone", "The request", "The result"), (vm.OpenTask?.Id, vm.TaskRequest, vm.TaskMarkdown));
+            vm.CloseTaskCommand.Execute(null);
+            // The conversation went away with its reports, and the list does not have the task.
+            vm.ShowTaskList([other], Now);
+            vm.ShowTaskCommand.Execute(vm.Tasks[0]);
+            vm.CloseTaskCommand.Execute(null);
+            vm.ShowTaskList([], Now);
+            Press(PhysicalKey.ArrowRight);
+            Assert.False(vm.HasOpenTask);
+        }
+        finally
+        {
+            vm.ShowTaskList([], Now);
+            window.Close();
+        }
+    });
+
+    [Fact]
+    public Task TheTimeOfARunningTaskIsOnlyWorkAndTheDetailsTellTheQueue() => Run(async (_, vm, _) =>
+    {
+        await Task.CompletedTask;
+        vm.IsExpanded = true;
+        // Sent 56 minutes ago, and 50 of them were the queue.
+        var running = Task_("a", AgentTaskStage.Working) with { Since = Now.AddMinutes(-56), Clock = new(TimeSpan.Zero, Now.AddMinutes(-6)), InQueue = TimeSpan.FromMinutes(50) };
+        vm.ShowTaskList([running], Now);
+        var item = vm.ActiveTasks.Single();
+        Assert.StartsWith("In progress · 6 min · Codex", item.State);
+        Assert.DoesNotContain("queue", item.State + item.Line + item.Remark);
+        Assert.Contains("Waited 50 min in the queue", item.FullState);
+        // It stands still while the task waits for an approval, says so, and goes on from there.
+        foreach (var later in new[] { 0, 30 })
+        {
+            vm.ShowTaskList([running with { Stage = AgentTaskStage.NeedsUser, Clock = new(TimeSpan.FromMinutes(6), null) }], Now.AddMinutes(later));
+            Assert.StartsWith("Needs you · 6 min · Codex", item.State);
+        }
+        vm.ShowTaskList([running with { Clock = new(TimeSpan.Zero, Now.AddMinutes(24)) }], Now.AddMinutes(34));
+        Assert.StartsWith("In progress · 10 min · Codex", item.State);
+        vm.ShowTaskList([running with { Stage = AgentTaskStage.Completed, Clock = null, Ran = TimeSpan.FromMinutes(10), Ended = Now.AddMinutes(34) }], Now.AddMinutes(50));
+        Assert.StartsWith("Done · 10 min · Codex", item.State);
+        Assert.Contains("Waited 50 min in the queue", item.FullState);
+        // No time is better than a wrong one.
+        vm.ShowTaskList([running with { Clock = null, InQueue = null }], Now);
+        Assert.StartsWith("In progress · Codex", vm.Tasks.Single().State);
+        Assert.DoesNotContain("queue", vm.Tasks.Single().FullState);
+        vm.ShowTaskList([], Now);
     });
 
     [Fact]

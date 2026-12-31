@@ -115,6 +115,64 @@ public sealed class DevelopmentQueueTests : ParallelWork
     }
 
     [Fact]
+    public async Task PausedCardsGoOneByOneAndTheProjectStaysPausedAndResumable()
+    {
+        var repo = await RepoWorktrees.FindAsync(_project, default);
+        var slot = new AgentTasks.Development(RepoWorktrees.RealPath(repo!.Common), 1, "", true, Claimed: true, Sending: true);
+        var now = DateTime.UtcNow;
+        AgentTasks.Interrupted Ended(string id, string ended, WorkLog? work = null) => new(id, "claude", "chat-" + id, now.AddHours(-2), now.AddHours(-1), ended, ended == "failed" ? "It broke." : "", "Task " + id, "", _project, "Request " + id, "Result " + id, null,
+            Attention: work == null ? null : "1. Look at the page", Work: work, Done: work == null ? null : false, Development: slot);
+        SavedFile.Write(Path.Combine(_state, "interrupted-tasks.json"), new[] { Ended("broken", "failed"), Ended("open", "completed", new(1, [new(1, "user", "Look at the page")], [])) });
+
+        string later;
+        await using (var tasks = Tasks())
+        {
+            tasks.Start();
+            Assert.Equal(["broken", "open"], tasks.Snapshot().Where(t => t.PausedProject).Select(t => t.Id).Order());
+            later = await Edit(tasks, "Later");
+            Assert.False(tasks.Snapshot().Single(t => t.Id == later).CanResumeProject);
+            tasks.Dismiss("open");
+            Assert.Equal(new[] { "broken", later }.Order(), tasks.Snapshot().Select(t => t.Id).Order());
+            await CheckAsync(tasks);
+        }
+        await using (var tasks = Tasks())
+        {
+            tasks.Start();
+            Assert.Equal(new[] { "broken", later }.Order(), tasks.Snapshot().Select(t => t.Id).Order());
+            tasks.Dismiss("broken");
+            await CheckAsync(tasks);
+        }
+        await using var last = Tasks();
+        last.Start();
+        // The one that waits can still tell why, and lets the project go on. Each pause is resumed on its own.
+        for (var i = 0; i < 2; i++)
+        {
+            var waiting = Assert.Single(last.Snapshot());
+            Assert.Equal((later, true, true, false), (waiting.Id, waiting.Movable, waiting.CanResumeProject, waiting.PausedProject));
+            Assert.Contains("Queue paused by", waiting.Blocked);
+            await CheckAsync(last);
+            Assert.True(last.ResumeProject(later));
+        }
+        (await StartedAsync("Later")).Finish();
+        await ReportAsync(last, later);
+        Assert.DoesNotContain(last.Snapshot(), t => t.Id is "broken" or "open");
+        Assert.Single(_runs);
+
+        // Nothing has started, and nothing counts as settled, verified or gone.
+        async Task CheckAsync(AgentTasks tasks)
+        {
+            Assert.Empty(_runs);
+            var needs = System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>((await Call(tasks, AgentTools.Status, new { })).Text).Items("need_decision").ToList();
+            Assert.Equal(["broken", "open"], needs.Select(t => t.Str("id")).Order());
+            Assert.Equal(("user", "1. Look at the page"), needs.Where(t => t.Str("id") == "open").Select(t => (t.Str("owner"), t.Str("attention"))).Single());
+            var open = System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>((await Call(tasks, AgentTools.Status, new { id = "open" })).Text).Items("tasks").Single();
+            Assert.False(open.TryGetProperty("settled", out _) || open.TryGetProperty("dismissed", out _));
+            Assert.Empty(open.Items("audit"));
+            Assert.Equal("Result broken", tasks.Read("broken")!.Text);
+        }
+    }
+
+    [Fact]
     public async Task ResumingIndependentWorkKeepsAnUndeliveredPrerequisiteAvailableForRetryAfterRestart()
     {
         string first;

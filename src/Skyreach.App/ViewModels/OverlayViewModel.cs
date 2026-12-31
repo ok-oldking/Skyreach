@@ -396,7 +396,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         OnPropertyChanged(nameof(AgentModelLabel));
         OnPropertyChanged(nameof(FreeMicTip));
         RefreshUsageTexts();
-        if (HasTasks) RefreshTasks();
+        if (Tasks.Count > 0) RefreshTasks();
     }
 
     private void SetStatus(string message, bool error = false)
@@ -801,6 +801,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         _sendingVoice = null;
         _typedWithAudio = null;
         OpenTask = null;
+        if (_lastOpened is { } last) _lastOpened = last with { Report = null };
         History.Clear();
         Prompt = "";
         PromptIsReport = false;

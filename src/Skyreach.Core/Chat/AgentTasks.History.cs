@@ -76,7 +76,7 @@ public sealed partial class AgentTasks
             paused = Paused(task) ? true : (bool?)null, continues = task.ResumesAction?.Id ?? task.Earlier?.Id, repairs = Optional(task.Repairs), taken_over_by = Front(task.Id)?.Id, not_reported = task is { Ended: not null, Reported: false } ? true : (bool?)null,
             owner = work == null ? null : work.Criteria.Select(c => c.Owner).Distinct().Count() < 2 || work.Handling != null ? work.Owner : string.Join(", ", work.Criteria.Select(c => $"{c.Number} {c.Owner}")),
             handling = work?.Handling, revision = work?.Revision.ToString(), attention = work == null ? null : task.Attention,
-            archived = HasArchive(task) ? ArchivedChecks(task.Work).Select(c => c.Text) : null, dismissed = task.Dismissed ? true : (bool?)null
+            archived = HasArchive(task) ? ArchivedChecks(task.Work).Select(c => c.Text) : null, dismissed = task.Dismissed ? true : (bool?)null, card_removed = task.Hidden ? true : (bool?)null
         };
     }
 

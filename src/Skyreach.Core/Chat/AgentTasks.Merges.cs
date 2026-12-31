@@ -850,7 +850,7 @@ public sealed partial class AgentTasks
             {
                 Here = true, NeverSent = true, Attention = needs ? Told(merge) : "",
                 Work = needs ? new("user", 0, [new(1, "user", Told(merge))], null) : null,
-                Step = step
+                Step = step, Clock = stage == AgentTaskStage.Working ? new(TimeSpan.Zero, merge.Changed) : null
             };
         }
     }

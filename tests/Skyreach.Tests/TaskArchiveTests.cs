@@ -40,6 +40,55 @@ public sealed class TaskArchiveTests : IDisposable
     private static async Task<string[]> IdsAsync(AgentTasks tasks, object args) => [.. (await StatusAsync(tasks, args)).Items("tasks").Select(t => t.Str("id"))];
 
     [Fact]
+    public async Task TheAgentJudgesEachOpenPointOnceAndNothingIsSettledByThat()
+    {
+        var tasks = Start(Ended("optional", 1, "optional: Try it on a real phone", "optional: Look at the icon"), Ended("agent", 2, "agent: Finish the parser"), Ended("legacy", 3) with { Attention = "Something is open" },
+            Ended("outside", 4, "external: Wait for the store"), Ended("mixed", 5, "user: Choose a color", "optional: Compare the pictures"), Ended("user", 6, "user: Pick a name"), Ended("old", 8, "optional: Try the blue button"), Ended("done", 1));
+        static string[] Offered(string? news) => news?.Contains("left these points open") != true ? [] : [.. JsonSerializer.Deserialize<JsonElement>(news[news.IndexOf("\n[", StringComparison.Ordinal)..])
+            .EnumerateArray().SelectMany(t => t.Items("open").Select(p => $"{t.Str("task_id")} {p.Num("number")} {p.Str("owner")}"))];
+        // Only with a message of the user, who can be reminded then and whose message allows the work.
+        Assert.Empty(Offered(tasks.News(fromUser: false)));
+        var news = tasks.News(fromUser: true)!;
+        // Work first. The user's own decisions are in the list, and what is archived is over.
+        Assert.Equal(["agent 1 agent", "legacy 1 review", "outside 1 external", "optional 1 optional", "optional 2 optional", "mixed 2 optional"], Offered(news));
+        Assert.Contains("Try it on a real phone", news);
+        Assert.Contains("only what evidence shows", news);
+        // Not told until the message has arrived.
+        Assert.Equal(6, Offered(tasks.News(true)).Length);
+        tasks.NewsTold();
+        Assert.Empty(Offered(tasks.News(true)));
+
+        await tasks.DisposeAsync();
+        await using var again = Start();
+        Assert.Empty(Offered(again.News(true)));
+        // Judging settles nothing.
+        Assert.Equal(["agent", "legacy", "mixed", "optional", "outside", "user"], (await IdsAsync(again, new { list = "follow_ups" })).Order());
+        var optional = Assert.Single((await StatusAsync(again, new { id = "optional" })).Items("tasks"));
+        Assert.Equal(("1", 2, 0), (optional.Prop("work").Str("revision"), optional.Prop("work").Items("criteria").Count(), optional.Items("audit").Count()));
+        // The agent closes a point only with its number, its revision and evidence.
+        Assert.True((await again.CallAsync(AgentTools.Settle, JsonSerializer.SerializeToElement(new { id = "agent", reminder = "1. Finish the parser", evidence = "", criteria = "1", revision = "1" }), true, default)).Error);
+        var settled = await again.CallAsync(AgentTools.Settle, JsonSerializer.SerializeToElement(new { id = "agent", reminder = "1. Finish the parser", evidence = "Commit abc, ParserTests pass", criteria = "1", revision = "1" }), true, default);
+        Assert.False(settled.Error, settled.Text);
+        Assert.DoesNotContain("agent", await IdsAsync(again, new { list = "follow_ups" }));
+    }
+
+    [Fact]
+    public async Task ManyOpenPointsComeInPartsAndNoneIsLost()
+    {
+        await using var tasks = Start([.. Enumerable.Range(1, 12).Select(i => Ended($"task{i:00}", i / 10.0, $"optional: Check number {i:00}"))]);
+        List<int> sizes = [];
+        HashSet<string> seen = [];
+        while (tasks.News(true) is { } news)
+        {
+            var found = System.Text.RegularExpressions.Regex.Matches(news, @"Check number \d+").Select(m => m.Value).ToList();
+            sizes.Add(found.Count);
+            Assert.All(found, text => Assert.True(seen.Add(text), text));
+            tasks.NewsTold();
+        }
+        Assert.Equal([5, 5, 2], sizes);
+    }
+
+    [Fact]
     public async Task OnlyOptionalChecksAreArchivedAndTheyStayInTheHistoryAlsoAfterRestarts()
     {
         var tasks = Start(Ended("old", 8, "optional: Try the blue button", "optional: Compare the pictures"), Ended("fresh", 6.9, "optional: Try the green button"),

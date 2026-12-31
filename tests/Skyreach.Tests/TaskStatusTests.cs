@@ -155,6 +155,32 @@ public sealed class TaskStatusTests : QueuedAgents
     }
 
     [Fact]
+    public async Task TheAgentLearnsOfAnOptionalCheckThatSkyreachDidNotReadOut()
+    {
+        await using var tasks = Tasks(Account("claude"));
+        var id = await Edit(tasks, "First");
+        (await RunAsync(1)).Finish("It works.\nSKYREACH-ITEM optional | Try it on a real phone\nSKYREACH: done | The work is done.");
+        await UntilAsync(() => tasks.NextReport() != null);
+        var report = tasks.NextReport()!;
+        Assert.Equal("The work is done.", report.Say);
+        tasks.Keep(report);
+        tasks.Reported(report.Id);
+        Assert.Contains("Try it on a real phone", tasks.News(true));
+        tasks.NewsTold();
+        Assert.Null(tasks.News(true));
+
+        // A report that the agent gets has the points and asks to mention what matters, so they do not come again.
+        await Edit(tasks, "Second");
+        (await RunAsync(2)).Finish("Half.\nSKYREACH-ITEM user | Choose a color\nSKYREACH-ITEM optional | Look at the icon\nSKYREACH: attention | A color is needed.");
+        var (next, text, _) = await Report(tasks);
+        Assert.Contains("Look at the icon", text);
+        Assert.Contains("worth a reminder", text);
+        Read(tasks, next);
+        Assert.DoesNotContain("Look at the icon", tasks.News(true) ?? "");
+        Assert.Equal(AgentTaskStage.Unresolved, View(tasks, id).Stage);
+    }
+
+    [Fact]
     public async Task ChangesCloseTogetherAreOneMessage()
     {
         var other = Folder("other");

@@ -32,6 +32,14 @@ public enum AgentTaskStage
 /// <summary>A message that was added to a task while it ran, such as a correction.</summary>
 public sealed record AgentTaskChange(string Text, Delivery State);
 
+/// <summary>How long a running task has worked. It stands still while the task waits for the user.</summary>
+/// <param name="Before">What is over, with the interrupted tasks before it.</param>
+/// <param name="Since">Since when it goes on, in UTC. Null while it stands still.</param>
+public sealed record AgentTaskClock(TimeSpan Before, DateTime? Since)
+{
+    public TimeSpan At(DateTime now) => Before + (Since is { } since && now > since ? now - since : TimeSpan.Zero);
+}
+
 /// <summary>One task as the overlay lists it.</summary>
 public sealed record AgentTaskView(string Id, string App, string AppName, string ChatId, string Title, string Project, string Summary, AgentTaskStage Stage,
     string Note, string Problem, string WaitsFor, DateTime Since, DateTime? Ended, bool Followed, bool CanStop, bool CanRetry, IReadOnlyList<AgentTaskChange> Changes)
@@ -73,6 +81,10 @@ public sealed record AgentTaskView(string Id, string App, string AppName, string
     public TokenUse? OwnTokens { get; init; }
     /// <summary>How long the agents worked on it, with the interrupted tasks before it and without any wait in a queue. Null while it runs, and when a part of it is not known.</summary>
     public TimeSpan? Ran { get; init; }
+    /// <summary>The same while it runs. Null when its agent has not begun, or when nobody knows since when.</summary>
+    public AgentTaskClock? Clock { get; init; }
+    /// <summary>How long it waited in queues before its agent began. Null when that is not known.</summary>
+    public TimeSpan? InQueue { get; init; }
     /// <summary>The message never reached an agent, so nothing was used.</summary>
     public bool NeverSent { get; init; }
     /// <summary>The schedule that started it, or "".</summary>
@@ -143,7 +155,7 @@ public sealed partial class AgentTasks
         lock (_gate)
         {
             var scheduled = Waiting();
-            var shown = _tasks.Where(t => !t.Dismissed && (!t.Past || t.IsOpen || NeededByQueue(t) || Carries(t)) && t.Problem != BecameBusy && !IsShownElsewhere(t)).ToList();
+            var shown = _tasks.Where(t => !t.Dismissed && !t.Hidden && (!t.Past || t.IsOpen || NeededByQueue(t) || Carries(t)) && t.Problem != BecameBusy && !IsShownElsewhere(t)).ToList();
             return scheduled.Concat(MergeRows()).Concat(shown.Where(t => t.Ended == null).Reverse().OrderBy(t => t.Development is { Claimed: false } d ? d.Order : int.MaxValue).Concat(shown.Where(t => t.Ended != null).OrderByDescending(t => t.EndedAt).Where((t, i) => i < ShownEnded || t.IsOpen || NeededByQueue(t) || Carries(t))).Select(View)).ToList();
         }
     }
@@ -206,9 +218,13 @@ public sealed partial class AgentTasks
     }
 
     // Read the blocker once so the stage and the name agree even if the queue advances.
-    private AgentTaskView View(AgentTask task) => Carry(task, View(task,
-        task.After is { } first ? _tasks.FirstOrDefault(t => t.Id == first)?.Label ?? first :
-        task is { Ended: null, Integrates.Length: > 0 } ? task.Ticket?.Blocker?.Label : null));
+    private AgentTaskView View(AgentTask task)
+    {
+        // Nothing tells when it goes on after a question that was answered in its app.
+        CountWait(task);
+        return Carry(task, View(task, task.After is { } first ? _tasks.FirstOrDefault(t => t.Id == first)?.Label ?? first :
+            task is { Ended: null, Integrates.Length: > 0 } ? task.Ticket?.Blocker?.Label : null));
+    }
 
     private AgentTaskView View(AgentTask task, string? waitsFor) => new(task.Id, task.App, ShownApp(task), task.Chat, task.Title, IsOwn(task.Folder) ? "" : Path.GetFileName(task.Folder), task.Label,
         Stage(task, waitsFor), task.Note, task.Problem ?? "", waitsFor ?? "",
@@ -217,14 +233,14 @@ public sealed partial class AgentTasks
     {
         Requirements = task.Development?.Requests ?? [],
         Position = task.Development is { } d ? Line(d).ToList().IndexOf(task) + 1 : 0,
-        Movable = Pending(task), PausedProject = Paused(task), CanResumeProject = Paused(task) && task.Delivery != Delivery.Unconfirmed,
+        Movable = Pending(task), PausedProject = Paused(task), CanResumeProject = (Paused(task) ? task : HiddenPause(task)) is { } pause && pause.Delivery != Delivery.Unconfirmed,
         Branch = BranchOf(task), IsUsualBranch = IsUsual(task), ChoosesBranch = task is { Ended: null, Development.Git: true } && BranchOf(task).Length == 0,
         Joins = JoinsOf(task), Parallel = AdviceOf(task),
         Blocked = Blocker(task) is { } first
             ? Paused(first) && Front(first.Id) is not { Ended: null } ? Localization.Localizer.T("Queue paused by {0} · {1}", (Front(first.Id) ?? first).Label, PauseReason(first))
                 : Localization.Localizer.T("Waiting for {0}", (Front(first.Id) ?? first).Label)
             : task.Ticket?.Blocker is { } owner ? Localization.Localizer.T("Waiting for {0}", owner.Label) : "",
-        Tokens = Tokens(task), OwnTokens = task.Used, NeverSent = task.Delivery == Delivery.NotSent, Ran = Ran(task),
+        Tokens = Tokens(task), OwnTokens = task.Used, NeverSent = task.Delivery == Delivery.NotSent, Ran = Ran(task), Clock = ClockOf(task), InQueue = InQueue(task),
         Schedule = task.Scheduled?.Schedule ?? "", Here = task.Here != null, Step = StepOf(task),
         ResumeAt = task.ResumeAt, ResumeRetry = task.IsPostResetRetry ? task.ImmediateLimitRetries : 0,
         Overrides = task.Overrides, Effective = DisplayChoice(task), ModelNote = task.ModelNote,
@@ -268,9 +284,37 @@ public sealed partial class AgentTasks
     private static TimeSpan? Ran(AgentTask task)
     {
         if (task.Ended == null) return null;
-        var parts = Before(task).Append(task).Where(t => t.Delivery != Delivery.NotSent).Select(t => t.RanUntilLimit ?? t.EndedAt - t.Began).ToList();
+        var parts = Before(task).Append(task).Where(t => t.Delivery != Delivery.NotSent).ToList();
+        return parts.Count == 0 ? null : TimeOf(parts);
+    }
+
+    private static TimeSpan? TimeOf(IEnumerable<AgentTask> ended)
+    {
+        var parts = ended.Select(OwnTime).ToList();
         // The clock of the PC may have been set back meanwhile.
-        return parts.Count == 0 || parts.Any(p => p is not { } time || time < TimeSpan.Zero) ? null : parts.Aggregate((a, b) => a + b);
+        return parts.Any(p => p is not { } time || time < TimeSpan.Zero) ? null : parts.Aggregate(TimeSpan.Zero, (a, b) => a + b!.Value);
+    }
+
+    /// <summary>How long its agent worked on it without the time that it waited for the user. Null while it runs. One that ended while Skyreach was closed has an unknown end.</summary>
+    private static TimeSpan? OwnTime(AgentTask task) => task.Worked ?? (task is { SentBefore: true, SeenAtWork: false } ? null : task.EndedAt - task.Began - task.Waited);
+
+    private static AgentTaskClock? ClockOf(AgentTask task) => task is not { Ended: null, Began: { } began } || TimeOf(Before(task).Where(t => t.Delivery != Delivery.NotSent)) is not { } before ? null
+        : task.WaitsSince is { } stopped ? new(before + (stopped - began - task.Waited), null) : new(before, began + task.Waited);
+
+    private static TimeSpan? InQueue(AgentTask task) =>
+        Before(task).Append(task).Select(t => t.InQueue).OfType<TimeSpan>().ToList() is { Count: > 0 } parts && parts.Aggregate((a, b) => a + b) is var time && time >= TimeSpan.Zero ? time : null;
+
+    /// <summary>A task that waits for the user does no work, so its clock stands still. Call it when that may have changed, inside the lock.</summary>
+    private void CountWait(AgentTask task, bool ended = false)
+    {
+        if (task.Works) task.SeenAtWork = true;
+        var waits = !ended && task is { Ended: null, Began: not null }
+            && (task.PendingCommand != null || task.Note is { Length: > 0 } and not CodexAppServerBackend.NoProgress || AsksNow(task));
+        if (waits == (task.WaitsSince != null)) return;
+        if (waits) task.WaitsSince = UtcNow;
+        else (task.Waited, task.WaitsSince) = (task.Waited + (UtcNow - task.WaitsSince!.Value), null);
+        // A restart goes on counting from here.
+        if (!ended) Save();
     }
 
     /// <summary>It asked for something and has done nothing else since. A new step tells that it goes on, also when nobody answered in Skyreach.</summary>
@@ -359,16 +403,24 @@ public sealed partial class AgentTasks
         return result is { Error: false };
     }
 
-    /// <summary>Take a task that has ended off the list. Its result still comes.</summary>
+    /// <summary>Take a task that has ended off the list. Its result still comes. One that pauses the queue only loses its card: the queue stays paused, and nothing that is open counts as settled.</summary>
     public void Dismiss(string id)
     {
         if (id.StartsWith(MergePrefix, StringComparison.Ordinal)) _merges.Update(id[MergePrefix.Length..], m => m with { Dismissed = true });
         lock (_gate)
             if (_tasks.FirstOrDefault(t => t.Id == id && t.Ended != null) is { } task)
             {
-                if (task.Dismissed) return;
+                if (task.Dismissed || task.Hidden) return;
+                if (PausedBy(task) != null)
+                {
+                    task.Hidden = true;
+                    if (!Save()) task.Hidden = false;
+                    Log.Info($"The card of task {id} was taken off the list. The queue stays paused");
+                    Changed?.Invoke();
+                    return;
+                }
                 var (tasks, merges) = Owned(task);
-                if (PausedBy(task) != null || !task.IsOpen && merges.Any(IsUnderWay)) return;
+                if (!task.IsOpen && merges.Any(IsUnderWay)) return;
                 // The card stands for these as well.
                 foreach (var merge in merges.Where(m => m.NeedsUser)) _merges.Update(merge.Id, m => m with { Dismissed = true });
                 var open = tasks.Prepend(task).Where(t => t is { IsOpen: true, Dismissed: false }).ToList();
@@ -401,7 +453,7 @@ public sealed partial class AgentTasks
         }
         if (first.Ended == "completed" && !_denied)
         {
-            foreach (var task in waiting) (task.After, task.Delivery, task.StartedAt) = (null, Delivery.Sending, DateTime.UtcNow);
+            foreach (var task in waiting) (task.After, task.Delivery, task.QueuedAt, task.StartedAt) = (null, Delivery.Sending, task.StartedAt ?? task.Created, UtcNow);
             first.Next = "Skyreach now sends what the user had asked for to follow this task. Do not send it again: " + Names(waiting);
             return waiting;
         }

@@ -48,6 +48,10 @@ public sealed partial class AgentTasks
             ?? MergeBlocker(task.Development!);
     }
 
+    /// <summary>The failed task that holds this one up and whose card the user took away. The first task that waits for it offers to go on in its place.</summary>
+    private AgentTask? HiddenPause(AgentTask task) => task.Development is { } entry && Blocker(task) is { } first && Paused(first) && (Front(first.Id) ?? first).Hidden
+        && Line(entry).FirstOrDefault(t => Pending(t) && Blocker(t) == first) == task ? first : null;
+
     private string? DevelopmentWait(AgentTask task)
     {
         lock (_gate)
@@ -176,7 +180,7 @@ public sealed partial class AgentTasks
         if (LetGo(id)) return true;
         lock (_gate)
         {
-            if (_closing || _denied || _tasks.FirstOrDefault(t => t.Id == id) is not { } card || (PausedBy(card) ?? card) is not { Development: { } entry } task
+            if (_closing || _denied || _tasks.FirstOrDefault(t => t.Id == id) is not { } card || (PausedBy(card) ?? HiddenPause(card) ?? card) is not { Development: { } entry } task
                 || !Paused(task) || task.Delivery == Delivery.Unconfirmed && !verifiedIdle) return false;
             task.Development = entry with { Released = true };
             if (!Save())

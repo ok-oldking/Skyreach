@@ -41,6 +41,7 @@ public sealed partial class AgentTasks
             var report = NewPrompt(task, say).ForCommand(text, request.Answer, request.CancelsTurn);
             prompt = new(key, request, report);
             task.Commands.Add(prompt);
+            CountWait(task);
             grant = task.Grant is { Reserved: null } available ? available : null;
             if (grant != null) grant.Reserved = request;
             else task.Grant = null;
@@ -51,7 +52,11 @@ public sealed partial class AgentTasks
         ReportReady?.Invoke();
         _ = AssessCommandAsync(task, prompt, grant);
         await request.Answer;
-        lock (_gate) task.Commands.Remove(prompt);
+        lock (_gate)
+        {
+            task.Commands.Remove(prompt);
+            CountWait(task);
+        }
         Changed?.Invoke();
     }
 

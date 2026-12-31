@@ -90,7 +90,7 @@ public partial class CompanionOverlayTests
                 waiting with { Id = "effort", Stage = AgentTaskStage.WaitsForTask, WaitsFor = "Other", Effective = new("", "low"), Branch = "master", IsUsualBranch = true, ChoosesBranch = false },
                 waiting with { Id = "tier", Effective = new(AgentModels.OfTier(AgentModels.Flagship), "") },
                 waiting with { Id = "reset", Stage = AgentTaskStage.WaitsForReset, ResumeAt = Now.AddMinutes(28) },
-                Task_("running", AgentTaskStage.Working) with { Since = Now.AddMinutes(-43), Effective = chosen, Branch = "master", IsUsualBranch = true },
+                Task_("running", AgentTaskStage.Working) with { Clock = new(TimeSpan.Zero, Now.AddMinutes(-43)), Effective = chosen, Branch = "master", IsUsualBranch = true },
                 Task_("done", AgentTaskStage.Completed, ended: true) with { Ran = TimeSpan.FromMinutes(12), Branch = "master", IsUsualBranch = true }], Now);
             TaskItem Row(string id) => vm.ActiveTasks.Concat(vm.EndedTasks).Single(t => t.Id == id);
             var name = Row("plain").AppName;
@@ -207,7 +207,7 @@ public partial class CompanionOverlayTests
         };
         vm.ShowTaskList([blocked, pending, done], Now);
         Assert.True(vm.ActiveTasks[0].CanResumeProject);
-        Assert.False(vm.ActiveTasks[0].CanDismiss);
+        Assert.Equal((true, "从列表中移除。队列保持暂停。"), (vm.ActiveTasks[0].CanDismiss, vm.ActiveTasks[0].DismissTip));
         Assert.Contains("队列暂停", vm.ActiveTasks[0].Stage);
         Assert.Contains("#2", vm.ActiveTasks[1].Stage);
         Assert.Contains("topic", vm.ActiveTasks[1].Place);

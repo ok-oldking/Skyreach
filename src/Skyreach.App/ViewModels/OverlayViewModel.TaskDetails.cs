@@ -68,6 +68,7 @@ public sealed partial class OverlayViewModel
     {
         ClosePanels();
         _reported = null;
+        _lastOpened = (task, null);
         OpenTask = task;
         RefreshOpenTask(opened: true);
     }
@@ -88,6 +89,7 @@ public sealed partial class OverlayViewModel
         };
         if (item.Tokens.Length == 0 && _log.TokensOf(report.Id) is { } use) item.Tokens = TokensAndCost(use, ended: true);
         ClosePanels();
+        _lastOpened = (item, report);
         _reported = new(report.Request, report.Cut ? report.Result + "\n\n…" : report.Result, true, (report.IsDone || report.IsUnresolved) && report.Result.Length > 0) { Folder = report.Folder };
         OpenTask = item;
         RefreshOpenTask(opened: true);
@@ -104,6 +106,41 @@ public sealed partial class OverlayViewModel
     {
         OpenTask = null;
         _reported = null;
+    }
+
+    /// <summary>The details that were open last, and the report that they came from. The entry takes the ID of whatever goes on with its task.</summary>
+    private (TaskItem Task, TaskReport? Report)? _lastOpened;
+    /// <summary>A finished task may have left the list since. It comes back into it while its details open again.</summary>
+    private string? _reopening;
+
+    /// <summary>Opens the details that were open last again, as they are now. False when there are none, or when nothing knows that task any more.</summary>
+    internal bool ReopenTask()
+    {
+        if (HasOpenTask || _lastOpened is not { } last) return false;
+        if (last.Report is { } report)
+        {
+            ShowReport(report);
+            return true;
+        }
+        TaskItem? Listed() => Tasks.FirstOrDefault(t => t == last.Task) ?? Tasks.FirstOrDefault(t => t.Id == last.Task.Id);
+        var item = Listed();
+        if (item == null)
+        {
+            _reopening = last.Task.Id;
+            try
+            {
+                RefreshTasks();
+                item = Listed();
+            }
+            finally { _reopening = null; }
+        }
+        if (item == null || (ReadTask ?? _host.Agents.Read)(item.Id) == null)
+        {
+            _lastOpened = null;
+            return false;
+        }
+        ShowTask(item);
+        return true;
     }
 
     /// <summary>Changes the rows in place, because the time of a running step changes each second. True when there is another step.</summary>

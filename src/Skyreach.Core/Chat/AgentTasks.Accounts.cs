@@ -156,7 +156,7 @@ public sealed partial class AgentTasks
                 old = task.Relay;
                 if (best == null) wait = WaitForAccount(task, first!, choice, Describe(remaining, AppName));
                 else UseAccount(task, best.App, choice, Localizer.T("{0} hit its limit before any work was done. {1}", AppName(app), Reason(best.Budget)) + Describe(results, AppName));
-                (task.Relay, task.Chat, task.ClientId, task.Delivery, task.RanHere, task.Run, task.Actual, task.Began) = (null, "", "", Delivery.Sending, false, null, null, null);
+                (task.Relay, task.Chat, task.ClientId, task.Delivery, task.RanHere, task.Run, task.Actual, task.Began, task.Waited, task.WaitsSince) = (null, "", "", Delivery.Sending, false, null, null, null, TimeSpan.Zero, null);
                 if (task.Development is { } entry) task.Development = entry with { Sending = false };
             }
             Log.Info($"Task {task.Id} hit a limit before any work app={app} next={task.App} waits={wait != null}");

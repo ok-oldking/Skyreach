@@ -113,7 +113,8 @@ public partial class OverlayWindow : Window
         Deactivated += (_, _) => _heldBackKeys.Clear();
         AddHandler(PointerPressedEvent, (_, e) =>
         {
-            if (e.GetCurrentPoint(this).Properties.PointerUpdateKind == PointerUpdateKind.XButton1Pressed && GoBack(e.Source)) e.Handled = true;
+            var button = e.GetCurrentPoint(this).Properties.PointerUpdateKind;
+            if (button == PointerUpdateKind.XButton1Pressed && GoBack(e.Source) || button == PointerUpdateKind.XButton2Pressed && GoForward(e.Source)) e.Handled = true;
         }, RoutingStrategies.Tunnel);
         vm.PropertyChanged += (_, e) =>
         {
@@ -955,22 +956,27 @@ public partial class OverlayWindow : Window
         else if (move.ByPet && clicked) SetView(expanded: true, content: true);
     }
 
-    /// <summary>Left and Backspace that are down. Windows repeats a held key, and a repeated one does not go back.</summary>
+    /// <summary>Left, Backspace and Right that are down. Windows repeats a held key, and a repeated one does not go back or forward.</summary>
     private readonly HashSet<Key> _heldBackKeys = [];
 
     private void OnBackKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.Key is not (Key.Left or Key.Back) || !_heldBackKeys.Add(e.Key) || e.Handled || e.KeyModifiers != KeyModifiers.None) return;
+        if (e.Key is not (Key.Left or Key.Back or Key.Right) || !_heldBackKeys.Add(e.Key) || e.Handled || e.KeyModifiers != KeyModifiers.None) return;
         if (e.Source is Visual source && source.FindAncestorOfType<TextBox>(includeSelf: true) is { } box && HasEffect(box, e.Key)) return;
         // The shortcuts of Skyreach work beside the window, so the same press would do two things.
-        var name = e.Key == Key.Left ? "Left" : "Backspace";
+        var name = e.Key switch { Key.Left => "Left", Key.Right => "Right", _ => "Backspace" };
         if (_host.HotkeyBindings().Values.Any(shortcut => _host.Platform.Hotkeys.Conflict(shortcut, name))) return;
-        if (GoBack(e.Source)) e.Handled = true;
+        if (e.Key == Key.Right ? !UsesRight(e.Source) && GoForward(e.Source) : GoBack(e.Source)) e.Handled = true;
     }
 
-    /// <summary>Whether Left or Backspace moves the caret, removes text or a selection, or belongs to an input method.</summary>
+    /// <summary>In the main view these change their value with the key, as they do with Left.</summary>
+    private static bool UsesRight(object? source) =>
+        source is Visual visual && visual.GetSelfAndVisualAncestors().Any(v => v is Slider or ComboBox or ListBox or NumericUpDown or TreeView);
+
+    /// <summary>Whether Left, Backspace or Right moves the caret, removes text or a selection, or belongs to an input method.</summary>
     private bool HasEffect(TextBox box, Key key) =>
-        box == Input && _vm.IsComposing || box.SelectionStart != box.SelectionEnd || box.CaretIndex > 0 && !(key == Key.Back && box.IsReadOnly);
+        box == Input && _vm.IsComposing || box.SelectionStart != box.SelectionEnd
+        || (key == Key.Right ? box.CaretIndex < (box.Text?.Length ?? 0) : box.CaretIndex > 0) && !(key == Key.Back && box.IsReadOnly);
 
     /// <summary>From the details of a task to the conversation. False when they are not in view, or when a menu or popup got the input.</summary>
     private bool GoBack(object? source)
@@ -979,6 +985,9 @@ public partial class OverlayWindow : Window
         _vm.CloseTaskCommand.Execute(null);
         return true;
     }
+
+    /// <summary>From the conversation back to the details that were open last. False in the same cases, and when there is nothing to open.</summary>
+    private bool GoForward(object? source) => _vm.IsExpanded && !(source is Visual visual && GetTopLevel(visual) != this) && _vm.ReopenTask();
 
     private void OnInputKeyDown(object? sender, KeyEventArgs e)
     {

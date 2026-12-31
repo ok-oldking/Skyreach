@@ -74,6 +74,7 @@ Keep MirrorChyan and GitHub release checks and downloads disabled during routine
 
 - Keep main-chat history and on-demand lookup available across changes of model, provider or account. Do not partition the history by account.
 - Keep task dispatch voice-controlled. The default countdown is 20 seconds. Pause it as soon as the user begins speaking so they can add details.
+- Queued tasks that have not started can always be edited and show no countdown.
 - When a new fix task takes over a blocked merge, remove the original blocked card from the active list. Keep retry status and any further errors or attention requests on the new task, even if the merge still fails.
 - The microphone button switches between Free mic and hold-to-talk. It shows the icon of the mode with "Free mic" or "Hold {hotkey} to talk". Clicking the button never records. The audio menu has no Free mic switch.
 - Whenever a queued task is added, and whenever a task ends, review the existing queue for tasks to combine, reorder or run in parallel. After the user chooses parallel work, review the remaining tasks again. Do not limit parallel work to two tasks.

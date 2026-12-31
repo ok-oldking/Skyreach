@@ -525,6 +525,9 @@ solves itself, such as by choosing another account for a Claude Code task that h
 
 **What the chat looks up.** When the chat checks its tasks, it gets those that run, wait or need a decision, and only the number of the others. It finds ended tasks, their results and what they left open when you ask about them or it needs them. An optional check that nobody has settled is archived 7 days after its task ended. It then no longer counts as open, but the chat can still find it, and it is never shown as verified. Your decisions, work for an agent, reviews and what waits for something outside stay open until they are settled.
 
+**What you are reminded of.** The task list only shows what you have to decide or do. The chat looks through everything else that ended tasks left open: it works through what an agent or a review still has to do, and closes a point only with evidence. It tells you once what is worth a
+reminder, such as a test on a real device that nobody else can do, after its answer to one of your messages. It does not repeat that, also after a restart. A point that it does not mention stays open. The task's details and its history have all of them, and you can ask for them at any time.
+
 **When something goes wrong while you are away.** The chat can handle the problem without you, within what you already asked for:
 
 - It can go on with the same work in its chat, or in a new one, also on another account of the same provider. It does so at most twice for a piece of work, and restarting Skyreach does not start the count again. After that it needs you. Your own “go on” is always possible.
@@ -544,15 +547,16 @@ after 30 seconds, 2 minutes and 4 minutes, at most three times for a task. The t
 
 - **What needs you** comes first, in amber or red, with the reason and the buttons: a question or approval, a task that waits to be sent, a missed schedule, a correction that has not taken effect, and work that failed,
   ended without a final answer or left something open. An entry leaves by itself once the task goes on. What has ended stays until you remove it or try it again. Three of those are shown, and **Show more** has the rest.
-- **What runs or waits** takes two short lines each: what the agent does now, or when the task goes on after a usage limit. Point at an entry to read all of it. Nothing is needed from you, and nothing folds it away.
-- **What is finished** is one line, such as “3 finished”. Click it to open or fold them. Completed tasks leave after an hour. One that only waits for something outside, such as a build, is marked in blue.
-  **Clear finished** never removes what still needs you.
+  You can also remove an entry that pauses a queue. The queue stays paused, and what is open stays open. **Resume queue** is then on the first task that waits for it.
+- **What runs or waits** takes two short lines each: what the agent does now and how long it has worked, or when the task goes on after a usage limit. The time starts when the agent begins and stands still while the task waits for you. The details tell how long it waited in the queue. Point at an entry to read all of it. Nothing is needed from you, and nothing folds it away.
+- **What is finished** is one line, such as “3 finished”. Click it to open or fold them. Completed tasks leave after an hour.
+  A task that left something open is not in the list unless you have to act. Its card in the conversation opens its details.
 
 What a task left open closes by itself once it is settled, also when that happens in another chat: when a task that goes on with it is done, when a later task of the same project names it with the evidence that it checked,
 or when a public GitHub run, pull request or release that the task waited for is there. The chat can also close it after a check, or when you say that it is done. If only a part is settled, or nobody checked it, it stays open.
 The result, and what settled it, stay in the history.
 
-An entry only offers what the app allows: stop the task, or try again after a message that was certainly not delivered. Click a task to replace the list and conversation with its details. They stay open when you leave the full view and come back. Use the mouse Back button, Left Arrow or Backspace to return. Text editing and configured shortcuts take precedence. The small view only shows what asks you now.
+An entry only offers what the app allows: stop the task, or try again after a message that was certainly not delivered. Click a task to replace the list and conversation with its details. They stay open when you leave the full view and come back. Use the mouse Back button, Left Arrow or Backspace to return, and the mouse Forward button or Right Arrow to open the last details again. Text editing and configured shortcuts take precedence. The small view only shows what asks you now.
 
 Point at the ring on an entry to see how many tokens the task used, with its new input, input from the cache and output, and what they would cost at API prices. The card of a finished task in the conversation has the same ring. Every model call counts,
 so most of a large number is usually the same context read from the cache again. Only this task counts, not what its chat did before. “≥” means that some of the work is missing from the count, such as a Codex or

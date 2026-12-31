@@ -139,13 +139,13 @@
             <Button Classes="chip combineTask" Content="{l:Tr 'Combine'}" IsVisible="{Binding CanJoin}" ToolTip.Tip="{l:Tr 'Do this in the same turn as another waiting task. That one keeps its place, and all requirements are kept.'}"
                     Click="OnCombineTask" />
             <Button Classes="chip" Content="{l:Tr 'Resume queue'}" IsVisible="{Binding CanResumeProject}"
-                    ToolTip.Tip="{l:Tr 'Continue independent work without retrying or accepting this task'}"
+                    ToolTip.Tip="{l:Tr 'Continue independent work without retrying or accepting the failed task'}"
                     Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).ResumeProjectCommand}" CommandParameter="{Binding}" />
             <Button Classes="chip" Content="{l:Tr 'Retry'}" IsVisible="{Binding CanRetry}" ToolTip.Tip="{l:Tr 'It never arrived, so it can be sent again'}"
                     Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).RetryTaskCommand}" CommandParameter="{Binding}" />
             <Button Classes="chip" Content="{Binding StopLabel}" IsVisible="{Binding CanStop}"
                     Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).StopTaskCommand}" CommandParameter="{Binding}" />
-            <Button Classes="icon" IsVisible="{Binding CanDismiss}" ToolTip.Tip="{l:Tr 'Remove from the list'}" AutomationProperties.Name="{l:Tr 'Remove from the list'}"
+            <Button Classes="icon" IsVisible="{Binding CanDismiss}" ToolTip.Tip="{Binding DismissTip}" AutomationProperties.Name="{l:Tr 'Remove from the list'}"
                     Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).DismissTaskCommand}" CommandParameter="{Binding}">
               <PathIcon Data="{StaticResource IconClose}" Width="10" Height="10" />
             </Button>
@@ -1051,11 +1051,10 @@
           </ScrollViewer>
           <!-- What is over takes one line until the user opens it. -->
           <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6" Margin="0,0,8,0" IsVisible="{Binding ShowEndedTasks}">
-            <ToggleButton x:Name="EndedTasksButton" Classes="fold" IsChecked="{Binding EndedOpen}" HorizontalAlignment="Left" ToolTip.Tip="{l:Tr 'Show follow-ups and finished tasks'}">
+            <ToggleButton x:Name="EndedTasksButton" Classes="fold" IsChecked="{Binding EndedOpen}" HorizontalAlignment="Left" ToolTip.Tip="{l:Tr 'Show finished tasks'}">
               <StackPanel Orientation="Horizontal" Spacing="6">
                 <PathIcon Data="{StaticResource IconChevronDown}" Width="9" Height="9" />
                 <TextBlock Text="{Binding EndedSummary}" VerticalAlignment="Center" />
-                <Ellipse Width="7" Height="7" Fill="{StaticResource AccentBrush}" VerticalAlignment="Center" IsVisible="{Binding TasksWaitOutside}" />
                 <Ellipse Width="7" Height="7" Fill="{StaticResource SuccessBrush}" VerticalAlignment="Center" IsVisible="{Binding TasksDone}" />
               </StackPanel>
             </ToggleButton>

@@ -99,7 +99,7 @@ public sealed partial class AgentTasks
             task.IsPostResetRetry = plan.IsPostResetRetry;
             task.ImmediateLimitRetries = plan.IsPostResetRetry ? task.ImmediateLimitRetries + 1 : 0;
             task.Rejoined = false;
-            (task.RanUntilLimit, task.Began) = (UtcNow - task.Began, null);
+            (task.Worked, task.Began, task.Waited) = (UtcNow - task.Began - task.Waited, null, TimeSpan.Zero);
             answering = task.Answering;
             retry = task.IsPostResetRetry ? task.ImmediateLimitRetries : 0;
             relay = task.Relay;

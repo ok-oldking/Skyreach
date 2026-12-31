@@ -30,13 +30,19 @@ public sealed partial class AgentTasks
         public Dictionary<string, string> Needs { get; init; } = [];
         /// <summary>What a task left uncommitted. Without an entry nobody knows.</summary>
         public Dictionary<string, string[]> Left { get; init; } = [];
+        /// <summary>Open points of ended tasks that the agent has judged once, by task. Whether one is worth a reminder is not asked again.</summary>
+        public Dictionary<string, int[]> Points { get; init; } = [];
     }
+    /// <summary>Open points that go along with the next message.</summary>
+    private sealed record OfferedPoints(AgentTask Task, WorkCriterion[] Open);
 
     private const string UpdatesId = "updates:", HeldKey = "held:", MergeKey = "merge:";
-    private const int MostTogether = 5, MostNews = 12, MostResults = 8, MostTold = 300;
+    private const int MostTogether = 5, MostNews = 12, MostResults = 8, MostTold = 300, MostFollowUps = 5;
 
     private StatusMemory? _memory;
     private List<object> _offered = [];
+    /// <summary>Skyreach told the user these results itself, so its agent has not judged what they left open.</summary>
+    private readonly HashSet<string> _keptResults = [];
     private string MemoryPath => Path.Combine(Path.GetDirectoryName(_path)!, "task-status.json");
 
     // Call these inside _gate.
@@ -58,6 +64,7 @@ public sealed partial class AgentTasks
             memory.Reviews.RemoveAll(id => _tasks.All(t => t.Id != id || t.Reported));
             foreach (var id in memory.Attempts.Keys.Where(id => !known.Contains(id)).ToList()) memory.Attempts.Remove(id);
             foreach (var id in memory.Left.Keys.Where(id => !known.Contains(id)).ToList()) memory.Left.Remove(id);
+            foreach (var id in memory.Points.Keys.Where(id => !known.Contains(id)).ToList()) memory.Points.Remove(id);
             foreach (var id in memory.Needs.Keys.Where(id => _tasks.All(t => t.Id != id || t.Ended != null)).ToList()) memory.Needs.Remove(id);
         }
         return SavedFile.Write(MemoryPath, memory);
@@ -248,6 +255,15 @@ public sealed partial class AgentTasks
 
     // For the next message
 
+    private bool IsJudged(AgentTask task, WorkCriterion point) => Memory.Points.TryGetValue(task.Id, out var judged) && judged.Contains(point.Number);
+
+    private void Judged(AgentTask task, IEnumerable<WorkCriterion> points) => Memory.Points[task.Id] = [.. Memory.Points.GetValueOrDefault(task.Id, []).Union(points.Select(c => c.Number))];
+
+    /// <summary>What ended tasks left open and the list does not show, because the user has nothing to decide. The agent has not looked at it yet. Work comes before what is optional.</summary>
+    private List<OfferedPoints> Unjudged() => _tasks.Where(t => t is { IsOpen: true, Dismissed: false, Reported: true } && WorkOf(t) is { Handling: null })
+        .Select(t => new OfferedPoints(t, [.. Criteria(t).Where(c => c.Owner != "user" && !IsJudged(t, c) && !(c.Owner == "optional" && UtcNow - t.EndedAt >= ArchiveAfter))]))
+        .Where(p => p.Open.Length > 0).OrderBy(p => p.Open.Min(c => c.Owner switch { "agent" or "review" => 0, "external" => 1, _ => 2 })).ThenByDescending(p => p.Task.EndedAt).Take(MostFollowUps).ToList();
+
     /// <summary>What the agent has to know with its next message, or null. It stays until <see cref="NewsTold"/>, also after a restart.</summary>
     /// <param name="fromUser">The user wrote that message, so they are back.</param>
     public string? News(bool fromUser)
@@ -263,6 +279,16 @@ public sealed partial class AgentTasks
                 _offered.AddRange(Memory.Away);
                 parts.Add(AgentReport.Handled(Memory.Away.Select(a => $"- {a.Problem} {string.Join(" ", a.Steps)}".TrimEnd() + (Newest(a.Task) is { } now ? $" Now: task {now.Id} is {now.State}{(Paused(now) ? " and pauses the queue" : "")}{(now.IsOpen ? ", open: " + now.Attention!.ReplaceLineEndings(" ") : "")}." : ""))));
             }
+            // Only the user's own message allows the work that some of them need, and only the user can be reminded.
+            if (fromUser && Unjudged() is { Count: > 0 } open)
+            {
+                _offered.AddRange(open);
+                parts.Add(AgentReport.FollowUps(open.Select(object (p) => new
+                {
+                    task_id = p.Task.Id, request = p.Task.Label.ReplaceLineEndings(" "), project = p.Task.Folder, chat = Optional(p.Task.Chat), ended = p.Task.EndedAt is { } at ? Ago(at) : null,
+                    revision = WorkOf(p.Task)!.Revision.ToString(), open = p.Open.Select(c => new { number = c.Number, owner = c.Owner, check = c.Text })
+                }).ToList()));
+            }
             return parts.Count == 0 ? null : string.Join("\n\n", parts);
         }
     }
@@ -275,6 +301,7 @@ public sealed partial class AgentTasks
             Memory.Results.RemoveAll(_offered.Contains);
             Memory.News.RemoveAll(_offered.Contains);
             Memory.Away.RemoveAll(a => _offered.Any(o => ReferenceEquals(o, a)));
+            foreach (var points in _offered.OfType<OfferedPoints>()) Judged(points.Task, points.Open);
             _offered = [];
             Remember();
         }
@@ -286,6 +313,7 @@ public sealed partial class AgentTasks
         lock (_gate)
         {
             Memory.News.RemoveAll(n => n.Task == report.Id);
+            _keptResults.Add(report.Id);
             var text = report.News.Length > 0 ? report.News : report.Say == null && report.CommandReview == null
                 ? "- Not told to the user yet: " + AgentReport.Visible(report.Text).ReplaceLineEndings(" ") + ". task_status has the details." : "";
             if (text.Length > 0) Memory.Results.Add(text);

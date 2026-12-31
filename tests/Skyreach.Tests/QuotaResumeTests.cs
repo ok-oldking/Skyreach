@@ -173,6 +173,8 @@ public sealed class QuotaResumeTests : IDisposable
         /// <summary>The chat is busy until this is done.</summary>
         public Task? Free;
         public Task<RelayResult>? Rejoined;
+        /// <summary>What the running turn says about itself, such as that it waits for an approval.</summary>
+        public Action<string>? Notes;
         public string? CannotStart(string f) => null;
         public Task<List<OtherChat>> ChatsAsync(CancellationToken token) => Task.FromResult<List<OtherChat>>([new(app, chatId, "Feature branch", folder, DateTime.UtcNow)]);
         public Task<IReadOnlyList<ChatMessage>> HistoryAsync(OtherChat chat, CancellationToken token) => Task.FromResult(History);
@@ -191,7 +193,7 @@ public sealed class QuotaResumeTests : IDisposable
             public TokenUse? Tokens => new(100, 0, 50);
             public ModelRun? Run { get; set; }
             public event Action? RunsHere;
-            public event Action<string>? Note { add { } remove { } }
+            public event Action<string>? Note;
             public event Action<string, string>? Placed;
             public event Action<Delivery>? Delivered;
             public event Action<ModelUse>? Used { add { } remove { } }
@@ -199,6 +201,7 @@ public sealed class QuotaResumeTests : IDisposable
             public async Task<RelayResult> SendAsync(OtherChat chat, string task, string message, bool now, CancellationToken token)
             {
                 Interlocked.Increment(ref owner.Sends);
+                owner.Notes = note => Note?.Invoke(note);
                 owner.ReceivedMessages.Enqueue(HandoverNote.Remove(message));
                 owner.Chats.Enqueue(chat.Id);
                 Written = owner.WrittenOnNext ?? "";
@@ -363,6 +366,61 @@ public sealed class QuotaResumeTests : IDisposable
         await UntilAsync(() => tasks.Snapshot().Single().Ended != null);
         clock.Now += TimeSpan.FromMinutes(20);
         Assert.Equal((AgentTaskStage.Completed, TimeSpan.FromMinutes(12)), (tasks.Snapshot().Single().Stage, tasks.Snapshot().Single().Ran));
+    }
+
+    [Fact]
+    public async Task NeitherTheQueueNorTheWaitForAnApprovalIsWorkAlsoAfterARestart()
+    {
+        var clock = new TestClock(new DateTimeOffset(2026, 12, 25, 10, 0, 0, TimeSpan.Zero));
+        var (free, done) = (new TaskCompletionSource(), new TaskCompletionSource<RelayResult>());
+        var claude = new FakeAgent("claude", "Claude Code", _project) { Free = free.Task };
+        claude.Outcomes.Enqueue(_ => done.Task);
+        AgentTaskView Now(AgentTasks from) => from.Snapshot().Single();
+        TimeSpan? Time(AgentTasks from) => Now(from).Clock?.At(clock.Now.UtcDateTime);
+        void Pass(int minutes) => clock.Now += TimeSpan.FromMinutes(minutes);
+        await using (var tasks = CreateTasks(claude, clock))
+        {
+            await Call(tasks, AgentTools.Send, new { chat = "chat-1", message = "Go on", when = "queue", summary = "Go on" });
+            await UntilAsync(() => tasks.Snapshot().SingleOrDefault()?.Stage is AgentTaskStage.Queued or AgentTaskStage.Working);
+            Pass(50);
+            Assert.Null(Time(tasks));
+            free.SetResult();
+            await UntilAsync(() => Volatile.Read(ref claude.Arrived) == 1);
+            Pass(6);
+            Assert.Equal((TimeSpan.FromMinutes(6), TimeSpan.FromMinutes(50)), (Time(tasks), Now(tasks).InQueue));
+
+            // It stands still until the approval, and then goes on from there.
+            claude.Notes!(ClaudeTasks.Waits);
+            Pass(30);
+            Assert.Equal((AgentTaskStage.NeedsUser, TimeSpan.FromMinutes(6)), (Now(tasks).Stage, Time(tasks)));
+            claude.Notes("");
+            Assert.Equal(TimeSpan.FromMinutes(6), Time(tasks));
+            Pass(4);
+            Assert.Equal((AgentTaskStage.Working, TimeSpan.FromMinutes(10)), (Now(tasks).Stage, Time(tasks)));
+            // A long command that says nothing is work.
+            claude.Notes(CodexAppServerBackend.NoProgress);
+            Pass(2);
+            Assert.Equal((AgentTaskStage.Quiet, TimeSpan.FromMinutes(12)), (Now(tasks).Stage, Time(tasks)));
+            // A second wait adds to the first.
+            claude.Notes(ClaudeTasks.Waits);
+            Pass(5);
+            claude.Notes("");
+            Pass(1);
+            Assert.Equal(TimeSpan.FromMinutes(13), Time(tasks));
+
+            // What the next start finds saved.
+            var saved = File.ReadAllText(Path.Combine(_state, "agent-tasks.json"));
+            done.SetResult(new(true, null, "All good."));
+            await UntilAsync(() => Now(tasks).Ended != null);
+            Pass(20);
+            Assert.Equal((AgentTaskStage.Completed, TimeSpan.FromMinutes(13), TimeSpan.FromMinutes(50)), (Now(tasks).Stage, Now(tasks).Ran, Now(tasks).InQueue));
+            await tasks.DisposeAsync();
+            File.WriteAllText(Path.Combine(_state, "agent-tasks.json"), saved);
+        }
+        claude.Rejoined = new TaskCompletionSource<RelayResult>().Task;
+        await using var later = CreateTasks(claude, clock);
+        later.Start();
+        Assert.Equal((TimeSpan.FromMinutes(33), TimeSpan.FromMinutes(50)), (Time(later), Now(later).InQueue));
     }
 
     [Theory]

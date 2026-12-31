@@ -169,7 +169,7 @@ public sealed partial class AgentTasksTests : IDisposable
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
-    private AgentTasks Tasks(Codex codex, Func<string, bool?>? open = null) => new(_ => Task.FromResult<ICodexAppServer>(codex), _state) { IsOpen = open };
+    private AgentTasks Tasks(Codex codex, Func<string, bool?>? open = null, TimeProvider? clock = null) => new(_ => Task.FromResult<ICodexAppServer>(codex), _state, clock ?? TimeProvider.System) { IsOpen = open };
     private static Task<ToolResult> Call(AgentTasks tasks, string tool, object args, bool maySend = true) => tasks.CallAsync(tool, Json(args), maySend, default);
 
     /// <summary>A task that was not delivered is told in the answer, or in a report when that took longer.</summary>

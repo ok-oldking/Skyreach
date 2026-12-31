@@ -87,10 +87,19 @@ public sealed partial class AgentTasks
             prior.PublicRun != null || target.PublicRun != null) return false;
         var union = current.Criteria.ToList();
         var number = union.Max(c => c.Number);
+        List<WorkCriterion> judged = [];
         foreach (var item in Criteria(prior))
             if (!union.Any(c => (c.Owner, c.Text, c.Target) == (item.Owner, item.Text, item.Target)))
+            {
                 union.Add(item with { Number = ++number });
+                if (IsJudged(prior, item)) judged.Add(union[^1]);
+            }
         if (union.Count > 12) return false;
+        if (judged.Count > 0)
+        {
+            Judged(target, judged);
+            Remember();
+        }
         RecordChange(target, [.. union], prior.Id, "combined", evidence);
         Project(target, target.Work!.Open);
         Settle(prior, target.Id, evidence, superseded: true);
