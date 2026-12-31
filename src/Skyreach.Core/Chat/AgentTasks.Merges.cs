@@ -347,18 +347,20 @@ public sealed partial class AgentTasks
 
         async Task<bool> CheckAsync(ProjectCheck check)
         {
-            await _checks.WaitAsync(token);
+            var progress = NewProgress([merge]);
+            await EnterCheckAsync(progress, token);
             try
             {
                 await StepAsync("check");
-                var (passed, output) = await CheckTwiceAsync([merge], merge.Candidate, check, token);
+                var (passed, output) = await CheckTwiceAsync([merge], merge.Candidate, check, progress, token);
                 if (output == null) Wait(MergeNeed.None, "Another Skyreach checks something in this repository.");
                 else if (passed) return Set(merge with { Passed = check.Key }) != null;
                 else
                 {
                     if (!AreCurrent([merge])) return false;
                     // Whether the main branch passes on its own tells whose failure this is.
-                    var (before, _) = await BranchMerges.CheckAsync(merge, merge.On, check, token);
+                    progress.Retry("The check failed again. Now {0} is checked without these changes.", merge.Target);
+                    var (before, _) = await BranchMerges.CheckAsync(merge, merge.On, check, progress, ["Checking {0} without these changes", merge.Target], token);
                     token.ThrowIfCancellationRequested();
                     Set(merge.At(MergeState.Blocked, before ? MergeNeed.Check : MergeNeed.Baseline, before ? "The check fails with this task's changes, but passes on {0} without them. Let the task's chat fix it."
                         : "The check fails on {0} already, so it cannot show whether these changes are fine. It is tried again when {0} changes.", merge.Target) with { Output = output.Length > MostOutput ? output[^MostOutput..] : output });
@@ -371,20 +373,25 @@ public sealed partial class AgentTasks
                 Wait(MergeNeed.Folder, "The check could not be prepared: {0}", error.Message);
                 return false;
             }
-            finally { _checks.Release(); }
+            finally
+            {
+                progress.End();
+                _checks.Release();
+            }
         }
     }
 
     /// <summary>A check can fail for a reason that has nothing to do with the change, so it gets a second try.</summary>
-    private async Task<(bool Passed, string? Output)> CheckTwiceAsync(List<BranchMerge> group, string commit, ProjectCheck check, CancellationToken token)
+    private async Task<(bool Passed, string? Output)> CheckTwiceAsync(List<BranchMerge> group, string commit, ProjectCheck check, MergeProgress progress, CancellationToken token)
     {
         var merge = group[0];
-        var result = await BranchMerges.CheckAsync(merge, commit, check, token);
+        var result = await BranchMerges.CheckAsync(merge, commit, check, progress, group.Count > 1 ? ["Checking {0} finished tasks together", group.Count.ToString()] : ["Running the project's check"], token);
         token.ThrowIfCancellationRequested();
         if (result is { Passed: false, Output: not null } && AreCurrent(group))
         {
             Log.Info($"The check of merge {merge.Id} failed and is tried once more.");
-            result = await BranchMerges.CheckAsync(merge, commit, check, token);
+            progress.Retry("The check failed and is tried once more.");
+            result = await BranchMerges.CheckAsync(merge, commit, check, progress, group.Count > 1 ? ["Checking {0} finished tasks together, second try", group.Count.ToString()] : ["Running the project's check, second try"], token);
             token.ThrowIfCancellationRequested();
         }
         return result;
@@ -448,7 +455,10 @@ public sealed partial class AgentTasks
                         return Over();
                     }
                 await StepAsync("move");
-                var problem = await BranchMerges.LandAsync(whole);
+                foreach (var merge in group) BeginLanding(merge);
+                string? problem;
+                try { problem = await BranchMerges.LandAsync(whole); }
+                finally { foreach (var merge in group) ProgressOf(merge)?.End(); }
                 foreach (var merge in group) Landed(merge, problem);
                 return Over();
             }
@@ -532,14 +542,19 @@ public sealed partial class AgentTasks
                     }
                     Changed?.Invoke();
                     Log.Info($"{group.Count} merges are checked together.");
-                    await _checks.WaitAsync(token);
+                    var progress = NewProgress(group);
+                    await EnterCheckAsync(progress, token);
                     bool passed;
                     try
                     {
                         await StepAsync("check");
-                        (passed, _) = await CheckTwiceAsync(group, candidate, check!, token);
+                        (passed, _) = await CheckTwiceAsync(group, candidate, check!, progress, token);
                     }
-                    finally { _checks.Release(); }
+                    finally
+                    {
+                        progress.End();
+                        _checks.Release();
+                    }
                     if (!passed)
                     {
                         Log.Info("They do not pass together, so each is checked by itself.");
@@ -837,7 +852,7 @@ public sealed partial class AgentTasks
             {
                 Here = true, NeverSent = true, Attention = needs ? Told(merge) : "",
                 Work = needs ? new("user", 0, [new(1, "user", Told(merge))], null) : null,
-                Step = merge.State == MergeState.Checking ? new(Localization.Localizer.T("verifying"), merge.Changed) : null
+                Step = StepOf(merge)
             };
         }
     }
@@ -846,8 +861,8 @@ public sealed partial class AgentTasks
         : new("", string.Join("\n\n", new[]
         {
             Explain(merge), $"`{merge.Branch}` → `{merge.Target}`" + (merge.Commit.Length > 0 ? $" · `{merge.Commit[..7]}`" : "") + (merge is { State: MergeState.Merged, Candidate.Length: > 0 } ? $" · `{merge.Candidate[..7]}`" : ""),
-            merge.Output.Length > 0 ? "```\n" + merge.Output.Replace("```", "'''") + "\n```" : ""
-        }.Where(t => t.Length > 0)), merge.State == MergeState.Merged || merge.NeedsUser, false) { Folder = merge.Project };
+            merge.Output.Length > 0 ? CheckOutput.Block(CheckOutput.Hide(merge.Output)) : ProgressOf(merge)?.Text ?? ""
+        }.Where(t => t.Length > 0)), merge.State == MergeState.Merged || merge.NeedsUser, false) { Folder = merge.Project, Steps = ProgressOf(merge)?.Steps ?? [], Output = ProgressOf(merge)?.Output };
 
     private object[]? MergeStatus() => _merges.All.Where(m => m.State is not (MergeState.Working or MergeState.Nothing) && (m.State != MergeState.Merged || DateTime.UtcNow - m.Merged < MergedShown))
         .OrderByDescending(m => m.NeedsUser).ThenByDescending(m => m.Changed).Take(10).Select(object (m) => new

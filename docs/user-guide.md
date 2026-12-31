@@ -702,6 +702,8 @@ unless you name another folder.
   - Read-only tasks can run throughout a merge. Skyreach can check a merge separately while a task edits the project's folder, but waits for that task to finish before updating the folder, also while the task waits for its usage limit.
     Ready merges go before the next edit. If the main branch changed during a check, Skyreach combines and checks the new result first. It leaves uncommitted changes alone.
   - Several finished tasks are checked together. If that fails, Skyreach tries again once and then checks each by itself, so only the one with the problem stays out.
+  - While a merge is checked, its entry shows the current step and how long it has run. Open it for each step with its time, the latest lines that the check printed, earlier errors, a second try, and how long nothing
+    has come. What looks like a password or key is left out. The steps and the last lines stay there after the merge, until Skyreach restarts. A failure keeps the end of its output.
   - A failed check runs a second time before it counts. A conflict goes back to the task's own chat, up to two times. After that Skyreach stops and the task list tells you.
   - Skyreach chooses the check from the build files on the main branch (.NET, npm, pnpm, Yarn, Bun, Cargo, Go, Maven and Gradle), never from what a task says. You can enter another command under **Checks before merging (optional)**.
   - If it knows no check for a project, only documents and pictures are merged by themselves. For anything else, look at the changes and click **Merge**. The same goes for a task that changes what the check runs.

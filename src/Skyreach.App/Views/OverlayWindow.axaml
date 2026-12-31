@@ -933,6 +933,7 @@
                 </ItemsControl>
                 <TextBlock Classes="caption" FontWeight="SemiBold" Margin="0,6,0,0" Text="{Binding TaskTextLabel}" />
                 <c:ReplyView x:Name="TaskText" IsCompact="True" Html="{Binding TaskHtml}" Text="{Binding TaskPlainText}" />
+                <TextBlock x:Name="TaskQuiet" Classes="caption" Text="{Binding TaskQuiet}" IsVisible="{Binding TaskQuiet, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                 <!-- After the text, because progress is read from its end. -->
                 <StackPanel x:Name="TaskSteps" Spacing="4" Margin="0,6,0,0" IsVisible="{Binding !!TaskSteps.Count}">
                   <TextBlock Classes="caption" FontWeight="SemiBold" Text="{l:Tr 'Latest steps'}" />

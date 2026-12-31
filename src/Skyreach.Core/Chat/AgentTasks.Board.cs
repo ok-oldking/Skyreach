@@ -113,8 +113,10 @@ public sealed record AgentTaskContent(string Request, string Text, bool Ended, b
     /// <summary>The text for the overlay, with the same formatting as a reply.</summary>
     public ChatMessage Formatted() => CodexReply.Format(new ChatMessage("assistant", Text), Folder);
     public string Folder { get; init; } = "";
-    /// <summary>What its agent did last and does now, oldest first. Only while the task runs, and never a part of the text.</summary>
+    /// <summary>What its agent did last and does now, oldest first, and never a part of the text. Only while the task runs, but a merge keeps them.</summary>
     public IReadOnlyList<AgentTaskStep> Steps { get; init; } = [];
+    /// <summary>When the check of a merge last printed something. Null while none runs.</summary>
+    public AgentTaskOutput? Output { get; init; }
 }
 
 /// <summary>What the overlay shows of the tasks and what the user can do with them, and the tasks that wait for another one.</summary>
@@ -227,6 +229,7 @@ public sealed partial class AgentTasks
     /// <summary>What a task does now. It is asked often, because nothing tells about each step.</summary>
     public AgentStep? StepOf(string id)
     {
+        if (id.StartsWith(MergePrefix, StringComparison.Ordinal)) return _merges.Find(id[MergePrefix.Length..]) is { } merge ? StepOf(merge) : null;
         lock (_gate) return _tasks.FirstOrDefault(t => t.Id == id) is { } task ? StepOf(task) : null;
     }
 

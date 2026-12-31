@@ -354,7 +354,17 @@ public abstract class ParallelWork : IDisposable
     private protected static async Task<BranchMerge> MergeAsync(AgentTasks tasks, string id, MergeState state, MergeNeed need = MergeNeed.None)
     {
         BranchMerge? merge = null;
-        try { await UntilAsync(() => (merge = tasks.Merges.Find(id)) is { } m && m.State == state && m.Need == need, $"merge is {state} {need}"); }
+        // A check starts real programs, which take long on a busy computer. Only a merge that does not get any further is late.
+        var (at, until) = ("", DateTime.UtcNow + Timeout);
+        bool Reached()
+        {
+            merge = tasks.Merges.Find(id);
+            if (merge?.State == state && merge.Need == need) return true;
+            var now = $"{merge?.State} {tasks.Read(AgentTasks.MergePrefix + id)?.Steps.LastOrDefault()?.Id}";
+            if (now != at) (at, until) = (now, DateTime.UtcNow + Timeout);
+            return false;
+        }
+        try { for (; !Reached(); await Task.Delay(20)) Assert.True(DateTime.UtcNow < until, $"Timed out: merge is {state} {need}\n" + string.Join('\n', Warnings.TakeLast(10))); }
         catch (Exception error) { throw new InvalidOperationException($"{merge?.State} {merge?.Need}: {merge?.Text}\n{merge?.Output}", error); }
         return merge!;
     }

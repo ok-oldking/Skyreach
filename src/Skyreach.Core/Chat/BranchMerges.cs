@@ -441,10 +441,12 @@ internal sealed class BranchMerges
     /// <summary>
     /// Runs the check on exactly this commit, in a worktree that is only for that and is emptied before each check. Null output when another Skyreach uses it.
     /// </summary>
-    public static async Task<(bool Passed, string? Output)> CheckAsync(BranchMerge merge, string commit, ProjectCheck check, CancellationToken token)
+    /// <param name="stage">What to call it while it runs, with its parts.</param>
+    public static async Task<(bool Passed, string? Output)> CheckAsync(BranchMerge merge, string commit, ProjectCheck check, MergeProgress progress, string[] stage, CancellationToken token)
     {
         using var only = LockFile(merge.Repo, "skyreach-merge-check.lock");
         if (only == null) return (false, null);
+        progress.Begin(false, "Preparing a clean copy for the check");
         var name = "_check-" + MergeProject.Fingerprint(Key(merge.Repo), "")[..8].ToLowerInvariant();
         var folder = Path.Combine(Path.GetDirectoryName(merge.Top)!, name);
         if (!Directory.Exists(folder)) await MustAsync(merge.ProjectTop, token, "-c", "core.longpaths=true", "worktree", "add", "-f", "--detach", folder, commit);
@@ -459,7 +461,11 @@ internal sealed class BranchMerges
         }
         if (await MustAsync(folder, token, "rev-parse", "HEAD") != commit || (await DirtyAsync(folder, token)).Count > 0) throw new AgentError($"{folder} could not be prepared for the check.");
         var at = Path.Combine(folder, check.Folder);
-        return !Directory.Exists(at) ? (false, "The project's folder is not in this commit.") : await RepoWorktrees.VerifyAsync(at, check.Command, token);
+        if (!Directory.Exists(at)) return (false, "The project's folder is not in this commit.");
+        progress.Begin(true, stage[0], stage[1..]);
+        var result = await RepoWorktrees.VerifyAsync(at, check.Command, token, progress.Print);
+        progress.End(result.Passed);
+        return result;
     }
 
     /// <summary>Another Skyreach can have other settings and does not see this queue.</summary>

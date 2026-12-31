@@ -424,7 +424,8 @@ internal sealed partial class RepoWorktrees
     }
 
     /// <summary>Runs the project's own check, such as its tests, and returns the end of what it printed.</summary>
-    internal static async Task<(bool Passed, string Output)> VerifyAsync(string folder, string command, CancellationToken token)
+    /// <param name="printed">Gets each line while the check runs.</param>
+    internal static async Task<(bool Passed, string Output)> VerifyAsync(string folder, string command, CancellationToken token, Action<string>? printed = null)
     {
         string? script = null;
         try
@@ -444,7 +445,7 @@ internal sealed partial class RepoWorktrees
             try
             {
                 process.StandardInput.Close();
-                var (output, errors) = (process.StandardOutput.ReadToEndAsync(stop.Token), process.StandardError.ReadToEndAsync(stop.Token));
+                var (output, errors) = (CheckOutput.ReadAsync(process.StandardOutput, printed, stop.Token), CheckOutput.ReadAsync(process.StandardError, printed, stop.Token));
                 await process.WaitForExitAsync(stop.Token);
                 // What it left running can keep the pipes open.
                 process.Kill();
@@ -452,7 +453,11 @@ internal sealed partial class RepoWorktrees
                 var failed = process.ExitCode == 0 ? "" : FailedTests(text);
                 // A second try can pass, and then nothing else tells which test is not reliable.
                 if (failed.Length > 0) Log.Info($"The check failed in {failed}.");
-                return (process.ExitCode == 0, text.Length <= 3000 ? text.Trim() : failed.Length == 0 ? "…" + text[^3000..] : $"…{text[^2000..]}\nFailed tests: {failed}");
+                var cut = text.Length > 3000;
+                // Before the cut, which could leave half of a password.
+                text = CheckOutput.Hide(text.Length > 12000 ? text[^12000..] : text);
+                string End(int most) => text.Length <= most ? text : text[^most..];
+                return (process.ExitCode == 0, !cut ? text.Trim() : failed.Length == 0 ? "…" + End(3000) : $"…{End(2000)}\nFailed tests: {failed}");
             }
             catch (OperationCanceledException) when (!token.IsCancellationRequested) { return (false, "It took too long and was stopped."); }
             finally { process.Kill(); }
