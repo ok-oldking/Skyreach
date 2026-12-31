@@ -9,7 +9,6 @@ namespace Skyreach.Core.Chat;
 public sealed partial class AgentTasks
 {
     internal const string ClosedIntegrating = "Skyreach was closed before the changes were integrated. Nothing was discarded. Integrate them again.";
-    private const string DesktopKey = "desktop";
     private readonly RepoWorktrees _worktrees;
     private readonly WorkQueue<AgentTask> _queue = new((a, b) => a.Chat.Length > 0 && a.Chat == b.Chat);
 
@@ -19,7 +18,7 @@ public sealed partial class AgentTasks
     private static List<WorkQueue<AgentTask>.Claim> ClaimsOf(AgentTask task, WorkPlace? place)
     {
         var claims = new List<WorkQueue<AgentTask>.Claim>();
-        if (task.Pc) claims.Add(new(DesktopKey));
+        if (task.Prepared is { Scope: var scope } && (scope.Interactive || scope.Tab.Length != 0)) claims.Add(new(scope.Key));
         if (place != null) claims.Add(new(place.Top, task.Read, place.IsOwn ? "" : RepoWorktrees.RealPath(place.Top), place.Plain));
         return claims;
     }

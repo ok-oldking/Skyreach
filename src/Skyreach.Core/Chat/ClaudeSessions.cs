@@ -93,13 +93,17 @@ internal sealed class ClaudeSessions(string config, PromptHistory? prompts = nul
     /// <summary>
     /// The user's own MCP servers that would control the PC beside Skyreach. A plugin can bring such a server too, which only its files tell.
     /// </summary>
-    public IReadOnlyList<string> ServersThatControlThePc()
+    public IReadOnlyList<string> ServersThatControlThePc(bool task = false)
     {
         // Claude Code keeps this file beside its folder, unless the folder was moved.
         var settings = ReadObject(File.Exists(Path.Combine(config, ".claude.json")) ? Path.Combine(config, ".claude.json") : config + ".json");
         var servers = settings.Prop("mcpServers");
         return servers.ValueKind != JsonValueKind.Object ? [] : servers.EnumerateObject()
-            .Where(s => DesktopTools.ControlsPc($"{s.Name} {s.Value.Str("command")} {string.Join(' ', s.Value.Items("args"))}")).Select(s => s.Name).ToList();
+            .Where(s =>
+            {
+                var command = $"{s.Name} {s.Value.Str("command")} {string.Join(' ', s.Value.Items("args"))}";
+                return DesktopTools.ControlsPc(command) || task && DesktopTools.ControlsBrowser(command + " " + s.Value.Str("url"));
+            }).Select(s => s.Name).ToList();
     }
 
     /// <summary>The process that works on the chat, or else one that has it open.</summary>

@@ -234,7 +234,7 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityStore 
                 {
                     parameters["mcpServers"] = new[] { new { type = "http", name = "skyreach", url = LookupHost.Url,
                         headers = new[] { new { name = "Authorization", value = "Bearer " + key } } } };
-                    parameters["_meta"] = new { antigravity = new { systemPrompt = new { append = ProjectLookup.Instructions }, eagerMcpServers = new[] { "skyreach" } } };
+                    parameters["_meta"] = new { antigravity = new { systemPrompt = new { append = LookupHost.Instructions(null) }, eagerMcpServers = new[] { "skyreach" } } };
                 }
                 if (chat != null) parameters["sessionId"] = chat;
                 var opened = await agent.CallAsync(chat == null ? "session/new" : "session/resume", parameters, token);

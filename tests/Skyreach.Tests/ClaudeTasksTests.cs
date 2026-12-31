@@ -146,6 +146,26 @@ public sealed class ClaudeTasksTests : IDisposable
         await ReportAsync(tasks);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ScopedClaudeTaskUsesOnlyTheProcessGateway(bool side)
+    {
+        await using var tasks = Tasks();
+        tasks.Desktop = new AgentTasksTests.TestDesktop();
+        tasks.ChatApp = "claude";
+        tasks.Choose("claude", new("tier:economy", "high"));
+        var sent = await Call(tasks, AgentTools.Send, new { project = side ? "side" : _folder, app = "claude", message = "Inspect", pc = new { window = "42" } });
+        Assert.False(sent.Error, sent.Text);
+        await Until(() => _runs.Count == 1);
+        var info = _runs[0].Info;
+        Assert.Contains("--strict-mcp-config", info.ArgumentList);
+        var config = JsonSerializer.Deserialize<JsonElement>(info.ArgumentList[info.ArgumentList.IndexOf("--mcp-config") + 1]);
+        await TaskAccessTests.VerifyProviderAsync(config.Prop("mcpServers").Prop("skyreach").Str("url"), info.Environment[CodexMcpHost.TokenVariable]!);
+        _answer.SetResult("Done.");
+        await ReportAsync(tasks);
+    }
+
     /// <summary>Nobody can approve anything in a task, whatever the chat's own mode is.</summary>
     [Theory]
     [InlineData(true)]

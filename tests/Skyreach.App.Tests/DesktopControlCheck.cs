@@ -149,6 +149,53 @@ public class DesktopControlCheck
         Assert.False(front, result.Text);
     }
 
+    [Fact]
+    public void TaskWindowsExcludeSelfBrowsersAndSystemDialogs()
+    {
+        var app = new WindowsDesktopControl.Info(1, uint.MaxValue, "Fixture", "fixture.exe", "App");
+        Assert.True(WindowsDesktopControl.AppWindow(app));
+        Assert.False(WindowsDesktopControl.AppWindow(app with { Process = (uint)Environment.ProcessId }));
+        Assert.False(WindowsDesktopControl.AppWindow(app with { Program = "Skyreach.exe" }));
+        Assert.False(WindowsDesktopControl.AppWindow(app with { Program = "chrome.exe" }));
+        Assert.False(WindowsDesktopControl.AppWindow(app with { Type = "Chrome_WidgetWin_1" }));
+        Assert.False(WindowsDesktopControl.AppWindow(app with { Type = "#32770" }));
+    }
+
+    [SkippableFact]
+    public async Task TaskWindowCapturesAndClicksOnlyItsOwnForm()
+    {
+        Skip.If(Environment.GetEnvironmentVariable("SKYREACH_TEST_WINDOW") != "1");
+        // WinForms otherwise gives a tool window a hidden owner, ineligible for a grant.
+        using var app = new TestApp(Forms.Replace("$f.ShowInTaskbar = $false", "$f.ShowInTaskbar = $true; $f.BackColor = [System.Drawing.Color]::Lime"));
+        using var other = new TestApp(Forms.Replace("'nothing yet'", "'nothing yet - other private form'"));
+        await InspectAsync(other);
+        await InspectAsync(app);
+        var window = WindowsDesktopControl.Find(app.Title);
+        var scope = new TaskScope(window.Handle, "", true);
+        var driver = ((ITaskControlSource)Desktop).BindTarget(scope);
+        Assert.True(driver != null, $"Fixture {window.Type}, {window.Program}, elevated={Native.IsProcessElevated(window.Process)}");
+        using var access = new TaskAccess(scope, driver, ControlLease.Acquire(scope.Key));
+        Task<ToolResult> Run(string tool, object args) => access.CallAsync(tool, JsonSerializer.SerializeToElement(args), _ => { }, default);
+        var found = await Run("list_windows", new { });
+        Assert.Contains(app.Title, found.Text);
+        Assert.DoesNotContain(other.Title, found.Text);
+        var text = (await Run("inspect_window", new { })).Text;
+        Assert.DoesNotContain("other private form", text);
+        Assert.True((await Run("screenshot", new { window = other.Title })).Error);
+        Assert.True((await Run("screenshot", new { screen = 1 })).Error);
+        Assert.True((await Call("control_window", new { window = app.Title, steps = new[] { new { action = "wait" } } })).Error);
+        var image = await Run("screenshot", new { });
+        Assert.False(image.Error, image.Text);
+        using var pixels = SKBitmap.Decode(image.Image);
+        Assert.Contains(SKColors.Lime, pixels.Pixels);
+        var box = Regex.Match(text, "button \"Save\".*@\\[(\\d+), (\\d+), (\\d+), (\\d+)\\]").Groups;
+        int At(int i) => int.Parse(box[i].Value);
+        var result = await Run(TaskAccess.Click, new { x = At(1) + At(3) / 2, y = At(2) + At(4) / 2 });
+        Assert.False(result.Error, result.Text);
+        Assert.Contains("saved", (await Run("inspect_window", new { })).Text);
+        Assert.Contains("other private form", (await Call("inspect_window", new { window = other.Title })).Text);
+    }
+
     [SkippableFact]
     public async Task ClicksAndTypesByPositionAndTakesPictures()
     {

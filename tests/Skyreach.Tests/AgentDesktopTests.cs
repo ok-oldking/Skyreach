@@ -8,8 +8,9 @@ namespace Skyreach.Tests;
 
 public sealed partial class AgentTasksTests
 {
-    private sealed class TestDesktop : IDesktopControl
+    internal sealed class TestDesktop(IDesktopControl? tab = null) : IDesktopControl, ITaskControlSource
     {
+        public IDesktopControl? BindTarget(TaskScope scope) => scope.Window == 42 ? this : scope.Tab.Length > 0 ? tab : null;
         public Task<ToolResult> CallAsync(string tool, JsonElement args, Action<string> acting, CancellationToken token)
             => Task.FromResult(new ToolResult("fake " + tool));
     }
@@ -45,8 +46,8 @@ public sealed partial class AgentTasksTests
         };
         tasks.Choose("codex", new("gpt-6.1-terra", "high"));
         var result = await Call(tasks, "send_task", fresh
-            ? new { project = _wow, message = "Inspect locally", pc = true }
-            : (object)new { chat = ChatId, message = "Inspect locally", pc = true });
+            ? new { project = _wow, message = "Inspect locally", app = "codex", pc = new { window = "42" } }
+            : (object)new { chat = ChatId, message = "Inspect locally", app = "codex", pc = new { window = "42" } });
         Assert.False(result.Error, result.Text);
         Assert.NotNull(host);
         Assert.Equal(["pc"], host.Groups().Select(g => g.Name));
@@ -65,6 +66,13 @@ public sealed partial class AgentTasksTests
         object List(string id) => OnDemandToolsTests.Call(host.Groups(), "list_windows", new { }, id);
         Assert.True((await Rpc("tools/call", List("wrong"))).Bool("isError"));
         var list = List(thread);
+        Assert.DoesNotContain("any window", host.Groups().Single().Manual);
+        Assert.DoesNotContain("control_window", host.Groups().Single().Manual);
+        foreach (var blocked in new[] { "open_app", "control_window", "click_window", "obs_scale_filter", "inspect_tab", "capture_window", "grant_task_access" })
+            Assert.True((await Rpc("tools/call", new { name = "use_tool", arguments = new { guide = host.Groups()[0].Code, tool = blocked, arguments = new { } }, _meta = new { threadId = thread } })).Bool("isError"));
+        foreach (var bad in new object[] { new { window = "43" }, new { screen = 1 }, new { window = "42" }, new { region = new[] { 0, 0, 1, 1 } } })
+            Assert.True((await Rpc("tools/call", OnDemandToolsTests.Call(host.Groups(), "screenshot", bad, thread))).Bool("isError"));
+        Assert.Contains("fake screenshot", (await Rpc("tools/call", OnDemandToolsTests.Call(host.Groups(), "screenshot", new { }, thread))).GetRawText());
         Assert.Contains("fake list_windows", (await Rpc("tools/call", list)).GetRawText());
         tasks.Desktop = null;
         Assert.True((await Rpc("tools/call", list)).Bool("isError"));
@@ -89,7 +97,7 @@ public sealed partial class AgentTasksTests
                 return Task.FromResult<ICodexAppServer>(codex);
             }
         };
-        var sent = await Call(tasks, "send_task", new { project = _wow, message = "Inspect locally", pc = true });
+        var sent = await Call(tasks, "send_task", new { project = _wow, message = "Inspect locally", app = "codex", pc = new { window = "42" } });
         Assert.Contains("PC tools", await FailureAsync(tasks, sent));
         Assert.Null(codex.Called("thread/queue/add"));
         Assert.True(host!.Expiry.IsCancellationRequested);
@@ -102,6 +110,7 @@ public sealed partial class AgentTasksTests
         await using var tasks = Tasks(codex);
         Assert.True((await Call(tasks, "send_task", new { project = _wow, message = "inspect", pc = true })).Error);
         tasks.Desktop = new TestDesktop();
+        Assert.True((await Call(tasks, "send_task", new { project = _wow, message = "inspect", app = "codex", pc = new { window = "43" } })).Error);
         Assert.True((await Call(tasks, "send_task", new { project = "side", message = "inspect", pc = true })).Error);
         Assert.True((await Call(tasks, "send_task", new { project = _wow, app = "claude", message = "inspect", pc = true })).Error);
         Assert.Null(codex.Called("thread/start"));

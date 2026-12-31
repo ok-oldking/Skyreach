@@ -178,7 +178,7 @@ public sealed partial class AgentTasks
             if (part < 0 && requirement != task.Id) return new($"Task {task.Id} has no requirement {requirement}. Nothing was changed.", true);
             part = Math.Max(0, part);
 
-            var before = (task.Title, task.Message, task.Summary, task.DraftNotes, task.Overrides, task.App, task.ClientId, task.Selection, task.Development, task.IsDraft,
+            var before = (task.Pc, task.Prepared, task.Title, task.Message, task.Summary, task.DraftNotes, task.Overrides, task.App, task.ClientId, task.Selection, task.Development, task.IsDraft,
                 task.Countdown, task.DispatchAt, task.CountdownBegun, task.Delivery, task.StartedAt, task.Answering);
             if (app.Length > 0 && ChangeAgent(task, app) is { } error) return error;
             task.Overrides = Merge(task.Overrides, overrides);
@@ -188,6 +188,7 @@ public sealed partial class AgentTasks
                 if (message.Length > 0)
                 {
                     if (task.Chat.Length == 0 && (task.Title.Length == 0 || task.Title == ClaudeSessions.Preview(task.Message))) task.Title = ClaudeSessions.Preview(message);
+                    if (task.Message != message) (task.Pc, task.Prepared) = (false, null);
                     task.Message = message;
                 }
                 if (summary.Length > 0) task.Summary = ClaudeSessions.Preview(summary);
@@ -220,7 +221,7 @@ public sealed partial class AgentTasks
             buffered = task.Countdown != null;
             if (!Save())
             {
-                (task.Title, task.Message, task.Summary, task.DraftNotes, task.Overrides, task.App, task.ClientId, task.Selection, task.Development, task.IsDraft,
+                (task.Pc, task.Prepared, task.Title, task.Message, task.Summary, task.DraftNotes, task.Overrides, task.App, task.ClientId, task.Selection, task.Development, task.IsDraft,
                     task.Countdown, task.DispatchAt, task.CountdownBegun, task.Delivery, task.StartedAt, task.Answering) = before;
                 return new("Could not save the change. The task is as it was.", true);
             }

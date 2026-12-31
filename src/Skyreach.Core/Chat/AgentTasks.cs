@@ -177,6 +177,8 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         public volatile bool RanHere;
         /// <summary>The user's choice for this task, or null to leave the chat's model alone.</summary>
         public bool Pc;
+        public PreparedAccess? Prepared;
+        public AccessRequest? AccessRequest;
         /// <summary>It changes no files, so it works beside everything else.</summary>
         public bool Read;
         /// <summary>The user does not want its commits in the main branch yet.</summary>
@@ -360,7 +362,10 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                 if (_desktop == value) return;
                 _desktop = value;
                 foreach (var task in _tasks)
+                {
+                    task.Prepared = null;
                     if (task.PcHost is { } host) host.Desktop = null;
+                }
             }
         }
     }
@@ -514,20 +519,27 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
     {
         if (!recovering) await ChooseModelAsync(task, token);
         // A private Codex gateway requires the writer. Leave queued or externally owned chats alone.
-        var lookup = !IsOwn(task.Folder) && task.Integrates.Length == 0 && AllowSideChats
-            && (!IsCodex(task.App) || ConnectPc != null && (task.Chat.Length == 0 || task.Now && IsOpen?.Invoke(task.Chat) == false));
-        if (!task.Pc && !lookup) return await DispatchAsync(task, message, token);
+        var privateWriter = task.Integrates.Length == 0 && (!IsCodex(task.App) ||
+            ConnectPc != null && (task.Chat.Length == 0 || task.Now && IsOpen?.Invoke(task.Chat) == false));
+        var lookup = privateWriter && !IsOwn(task.Folder) && AllowSideChats;
+        var request = privateWriter && Desktop is ITaskControlSource && SupportsAccess(task.App) && task.Scheduled == null;
+        if (!task.Pc && !lookup && !request) return await DispatchAsync(task, message, token);
         await using var host = new CodexMcpHost(lifetime: Timeout.InfiniteTimeSpan);
         lock (_gate)
         {
             if (_closing || _denied) return new(false, TurnedOff, "");
-            if (task.Pc && (Desktop == null || !IsCodex(task.App) || IsOwn(task.Folder))) return new(false, NoPc, "");
-            if (task.Pc) host.Desktop = Desktop;
+            if (task.Pc)
+            {
+                if (Desktop == null || task.Prepared is not { } grant) return new(false, "This task's private access expired. Request a fresh scoped dispatch.", "");
+                task.Prepared = null;
+                if (grant.Attach(host) is { } busy) return new(false, busy.Text, "");
+            }
+            else if (request && Desktop != null) host.RequestAccess = (reason, stop) => RequestAccessAsync(task, host, reason, stop);
             host.RequiresDesktop = task.Pc;
             if (lookup) host.Lookup = task.Lookup ??= NewLookup(task.App, task.Stop.Token);
             task.PcHost = host;
         }
-        using var stop = token.Register(() => host.Desktop = null);
+        using var stop = token.Register(() => { lock (_gate) host.Desktop = null; });
         try
         {
             try { await host.StartAsync(); }
@@ -541,9 +553,12 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         }
         finally
         {
-            host.Bind(null);
-            host.Desktop = null;
-            lock (_gate) task.PcHost = null;
+            lock (_gate)
+            {
+                task.PcHost = null;
+                host.Bind(null);
+                host.Desktop = null;
+            }
         }
     }
 
@@ -585,6 +600,8 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             if (isSide) LocalProjects.EnsureWorkspace(new(folder, ChatProject.ManagedName, other.Name));
             var relay = OtherRelay(task, other);
             relay.LookupHost = task.PcHost;
+            if (task.Pc && relay.LookupHost?.Desktop is not TaskAccess { Closed: false })
+                return new(false, "This provider could not attach private task controls.", "");
             if (isSide && task.Overrides.IsDefault) relay.ModelFallback = error => SideWithoutChoice(task, error);
             // Closing disposes only the relays it can see, and this one may have come after that.
             if (_closing) return await DropAsync(relay);
@@ -648,10 +665,13 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                 AgentTools.ReadChat when !maySend => new("This message is a report, not a request from the user. Follow a chat only when the user asks for it.", true),
                 AgentTools.ReadChat => await FollowAsync(Field("chat"), token),
                 AgentTools.ReadProject => await ReadProjectAsync(Field("project"), token),
-                AgentTools.Create or AgentTools.Stop or AgentTools.Remember or AgentTools.Integrate when !maySend => new(OnlyReport, true),
+                AgentTools.Create or AgentTools.Stop or AgentTools.Remember or AgentTools.Integrate or AgentTools.Grant when !maySend => new(OnlyReport, true),
+                AgentTools.Grant => GrantAccess(Field("id"), args),
+                AgentTools.Send when args.Prop("pc").ValueKind is not (JsonValueKind.Undefined or JsonValueKind.False or JsonValueKind.Null)
+                    && TaskScope.Parse(args.Prop("pc")) == null => new(TaskScope.Invalid, true),
                 AgentTools.Remember => await RememberAsync(Field("project"), Field("summary"), Field("language"), token),
                 AgentTools.Create => await CreateAsync(Field("name"), Field("parent"), token),
-                AgentTools.Send when new Grouping(Current(Field("group_into")), Field("reason"), Field("acceptance")) is var group => Reviewed(await SendAsync(Field("app"), Field("chat"), Field("project"), Field("message"), Field("when"), Field("summary"), Current(Field("after")), Current(Field("continues")), token, dispatch: Field("dispatch"), notes: Field("notes"), workload: Field("workload"), pc: args.Prop("pc").ValueKind == JsonValueKind.True, overrides: new(Field("model"), Field("effort")), work: Field("work"), sameWork: Current(Field("same_work_as")), holdMerge: Field("merge") == AgentTools.MergeHold,
+                AgentTools.Send when new Grouping(Current(Field("group_into")), Field("reason"), Field("acceptance")) is var group => Reviewed(await SendAsync(Field("app"), Field("chat"), Field("project"), Field("message"), Field("when"), Field("summary"), Current(Field("after")), Current(Field("continues")), token, dispatch: Field("dispatch"), notes: Field("notes"), workload: Field("workload"), scope: TaskScope.Parse(args.Prop("pc")), overrides: new(Field("model"), Field("effort")), work: Field("work"), sameWork: Current(Field("same_work_as")), holdMerge: Field("merge") == AgentTools.MergeHold,
                     branch: Field("branch"), parallel: args.Bool("parallel"), before: Current(Field("before")), manual: args.Bool("manual"),
                     group: group, files: Field("files"), repairs: Current(Field("repairs"))), group),
                 AgentTools.Order => Field("action") switch
@@ -1371,7 +1391,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         for (var earlier = task.Earlier; earlier != null; earlier = earlier.Earlier) yield return earlier;
     }
 
-    private async Task<ToolResult> SendAsync(string app, string chat, string project, string message, string when, string summary, string after, string continues, CancellationToken token, RunOf? scheduled = null, string dispatch = "", string notes = "", bool bypassDraft = false, string workload = "", ModelChoice? overrides = null, bool pc = false, string work = "", string sameWork = "", string? asked = null, bool holdMerge = false, string branch = "", bool parallel = false, string before = "", bool manual = false, Grouping? group = null, string files = "", string repairs = "")
+    private async Task<ToolResult> SendAsync(string app, string chat, string project, string message, string when, string summary, string after, string continues, CancellationToken token, RunOf? scheduled = null, string dispatch = "", string notes = "", bool bypassDraft = false, string workload = "", ModelChoice? overrides = null, TaskScope? scope = null, string work = "", string sameWork = "", string? asked = null, bool holdMerge = false, string branch = "", bool parallel = false, string before = "", bool manual = false, Grouping? group = null, string files = "", string repairs = "")
     {
         // What the caller named, before Skyreach chooses.
         asked ??= app;
@@ -1394,13 +1414,9 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         // What waits for another task also waits for the chat it goes to. Nobody could decide about a busy chat then.
         var now = when != AgentTools.Queue && (after.Length == 0 || chat.Length == 0);
         var side = project.Equals(AgentTools.Side, StringComparison.OrdinalIgnoreCase);
-        if (pc)
-        {
-            if (_denied || Desktop == null) return new(NoPc, true);
-            if (side || app.Length > 0 && !IsCodex(app) || when == AgentTools.Queue)
-                return new("Desktop verification needs a free Codex project chat. Use when now.", true);
-            if (app.Length == 0 && chat.Length == 0) app = Codex;
-        }
+        var pc = scope != null;
+        if (pc && (_denied || Desktop == null)) return new(NoPc, true);
+        if (pc && when == AgentTools.Queue) return new("Task access requires a free chat. Use when now.", true);
         if (side)
         {
             var active = ChatApp;
@@ -1479,7 +1495,9 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             Title = ClaudeSessions.Preview(message), Folder = folder, Message = message, Now = now, Answering = answering && !isDraft, Summary = summary, After = Optional(after), Scheduled = scheduled,
             IsDraft = isDraft, DraftNotes = notes, Delivery = isDraft ? Delivery.NotSent : Delivery.Sending
         };
-        if (pc && (!IsCodex(task.App) || IsOwn(task.Folder))) return new("Desktop verification is only available in Codex project chats.", true);
+        if (scope != null)
+            lock (_gate)
+                if (PrepareAccess(task, scope, out task.Prepared) is { } error) return error;
         (task.Pc, task.Read, task.Shares, task.Awaited, task.HoldMerge) = (pc, work == AgentTools.WorkRead, sameWork, after, holdMerge);
         task.Selection = selection;
         var inProject = !IsOwn(task.Folder) && Directory.Exists(task.Folder);
@@ -1956,7 +1974,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             {
                 tasks = _tasks.Where(t => id.Length > 0 ? t.Id == id : t.Ended == null).Select(t => new
                 {
-                    id = t.Id, queue = QueueInfo(t), app = t.App, chat = t.Title, chat_id = Optional(t.Chat), earlier_chat_id = t.OldChat, project = t.Folder, state = t.State, delivery = t.Followed ? null : Name(t.Delivery),
+                    id = t.Id, queue = QueueInfo(t), access_requested = t.AccessRequest != null ? true : (bool?)null, app = t.App, chat = t.Title, chat_id = Optional(t.Chat), earlier_chat_id = t.OldChat, project = t.Folder, state = t.State, delivery = t.Followed ? null : Name(t.Delivery),
                     read_only = t.Read ? true : (bool?)null, worktree = t.Place is { IsOwn: true } place ? new { folder = place.Top, branch = place.Branch } : null, integrates = Optional(t.Integrates),
                     selection_reason = Optional(ShownSelection(t)), last_progress = t.Ended is null or "completed" ? null : Optional(Tail(t.Written ?? "")), is_draft = t.IsDraft ? true : (bool?)null, dispatch_at = t.DispatchAt is { } sendAt ? Time(new DateTimeOffset(sendAt, TimeSpan.Zero)) : null, notes = Optional(t.DraftNotes),
                     can_steer = t.CanSteer, can_stop = t.CanStop, limits = Limits(t), sent_by_skyreach = !t.Followed, schedule = t.Scheduled?.Schedule, continues = t.ResumesAction?.Id ?? t.Earlier?.Id, repairs = Optional(t.Repairs), taken_over_by = Front(t.Id)?.Id, since = Ago(t.Created), summary = Optional(t.Summary), task = Short(t.Message),
@@ -2000,7 +2018,12 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             return new("Skyreach no longer follows this. The work in that chat goes on.");
         }
         if (task.Relay is { RunsElsewhere: true, OwnsRunningTask: false })
+        {
+            // An external writer can refuse cancellation, but Skyreach still owns the grant.
+            lock (_gate)
+                if (task.PcHost is { } host && (host.Desktop != null || host.RequestAccess != null || task.AccessRequest != null)) host.Desktop = null;
             return new($"{AppName(task.App)} runs this task. Only the user can stop it, in that chat in the app.", true);
+        }
         lock (_gate) task.Answering = true;
         task.Stop.Cancel();
         var problem = await SettleAsync(task, () => false, token);
@@ -2027,6 +2050,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             {
                 if (t.Ended != null || t.Stop.IsCancellationRequested) continue;
                 if (t.Commands.FirstOrDefault(c => !c.Shown && !c.Request.Answer.IsCompleted) is { } review) return review.Report;
+                if (t.AccessRequest is { Told: false, Stop.IsCancellationRequested: false, Answer.Task.IsCompleted: false } access) return access.Report;
                 if ((t.Prompt ?? t.StatePrompt) is { } prompt) return prompt;
             }
         AgentTask? task;
@@ -2097,6 +2121,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         {
             lock (_gate)
                 if (_tasks.SelectMany(t => t.Commands).FirstOrDefault(c => c.Report.Id == id) is { } review) review.Shown = true;
+                else if (_tasks.FirstOrDefault(t => t.AccessRequest?.Report.Id == id)?.AccessRequest is { } access) access.Told = true;
                 else if (_tasks.FirstOrDefault(t => t.StatePrompt?.Id == id) is { } waiting) waiting.StatePrompt = null;
                 else if (_tasks.FirstOrDefault(t => t.Prompt?.Id == id) is { } task)
                 {

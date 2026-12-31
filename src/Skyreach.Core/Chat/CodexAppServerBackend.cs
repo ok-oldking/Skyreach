@@ -206,8 +206,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IVoiceCorrections
     {
         var config = tools.Config(projectTask: TaskTools != null);
         if (TaskTools == null) config[LimitKey] = ChatLength.CodexLimit(CompactAt);
-        if (tools.Desktop != null)
-            DesktopTools.TurnOffOthers(config, (await CallAsync("config/read", new { }, token)).Prop("config"));
+        if (tools.Desktop != null || tools.RequestAccess != null)
+            DesktopTools.TurnOffOthers(config, (await CallAsync("config/read", new { }, token)).Prop("config"), task: TaskTools != null);
         return config;
     }
 
@@ -399,8 +399,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IVoiceCorrections
         var config = await ConfigAsync(TaskTools, token);
         if (Run is { Effort.Length: > 0 } level) config[EffortKey] = level.Effort;
         parameters["config"] = config;
-        parameters["developerInstructions"] = TaskTools.Instructions(
-            TaskTools.Desktop == null ? null : "Use the pc group only for the requested local verification. If unavailable, report it and never substitute scripted input.");
+        parameters["developerInstructions"] = TaskTools.Instructions(null);
     }
 
     // Acquire the writer before queue/add. Another app cannot supply this task's private gateway.

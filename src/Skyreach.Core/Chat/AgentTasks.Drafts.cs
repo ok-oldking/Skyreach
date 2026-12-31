@@ -231,7 +231,7 @@ public sealed partial class AgentTasks
             return new("Only a new project draft can change agent.", true);
         if (WrongApp(app) is { } wrong) return wrong;
         if (_others.FirstOrDefault(o => o.App == app)?.CannotStart(task.Folder) is { } reason) return new(reason, true);
-        if (task.Pc && !IsCodex(app)) return new("Desktop verification requires Codex.", true);
+        if (task.Pc && !SupportsAccess(app)) return new("This provider has no private Skyreach task controls.", true);
         if (task.App != app) task.Overrides = new();
         task.App = app;
         task.ClientId = IsCodex(app) ? Guid.NewGuid().ToString() : "";

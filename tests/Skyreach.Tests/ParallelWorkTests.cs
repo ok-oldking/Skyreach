@@ -388,13 +388,13 @@ public sealed class ParallelWorkTests : ParallelWork
     }
 
     [Fact]
-    public async Task OnlyOneTaskAtATimeUsesTheDesktopAlsoFromTwoAccounts()
+    public async Task OnlyOneTaskAtATimeControlsTheSameWindowAlsoFromTwoAccounts()
     {
         await using var tasks = Tasks();
         tasks.Desktop = new Desktop();
-        var first = await SendAsync(tasks, new { project = _project, app = "codex", message = "See", when = "now", summary = "See", pc = true });
+        var first = await SendAsync(tasks, new { project = _project, app = "codex", message = "See", when = "now", summary = "See", pc = new { window = "8274", mode = "interact" } });
         var run = await StartedAsync("See");
-        var second = await Call(tasks, AgentTools.Send, new { project = _project, app = Second, message = "Look", when = "now", summary = "Look", pc = true });
+        var second = await Call(tasks, AgentTools.Send, new { project = _project, app = Second, message = "Look", when = "now", summary = "Look", pc = new { window = "8274", mode = "interact" } });
         Assert.Contains($"waiting for task {first}", second.Text);
         Assert.Equal(AgentTaskStage.Queued, tasks.Snapshot().Single(t => t.Summary == "Look").Stage);
         var plain = await NewAsync(tasks, "claude", "Without a desktop");

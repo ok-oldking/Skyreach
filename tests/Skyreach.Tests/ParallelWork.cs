@@ -188,8 +188,9 @@ public abstract class ParallelWork : IDisposable
         return (id, run);
     }
 
-    private protected sealed class Desktop : IDesktopControl
+    private protected sealed class Desktop : IDesktopControl, ITaskControlSource
     {
+        public IDesktopControl BindTarget(TaskScope scope) => this;
         public Task<ToolResult> CallAsync(string tool, JsonElement args, Action<string> acting, CancellationToken token) => Task.FromResult(new ToolResult(tool));
     }
 

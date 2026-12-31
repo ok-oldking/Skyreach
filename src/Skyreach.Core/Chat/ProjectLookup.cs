@@ -35,7 +35,24 @@ internal sealed class ProjectLookup(Func<bool> allowed,
 public sealed partial class AgentTasks
 {
     internal const string SideDisabled = "Side chats are disabled. Continue without delegation.";
-    public volatile bool AllowSideChats = true;
+    private volatile bool _allowSideChats = true;
+    public bool AllowSideChats
+    {
+        get => _allowSideChats;
+        set
+        {
+            lock (_gate)
+            {
+                _allowSideChats = value;
+                if (!value)
+                    foreach (var task in _tasks.Where(t => IsOwn(t.Folder)))
+                    {
+                        task.Prepared = null;
+                        if (task.PcHost is { } host) host.Desktop = null;
+                    }
+            }
+        }
+    }
 
     internal ProjectLookup NewLookup(string app, CancellationToken parent) =>
         new(() => AllowSideChats && !_closing && !_denied, async (question, token) =>

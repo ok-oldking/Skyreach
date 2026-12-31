@@ -396,7 +396,7 @@ public sealed partial class AgentTasks
         try
         {
             result = await SendAsync(isNew && !IsOwn(task.Folder) ? task.App : "", task.Chat, !isNew ? "" : IsOwn(task.Folder) ? AgentTools.Side : task.Folder,
-                task.Message, task.Pc || isNew || task.Now ? AgentTools.Now : AgentTools.Queue, task.Summary, "", continues, token, bypassDraft: true, overrides: task.Overrides, pc: task.Pc,
+                task.Message, task.Pc || isNew || task.Now ? AgentTools.Now : AgentTools.Queue, task.Summary, "", continues, token, bypassDraft: true, overrides: task.Overrides,
                 branch: task.Development?.Branch ?? "", work: task.Read ? AgentTools.WorkRead : "", sameWork: !isNew ? "" : task.Place != null ? task.Id : task.Shares, holdMerge: task.HoldMerge,
                 // Skyreach chose the agent, so the same request may have gone to another one since.
                 asked: task.Selection.Length > 0 ? "" : null);

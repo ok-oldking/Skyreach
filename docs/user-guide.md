@@ -465,6 +465,28 @@ it is using. Turning the setting off ends it at once. Turning it on applies from
 - Apps that run as administrator can only be controlled when Skyreach runs as administrator too.
 - Skyreach's own windows are off limits. To explain them, the agent has [a picture of its own](#control-skyreach-from-the-chat). A chat that another app is running does not get these tools.
 
+#### Controls for a single task
+
+Project tasks and side chats start without Skyreach controls. Code changes, log reviews and ordinary tests need no access.
+With PC control and work in other chats enabled, main chat can grant the minimum access your request needs when it sends
+one task. Side chats also need the side chat switch. The usual dispatch and action confirmation rules still apply.
+
+- For “Read the TestFlight status in this tab”, give the exact HTTPS URL of an already open tab. Skyreach needs Chrome's
+  existing local debugging connection in its default user data folder. Chrome may ask you to allow the connection.
+  Skyreach requires one exact match, reuses that connection and tab, and returns only the main document's layout text.
+  It cannot navigate, click, open or close tabs. A missing connection, ambiguous match or changed URL ends access.
+- For “Test the Save button in this app”, open the window first. Main chat identifies one window. A task can read it and
+  take isolated screenshots. Interaction adds background left clicks after a screenshot. No whole screen, keyboard, focus
+  switch, separate dialogs, elevated apps, browser windows or Skyreach windows. A second controller must wait. Apps that
+  cannot render in isolation or accept background clicks may be unavailable.
+- A running task can explain why it needs local access through main chat. Answer there within 90 seconds. The task cannot
+  grant itself access. Turning a required switch off revokes access. A failed or timed-out operation ends the grant,
+  as does the end of the task. A new task, retry or restart needs a fresh grant.
+
+This works in private Codex, Claude Code and Antigravity CLI sessions that Skyreach starts. An externally owned chat
+or DeepSeek Harness cannot receive a grant. The scope applies to Skyreach's tools. It does not sandbox command execution
+or third-party tools independently configured in an agent. Antigravity cannot disable your own servers for a single chat.
+
 ### Use Skyreach from your phone
 
 This describes the PC implementation and intended pairing flow. We have no recorded end-to-end test on a physical phone.
@@ -677,7 +699,7 @@ The agent in Skyreach's chat adds that to the running task where the app allows 
 **Side chats.** Skyreach's own chat writes one reply at a time. For a question that takes a while, such as research on the
 internet, it can start a side chat in its own project and stay free for your next question. Several side chats run at the
 same time, and each brings its answer to the open chat when it is done. You find them under your recent
-chats. A side chat does not see the open chat, your screen or Skyreach's tools, and it ends when you quit Skyreach. Codex decides when to use one. You can
+chats. A side chat cannot see the open chat and ends when you quit Skyreach. It can get [limited controls for one task](#controls-for-a-single-task). Codex decides when to use one. You can
 also ask for it: “Look that up on the side”. Side chats use Codex's fast Economy model. **Settings → Chat → Side chats** lets you choose another one.
 If Codex does not offer the model, they use what Codex is set to.
 

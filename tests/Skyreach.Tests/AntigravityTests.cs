@@ -414,6 +414,31 @@ public sealed class AntigravityTests : IDisposable
         await ReportAsync(tasks);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ScopedAntigravityTaskUsesOnlyTheSessionGateway(bool side)
+    {
+        await using var tasks = Tasks();
+        tasks.Desktop = new AgentTasksTests.TestDesktop();
+        tasks.ChatApp = "antigravity";
+        tasks.Choose("antigravity", new("tier:balanced", "low"));
+        tasks.ChooseSide("antigravity", new("tier:balanced", "low"));
+        AddChat(NewId, "New", "");
+        var sent = await Call(tasks, AgentTools.Send, new { project = side ? "side" : _folder, app = "antigravity", message = "Inspect", pc = new { window = "42" } });
+        Assert.False(sent.Error, sent.Text);
+        var agent = await AgentAsync();
+        var opened = agent.Called("session/new")!.Value;
+        Assert.Equal(!side, opened.GetRawText().Contains("side_lookup"));
+        var server = Assert.Single(opened.Items("mcpServers"));
+        var key = Assert.Single(server.Items("headers")).Str("value")["Bearer ".Length..];
+        await TaskAccessTests.VerifyProviderAsync(server.Str("url"), key);
+        Used(NewId, "gemini-4-neon-low");
+        agent.Says("m", "Complete.");
+        agent.End();
+        await ReportAsync(tasks);
+    }
+
     [Fact]
     public async Task RefusedSideChatModelKeepsTheSameSessionAndSendsOnlyOnce()
     {

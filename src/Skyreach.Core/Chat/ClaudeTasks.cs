@@ -243,6 +243,8 @@ internal sealed class ClaudeTasks : IOtherAgent
                         Placed?.Invoke(session.Id, From + new FileInfo(session.File).Length);
                         return await WorkAsync(session.Id, session.Project.Id, message, null, token);
                     }
+                    if (LookupHost?.RequiresDesktop == true)
+                        return new(false, "Another app owns this Claude chat. Private controls need a free chat.", "");
                     if (Run != null) Used?.Invoke(await Task.Run(() => ClaudeSessions.LastUse(session, token), token) with { Kept = KeepsModel });
                     Delivered?.Invoke(Delivery.Sending);
                     var from = new FileInfo(session.File).Length;
@@ -268,12 +270,20 @@ internal sealed class ClaudeTasks : IOtherAgent
             var info = ClaudeCli.WorkCommand(Exe(), folder, id, newTitle, Run, owner._account);
             Log.Info($"{owner.Name} task new={newTitle != null} model={Run?.Label ?? "default"}");
             var input = _input = new ClaudeInput { TurnResult = text => TurnResult?.Invoke(text) };
-            if (LookupHost is { Lookup: not null } host)
+            if (LookupHost is { } host)
             {
                 info.ArgumentList.Add("--mcp-config");
                 info.ArgumentList.Add(host.ClaudeConfig());
                 info.ArgumentList.Add("--append-system-prompt");
-                info.ArgumentList.Add(ProjectLookup.Instructions);
+                info.ArgumentList.Add(host.Instructions(null));
+                if (host.RequiresDesktop || host.RequestAccess != null)
+                {
+                    info.ArgumentList.Add("--system-prompt-snapshot");
+                    info.ArgumentList.Add("off");
+                    if (host.RequiresDesktop) info.ArgumentList.Add("--strict-mcp-config");
+                    info.ArgumentList.Add("--disallowedTools");
+                    info.ArgumentList.Add(string.Join(",", ClaudeCodeBackend.WithoutControllers(owner.Sessions, task: true)));
+                }
                 host.BindProcess(info);
             }
             _owns = true;

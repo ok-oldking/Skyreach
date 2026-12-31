@@ -265,7 +265,7 @@
                   <StackPanel Spacing="4">
                     <TextBlock Classes="cardTitle" Text="{l:Agent 'Let {0} control this PC'}" />
                     <TextBlock Classes="caption" TextWrapping="Wrap"
-                               Text="{l:Agent '{}{0} can see and operate every window on this PC without asking you, mostly in the background. Codex project tasks can also use this access when you request local desktop verification. What it reads goes to {0}. This replaces ok-use and {0}’s computer use in Skyreach’s own chats. It applies to your next message. Turn it off to stop it at once.'}" />
+                               Text="{l:Agent '{}{0} can see and operate every window on this PC without asking you, mostly in the background. Project and side tasks get no controls by default. When your request needs it, this chat can let one task read one browser tab or read or click in one app window. What it reads goes to {0}. This replaces ok-use and {0}’s computer use in Skyreach’s own chats. It applies to your next message. Turn it off to stop it at once.'}" />
                   </StackPanel>
                   <ToggleSwitch Grid.Column="1" VerticalAlignment="Center" OnContent="" OffContent="" IsChecked="{Binding PcControl}"
                                 AutomationProperties.Name="{l:Agent 'Let {0} control this PC'}" />

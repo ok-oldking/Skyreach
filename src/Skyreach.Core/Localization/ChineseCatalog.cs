@@ -867,8 +867,8 @@ public static class ChineseCatalog
         ["Name"] = "名称",
         ["Sets the interface language."] = "设置界面语言。",
         ["Let {0} control this PC"] = "允许 {0} 控制这台电脑",
-        ["{0} can see and operate every window on this PC without asking you, mostly in the background. Codex project tasks can also use this access when you request local desktop verification. What it reads goes to {0}. This replaces ok-use and {0}’s computer use in Skyreach’s own chats. It applies to your next message. Turn it off to stop it at once."] =
-            "{0} 可以查看和操作这台电脑上的所有窗口，无需询问你，且大多在后台进行。你要求在本机验证桌面操作时，Codex 项目任务也能使用此权限。它读取的内容会发送给 {0}。在 Skyreach 自己的对话中，这会取代 ok-use 和 {0} 自带的电脑操作功能。从下一条消息起生效，关闭后立即停止。",
+        ["{0} can see and operate every window on this PC without asking you, mostly in the background. Project and side tasks get no controls by default. When your request needs it, this chat can let one task read one browser tab or read or click in one app window. What it reads goes to {0}. This replaces ok-use and {0}’s computer use in Skyreach’s own chats. It applies to your next message. Turn it off to stop it at once."] =
+            "{0} 可以查看和操作这台电脑上的所有窗口，无需询问你，且大多在后台进行。项目任务和旁路对话默认没有控制权限。仅在你提出的请求需要时，主对话可以允许单个任务读取一个浏览器标签页，或在一个应用窗口中查看或点击。它读取的内容会发送给 {0}。在 Skyreach 自己的对话中，这会取代 ok-use 和 {0} 自带的电脑操作功能。从下一条消息起生效，关闭后立即停止。",
         ["Work can run without approval"] = "任务可以免审批运行",
         ["{0} and its tasks can run commands with your normal PC permissions without asking. Codex tasks may ask you to review a specific command in the chat. Organization policies still apply."] = "{0} 和它派发的任务可以直接以你的普通用户权限执行命令。Codex 任务可能在对话中请你审批某一条命令。组织策略仍然有效。",
         ["Sending a task to {0}…"] = "正在向 {0} 发送任务…",
@@ -1260,7 +1260,7 @@ public static class ChineseCatalog
         ["Automatic screenshots"] = "自动截图",
         ["While you speak, Skyreach takes pictures of the window you are in and of your screens. {0} looks at them when it needs to."] = "你说话时，Skyreach 会截取你正在使用的窗口和各个屏幕。{0} 会在需要时查看。",
         ["The microphone stays open, so you can just speak. Each time you pause, your words are sent to {0}. It opens once you agree. If you turn this off, hold {1} to talk."] = "麦克风保持开启，直接说话即可。每次停顿后，你的话会发送给 {0}。在你同意后才会开启。如果关闭此项，请按住 {1} 说话。",
-        ["{0} can see and operate every window on this PC without asking you, mostly in the background. Codex project tasks can also use this access when you request local desktop verification."] = "{0} 可以查看和操作这台电脑上的所有窗口，不会询问你，大多在后台进行。你要求在本机验证桌面操作时，Codex 项目任务也能使用此权限。",
+        ["{0} can see and operate every window on this PC without asking you, mostly in the background. Project and side tasks get no controls by default. When your request needs it, this chat can let one task read one browser tab or read or click in one app window."] = "{0} 可以查看和操作这台电脑上的所有窗口，不会询问你，大多在后台进行。项目任务和旁路对话默认没有控制权限。仅在你提出的请求需要时，主对话可以允许单个任务读取一个浏览器标签页，或在一个应用窗口中查看或点击。",
         ["3 · Reading aloud"] = "3 · 朗读",
         ["Hear the replies"] = "听听回复",
         ["Skyreach can read replies aloud. Choose a voice and test it. You can change it later in Settings → Reading aloud."] = "Skyreach 可以朗读回复。请选择一个声音并试听。以后可以在“设置 → 朗读”中更改。",

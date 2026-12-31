@@ -173,11 +173,11 @@ internal sealed class AppSettingsCatalog
             Number("compact_chat_at", AppTools.ChatGroup, "The size in tokens from which Skyreach shortens this chat in a pause after a reply, with every agent. The chat keeps a summary, and the user still sees every message. The default is the lowest. Higher keeps more detail and uses more of the plan.",
                 nameof(AppSettings.CompactChatAt), ChatLength.Least, ChatLength.Most, s => s.CompactChatAt, (s, v) => s.CompactChatAt = v) with { Apply = Chat },
             .. ChatProviders.All.SelectMany(p => SideModel(p, host.ApplySideModels)),
-            Switch("pc_control", AppTools.ChatGroup, "Let this chat and Codex project tasks explicitly requesting local verification see and operate this PC. On from the next message, off at once.", nameof(AppSettings.PcControl), s => s.PcControl, (s, v) => s.PcControl = v) with
+            Switch("pc_control", AppTools.ChatGroup, "Let this chat control the PC and grant a task one app window or read-only access to one browser tab when needed. On from the next message, off at once.", nameof(AppSettings.PcControl), s => s.PcControl, (s, v) => s.PcControl = v) with
             {
                 ConfirmRule = "to turn it on", Apply = Chat,
                 Confirm = (before, after) => after.Values.PcControl && !before.Values.PcControl
-                    ? "Turns on PC control. From the next message on, this chat and Codex project tasks requesting local verification can see and operate every window without asking each time." : null
+                    ? "Turns on PC control. From the next message on, this chat can see and operate every window without asking each time. Project and side tasks need a separate grant for one window or read-only tab." : null
             },
             Switch("agent_tasks", AppTools.ChatGroup, "Let this chat read the user's other Codex, Claude Code, Antigravity and DeepSeek Harness chats and give them work. Scheduled tasks need it too. On from the next message, off at once. Running tasks go on. The settings window only offers to turn it on again.",
                 nameof(AppSettings.AgentTasks), s => s.AgentTasks, (s, v) => s.AgentTasks = v) with

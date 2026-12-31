@@ -61,6 +61,7 @@ public sealed class CodexMcpHost : IAsyncDisposable
             _expired = true;
             if (_mainTurn) return;
         }
+        if (Desktop is TaskAccess) Desktop = null;
         _lifetime.Cancel();
     }
 
@@ -111,8 +112,13 @@ public sealed class CodexMcpHost : IAsyncDisposable
         get => _desktop;
         set
         {
-            _desktop = value;
-            if (value == null) Volatile.Read(ref _turn).Cancel();
+            var previous = Interlocked.Exchange(ref _desktop, value);
+            if (value == null)
+            {
+                RequestAccess = null;
+                Volatile.Read(ref _turn).Cancel();
+            }
+            if (previous is TaskAccess access && previous != value) access.Dispose();
         }
     }
     private volatile IDesktopControl? _desktop;
@@ -123,7 +129,8 @@ public sealed class CodexMcpHost : IAsyncDisposable
 
     /// <summary>Set while the user lets this chat give work to other chats.</summary>
     internal bool RequiresDesktop { get; set; }
-    internal bool TaskAvailable => Desktop != null || !RequiresDesktop && Lookup != null;
+    internal volatile Func<string, CancellationToken, Task<ToolResult>>? RequestAccess;
+    internal bool TaskAvailable => Desktop is TaskAccess { Closed: false } || !RequiresDesktop && (Lookup != null || RequestAccess != null);
     internal ProjectLookup? Lookup { get; set; }
     internal IAgentTools? Agents { get => _agents; set => _agents = value; }
     private volatile IAgentTools? _agents;
@@ -165,7 +172,12 @@ public sealed class CodexMcpHost : IAsyncDisposable
     }
 
     /// <summary>The tools that wait behind more_tools now.</summary>
-    internal IReadOnlyList<OnDemandTools.Group> Groups() => OnDemandTools.Of(PresentationEnabled, Desktop != null, Agents != null, Snapshots != null, App != null, History != null);
+    internal IReadOnlyList<OnDemandTools.Group> Groups() => Desktop switch
+    {
+        TaskAccess access => access.Closed ? [] : [access.Group],
+        null when RequestAccess != null => [TaskAccess.Ask],
+        var desktop => OnDemandTools.Of(PresentationEnabled, desktop != null, Agents != null, Snapshots != null, App != null, History != null)
+    };
 
     /// <summary>The tools as the agent sees them in every message.</summary>
     private Dictionary<string, (string Description, object Properties, IEnumerable<string> Required)> Offered()
@@ -200,7 +212,7 @@ public sealed class CodexMcpHost : IAsyncDisposable
                 url = Url, required = projectTask, bearer_token_env_var = TokenVariable,
                 enabled_tools = names,
                 tools = names.ToDictionary(name => name, _ => new { approval_mode = "approve" }),
-                tool_timeout_sec = Lookup != null ? 120 : Desktop != null ? DesktopTools.TimeoutSeconds : Agents != null || History != null ? AgentTools.TimeoutSeconds : 10
+                tool_timeout_sec = Lookup != null || RequestAccess != null ? 120 : Desktop != null ? DesktopTools.TimeoutSeconds : Agents != null || History != null ? AgentTools.TimeoutSeconds : 10
             }
         };
         return config;
@@ -270,8 +282,8 @@ public sealed class CodexMcpHost : IAsyncDisposable
             if (id.ValueKind == JsonValueKind.Undefined) { response.StatusCode = 202; return; }
             var args = json.Prop("params");
             var called = json.Str("method") == "tools/call" ? OnDemandTools.Unwrap(args.Str("name"), args.Prop("arguments")).Tool : "";
-            if (Lookup != null && called == ProjectLookup.Tool) limit.CancelAfter(TimeSpan.FromSeconds(110));
-            if (Desktop != null && DesktopTools.All.ContainsKey(called))
+            if (Lookup != null && called == ProjectLookup.Tool || called == TaskAccess.Request && RequestAccess != null) limit.CancelAfter(TimeSpan.FromSeconds(110));
+            if (Desktop != null && (DesktopTools.All.ContainsKey(called) || called is TaskAccess.Click or TaskAccess.InspectTab))
                 limit.CancelAfter(DesktopLimit + TimeSpan.FromSeconds(5));
             if (Agents != null && AgentTools.All.ContainsKey(called) || History != null && HistoryTools.All.ContainsKey(called))
                 limit.CancelAfter(TimeSpan.FromSeconds(AgentTools.TimeoutSeconds - 3));
@@ -324,7 +336,13 @@ public sealed class CodexMcpHost : IAsyncDisposable
             answer = await lookup.AskAsync(args.Str("question"), turn.Token);
         }
         else if (held != null) answer = held;
-        else if (bound && Desktop is { } desktop && DesktopTools.All.ContainsKey(name))
+        else if (bound && parameters.Str("name") == OnDemandTools.Use && name == TaskAccess.Request && RequestAccess is { } request)
+        {
+            using var turn = CancellationTokenSource.CreateLinkedTokenSource(token, _turn.Token);
+            answer = await request(args.Str("reason"), turn.Token);
+        }
+        else if (bound && Desktop is { } desktop && (desktop is TaskAccess access
+            ? parameters.Str("name") == OnDemandTools.Use && access.Group.Tools.ContainsKey(name) : DesktopTools.All.ContainsKey(name)))
         {
             var stopped = Volatile.Read(ref _turn).Token;
             using var turn = CancellationTokenSource.CreateLinkedTokenSource(token, stopped);
@@ -422,6 +440,7 @@ public sealed class CodexMcpHost : IAsyncDisposable
         _timer.Dispose();
         lock (_expiryGate) _expired = true;
         _thread = null;
+        Desktop = null;
         _lifetime.Cancel();
         if (_app != null)
         {

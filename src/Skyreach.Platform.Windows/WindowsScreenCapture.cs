@@ -208,11 +208,12 @@ public sealed class WindowsScreenCapture : IScreenCapture, IWindowCapture
         Displays() is var displays && number >= 1 && number <= displays.Count ? displays[number - 1].Rect : null;
 
     /// <summary>PNG of a window, or of the screen area when <paramref name="hwnd"/> is 0. The region is in screenshot pixels.</summary>
-    internal static byte[] CaptureFrame(nint hwnd, Native.RECT rect, SKRectI? region)
+    internal static byte[] CaptureFrame(nint hwnd, Native.RECT rect, SKRectI? region, bool isolated = false)
     {
+        if (isolated && hwnd == 0) throw new InvalidOperationException("An isolated capture requires a window.");
         using var bitmap = hwnd == 0
             ? WindowsDesktop.WithoutOwnWindows(() => CaptureBitmap(0, rect.Left, rect.Top, rect.Width, rect.Height, renderFull: false, (rect.Left, rect.Top)))
-            : Render(hwnd, rect);
+            : Render(hwnd, rect, isolated);
         using var part = region is { } area ? Crop(bitmap, area, bitmap.Width / (rect.Width * FrameScale(rect.Width, rect.Height))) : null;
         // The whole picture must have the size that the coordinates refer to, also for an app that draws itself smaller.
         var scale = FrameScale(rect.Width, rect.Height);
@@ -222,10 +223,10 @@ public sealed class WindowsScreenCapture : IScreenCapture, IWindowCapture
         return png.ToArray();
     }
 
-    private static SKBitmap Render(nint hwnd, Native.RECT rect)
+    private static SKBitmap Render(nint hwnd, Native.RECT rect, bool isolated)
     {
         // As in CaptureWindow: games and video can only be read from the screen, when they are in front.
-        if (Native.GetForegroundWindow() == hwnd)
+        if (!isolated && Native.GetForegroundWindow() == hwnd)
             return WindowsDesktop.WithoutOwnWindows(() => CaptureBitmap(0, rect.Left, rect.Top, rect.Width, rect.Height, renderFull: false, null));
         // An app that does not know about display scaling draws itself smaller than it appears.
         var dpi = WindowsInput.DpiFactor(hwnd);

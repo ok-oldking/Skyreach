@@ -61,9 +61,9 @@ internal static class OnDemandTools
         "Also when a message of Skyreach asks about late runs.",
         ScheduleTools.Instructions, ScheduleTools.All);
     private static readonly Group Projects = new("projects",
-        "read_project (what a project is and its language), remember_project (save that for find_chats), create_project (only when the user asks for a new one), " +
-        "order_task (reorder pending tasks or resume a project), integrate_task (bring what a task did in its own worktree into the project, checked and without a commit, or release or hold a merge), settle_task (close a reminder of task_status when every point is verified as settled, also by another chat).",
-        AgentTools.ProjectInstructions, Pick(AgentTools.All, AgentTools.ReadProject, AgentTools.Remember, AgentTools.Create, AgentTools.Integrate, AgentTools.Settle, AgentTools.Order));
+        "read_project, remember_project (summary and language), create_project, order_task (reorder or resume), " +
+        "integrate_task (worktree changes or merge), settle_task (verified reminders), grant_task_access (pending UI request) and send_task pc rules.",
+        AgentTools.ProjectInstructions, Pick(AgentTools.All, AgentTools.ReadProject, AgentTools.Remember, AgentTools.Create, AgentTools.Integrate, AgentTools.Settle, AgentTools.Order, AgentTools.Grant));
     private static readonly Group History = new(HistoryTools.Group, HistoryTools.Index, HistoryTools.Rules, HistoryTools.All);
     private static readonly Group Watch = new("watching",
         "start_proactive, stop_proactive, proactive_status: Skyreach watches one window between messages and offers short hints: the one the user is in, or any open window you choose, also in the background. Start or stop only when the user's own latest message asks you to keep watching, " +

@@ -366,8 +366,10 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IVoiceCorrections, IM
     private void OnOperating(string title) => Operating?.Invoke(title);
 
     /// <summary>Skyreach's own PC control replaces the others that the user has in Claude Code, only in this chat.</summary>
-    private IReadOnlyCollection<string> WithoutTools() => _attached?.Desktop == null ? []
-        : _sessions.ServersThatControlThePc().Concat(["ok-use", "computer-use"]).Distinct()
+    private IReadOnlyCollection<string> WithoutTools() => _attached?.Desktop == null ? [] : WithoutControllers(_sessions);
+
+    internal static IReadOnlyCollection<string> WithoutControllers(ClaudeSessions sessions, bool task = false) =>
+        sessions.ServersThatControlThePc(task).Concat(["ok-use", "computer-use"]).Distinct()
             .Select(s => "mcp__" + string.Concat(s.Select(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' ? c : '_'))).Append("Skill(ok-use)").ToList();
 
     // Recovery: the reply that was open when Skyreach closed
