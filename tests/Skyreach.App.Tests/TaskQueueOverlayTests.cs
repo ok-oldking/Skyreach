@@ -38,33 +38,39 @@ public partial class CompanionOverlayTests
             var a = agents.Snapshot().Single(t => t.App == first.App);
             var b = agents.Snapshot().Single(t => t.App == second.App);
             Assert.True(vm.IsNeedsYouTab);
+            await Drawn();
+            Assert.Equal(2, vm.VisibleTasks.Count);
+            Assert.Empty(vm.QueueProjects);
+            Assert.All(vm.VisibleTasks, t => Assert.True(t.IsDraft && t.CanStop && t.CanSend));
+            Picture(window, "drafts");
             vm.SelectTabCommand.Execute(TaskTab.Queue);
-            var button = window.FindControl<Button>("QueueAction")!;
-            async Task Click(string label)
-            {
-                await Drawn();
-                Assert.True(button.IsEffectivelyVisible && button.Bounds.Height >= 20);
-                Assert.Equal(label, Avalonia.Automation.AutomationProperties.GetName(button));
-                var point = button.TranslatePoint(new Rect(button.Bounds.Size).Center, window)!.Value;
-                Assert.InRange(point.X, 0, window.Bounds.Width);
-                window.MouseDown(point, MouseButton.Left);
-                window.MouseUp(point, MouseButton.Left);
-                await Drawn();
-                Assert.Null(vm.OpenTask);
-            }
-            vm.SelectProjectCommand.Execute(a.ProjectKey);
-            await Click("Pause queue");
-            vm.SelectProjectCommand.Execute(b.ProjectKey);
-            await Click("Pause queue");
-            Assert.Equal(("Queue 0 Ⅱ", "Needs you 2"), (vm.QueueTitle, vm.NeedsTitle));
-            Assert.True(await agents.SendDraftAsync(a.Id));
+            Assert.True(vm.EmptyTab && !vm.ShowQueueStrip);
+            Assert.True(agents.SetQueuePaused(a.ProjectKey, true));
+            Assert.True(agents.SetQueuePaused(b.ProjectKey, true));
             vm.RefreshTasks();
-            Assert.Equal(("Queue 1 Ⅱ", "Needs you 1"), (vm.QueueTitle, vm.NeedsTitle));
-            Assert.Empty(vm.VisibleTasks);
-            await Click("Resume queue");
+            Assert.Equal(2, vm.EmptyQueues.Count);
+            Assert.Empty(vm.QueueProjects);
+            Assert.True(await agents.SendDraftAsync(a.Id));
+            Assert.True(await agents.SendDraftAsync(b.Id));
+            await Until(() => agents.Snapshot().All(t => t.Stage == AgentTaskStage.Queued));
+            vm.RefreshTasks();
+            Assert.Equal("Queue 2", vm.QueueTitle);
+            Assert.Equal(2, vm.QueueProjects.Count);
+            var button = window.FindControl<Button>("QueueAction")!;
+            Assert.Same(vm.ToggleQueueCommand, button.Command);
+            Assert.Equal("Resume queue", vm.QueueAction);
+            vm.SelectProjectCommand.Execute(b.ProjectKey);
+            await Drawn();
+            Assert.Equal(b.Id, Assert.Single(vm.VisibleTasks).Id);
+            Picture(window, "paused-project");
+            Assert.True(await agents.StopTaskAsync(b.Id));
+            vm.RefreshTasks();
+            Assert.Equal("Queue 1", vm.QueueTitle);
+            Assert.True(Assert.Single(vm.QueueProjects).Selected);
+            Assert.Equal(b.ProjectKey, Assert.Single(vm.EmptyQueues).Value);
+            vm.ResumeEmptyQueueCommand.Execute(b.ProjectKey);
             agents.Snapshot(out var held);
             Assert.Equal(a.ProjectKey, Assert.Single(held).Key);
-            vm.SelectProjectCommand.Execute(a.ProjectKey);
             vm.SelectTabCommand.Execute(TaskTab.Running);
             vm.RefreshTasks();
             vm.SelectTabCommand.Execute(TaskTab.Queue);
@@ -72,15 +78,206 @@ public partial class CompanionOverlayTests
             Assert.StartsWith("Queue paused", row.Caption);
             Assert.DoesNotContain(a.Project, row.Caption);
             Assert.True(await agents.StopTaskAsync(a.Id));
-            Assert.True(await agents.StopTaskAsync(b.Id));
             vm.RefreshTasks();
-            Assert.Equal("Queue 0 Ⅱ", vm.QueueTitle);
-            Assert.True(vm.EmptyTab);
-            await Click("Resume queue");
+            Assert.Equal("Queue 0", vm.QueueTitle);
+            Assert.True(vm.EmptyTab && !vm.ShowProjects && vm.ShowEmptyQueues);
+            Assert.Empty(vm.QueueProjects);
+            await Drawn();
+            Picture(window, "paused-empty");
+            Assert.True(window.FindControl<Button>("EmptyQueueAction")!.IsEffectivelyVisible);
+            vm.ResumeEmptyQueueCommand.Execute(a.ProjectKey);
+            Assert.False(vm.ShowQueueStrip);
             Assert.Equal("Queue 0", vm.QueueTitle);
             Assert.Equal(0, first.Starts + second.Starts);
         }
         finally { window.Close(); }
+    });
+
+    [Fact]
+    public Task SetAsideWorkKeepsItsProjectOrderAndEvidenceUntilReplacedOrSettled() => Run(async (host, vm, _) =>
+    {
+        using var state = new TempState();
+        var folder = state.Directory.CreateSubdirectory("desktop").FullName;
+        var other = new UiFakeOther(folder);
+        AgentTasks Open() => new(_ => Task.FromResult<ICodexAppServer>(new UiDummyCodex()), state.Directory.FullName, other);
+        var now = DateTime.UtcNow;
+        var history = Path.Combine(state.Directory.FullName, "interrupted-tasks.json");
+        AgentTasks.Interrupted Report(string id, int minutes, string title, string check, string owner = "agent") =>
+            new(id, "claude", "chat-" + id, now.AddMinutes(-minutes - 1), now.AddMinutes(-minutes), "completed", "",
+                title, "", folder, "Request " + id, "Report " + id, null, Attention: "1. " + check,
+                Work: new(1, [new(1, owner, check)], []), Done: false, Actual: new("Sonnet", "high"),
+                Development: new(folder, minutes, "", false, Claimed: true, Sending: true, Released: true,
+                    Requests: [new(id, title, check, Outcome: "open", Revision: "abc", Configuration: "Debug", Evidence: "Waiting on release")]));
+        var first = Report("a24f24db", 20, "Rebalance tests", "After Windows v0.8.0, verify six runs");
+        var next = Report("4304333e", 15, "Optimize merge tests", "After release and a24f24db, compare timings");
+        var decision = Report("decision", 3, "Choose platform", "Choose Windows or Linux", "user");
+        SavedFile.Write(history, new[] { next, first, decision, Report("outside", 2, "Build", "Watch build", "external"),
+            Report("optional", 4, "Listen", "Try audio", "optional"), first with { Id = "removed", Hidden = true },
+            first with { Id = "dismissed", Dismissed = true } });
+        var window = new OverlayWindow(host, vm) { KeepPosition = true, Width = 520 };
+        try
+        {
+            window.Show();
+            vm.IsExpanded = true;
+            vm.SelectedTab = TaskTab.Queue;
+            await using (var agents = Open())
+            {
+                host.Agents = agents;
+                agents.Start();
+                vm.RefreshTasks();
+                Assert.Equal(("Running 0", "Needs you 1", "Queue 2", "Completed 0"),
+                    (vm.RunningTitle, vm.NeedsTitle, vm.QueueTitle, vm.CompletedTitle));
+                Assert.Equal([first.Id, next.Id], vm.VisibleTasks.Select(t => t.Id));
+                Assert.All(vm.VisibleTasks, row =>
+                {
+                    Assert.False(row.Movable || row.CanSend || row.CanRetry || row.IsDone || row.CanStop);
+                    Assert.Contains("Follow-up · After", row.Caption);
+                    Assert.Contains("continue task " + row.Id, row.Detail);
+                    Assert.Contains("Waiting on release", row.Requirements);
+                });
+                await Drawn();
+                Picture(window, "agent-work");
+                vm.ShowTaskCommand.Execute(vm.VisibleTasks[1]);
+                Assert.Contains("Request 4304333e", vm.TaskRequest);
+                Assert.Contains("After release and a24f24db", vm.OpenTask!.Detail);
+                vm.CloseTaskCommand.Execute(null);
+                vm.RefreshTasks();
+                Assert.Equal([first.Id, next.Id], vm.VisibleTasks.Select(t => t.Id));
+            }
+            await using (var again = Open())
+            {
+                host.Agents = again;
+                again.Start();
+                vm.RefreshTasks();
+                Assert.Equal([first.Id, next.Id], vm.VisibleTasks.Select(t => t.Id));
+                var merge = await again.CallAsync(AgentTools.Settle, JsonSerializer.SerializeToElement(new
+                {
+                    id = first.Id, reminder = first.Attention, revision = "1", combine_into = next.Id, target_revision = "1",
+                    evidence = "Fixture transferred both checks to the second report."
+                }), true, default);
+                Assert.False(merge.Error, merge.Text);
+                vm.RefreshTasks();
+                Assert.Equal(next.Id, Assert.Single(vm.VisibleTasks).Id);
+                Assert.Contains("verify six runs", vm.VisibleTasks[0].Detail);
+                Assert.Contains("Request a24f24db", again.Read(first.Id)!.Request);
+            }
+            await using (var last = Open())
+            {
+                host.Agents = last;
+                last.Start();
+                vm.RefreshTasks();
+                var work = last.Snapshot().Single(t => t.Id == next.Id);
+                Assert.Equal(next.Id, Assert.Single(vm.VisibleTasks).Id);
+                var settle = await last.CallAsync(AgentTools.Settle, JsonSerializer.SerializeToElement(new
+                {
+                    id = next.Id, reminder = work.Attention, criteria = "1,2", revision = work.Work!.Revision.ToString(),
+                    evidence = "Both checks were verified in the isolated fixture."
+                }), true, default);
+                Assert.False(settle.Error, settle.Text);
+                vm.RefreshTasks();
+                Assert.Empty(vm.QueueProjects);
+                Assert.Empty(vm.VisibleTasks);
+                Assert.Equal("Queue 0", vm.QueueTitle);
+                Assert.Equal("Needs you 1", vm.NeedsTitle);
+                Assert.Equal(0, other.Starts);
+            }
+        }
+        finally { window.Close(); }
+    });
+
+    [Fact]
+    public Task BusyProjectDraftsReachCardsOnceAndKeepTheirActions() => Run(async (host, vm, _) =>
+    {
+        using var state = new TempState();
+        var busy = new UiFakeOther(state.Directory.CreateSubdirectory("ok-wuthering-waves").FullName)
+        {
+            Active = new(TaskCreationOptions.RunContinuationsAsynchronously)
+        };
+        var free = new UiFakeOther(state.Directory.CreateSubdirectory("other").FullName, "dsh");
+        await using var agents = new AgentTasks(_ => Task.FromResult<ICodexAppServer>(new UiDummyCodex()), state.Directory.FullName, busy, free);
+        host.Agents = agents;
+        async Task Send(UiFakeOther other, string summary, string dispatch)
+        {
+            var result = await agents.CallAsync(AgentTools.Send, JsonSerializer.SerializeToElement(new
+            {
+                project = other.Project, app = other.App, message = "Instructions for " + summary, summary, dispatch
+            }), true, default);
+            Assert.False(result.Error, result.Text);
+            vm.RefreshTasks();
+        }
+        var window = new OverlayWindow(host, vm) { KeepPosition = true, Width = 520 };
+        try
+        {
+            window.Show();
+            await Send(busy, "Active", "immediate");
+            await Until(() => busy.Starts == 1);
+            await Send(free, "Buffered", "buffered");
+            Assert.True(vm.IsRunningTab);
+            Assert.Equal(("Running 1", "Needs you 1", "Queue 0"), (vm.RunningTitle, vm.NeedsTitle, vm.QueueTitle));
+            Assert.Empty(vm.QueueProjects);
+            await Send(busy, "Confirm A", "confirm");
+            await Send(busy, "Confirm B", "confirm");
+            var snapshot = agents.Snapshot();
+            Assert.Equal(2, snapshot.Count(t => t.Stage == AgentTaskStage.Draft && t.Movable));
+            Assert.Single(snapshot, t => t.Stage == AgentTaskStage.PendingDispatch);
+            Assert.Equal("Needs you 3", vm.NeedsTitle);
+            Assert.True(vm.IsNeedsYouTab);
+            await Drawn();
+            var list = window.FindControl<ItemsControl>("ActiveTaskItems")!;
+            var cards = list.GetVisualDescendants().OfType<Border>().Where(b => b.Classes.Contains("task") && b.IsEffectivelyVisible).ToList();
+            Assert.Equal(3, cards.Count);
+            Assert.Equal(3, cards.Select(b => ((TaskItem)b.DataContext!).Id).Distinct().Count());
+            foreach (var card in cards)
+            {
+                var actions = card.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible).ToList();
+                Assert.Contains(actions, b => b.Command == vm.ShowTaskCommand);
+                Assert.Contains(actions, b => b.Command == vm.SendDraftCommand);
+                Assert.Contains(actions, b => b.Command == vm.StopTaskCommand);
+                Assert.Contains(actions, b => b.Content as string == "Edit");
+            }
+            Picture(window, "busy-drafts");
+            var a = vm.VisibleTasks.Single(t => t.Summary == "Confirm A");
+            vm.ShowTaskCommand.Execute(a);
+            Assert.Contains("Instructions for Confirm A", vm.TaskRequest);
+            vm.CloseTaskCommand.Execute(null);
+            a.DraftPicker!.Model = new Choice("tier:economy", "Economy");
+            vm.RefreshTasks();
+            Assert.Contains("Proposed Economy", a.Caption);
+            await vm.SendDraftCommand.ExecuteAsync(a);
+            vm.RefreshTasks();
+            Assert.Equal(("Running 1", "Needs you 2", "Queue 1", "Completed 0"), (vm.RunningTitle, vm.NeedsTitle, vm.QueueTitle, vm.CompletedTitle));
+            vm.SelectedTab = TaskTab.Queue;
+            Assert.Same(a, Assert.Single(vm.VisibleTasks));
+            await Drawn();
+            var button = window.FindControl<Button>("QueueAction")!;
+            async Task Click(string action)
+            {
+                Assert.Equal(action, Avalonia.Automation.AutomationProperties.GetName(button));
+                var point = button.TranslatePoint(new Rect(button.Bounds.Size).Center, window)!.Value;
+                window.MouseDown(point, MouseButton.Left);
+                window.MouseUp(point, MouseButton.Left);
+                await Drawn();
+                Assert.Null(vm.OpenTask);
+            }
+            await Click("Pause queue");
+            Assert.Contains("Queue paused", a.Caption);
+            await Click("Resume queue");
+            vm.RefreshTasks();
+            Assert.True(vm.IsQueueTab);
+            Assert.Equal("Pause queue", vm.QueueAction);
+            vm.SelectedTab = TaskTab.NeedsYou;
+            foreach (var draft in vm.VisibleTasks.ToList()) await vm.StopTaskCommand.ExecuteAsync(draft);
+            Assert.Equal(("Needs you 0", "Queue 1"), (vm.NeedsTitle, vm.QueueTitle));
+            Assert.True(await agents.StopTaskAsync(a.Id));
+            vm.RefreshTasks();
+            Assert.Empty(vm.QueueProjects);
+            Assert.Equal((1, 0), (busy.Starts, free.Starts));
+        }
+        finally
+        {
+            busy.Active.TrySetResult(new(true, null, "Done", ""));
+            window.Close();
+        }
     });
 
     [Fact]

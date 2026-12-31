@@ -326,6 +326,7 @@ public partial class CompanionOverlayTests
         public Task<AgentModels> ModelsAsync(CancellationToken token) =>
             Task.FromResult(Catalog ?? throw new AgentError(Skyreach.Core.Chat.Dsh.DshCli.NoModels));
         public int Starts;
+        public TaskCompletionSource<RelayResult>? Active;
         public string Project => project;
         public Task<List<OtherChat>> ChatsAsync(CancellationToken token) => Task.FromResult<List<OtherChat>>([new(App, "c1", "Chat", project, DateTime.UtcNow)]);
         public Task<IReadOnlyList<ChatMessage>> HistoryAsync(OtherChat chat, CancellationToken token) => Task.FromResult<IReadOnlyList<ChatMessage>>([]);
@@ -356,7 +357,7 @@ public partial class CompanionOverlayTests
                 RunsHere?.Invoke();
                 Placed?.Invoke($"c-{id}", id);
                 Delivered?.Invoke(Delivery.Active);
-                return Task.FromResult(new RelayResult(true, null, "Done", ""));
+                return owner.Active?.Task.WaitAsync(token) ?? Task.FromResult(new RelayResult(true, null, "Done", ""));
             }
 
             public Task<RelayResult> SendAsync(OtherChat chat, string id, string message, bool now, CancellationToken token) => StartAsync(chat.Folder, chat.Title, id, message, token);

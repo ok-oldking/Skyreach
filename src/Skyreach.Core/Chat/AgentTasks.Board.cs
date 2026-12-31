@@ -46,6 +46,8 @@ public sealed record AgentTaskView(string Id, string App, string AppName, string
 {
     public ModelChoice Overrides { get; init; } = new();
     public ModelChoice Effective { get; init; } = new();
+    public bool ProposedModel { get; init; }
+    public bool ProposedEffort { get; init; }
     public string ModelNote { get; init; } = "";
     /// <summary>What is still open, or what a running task asks for, in the words of its agent. "" when it did not say what. Only for <see cref="AgentTaskStage.Unresolved"/> and <see cref="AgentTaskStage.NeedsUser"/>.</summary>
     public string Attention { get; init; } = "";
@@ -57,6 +59,7 @@ public sealed record AgentTaskView(string Id, string App, string AppName, string
     public bool Movable { get; init; }
     /// <summary>Display names can coincide. The overlay groups by the actual project.</summary>
     public string ProjectKey { get; init; } = "";
+    internal string ProjectFolder { get; init; } = "";
     public bool BlockedByPause { get; init; }
     public bool PausedProject { get; init; }
     public bool CanResumeProject { get; init; }
@@ -161,8 +164,17 @@ public sealed partial class AgentTasks
         {
             manualPauses = _manualPauses.AsReadOnly();
             var scheduled = Waiting();
-            var shown = _tasks.Where(t => !t.Dismissed && !t.Hidden && (!t.Past || t.IsOpen || NeededByQueue(t) || Carries(t)) && t.Problem != BecameBusy && !IsShownElsewhere(t)).ToList();
-            return scheduled.Concat(MergeRows()).Concat(shown.Where(t => t.Ended == null).Reverse().OrderBy(t => t.Development is { Claimed: false } d ? d.Order : int.MaxValue).Concat(shown.Where(t => t.Ended != null).OrderByDescending(t => t.EndedAt).Where((t, i) => i < ShownEnded || t.IsOpen || NeededByQueue(t) || Carries(t))).Select(View)).ToList();
+            var shown = _tasks.Where(t => !t.Dismissed && !t.Hidden && t.SupersededBy == null &&
+                (!t.Past || t.IsOpen || NeededByQueue(t) || Carries(t)) && t.Problem != BecameBusy &&
+                (t is { IsDraft: true, Ended: null } || !IsShownElsewhere(t))).ToList();
+            var live = shown.Where(t => t.Ended == null).Reverse()
+                .OrderBy(t => t.Development is { Claimed: false } d ? d.Order : int.MaxValue);
+            // The history limit applies to finished rows. An open reminder must neither
+            // displace a finished card nor push an older decision out of view.
+            var finished = 0;
+            var ended = shown.Where(t => t.Ended != null).OrderByDescending(t => t.EndedAt)
+                .Where(t => t.IsOpen || NeededByQueue(t) || Carries(t) || t.Ended is "failed" or Unverified || t.Delivery == Delivery.Unconfirmed || finished++ < ShownEnded);
+            return scheduled.Concat(MergeRows()).Concat(live.Concat(ended).Select(View)).ToList();
         }
     }
 
@@ -241,7 +253,7 @@ public sealed partial class AgentTasks
     {
         Requirements = task.Development?.Requests ?? [],
         Position = task.Development is { } d ? Line(d).ToList().IndexOf(task) + 1 : 0,
-        ProjectKey = task.ProjectKey,
+        ProjectKey = task.ProjectKey, ProjectFolder = IsOwn(task.Folder) ? "" : task.Place?.Repo ?? task.Folder,
         BlockedByPause = blocker != null && Paused(blocker) && Front(blocker.Id) is not { Ended: null },
         Movable = Pending(task), PausedProject = Paused(task), CanResumeProject = (Paused(task) ? task : HiddenPause(task)) is { } pause && pause.Delivery != Delivery.Unconfirmed,
         Branch = BranchOf(task), IsUsualBranch = IsUsual(task), ChoosesBranch = task is { Ended: null, Development.Git: true } && BranchOf(task).Length == 0,
@@ -254,6 +266,8 @@ public sealed partial class AgentTasks
         Schedule = task.Scheduled?.Schedule ?? "", Here = task.Here != null, Step = StepOf(task),
         ResumeAt = task.ResumeAt, ResumeRetry = task.IsPostResetRetry ? task.ImmediateLimitRetries : 0,
         Overrides = task.Overrides, Effective = DisplayChoice(task), ModelNote = task.ModelNote,
+        ProposedModel = task.Actual?.Model is not { Length: > 0 },
+        ProposedEffort = task.Actual?.Effort is not { Length: > 0 },
         Work = WorkOf(task),
         Attention = task.PendingCommand?.Report.CommandReview ?? (task.IsOpen ? task.Attention! : AsksNow(task) ? task.Asked! : ""), Waiting = task.IsOpen && task.Waiting,
         Selection = ShownSelection(task), Notes = task.DraftNotes, DispatchAt = task.DispatchAt, CountdownLeft = task.DispatchAt == null ? task.Countdown : null, CountdownPaused = task.CountdownBegun || _countdownHold == CountdownHold.Speech, CanSend = !_denied && task is { Ended: null, IsDraft: true }
@@ -349,11 +363,11 @@ public sealed partial class AgentTasks
         { Note: CodexAppServerBackend.NoProgress } => AgentTaskStage.Quiet,
         { Note.Length: > 0 } => AgentTaskStage.NeedsUser,
         _ when AsksNow(task) => AgentTaskStage.NeedsUser,
+        { Delivery: Delivery.Unconfirmed } => AgentTaskStage.Unconfirmed,
         { Works: true } or { Delivery: Delivery.Active } => AgentTaskStage.Working,
         { Rejoined: true } => AgentTaskStage.Reconnecting,
         { Followed: true } => AgentTaskStage.Working,
         { Delivery: Delivery.Queued } or { Development.Claimed: false } => AgentTaskStage.Queued,
-        { Delivery: Delivery.Unconfirmed } => AgentTaskStage.Unconfirmed,
         _ => AgentTaskStage.Sending
     };
 

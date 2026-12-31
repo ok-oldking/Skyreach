@@ -16,6 +16,97 @@ public partial class CompanionOverlayTests
     private static string[] Ids(IEnumerable<TaskItem> tasks) => tasks.Select(t => t.Id).ToArray();
 
     [Fact]
+    public Task TaskMetadataStaysInlineAndUsesOnlyReportedOrProposedFields() => Run(async (host, vm, _) =>
+    {
+        var window = new OverlayWindow(host, vm) { KeepPosition = true, Width = 520 };
+        try
+        {
+            window.Show();
+            var run = Task_("a", AgentTaskStage.Working, "Build desktop", canStop: true) with
+            {
+                AppName = "Account name", Effective = new("Sonnet", "high"), Clock = new(TimeSpan.FromMinutes(5), null)
+            };
+            var longName = run with { Id = "b", Project = new string('W', 120) };
+            vm.ShowTaskList([run, longName, run with { Id = "c", Effective = new(), Clock = null },
+                run with { Id = "d", Effective = new("", "medium"), Project = "", Clock = null }], Now);
+            await Drawn();
+            Assert.Equal("web · Sonnet · High · 5 min", vm.VisibleTasks[0].Caption);
+            Assert.Equal("web", vm.VisibleTasks[2].Caption);
+            Assert.Equal("Medium", vm.VisibleTasks[3].Caption);
+            var list = window.FindControl<ItemsControl>("ActiveTaskItems")!;
+            var lines = list.GetVisualDescendants().OfType<TaskCardLine>().ToList();
+            Assert.Equal(4, lines.Count);
+            foreach (var row in lines.Take(2))
+            {
+                var fields = row.Children.OfType<TextBlock>().ToList();
+                Assert.Equal(" · 5 min", fields[1].Text);
+                Assert.Equal(fields[0].Bounds.Right, fields[1].Bounds.Left, 1);
+                Assert.InRange(fields[1].Bounds.Right, 30, row.Bounds.Width + 1);
+                Assert.Single(fields[1].TextLayout.TextLines);
+                Assert.False(fields[1].TextLayout.TextLines.Single().HasCollapsed);
+            }
+            Picture(window, "time-inline");
+            foreach (var block in lines.SelectMany(l => l.Children).OfType<TextBlock>()) block.FontSize = 20;
+            await Drawn();
+            Picture(window, "time-large");
+            var viewport = window.FindControl<ScrollViewer>("ActiveTaskList")!.Viewport.Height;
+            var heights = Enumerable.Range(0, 4).Select(i => list.ContainerFromIndex(i)!.Bounds.Height).ToArray();
+            Assert.True(Enumerable.Range(1, 3).Any(i => Math.Abs(heights.Take(i).Sum() - viewport) <= 1),
+                $"Viewport {viewport}, cards {string.Join(", ", heights)}");
+            Assert.All(lines, row => Assert.True(row.Children.Last().Bounds.Right <= row.Bounds.Right + 1));
+            vm.ShowTaskList([run with { Stage = AgentTaskStage.Draft, CanSend = true }], Now);
+            Assert.StartsWith("web · Proposed Sonnet · High · Awaiting confirmation", Assert.Single(vm.VisibleTasks).Caption);
+            vm.ShowTaskList([run with { Stage = AgentTaskStage.Queued, Blocked = "Waiting for files", NeverSent = true }], Now);
+            vm.SelectedTab = TaskTab.Queue;
+            Assert.Equal("Proposed Sonnet · High · Waiting for files", Assert.Single(vm.VisibleTasks).Caption);
+        }
+        finally { window.Close(); }
+    });
+
+    [Fact]
+    public Task OnlyEligibleRowsFeedTheFourTabsDuringHandoffAndRefresh() => Run((_, vm, _) =>
+    {
+        vm.IsExpanded = true;
+        var run = Task_("active", AgentTaskStage.Working) with { ProjectKey = "other", Project = "ok-wuthering-waves" };
+        var changed = Task_("correction", AgentTaskStage.Working, changes: new AgentTaskChange("Edit", Delivery.Unconfirmed));
+        var uncertain = Task_("unsure", AgentTaskStage.Unconfirmed);
+        var wait = Task_("wait", AgentTaskStage.WaitsForTask) with { ProjectKey = "p", Blocked = "Waiting for a24f24db" };
+        var merge = Task_("merge", AgentTaskStage.Queued) with { Here = true, ProjectFolder = "p" };
+        var prior = Task_("a24f24db", AgentTaskStage.Unresolved, ended: true) with
+        {
+            ProjectKey = "p", Work = new("agent", 1, [new(1, "agent", "Wait for release")], null)
+        };
+        var approval = Task_("approval", AgentTaskStage.NeedsUser);
+        var user = prior with { Id = "mixed", Work = new("user", 1, [new(1, "agent", "Work"), new(2, "user", "Choose")], null) };
+        var done = Task_("done", AgentTaskStage.Completed, ended: true);
+        vm.ShowTaskList([prior, run, changed, uncertain, merge, wait, approval, user, done], Now);
+        Assert.Equal(("Running 1", "Needs you 4", "Queue 3", "Completed 1"), (vm.RunningTitle, vm.NeedsTitle, vm.QueueTitle, vm.CompletedTitle));
+        var visible = new List<string>();
+        foreach (var tab in Enum.GetValues<TaskTab>())
+        {
+            vm.SelectTabCommand.Execute(tab);
+            visible.AddRange(Ids(vm.VisibleTasks));
+        }
+        Assert.Equal(Ids(vm.Tasks).Order(), visible.Order());
+        Assert.Equal("p", Assert.Single(vm.QueueProjects).Key);
+        vm.SelectedTab = TaskTab.Queue;
+        Assert.Equal(["merge", "wait", prior.Id], Ids(vm.VisibleTasks));
+        var attempt = wait with { Id = "attempt", Summary = "Continue rebalancing" };
+        vm.ShowTaskList([prior with { Work = prior.Work! with { Handling = attempt.Id } }, attempt], Now);
+        Assert.Equal(attempt.Id, Assert.Single(vm.VisibleTasks).Id);
+        vm.ShowTaskList([attempt with { Stage = AgentTaskStage.Working, StillOpen = "Wait for release" }], Now);
+        Assert.Empty(vm.QueueProjects);
+        Assert.True(vm.EmptyTab);
+        vm.ShowTaskList([prior, attempt with { Stage = AgentTaskStage.Stopped, Ended = Now }], Now);
+        Assert.Equal(prior.Id, Assert.Single(vm.VisibleTasks).Id);
+        Assert.Equal("Completed 1", vm.CompletedTitle);
+        vm.ShowTaskList([done], Now);
+        Assert.Empty(vm.QueueProjects);
+        Assert.True(vm.EmptyTab && !vm.ShowQueueStrip);
+        return Task.CompletedTask;
+    });
+
+    [Fact]
     public Task CompletionLabelsUseTheLocalCalendarAndTheRecordedFinish() => Run(async (_, vm, _) =>
     {
         var noon = new DateTime(2026, 12, 31, 12, 0, 0, DateTimeKind.Local).ToUniversalTime();
@@ -64,9 +155,17 @@ public partial class CompanionOverlayTests
             vm.ShowTaskList([a, b, .. more], Now);
             Assert.True(vm.IsRunningTab && vm.EmptyTab && !vm.ShowProjects);
             vm.SelectTabCommand.Execute(TaskTab.Queue);
-            Assert.Equal("Queue 14 Ⅱ", vm.QueueTitle);
+            Assert.Equal("Queue 14", vm.QueueTitle);
             Assert.Equal("a", Assert.Single(vm.VisibleTasks).Id);
-            vm.StepProjectCommand.Execute("next");
+            var first = window.FindControl<ItemsControl>("ProjectTabs")!;
+            await Drawn();
+            var projectButtons = first.GetVisualDescendants().OfType<Button>().ToList();
+            Assert.Equal(14, projectButtons.Count);
+            Assert.True(projectButtons[0].Focus());
+            window.KeyPress(Key.Right, RawInputModifiers.None, PhysicalKey.ArrowRight, null);
+            window.KeyRelease(Key.Right, RawInputModifiers.None, PhysicalKey.ArrowRight, null);
+            await Drawn();
+            Assert.Contains("selected", Assert.Single(first.GetVisualDescendants().OfType<Button>(), b => b.IsFocused).Classes);
             vm.ShowTaskList([b, a, b with { Id = "third", Position = 3 }, .. more], Now);
             Assert.Equal(["b", "third"], Ids(vm.VisibleTasks));
             vm.SelectTabCommand.Execute(TaskTab.NeedsYou);
@@ -93,6 +192,7 @@ public partial class CompanionOverlayTests
             Assert.Equal("q14", Assert.Single(vm.VisibleTasks).Id);
             var scroll = window.FindControl<ScrollViewer>("ProjectScroller")!;
             Assert.True(scroll.Offset.X > 0);
+            Picture(window, "projects-overflow");
             vm.ShowTaskList([a], Now);
             Assert.Equal("a", Assert.Single(vm.VisibleTasks).Id);
             Assert.Equal("Queue 1", vm.QueueTitle);

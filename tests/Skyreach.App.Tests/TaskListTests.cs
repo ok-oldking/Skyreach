@@ -52,7 +52,7 @@ public partial class CompanionOverlayTests
         vm.ShowTaskList([Pending("agent"), Pending("optional"), Pending("review"), Pending("external"),
             Pending("handling"), Pending("user"), Task_("done", AgentTaskStage.Completed, ended: true)], Now);
         Assert.Equal("user", Assert.Single(vm.TasksWithNeeds));
-        Assert.Equal("user", Assert.Single(vm.ActiveTasks).Id);
+        Assert.Equal(["user", "agent"], Ids(vm.ActiveTasks));
         Assert.Equal("done", Assert.Single(vm.EndedTasks).Id);
         Assert.Equal("Completed 1", vm.CompletedTitle);
         Assert.False(vm.CanClearTasks);
@@ -63,10 +63,13 @@ public partial class CompanionOverlayTests
         vm.ShowReportCommand.Execute(new TaskReport("optional", "completed", "Fix it", "Codex", "web", "Request", "Result", "", false) { Attention = "Check" });
         Assert.Equal((false, "1. Optional check · Check"), (vm.OpenTask!.IsDone, vm.OpenTask.Detail));
         vm.CloseTaskCommand.Execute(null);
-        // Follow-ups alone leave the tabs empty.
+        // Only work that the agent can continue gets a queue row.
         vm.IsExpanded = true;
         vm.ShowTaskList([Pending("agent"), Pending("optional")], Now);
-        Assert.True(!vm.HasTasks && vm.ShowTasks && vm.EmptyTab);
+        Assert.True(vm.HasTasks && vm.ShowTasks && vm.EmptyTab);
+        vm.SelectedTab = TaskTab.Queue;
+        Assert.Equal("agent", Assert.Single(vm.VisibleTasks).Id);
+        Assert.Equal("Queue 1", vm.QueueTitle);
         return Task.CompletedTask;
     });
 
@@ -201,7 +204,7 @@ public partial class CompanionOverlayTests
                 Assert.StartsWith("Done · Codex", vm.Tasks[1].State);
                 Assert.StartsWith("Done · under 1 min · Codex", vm.Tasks[2].State);
                 var shown = window.GetVisualDescendants().OfType<TextBlock>().Where(t => t.IsEffectivelyVisible).Select(t => t.Inlines?.Text ?? t.Text ?? "").ToList();
-                Assert.Contains($"{later + 5} min ago", shown);
+                Assert.Contains($" · {later + 5} min ago", shown);
             }
             await InChinese(async () =>
             {
@@ -364,6 +367,17 @@ public partial class CompanionOverlayTests
             vm.ShowTaskList([run, draft, queued], Now);
             await Drawn();
             Assert.Equal("run", Assert.Single(vm.VisibleTasks).Id);
+            vm.ShowTaskList([run], Now);
+            vm.EditingDraft = true;
+            vm.ShowTaskList([run, draft], Now);
+            Assert.True(vm.IsRunningTab);
+            vm.EditingDraft = false;
+            vm.RevealDraftWhenReady();
+            Assert.True(vm.IsNeedsYouTab);
+            vm.SelectTabCommand.Execute(TaskTab.Queue);
+            vm.ShowTaskList([run, draft, draft with { Id = "additional" }], Now);
+            Assert.True(vm.IsQueueTab && vm.EmptyTab);
+            Assert.Equal("Needs you 2", vm.NeedsTitle);
             Assert.Equal(height, window.Bounds.Height);
             (string, string, string, string) Titles() => (vm.RunningTitle, vm.NeedsTitle, vm.QueueTitle, vm.CompletedTitle);
         }
@@ -411,7 +425,7 @@ public partial class CompanionOverlayTests
                 double Middle(Visual v) => v.TranslatePoint(new Point(0, v.Bounds.Height / 2), card)!.Value.Y;
                 Assert.All(controls, c => Assert.Equal(Middle(ring), Middle(c), 1.0));
                 Assert.Equal(card.Padding.Right, card.Bounds.Width - Left(controls[^1]) - controls[^1].Bounds.Width, 1.0);
-                Assert.Equal(Middle(ring), Middle(card.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Classes.Contains("taskTime"))), 1.0);
+                Assert.DoesNotContain(card.GetVisualDescendants().OfType<TextBlock>(), t => t.Classes.Contains("taskTime"));
                 Assert.Single(card.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Classes.Contains("taskState")).TextLayout.TextLines);
             }
 

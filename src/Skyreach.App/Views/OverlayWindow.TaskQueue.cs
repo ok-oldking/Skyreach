@@ -17,6 +17,35 @@ public partial class OverlayWindow
         _vm.RevealDraftWhenReady();
     }
 
+    private void OnEmptyQueues(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Button button) return;
+        new MenuFlyout
+        {
+            Placement = PlacementMode.BottomEdgeAlignedRight,
+            ItemsSource = _vm.EmptyQueues.Select(p => new MenuItem
+            {
+                Header = p.Label, Command = _vm.ResumeEmptyQueueCommand, CommandParameter = p.Value
+            }).ToList()
+        }.ShowAt(button);
+    }
+
+    private void ScrollProjects(object? sender, PointerWheelEventArgs e)
+    {
+        if (e.Delta.Y == 0 || ProjectScroller.Extent.Width <= ProjectScroller.Viewport.Width) return;
+        ProjectScroller.Offset -= new Vector(e.Delta.Y * 80, 0);
+        e.Handled = true;
+    }
+
+    private void ProjectKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key is not (Key.Left or Key.Right)) return;
+        _vm.StepProjectCommand.Execute(e.Key == Key.Right ? "next" : "previous");
+        e.Handled = true;
+        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+            ProjectTabs.GetVisualDescendants().OfType<Button>().FirstOrDefault(b => b.DataContext is QueueProject { Selected: true })?.Focus());
+    }
+
     private void OnCombineTask(object? sender, RoutedEventArgs e)
     {
         if (sender is not Button { DataContext: TaskItem task } button) return;

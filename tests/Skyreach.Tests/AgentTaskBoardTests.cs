@@ -9,6 +9,33 @@ public sealed partial class AgentTasksTests
     private const string Asked = "修复登录页报错";
 
     [Fact]
+    public async Task BoardHistoryLimitDoesNotHideDraftsDecisionsOrOpenChecks()
+    {
+        var now = DateTime.UtcNow;
+        AgentTasks.Saved Record(string id, int minutes, string ended = "completed", Delivery delivery = Delivery.Active, string? open = null) =>
+            new(id, "chat-" + id, "", now.AddHours(-1), false, Summary: id, Folder: _wow, Message: "Request " + id,
+                Outcome: new(ended, now.AddMinutes(-minutes), delivery, null, "Result " + id, open, false, open == null, null, null));
+        var records = Enumerable.Range(1, 12).Select(i => Record("done" + i, i)).ToList();
+        records.Add(Record("failed", 24, "failed"));
+        records.Add(Record("unsure", 23, "failed", Delivery.Unconfirmed));
+        records.Add(Record("open", 0, open: "Choose a platform"));
+        records.Add(new("draft", "", "", now, false, Summary: "Draft", Folder: _wow, Message: "Read this", IsDraft: true));
+        SavedFile.Write(Path.Combine(_state, "agent-tasks.json"), records);
+        await using var tasks = Tasks(new Codex(_wow));
+        tasks.Start();
+        var board = tasks.Snapshot();
+        Assert.Equal(14, board.Count);
+        Assert.Equal(10, board.Count(row => row.Stage == AgentTaskStage.Completed));
+        Assert.Contains(board, row => row.Id == "done10");
+        Assert.Equal(AgentTaskStage.Failed, board.Single(row => row.Id == "failed").Stage);
+        Assert.Equal(AgentTaskStage.Unconfirmed, board.Single(row => row.Id == "unsure").Stage);
+        Assert.Equal(AgentTaskStage.Unresolved, board.Single(row => row.Id == "open").Stage);
+        Assert.True(board.Single(row => row.Id == "draft") is { Stage: AgentTaskStage.Draft, CanSend: true, CanStop: true });
+        Assert.Equal("Read this", tasks.Read("draft")!.Request);
+        Assert.Equal("Request done12", tasks.Read("done12")!.Request);
+    }
+
+    [Fact]
     public async Task TheUserSeesTheRequestAndNotTheTitleOfTheChat()
     {
         var codex = new Codex(_wow);

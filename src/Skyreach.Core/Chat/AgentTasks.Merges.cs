@@ -848,7 +848,7 @@ public sealed partial class AgentTasks
                 merge.State == MergeState.Merged ? AgentTaskStage.Completed : needs ? AgentTaskStage.Unresolved : stage,
                 "", "", blocker ?? "", merge.Changed, merge.State == MergeState.Merged || needs ? merge.Merged ?? merge.Changed : null, false, false, false, [])
             {
-                Here = true, NeverSent = true, Attention = needs ? Told(merge) : "",
+                Here = true, NeverSent = true, ProjectFolder = merge.Repo, Attention = needs ? Told(merge) : "",
                 Work = needs ? new("user", 0, [new(1, "user", Told(merge))], null) : null,
                 Step = step, Clock = stage == AgentTaskStage.Working ? new(TimeSpan.Zero, merge.Changed) : null
             };

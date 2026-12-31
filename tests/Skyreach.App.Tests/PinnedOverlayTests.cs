@@ -366,12 +366,10 @@ public partial class CompanionOverlayTests
         await Drawn();
         Picture(s.Window, $"list-short-{(pinned ? "pinned" : "free")}");
         ChatKeepsItsShare(s, "short");
-        // Only as high as its entries, with a line below them.
+        // Only as high as its entries, without a divider or reserved row.
         Assert.Equal(active.Extent.Height, active.Bounds.Height, 1.0);
-        var line = Part(s, "TaskDivider");
-        Assert.InRange(line.Height, 1, 2);
-        Assert.InRange(line.Y - Part(s, "ActiveTaskList").Bottom, 0, 12);
-        Assert.InRange(Part(s, "Conversation").Y - line.Bottom, 0, 12);
+        Assert.Null(s.Window.FindControl<Border>("TaskDivider"));
+        Assert.InRange(Part(s, "Conversation").Y - Part(s, "ActiveTaskList").Bottom, 0, 12);
 
         foreach (var (name, open) in new[] { ("long", false), ("long-open", true) })
         {

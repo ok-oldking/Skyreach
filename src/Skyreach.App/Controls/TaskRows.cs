@@ -7,6 +7,14 @@ namespace Skyreach.App.Controls;
 public sealed class TaskRows : ScrollViewer
 {
     protected override Type StyleKeyOverride => typeof(ScrollViewer);
+
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        base.OnPropertyChanged(change);
+        // A constrained viewport can keep its desired size while the text inside grows.
+        if (change.Property == ExtentProperty && _limit != int.MaxValue) InvalidateMeasure();
+    }
+
     internal static int Cap(double height) => height switch { < 520 => 2, < 640 => 3, < 760 => 4, _ => 5 };
     private int _limit = int.MaxValue;
     internal int RowLimit
@@ -29,14 +37,41 @@ public sealed class TaskRows : ScrollViewer
         {
             if (items.ContainerFromIndex(i) is not { } item) break;
             var next = rows + item.DesiredSize.Height;
-            if (next > size.Height + 0.01) break;
+            if (next > Math.Min(size.Height, availableSize.Height) + 0.01) break;
             rows = next;
         }
         return rows > 0 && rows < size.Height ? base.MeasureOverride(availableSize.WithHeight(rows)) : size;
     }
 }
 
-/// <summary>Marker, two lines of text, actions, time, ring and arrow. Only wrap actions when the title would disappear.</summary>
+/// <summary>Lay out the second line at its natural width, trimming long names before the
+/// clock and leaving room for a blocker. The clock follows the text even on wide cards.</summary>
+public sealed class TaskCardLine : Panel
+{
+    protected override Size MeasureOverride(Size availableSize)
+    {
+        foreach (var child in Children) child.Measure(availableSize);
+        var (fields, time, note) = (Children[0], Children[1], Children[2]);
+        var room = Math.Max(0, availableSize.Width - time.DesiredSize.Width);
+        var limit = Math.Max(0, room - Math.Min(note.DesiredSize.Width, room * 0.6));
+        fields.Measure(availableSize.WithWidth(limit));
+        note.Measure(availableSize.WithWidth(Math.Max(0, room - fields.DesiredSize.Width)));
+        return new Size(Children.Sum(c => c.DesiredSize.Width), Children.Max(c => c.DesiredSize.Height));
+    }
+
+    protected override Size ArrangeOverride(Size finalSize)
+    {
+        double left = 0;
+        foreach (var child in Children)
+        {
+            child.Arrange(new Rect(left, 0, child.DesiredSize.Width, finalSize.Height));
+            left += child.DesiredSize.Width;
+        }
+        return finalSize;
+    }
+}
+
+/// <summary>Marker, two lines of text, actions, ring and arrow. Only wrap actions when the title would disappear.</summary>
 public sealed class TaskCardPanel : Panel
 {
     private const double Gap = 8;
@@ -46,8 +81,8 @@ public sealed class TaskCardPanel : Panel
     protected override Size MeasureOverride(Size availableSize)
     {
         var space = availableSize.WithHeight(double.PositiveInfinity);
-        foreach (var i in new[] { 0, 2, 3, 4 }) Children[i].Measure(space);
-        var room = availableSize.Width - Children[0].DesiredSize.Width - Gap - LinksWidth - TimeWidth;
+        foreach (var i in new[] { 0, 2, 3 }) Children[i].Measure(space);
+        var room = availableSize.Width - Children[0].DesiredSize.Width - Gap - LinksWidth;
         _wrap = ActionsWidth > 0 && room - ActionsWidth < 78;
         Children[1].Measure(space.WithWidth(Math.Max(0, room - (_wrap ? 0 : ActionsWidth))));
         _line = Children.Where((_, i) => !_wrap || i != 2).Max(c => c.DesiredSize.Height);
@@ -55,21 +90,18 @@ public sealed class TaskCardPanel : Panel
     }
 
     private double ActionsWidth => Children[2].DesiredSize.Width is > 0 and var w ? w + Gap : 0;
-    private double TimeWidth => Children[3].DesiredSize.Width is > 0 and var w ? w + Gap : 0;
-    private double LinksWidth => Math.Max(56, Children[4].DesiredSize.Width) + Gap;
+    private double LinksWidth => Math.Max(56, Children[3].DesiredSize.Width) + Gap;
 
     protected override Size ArrangeOverride(Size finalSize)
     {
         var left = Children[0].DesiredSize.Width;
         var links = finalSize.Width - LinksWidth;
-        var time = links - TimeWidth;
-        var actions = time - (_wrap ? 0 : ActionsWidth);
+        var actions = links - (_wrap ? 0 : ActionsWidth);
         Children[0].Arrange(new Rect(0, 0, left, _line));
         Children[1].Arrange(new Rect(left + Gap, 0, Math.Max(0, actions - left - Gap), _line));
         Children[2].Arrange(_wrap ? new Rect(0, _line + 4, finalSize.Width, Children[2].DesiredSize.Height)
             : new Rect(actions + Gap, 0, Children[2].DesiredSize.Width, _line));
-        Children[3].Arrange(new Rect(time + Gap, 0, Children[3].DesiredSize.Width, _line));
-        Children[4].Arrange(new Rect(finalSize.Width - Children[4].DesiredSize.Width, 0, Children[4].DesiredSize.Width, _line));
+        Children[3].Arrange(new Rect(finalSize.Width - Children[3].DesiredSize.Width, 0, Children[3].DesiredSize.Width, _line));
         return finalSize;
     }
 }

@@ -84,8 +84,12 @@ public sealed partial class TaskItem(string id) : ObservableObject
     [ObservableProperty] private bool _isShown = true;
     internal string ProjectKey = "", Project = "";
     internal bool Paused, HasQueue;
+    internal DateTime? FollowUpAt;
     internal TaskTab? Tab;
-    [ObservableProperty] private string _caption = "";
+    [ObservableProperty] private string _metadata = "";
+    [ObservableProperty] private string _inlineTime = "";
+    [ObservableProperty] private string _cardNote = "";
+    public string Caption => Metadata + InlineTime + CardNote;
     [ObservableProperty] private string _cardTime = "";
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(FullState))] private string _finishedAt = "";
     [ObservableProperty] private bool _showCombine;
@@ -231,10 +235,13 @@ public sealed partial class OverlayViewModel
     /// <summary>Puts every task into its group. Only what a task is decides that, so an entry moves on by itself when it is settled, goes on or ends.</summary>
     private void Arrange()
     {
-        var problems = Tasks.Where(t => t is { IsAttention: true, IsEnded: true }).OrderByDescending(t => t.NeedsUser).ToList();
-        var asks = Tasks.Where(t => t is { IsAttention: true, IsEnded: false });
-        Arrange(ActiveTasks, [.. asks.OrderByDescending(t => t.IsDraft), .. problems,
-            .. Tasks.Where(t => !t.IsAttention && !t.IsEnded).OrderBy(t => t.Tab == TaskTab.Queue)]);
+        // Keep the snapshot's dispatch order. Unfinished reports are read-only follow-ups,
+        // oldest first, after scheduled work. They have no dispatch slot of their own.
+        var attention = Tasks.Where(t => t.Tab == TaskTab.NeedsYou)
+            .OrderBy(t => t.IsEnded).ThenByDescending(t => t.IsDraft).ThenByDescending(t => t.NeedsUser);
+        var running = Tasks.Where(t => t.Tab == TaskTab.Running);
+        var queue = Tasks.Where(t => t.Tab == TaskTab.Queue).OrderBy(t => t.FollowUpAt);
+        Arrange(ActiveTasks, [.. attention, .. running, .. queue]);
         Arrange(EndedTasks, Tasks.Where(t => t.Tab == TaskTab.Completed).ToList());
         TaskNeedsUser = Tasks.Any(t => t is { IsAttention: true, IsEnded: false, IsPendingDispatch: false });
         HasPendingDispatch = Tasks.Any(t => t.IsPendingDispatch);
@@ -359,6 +366,8 @@ public sealed partial class OverlayViewModel
                 task.AppName, When(new DateTimeOffset(resetAt, TimeSpan.Zero), now)));
         if (task.Ended == null && task.Note.Length > 0) details.Add(UserErrors.Explain(task.Note, task.AppName));
         if (task.Stage is AgentTaskStage.Failed or AgentTaskStage.Unconfirmed or AgentTaskStage.Unverified && task.Problem.Length > 0) details.Add(UserErrors.Explain(task.Problem, task.AppName));
+        var followUp = task is { Stage: AgentTaskStage.Unresolved, Work: { Owner: "agent", Handling: null } };
+        if (followUp) details.Add(T("Ask Skyreach to continue task {0} when its prerequisites are met.", task.Id));
         if (task.Work is { } work) details.Add(WorkDetails(work));
         else if (task.Attention.Length > 0) details.Add(T("The agent reports: {0}", task.Attention));
         // Once the work is over, the report tells what became of a change.
@@ -374,33 +383,52 @@ public sealed partial class OverlayViewModel
                 });
         item.Detail = string.Join("\n", details);
         item.Tracked = task.Stage == AgentTaskStage.Unresolved;
+        var uncertainChange = task.Ended == null && task.Changes.Any(c => c.State is Delivery.NotSent or Delivery.Unconfirmed);
         var asks = item.Tracked && !task.Waiting && task.Work?.Owner is null or "user";
-        item.NeedsUser = task.CanRetry || task.Stage is AgentTaskStage.NeedsUser or AgentTaskStage.Missed or AgentTaskStage.Draft or AgentTaskStage.Quiet or AgentTaskStage.Unconfirmed or AgentTaskStage.Unverified || asks || task.Ended == null && task.Changes.Any(c => c.State == Delivery.NotSent);
-        item.IsAttention = task.PausedProject || task.Stage is AgentTaskStage.NeedsUser or AgentTaskStage.Missed or AgentTaskStage.Draft or AgentTaskStage.PendingDispatch or AgentTaskStage.Failed or AgentTaskStage.Unverified
-            || task is { Stage: AgentTaskStage.Unconfirmed, Ended: not null } || asks || task.Ended == null && task.Changes.Any(c => c.State == Delivery.NotSent);
+        item.NeedsUser = task.CanRetry || task.Stage is AgentTaskStage.NeedsUser or AgentTaskStage.Missed or AgentTaskStage.Draft or AgentTaskStage.Quiet or AgentTaskStage.Unconfirmed or AgentTaskStage.Unverified || asks || uncertainChange;
+        item.IsAttention = task.PausedProject && !followUp || task.Stage is AgentTaskStage.NeedsUser or AgentTaskStage.Missed or AgentTaskStage.Draft or AgentTaskStage.PendingDispatch or AgentTaskStage.Failed or AgentTaskStage.Unverified
+            || task is { Stage: AgentTaskStage.Unconfirmed, Ended: not null } || asks || uncertainChange;
         item.IsWaiting = task.Stage is AgentTaskStage.WaitsForTask or AgentTaskStage.WaitsForReset or AgentTaskStage.Queued;
         item.WaitsForOutside = item.Tracked && task.Waiting && task.Work?.Handling == null;
         item.HasFailed = task.Stage == AgentTaskStage.Failed;
         item.IsDone = task.Stage == AgentTaskStage.Completed;
         item.IsEnded = task.Ended != null || task.Stage is AgentTaskStage.Completed or AgentTaskStage.Stopped or AgentTaskStage.NoLongerFollowed;
-        item.Tab = item.IsAttention || item.NeedsUser ? TaskTab.NeedsYou :
-            item.Tracked ? null : item.IsEnded ? TaskTab.Completed :
+        item.FollowUpAt = followUp ? task.Ended ?? task.Since : null;
+        item.Tab = isDraftStage || item.IsAttention || item.NeedsUser ? TaskTab.NeedsYou :
+            followUp ? TaskTab.Queue : item.Tracked ? null : item.IsEnded ? TaskTab.Completed :
             item.IsWaiting || item.Movable ? TaskTab.Queue : TaskTab.Running;
-        item.ProjectKey = task.ProjectKey.Length > 0 ? task.ProjectKey : task.Project;
+        item.ProjectKey = task.ProjectKey.Length > 0 ? task.ProjectKey :
+            task.ProjectFolder.Length > 0 ? task.ProjectFolder : task.Project;
         item.Project = task.Project.Length > 0 ? task.Project : T("No project");
         item.HasQueue = task.ProjectKey.Length > 0;
-        var held = _manualPauses.ContainsKey(item.ProjectKey);
+        var held = !task.Here && _manualPauses.ContainsKey(item.ProjectKey);
         item.Paused = held || task.PausedProject || task.BlockedByPause || task.CanResumeProject;
         item.ShowCombine = item.CanJoin && item.Tab != TaskTab.Queue;
         item.FinishedAt = task.Ended?.ToLocalTime().ToString("G", CultureInfo.CurrentCulture) ?? "";
         item.CardTime = item.Tab == TaskTab.Completed ? CompletionTime(task.Ended, now) :
             time is { } runtime ? Elapsed(runtime) : "";
-        item.Caption = item.Tab switch
+        var reason = item.Tab switch
         {
-            TaskTab.Running => item.Project,
-            TaskTab.Queue => (held ? T("Queue paused") + " · " : "") + (task.Blocked.Length > 0 ? task.Blocked.ReplaceLineEndings(" ") : state),
-            _ => $"{state} · {item.Project}"
+            TaskTab.Queue when followUp => T("Follow-up") + " · " +
+                (task.Work!.Criteria.FirstOrDefault(c => c.Owner == "agent")?.Text ?? task.Attention),
+            TaskTab.Queue => task.Blocked.Length > 0 ? task.Blocked : state,
+            TaskTab.NeedsYou => state,
+            TaskTab.Completed when !item.IsDone => state,
+            _ => ""
         };
+        if (item.Tab == TaskTab.Queue && (held || followUp && task.PausedProject) && !task.BlockedByPause)
+            reason = T("Queue paused") + " · " + reason;
+        var name = AgentModels.Tier(task.Effective.Model) is { } level ? AgentModelPicker.TierName(level) : task.Effective.Model;
+        var thinking = AgentModelPicker.Level(task.Effective.Effort);
+        var proposed = isDraftStage || waits && task.NeverSent;
+        var proposedModel = name.Length > 0 && (task.ProposedModel || proposed);
+        if (proposedModel) name = T("Proposed {0}", name);
+        if (thinking.Length > 0 && (task.ProposedEffort || proposed) && !proposedModel)
+            thinking = T("Proposed {0}", thinking);
+        item.Metadata = string.Join(" · ", new[] { item.Tab == TaskTab.Queue ? "" : task.Project, name, thinking }
+            .Where(s => !string.IsNullOrWhiteSpace(s)));
+        item.InlineTime = item.CardTime.Length == 0 || item.Metadata.Length == 0 ? item.CardTime : " · " + item.CardTime;
+        item.CardNote = reason.Length == 0 ? "" : (item.Metadata.Length + item.CardTime.Length == 0 ? "" : " · ") + reason.ReplaceLineEndings(" ");
         item.IsWaitingForReset = task.Stage == AgentTaskStage.WaitsForReset;
         item.IsDraft = task.Stage == AgentTaskStage.Draft;
         item.IsPendingDispatch = task.Stage == AgentTaskStage.PendingDispatch;

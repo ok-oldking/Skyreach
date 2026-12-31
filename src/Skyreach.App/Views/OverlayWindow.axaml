@@ -133,7 +133,13 @@
               <TextBlock Classes="taskTitle" Text="{Binding Summary}" MaxLines="1" TextWrapping="NoWrap" FontWeight="SemiBold" />
               <Grid ColumnDefinitions="Auto,*">
                 <PathIcon Data="{StaticResource IconClock}" Width="11" Height="11" Margin="0,0,4,0" Foreground="{StaticResource MutedTextBrush}" IsVisible="{Binding IsScheduled}" />
-                <TextBlock Grid.Column="1" Classes="caption taskState" Text="{Binding Caption}" MaxLines="1" TextWrapping="NoWrap" />
+                <c:TaskCardLine Grid.Column="1">
+                  <TextBlock Classes="caption taskState" Text="{Binding Metadata}" MaxLines="1" TextWrapping="NoWrap" />
+                  <TextBlock Classes="caption inlineTime" Text="{Binding InlineTime}" FontFeatures="tnum" MaxLines="1" TextWrapping="NoWrap"
+                             ToolTip.Tip="{Binding FinishedAt}" TextTrimming="CharacterEllipsis" />
+                  <TextBlock Classes="caption cardNote" Text="{Binding CardNote}" FontFeatures="tnum" MaxLines="1" TextWrapping="NoWrap"
+                             TextTrimming="CharacterEllipsis" />
+                </c:TaskCardLine>
               </Grid>
             </StackPanel>
           </Button>
@@ -149,8 +155,6 @@
             </Button>
             <ContentControl Content="{Binding}" ContentTemplate="{StaticResource TaskActions}" VerticalAlignment="Center" />
           </WrapPanel>
-          <TextBlock Classes="caption taskTime" FontFeatures="tnum" Text="{Binding CardTime}" TextAlignment="Right" VerticalAlignment="Center"
-                     ToolTip.Tip="{Binding FinishedAt}" IsVisible="{Binding !!CardTime.Length}" />
           <ContentControl Content="{Binding}" ContentTemplate="{StaticResource TaskLinks}" VerticalAlignment="Center" />
         </c:TaskCardPanel>
       </Border>
@@ -501,7 +505,7 @@
     <Style Selector="Border.task.routine TextBlock.taskTitle">
       <Setter Property="MaxLines" Value="1" />
     </Style>
-    <!-- One line, with the time before the place, which may be cut. What needs the user can say more. -->
+    <!-- Expanded cards trim their metadata. Small attention cards can wrap. -->
     <Style Selector="TextBlock.taskState">
       <Setter Property="TextWrapping" Value="Wrap" />
       <Setter Property="MaxLines" Value="2" />
@@ -588,18 +592,36 @@
       <Setter Property="VerticalContentAlignment" Value="Center" />
     </Style>
     <Style Selector="Button.taskTab">
-      <Setter Property="Padding" Value="3,2" />
+      <Setter Property="Padding" Value="4,3,4,5" />
       <Setter Property="HorizontalAlignment" Value="Stretch" />
-      <Setter Property="HorizontalContentAlignment" Value="Center" />
       <Setter Property="MinHeight" Value="30" />
-      <Setter Property="FontSize" Value="12" />
+      <Setter Property="FontSize" Value="13" />
       <Setter Property="FontWeight" Value="SemiBold" />
-      <Setter Property="Background" Value="Transparent" />
       <Setter Property="Foreground" Value="{StaticResource MutedTextBrush}" />
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Grid Background="Transparent">
+            <ContentPresenter Name="PART_ContentPresenter" Content="{TemplateBinding Content}" Margin="{TemplateBinding Padding}"
+                              HorizontalContentAlignment="Center" VerticalContentAlignment="Center" />
+            <Border Name="Indicator" Width="24" Height="2" CornerRadius="1" VerticalAlignment="Bottom"
+                    Background="{StaticResource AccentBrush}" />
+          </Grid>
+        </ControlTemplate>
+      </Setter>
     </Style>
-    <Style Selector="Button.taskTab.selected">
-      <Setter Property="Background" Value="{StaticResource SurfaceHoverBrush}" />
+    <Style Selector="Button.taskTab.selected, Button.taskTab:pointerover, Button.taskTab:focus-visible">
       <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
+    </Style>
+    <Style Selector="Button.taskTab /template/ Border#Indicator">
+      <Setter Property="IsVisible" Value="False" />
+    </Style>
+    <Style Selector="Button.taskTab.selected /template/ Border#Indicator">
+      <Setter Property="IsVisible" Value="True" />
+    </Style>
+    <Style Selector="Button.taskTab.project">
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="MinHeight" Value="26" />
+      <Setter Property="Padding" Value="8,2,8,4" />
     </Style>
     <Style Selector="Border.task.insertBefore, Border.task.insertAfter">
       <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
@@ -1120,14 +1142,14 @@
               <Viewbox StretchDirection="DownOnly"><TextBlock Text="{Binding CompletedTitle}" FontFeatures="tnum" /></Viewbox>
             </Button>
           </Grid>
-          <Grid ColumnDefinitions="Auto,*,Auto,Auto" IsVisible="{Binding ShowProjects}">
-            <Button Classes="icon" IsVisible="{Binding SeveralProjects}" AutomationProperties.Name="{l:Tr 'Previous project'}" Command="{Binding StepProjectCommand}" CommandParameter="previous" Content="‹" />
-            <ScrollViewer Grid.Column="1" x:Name="ProjectScroller" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled">
+          <Grid ColumnDefinitions="*,Auto,Auto" IsVisible="{Binding ShowQueueStrip}">
+            <ScrollViewer x:Name="ProjectScroller" IsVisible="{Binding ShowProjects}" HorizontalScrollBarVisibility="Auto"
+                          VerticalScrollBarVisibility="Disabled" PointerWheelChanged="ScrollProjects" KeyDown="ProjectKeyDown">
               <ItemsControl x:Name="ProjectTabs" ItemsSource="{Binding QueueProjects}">
                 <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="4" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
                 <ItemsControl.ItemTemplate>
                   <DataTemplate x:DataType="vm:QueueProject">
-                    <Button Classes="taskTab" Classes.selected="{Binding Selected}" MaxWidth="180" Padding="8,2" ToolTip.Tip="{Binding Key}"
+                    <Button Classes="taskTab project" Classes.selected="{Binding Selected}" MaxWidth="170" ToolTip.Tip="{Binding Key}"
                             AutomationProperties.Name="{Binding Label}" Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).SelectProjectCommand}" CommandParameter="{Binding Key}">
                       <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" />
                     </Button>
@@ -1135,11 +1157,12 @@
                 </ItemsControl.ItemTemplate>
               </ItemsControl>
             </ScrollViewer>
-            <Button Grid.Column="2" Classes="icon" IsVisible="{Binding SeveralProjects}" AutomationProperties.Name="{l:Tr 'Next project'}" Command="{Binding StepProjectCommand}" CommandParameter="next" Content="›" />
-            <Button Grid.Column="3" x:Name="QueueAction" Classes="chip" Margin="4,0,0,0" MaxWidth="120"
+            <Button Grid.Column="1" x:Name="QueueAction" Classes="chip" Margin="4,0,0,0" MaxWidth="120"
                     IsVisible="{Binding ShowQueueAction}" Command="{Binding ToggleQueueCommand}" AutomationProperties.Name="{Binding QueueAction}">
               <Viewbox StretchDirection="DownOnly"><TextBlock Text="{Binding QueueAction}" /></Viewbox>
             </Button>
+            <Button Grid.Column="2" Classes="chip" x:Name="EmptyQueueAction" IsVisible="{Binding ShowEmptyQueues}"
+                    Margin="4,0,0,0" Click="OnEmptyQueues" Content="{l:Tr 'Resume empty queue'}" />
           </Grid>
           <TextBlock Classes="caption" HorizontalAlignment="Center" Margin="0,3" IsVisible="{Binding EmptyTab}" Text="{l:Tr 'No tasks'}" />
           <c:TaskRows x:Name="ActiveTaskList" c:ShrinkStack.Least="0" IsVisible="{Binding !EmptyTab}" HorizontalScrollBarVisibility="Disabled">
@@ -1148,7 +1171,6 @@
           <Button Classes="chip" HorizontalAlignment="Right" Content="{l:Tr 'Remove ended'}" IsVisible="{Binding CanClearProblems}"
                   ToolTip.Tip="{l:Tr 'Remove the ended ones from the list. Their chats stay.'}" Command="{Binding ClearProblemsCommand}" />
           <Button Classes="chip" HorizontalAlignment="Right" Content="{l:Tr 'Clear finished'}" IsVisible="{Binding CanClearTasks}" Command="{Binding ClearTasksCommand}" />
-          <Border x:Name="TaskDivider" Height="1" Margin="2,2,8,0" Background="{StaticResource PanelBorderBrush}" IsVisible="{Binding IsExpanded}" />
         </c:ShrinkStack>
         </ScrollViewer>
 

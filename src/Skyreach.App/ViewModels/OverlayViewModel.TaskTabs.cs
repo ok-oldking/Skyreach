@@ -24,12 +24,14 @@ public sealed partial class OverlayViewModel
     [ObservableProperty] private string _needsTitle = T("Needs you") + " 0";
     [ObservableProperty] private string _queueTitle = T("Queue") + " 0";
     [ObservableProperty] private string _completedTitle = T("Completed") + " 0";
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(SeveralProjects))] private IReadOnlyList<QueueProject> _queueProjects = [];
+    [ObservableProperty] private IReadOnlyList<QueueProject> _queueProjects = [];
     [ObservableProperty] private bool _canClearTasks;
     [ObservableProperty] private bool _canClearProblems;
     [ObservableProperty] private bool _emptyTab;
     [ObservableProperty] private bool _showProjects;
-    public bool SeveralProjects => QueueProjects.Count > 1;
+    [ObservableProperty] private bool _showEmptyQueues;
+    [ObservableProperty] private bool _showQueueStrip;
+    public IReadOnlyList<Choice> EmptyQueues { get; private set; } = [];
     public event Action? FirstDraftShown;
     public bool EditingDraft { get; set; }
 
@@ -44,22 +46,33 @@ public sealed partial class OverlayViewModel
     private void ToggleQueue()
     {
         if (QueueProjects.FirstOrDefault(p => p.Selected && p.CanPause) is not { } project) return;
-        if (!_host.Agents.SetQueuePaused(project.Key, !project.Held)) ShowError("Could not change the project queue.");
+        SetQueuePaused(project.Key, !project.Held);
+    }
+
+    [RelayCommand]
+    private void ResumeEmptyQueue(string key)
+    {
+        if (EmptyQueues.Any(p => ProjectComparer.Equals(p.Value, key))) SetQueuePaused(key, false);
+    }
+
+    private void SetQueuePaused(string key, bool paused)
+    {
+        if (!_host.Agents.SetQueuePaused(key, paused)) ShowError("Could not change the project queue.");
         RefreshTasks();
     }
 
     private void UpdateTabs()
     {
         var queued = ActiveTasks.Where(t => t.Tab == TaskTab.Queue).ToList();
-        // Queued projects first. Keep an empty project available while it runs or is held.
         var names = new Dictionary<string, string>(ProjectComparer);
-        foreach (var item in queued.Concat(ActiveTasks.Where(t => t.HasQueue && !t.IsEnded)))
-            names.TryAdd(item.ProjectKey, item.Project);
-        foreach (var project in _manualPauses) names.TryAdd(project.Key, project.Value);
+        foreach (var item in queued) names.TryAdd(item.ProjectKey, item.Project);
+        EmptyQueues = _manualPauses.Where(p => !names.ContainsKey(p.Key))
+            .Select(p => new Choice(p.Key, T("Resume {0}", _manualPauses.Any(other =>
+                !ProjectComparer.Equals(p.Key, other.Key) && ProjectComparer.Equals(p.Value, other.Value)) ? p.Key : p.Value))).ToList();
         if (_selectedProject == null || !names.ContainsKey(_selectedProject)) _selectedProject = names.Keys.FirstOrDefault();
         var duplicates = names.Values.GroupBy(n => n, ProjectComparer).Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet(ProjectComparer);
         var paused = ActiveTasks.Where(t => t.Paused).Select(t => t.ProjectKey).ToHashSet(ProjectComparer);
-        var available = ActiveTasks.Where(t => t.HasQueue).Select(t => t.ProjectKey).ToHashSet(ProjectComparer);
+        var available = queued.Where(t => t.HasQueue).Select(t => t.ProjectKey).ToHashSet(ProjectComparer);
         var projects = names.Select((p, index) =>
         {
             var name = duplicates.Contains(p.Value) ? $"{index + 1} · {p.Value}" : p.Value;
@@ -70,7 +83,7 @@ public sealed partial class OverlayViewModel
         if (!QueueProjects.SequenceEqual(projects)) QueueProjects = projects;
         RunningTitle = $"{T("Running")} {ActiveTasks.Count(t => t.Tab == TaskTab.Running)}";
         NeedsTitle = $"{T("Needs you")} {ActiveTasks.Count(t => t.Tab == TaskTab.NeedsYou)}";
-        QueueTitle = $"{T("Queue")} {queued.Count}" + (_manualPauses.Count > 0 || paused.Count > 0 ? " Ⅱ" : "");
+        QueueTitle = $"{T("Queue")} {queued.Count}";
         CompletedTitle = $"{T("Completed")} {EndedTasks.Count}";
 
         var draft = ActiveTasks.Any(t => t.IsDraft);
@@ -102,6 +115,7 @@ public sealed partial class OverlayViewModel
     [RelayCommand]
     private void SelectProject(string key)
     {
+        if (!QueueProjects.Any(p => ProjectComparer.Equals(p.Key, key))) return;
         _selectedProject = key;
         QueueProjects = QueueProjects.Select(p => p with { Selected = ProjectComparer.Equals(p.Key, key) }).ToList();
         UpdateVisibleTasks();
@@ -119,7 +133,10 @@ public sealed partial class OverlayViewModel
     private void UpdateVisibleTasks()
     {
         var selection = QueueProjects.FirstOrDefault(p => p.Selected);
-        ShowProjects = IsExpanded && SelectedTab == TaskTab.Queue && selection != null;
+        var queue = IsExpanded && IsQueueTab;
+        ShowEmptyQueues = queue && EmptyQueues.Count > 0;
+        ShowProjects = queue && selection != null;
+        ShowQueueStrip = ShowEmptyQueues || ShowProjects;
         ShowQueueAction = selection?.CanPause == true;
         QueueAction = T(selection?.Held == true ? "Resume queue" : "Pause queue");
         CanClearTasks = IsExpanded && SelectedTab == TaskTab.Completed && EndedTasks.Count > 1;
