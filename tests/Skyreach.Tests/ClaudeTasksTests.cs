@@ -837,7 +837,12 @@ public sealed class ClaudeTasksTests : IDisposable
         Assert.StartsWith("Keep the button\n\n[Skyreach task ", _delivered[1].Message);
         Assert.Equal(!arrives, steered.Error);
         if (!arrives) Assert.Contains(problem == ClaudeTasks.Unconfirmed ? "Do not send it again" : "Nothing was added", steered.Text);
-        if (arrives) Deliver();
+        if (arrives)
+        {
+            Deliver();
+            // Another loop than the one that ends the task sees that it was read.
+            await Until(() => tasks.Snapshot().Single().Changes.Single().State == Delivery.Active);
+        }
         Says("Fixed, and the button is still there.");
         Open("idle");
         var report = await ReportAsync(tasks);
