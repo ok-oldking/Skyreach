@@ -1341,7 +1341,7 @@ public partial class CodexAppServerTests
         var session = await opened.Task.WaitAsync(Timeout);
 
         chat.RequestSend(new(session.Id, "First", [], FreeMic: true));
-        Assert.True(await chat.SteerAsync(new(session.Id, "Second", [], FreeMic: true)));
+        Assert.True(await chat.SteerAsync(new(session.Id, "Second", [], FreeMic: true) { Handover = "Something is open." }));
         Assert.True(await chat.SteerAsync(new(session.Id, "Third", [], FreeMic: true)));
         // Both arrived while the reply was still being written.
         Assert.False(done.Task.IsCompleted);
@@ -1353,7 +1353,7 @@ public partial class CodexAppServerTests
         // The new answer comes after both, and nothing said before them is repeated.
         Assert.Equal(["restarted", "restarted"], voice[..2]);
         Assert.StartsWith("All three.", Assert.Single(voice[2..]));
-        Assert.Equal(["Second", "Third"], steered.Select(s => Assert.Single(s.Items("input")).Str("text")));
+        Assert.Equal([HandoverNote.Add("Second", "Something is open."), "Third"], steered.Select(s => Assert.Single(s.Items("input")).Str("text")));
         Assert.All(steered, s => Assert.Equal("copy", s.Str("threadId")));
         Assert.Equal("copy", Assert.Single(server.Calls, c => c.Method == "thread/queue/add").Params.Str("threadId"));
         var fork = Assert.Single(server.Calls, c => c.Method == "thread/fork").Params;

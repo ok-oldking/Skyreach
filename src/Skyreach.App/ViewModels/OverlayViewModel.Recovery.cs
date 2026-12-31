@@ -34,6 +34,7 @@ public sealed partial class OverlayViewModel
             // The review only gets what the user says now.
             _isReport = true;
             _freeMicQuestion = false;
+            BeginTurn(partlyKnown: true);
             NextReply();
             ExpectAnswer();
             ReplyActivity = T("Waiting for the reply…");

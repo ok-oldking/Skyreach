@@ -32,6 +32,8 @@ a button in the overlay. To have Skyreach [watch a window](#watching-a-window), 
 While a reply is in progress, type a follow-up and press **Enter** or click **Send** to interrupt the reply and
 send the new message in the same chat. The partial reply stays in the overlay. To only silence the voice, click the
 **speaker button** next to the message box.
+The agent is told what was cut off, why, and which tasks it had already sent, so it can answer you first and then finish
+what you still want. What you stop with **Stop** counts as cancelled until you ask for it again.
 **Shift+Enter** starts a new line. A long message in the conversation shows its first lines, and **Show all** opens the rest.
 
 ### Place the overlay

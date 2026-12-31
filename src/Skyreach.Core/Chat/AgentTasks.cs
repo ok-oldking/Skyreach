@@ -652,7 +652,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         return new(false, "Stopped", "");
     }
 
-    public async Task<ToolResult> CallAsync(string tool, JsonElement args, bool maySend, CancellationToken token)
+    private async Task<ToolResult> CallAsync(string tool, JsonElement args, bool maySend, TaskCall? call, CancellationToken token)
     {
         string Field(string name) => args.Str(name).Trim();
         try
@@ -671,7 +671,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                     && TaskScope.Parse(args.Prop("pc")) == null => new(TaskScope.Invalid, true),
                 AgentTools.Remember => await RememberAsync(Field("project"), Field("summary"), Field("language"), token),
                 AgentTools.Create => await CreateAsync(Field("name"), Field("parent"), token),
-                AgentTools.Send when new Grouping(Current(Field("group_into")), Field("reason"), Field("acceptance")) is var group => Reviewed(await SendAsync(Field("app"), Field("chat"), Field("project"), Field("message"), Field("when"), Field("summary"), Current(Field("after")), Current(Field("continues")), token, dispatch: Field("dispatch"), notes: Field("notes"), workload: Field("workload"), scope: TaskScope.Parse(args.Prop("pc")), overrides: new(Field("model"), Field("effort")), work: Field("work"), sameWork: Current(Field("same_work_as")), holdMerge: Field("merge") == AgentTools.MergeHold,
+                AgentTools.Send when Track(call, new Grouping(Current(Field("group_into")), Field("reason"), Field("acceptance"))) is var group => Reviewed(await SendAsync(Field("app"), Field("chat"), Field("project"), Field("message"), Field("when"), Field("summary"), Current(Field("after")), Current(Field("continues")), token, dispatch: Field("dispatch"), notes: Field("notes"), workload: Field("workload"), scope: TaskScope.Parse(args.Prop("pc")), overrides: new(Field("model"), Field("effort")), work: Field("work"), sameWork: Current(Field("same_work_as")), holdMerge: Field("merge") == AgentTools.MergeHold,
                     branch: Field("branch"), parallel: args.Bool("parallel"), before: Current(Field("before")), manual: args.Bool("manual"),
                     group: group, files: Field("files"), repairs: Current(Field("repairs"))), group),
                 AgentTools.Order => Field("action") switch

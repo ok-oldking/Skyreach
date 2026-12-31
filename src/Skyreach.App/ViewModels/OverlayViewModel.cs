@@ -573,7 +573,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         });
         chat.ResponseFinished += (success, message) => Post(async () =>
         {
-            if (_stopping) { FinishInterruption(); return; }
+            if (_stopping) { FinishInterruption(completed: success); return; }
             if (!success && await SwitchForQuotaAsync(_lastRequest, message, accepted: true)) return;
             if (!success && LeaveBrokenSession(message)) return;
             if (_readLocalReply || _readCodexReply)
@@ -581,6 +581,8 @@ public sealed partial class OverlayViewModel : ObservableObject
                 if (!success) DropReply();
                 _readLocalReply = _readCodexReply = false;
             }
+            // Nobody stopped it here, so it can have been stopped in another app.
+            if (!success && IsReplyPending) KeepInterrupted(message == "Stopped" ? ReplyEnd.Unknown : ReplyEnd.Failed);
             OnResponseFinished(success, message);
         });
         if (chat is not IModelPicker picker) return;
@@ -795,6 +797,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     private void ClearConversation()
     {
         foreach (var lost in _afterReply.Append(FollowUp)) LosePhoneMessage(lost);
+        LeaveInterrupted();
         ShowLine(null);
         _lastRequest = null;
         _stopping = _awaitingSend = _ignored = false;
@@ -1192,6 +1195,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         NextReply();
         if (request.Stamp != null) UserMessages++;
         _host.Agents.BeginReport(request.Report ? _sendingReport?.Id : null, away: IdleTime() >= InUse);
+        BeginTurn();
         request = WithNews(WithHandover(request));
         ShowQuestion(request);
         ReplyActivity = T("Sending…");
@@ -1310,13 +1314,15 @@ public sealed partial class OverlayViewModel : ObservableObject
         var id = request.Stamp?.VoiceId;
         if (id != null) _joining[id] = new(request);
         JoiningVoice? joining = null;
-        try { if (_host.Chat is ISteeringChat steering) added = await steering.SteerAsync(request); }
+        var (turn, missing) = (_taskCalls, NotCarried());
+        try { if (_host.Chat is ISteeringChat steering) added = await steering.SteerAsync(WithMissing(request, missing)); }
         finally
         {
             _awaitingSend = false;
             if (id != null) _joining.Remove(id, out joining);
         }
         if (request.SessionId != Session?.Id) return;
+        if (added && turn == _taskCalls) Carry(missing, id);
         if (id != null && joining == null)
         {
             // Already shown in order with the provider's answer.
@@ -1325,15 +1331,16 @@ public sealed partial class OverlayViewModel : ObservableObject
         }
         if (added) NoteDelivery(request);
         if (_stopping && !added) KeepAsDraft(request);
-        else if (added && !_stopping)
+        else if (_stopping) JoinedLate(request);
+        else if (added)
         {
             ShowJoined(request, joining?.Correction);
         }
-        else if (!added && IsReplyPending)
+        else if (IsReplyPending)
         {
             SendAfterReply(request);
         }
-        else if (!added) StartReply(request);
+        else StartReply(request);
         _ = SendFreeTurnsAsync();
     }
 
@@ -1381,14 +1388,16 @@ public sealed partial class OverlayViewModel : ObservableObject
     private static string WordsOf(string prompt, string? typedWithAudio, string? caption) =>
         typedWithAudio == null || prompt != ChatRequest.VoicePrompt(typedWithAudio) ? prompt : caption ?? typedWithAudio;
 
+    private string WordsOf(Exchange before) => before.HistoryCount < History.Count && History[before.HistoryCount].OriginalText != null
+        ? History[before.HistoryCount].Text : WordsOf(before.Prompt, before.TypedWithAudio, before.Caption);
+
     /// <summary>Keep what the user said in this exchange for the daily review, with what they added while the agent worked.</summary>
     private void KeepForReview(bool ignored)
     {
         var said = new List<string>();
         if (!ignored && !_isReport) said.Add(WordsOf(Prompt, _typedWithAudio, LocalCaption));
         for (var before = _steeredFrom; before != null; before = before.Before)
-            if (!before.IsReport) said.Add(before.HistoryCount < History.Count && History[before.HistoryCount].OriginalText != null
-                ? History[before.HistoryCount].Text : WordsOf(before.Prompt, before.TypedWithAudio, before.Caption));
+            if (!before.IsReport) said.Add(WordsOf(before));
         said.Reverse();
         foreach (var words in said) _host.Guide.Heard(words, _host.Provider.App);
     }
@@ -1415,6 +1424,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         if (success && IsReplyPending) KeepForReview(ignored);
         _sessionAnswers |= success;
         SettleHandover(ignored);
+        if (success) SettleInterrupted(ignored);
         // The last message is the answer when no other one came. A reply that was stopped keeps what it said until the next question.
         if (success && HasAnswer) NoteReply(early: false);
         _lastRequest = null;
@@ -1489,6 +1499,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         Control.Drop("Dropped, because the user stopped the reply.");
         // A stop can be a mistake. A report comes back by itself.
         _offerContinue = !_isReport && HasAnswer;
+        _stoppedByUser = true;
         InterruptReply();
     }
 
@@ -1519,12 +1530,15 @@ public sealed partial class OverlayViewModel : ObservableObject
         else if (!interrupted) _host.Chat.RequestStopReply();
     }
 
-    private void FinishInterruption()
+    /// <param name="completed">The reply was finished just before it could be stopped.</param>
+    private void FinishInterruption(bool completed = false)
     {
         _stopping = false;
         EndScheduledRun("Stopped");
         var request = FollowUp;
         FollowUp = null;
+        if (completed) SettleInterrupted(_ignored);
+        else KeepInterrupted(_stoppedByUser ? ReplyEnd.Stopped : request != null ? ReplyEnd.NewMessage : ReplyEnd.Unknown);
         if (request != null && request.SessionId == Session?.Id && (request.OggOpus == null || _host.UsesDirectAudio))
             StartReply(request);
         else

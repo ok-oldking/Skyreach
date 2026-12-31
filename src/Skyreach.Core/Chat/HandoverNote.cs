@@ -59,7 +59,7 @@ public static class HandoverNote
     }
 
     /// <summary>Nothing in the conversation can end the note early.</summary>
-    private static string Closed(StringBuilder note) => note.ToString().Replace("</" + Tag, "</ " + Tag, StringComparison.OrdinalIgnoreCase);
+    internal static string Closed(StringBuilder note) => note.ToString().Replace("</" + Tag, "</ " + Tag, StringComparison.OrdinalIgnoreCase);
 
     private static List<string> Latest(IReadOnlyList<ChatMessage> messages)
     {
@@ -80,7 +80,7 @@ public static class HandoverNote
     private static string Attached(ChatMessage message) => message.Attachments.Count == 0 ? ""
         : "[attached: " + string.Join(", ", message.Attachments.Select(a => a.Path.Length > 0 ? a.Path : a.Name)) + "]";
 
-    private static string Short(string text, int limit)
+    internal static string Short(string text, int limit)
     {
         text = text.Trim();
         if (text.Length <= limit) return text;

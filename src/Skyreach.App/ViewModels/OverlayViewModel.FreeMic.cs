@@ -479,6 +479,7 @@ public sealed partial class OverlayViewModel
         if (_steeredFrom is { } before)
         {
             _questionCaption?.Cancel();
+            DropJoinedNote();
             // Codex carries on with its task. Show that again.
             ReturnAttachments(PromptAttachments);
             _steeredFrom = before.Before;

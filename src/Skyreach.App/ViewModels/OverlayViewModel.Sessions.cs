@@ -72,6 +72,7 @@ public sealed partial class OverlayViewModel
     private void ShowLine(string? line)
     {
         _line = line;
+        ReturnInterrupted();
         Past.Show(line, _host.Provider.App, _chatId);
     }
 

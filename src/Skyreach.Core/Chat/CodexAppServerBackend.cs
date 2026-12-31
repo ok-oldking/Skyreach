@@ -1257,7 +1257,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IVoiceCorrections
             }
             if (request.SessionId != _sessionId || request.OggOpus != null && !await SupportsAudioAsync(_model, _shutdown.Token)) return false;
             var recording = await RecordingNoteAsync(request, _shutdown.Token);
-            var input = await files.InputAsync(RecordingNote.Add(request.AgentMessage, recording), request.Pictures, request.OggOpus, _shutdown.Token);
+            var input = await files.InputAsync(HandoverNote.Add(RecordingNote.Add(request.AgentMessage, recording), request.Handover), request.Pictures, request.OggOpus, _shutdown.Token);
             lock (_gate)
             {
                 if (_turn != turn) return false;

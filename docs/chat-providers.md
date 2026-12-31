@@ -52,6 +52,9 @@ The user has one conversation, and `OverlayViewModel.Sessions.cs` moves it betwe
   `HandoverNote.ForTask`. Work that a usage limit cut off always goes on in its own chat.
 - **A new session.** `ChatProblem.EndsSession` tells which errors no further message can get past. A backend reports a missing chat with such an error, not by opening
   another one. `ChatRequest.Handover` is the note for the first message, by `HandoverNote`. A backend sends it once, apart from the user's words, and hides it in the history.
+- When a reply is cut off, `InterruptionNote` goes the same way with the next message of the user, also one that joins a running reply, so `SteerAsync` has to pass `ChatRequest.Handover` on too. It has the
+  words of the user, why the reply ended and the calls of the task tools from that reply (`AgentTasks.BeginTurn`) with their delivery now. It stays with the conversation until a reply that had it is completed.
+  Reports never get it. Skyreach sends nothing again by itself. The note is not kept over a restart, where **Continue** does that work.
 - `SavedConversation` keeps the messages from before the last change in `conversation.json`, because the new session does not have them.
 - **The earlier conversation.** `ConversationLedger` (`conversations.json`) lists the sessions of each conversation, with the agent or Codex account that has them, and no text. All of it is the history of
   one user: an account only tells where a session is. A new session joins the conversation when it goes on with it, as a handover or a copy. New chat starts another one, and a known chat stays in its own.

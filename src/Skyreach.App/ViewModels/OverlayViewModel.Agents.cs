@@ -156,8 +156,11 @@ public sealed partial class OverlayViewModel
     public Action<AgentReport, bool> DecideCommand => (report, allow) =>
         SetStatus(_host.Agents.AnswerCommand(report, allow));
 
-    private ChatRequest WithNews(ChatRequest request) => _host.Agents.News(fromUser: !request.Report && !request.Continues) is not { } news ? request
-        : request with { Handover = string.Join("\n\n", new[] { request.Handover, news }.Where(t => t is { Length: > 0 })) };
+    private ChatRequest WithNews(ChatRequest request)
+    {
+        var news = new[] { InterruptedNote(request), _host.Agents.News(fromUser: !request.Report && !request.Continues) }.OfType<string>().ToList();
+        return news.Count == 0 ? request : request with { Handover = string.Join("\n\n", news.Prepend(request.Handover).Where(t => t is { Length: > 0 })) };
+    }
 
     /// <summary>The agent has the message, and what went along with it.</summary>
     private void OnNewsDelivered() => _host.Agents.NewsTold();
