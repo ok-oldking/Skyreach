@@ -172,6 +172,7 @@ public sealed partial class AgentTasks
                 lock (_gate) task.Settling = false;
             }
             Save();
+            PumpMerges();
             Changed?.Invoke();
             ReportReady?.Invoke();
         }
@@ -240,6 +241,7 @@ public sealed partial class AgentTasks
         }
         EndRun(task);
         Save();
+        PumpMerges();
         Changed?.Invoke();
         Log.Info($"Task {task.Id} auto-resume cancelled by user");
         return true;

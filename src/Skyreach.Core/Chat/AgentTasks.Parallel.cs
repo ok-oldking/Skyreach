@@ -53,7 +53,17 @@ public sealed partial class AgentTasks
         if (task.Development is { Git: true, Isolated: false }) place = null; // Resolve again after every wait or restart.
         // Skyreach ended right after it made the worktree.
         if (task.Development is { Isolated: true }) place ??= _worktrees.MadeFor(task.Id);
-        if (task.Read && place == null) return claims.Count == 0 ? null : await WaitAsync(task, _queue.Enter(task, claims), token);
+        if (task.Read)
+        {
+            // A read of a known checkout needs its shared claim, but no Git setup or repository gate.
+            if (place != null)
+            {
+                task.Place = place;
+                if (_worktrees.Of(place.Top) is { } reused) _worktrees.Reusing(reused);
+                claims = ClaimsOf(task, place);
+            }
+            return claims.Count == 0 ? null : await WaitAsync(task, _queue.Enter(task, claims), token);
+        }
 
         var repo = place != null ? null : await RepoWorktrees.FindAsync(task.Folder, token);
         if (task.Development is { Git: true } entry && ((repo?.Common ?? place?.Repo) is not { } common ||
@@ -197,7 +207,7 @@ public sealed partial class AgentTasks
     {
         { Read: true } => "This task only reads. Do not change, create or delete files of the project, and do not change its Git state. Other tasks may be changing files at the same time.\n\n",
         { Development: { Git: true, Isolated: false } development } => $"Work in the actual local checkout {FolderOf(task)} on branch {development.Target}. Check the branch before editing. Do not switch branches or edit other checkouts. " +
-            "Skyreach may move this branch forward meanwhile with checked work of parallel tasks. It never touches files that you have changed, so go on from the new commit and do not undo it.\n\n",
+            "Skyreach waits until you finish before it merges parallel work into this checkout.\n\n",
         _ when MergeOf(task) is { } merge && IsAuto(merge) => MergeNote(merge),
         { Place: { IsOwn: true } place } => $"""
             Skyreach gave this task a Git worktree of its own, because other tasks work in the same repository now. Work only in {place.Top}, on its branch {place.Branch}. Never change

@@ -699,8 +699,8 @@ unless you name another folder.
 - **Merging completed tasks.** If you request parallel edits or a separate preview, Skyreach can give a task its own worktree and branch. **Settings → Other chats → Automatically merge completed tasks** is one switch for
   all projects, and it is on unless you turn it off. Skyreach then combines a clearly completed task with the latest local main branch, builds and tests the result in a separate folder, and only merges it when that passes.
   Nothing is pushed, and no branch is deleted. A conflict, a failed check, uncommitted files, an unclear result or a wish not to merge yet stops it, and the task list says why.
-  - A checked result goes in at once, even while a serial task works in the project's folder, as long as they change different files. Skyreach looks at the folder again right before that and never touches
-    uncommitted changes. If the files overlap, or the main branch keeps moving, the result goes in after the running task and before the next one.
+  - Read-only tasks can run throughout a merge. Skyreach can check a merge separately while a task edits the project's folder, but waits for that task to finish before updating the folder, also while the task waits for its usage limit.
+    Ready merges go before the next edit. If the main branch changed during a check, Skyreach combines and checks the new result first. It leaves uncommitted changes alone.
   - Several finished tasks are checked together. If that fails, Skyreach tries again once and then checks each by itself, so only the one with the problem stays out.
   - A failed check runs a second time before it counts. A conflict goes back to the task's own chat, up to two times. After that Skyreach stops and the task list tells you.
   - Skyreach chooses the check from the build files on the main branch (.NET, npm, pnpm, Yarn, Bun, Cargo, Go, Maven and Gradle), never from what a task says. You can enter another command under **Checks before merging (optional)**.

@@ -43,7 +43,8 @@ public sealed partial class AgentTasks
         if (!Pending(task)) return null;
         if (Needed(task) is { } needed) return needed;
         var recovery = task.ResumesAction ?? Before(task).Select(t => t.ResumesAction).FirstOrDefault(t => t != null);
-        return Line(task.Development!).TakeWhile(t => t != task).FirstOrDefault(t => t != recovery && !t.IsDraft && t.After == null && Needed(t) == null);
+        return Line(task.Development!).TakeWhile(t => t != task).FirstOrDefault(t => t != recovery && !t.IsDraft && t.After == null && Needed(t) == null)
+            ?? MergeBlocker(task.Development!);
     }
 
     private string? DevelopmentWait(AgentTask task)

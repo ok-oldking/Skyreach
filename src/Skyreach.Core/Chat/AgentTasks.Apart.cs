@@ -93,7 +93,8 @@ public sealed partial class AgentTasks
         var dirty = _files.GetValueOrDefault(entry.Key)?.Dirty;
         foreach (var other in others)
         {
-            IReadOnlyCollection<string> its = other.Development!.Parallel || dirty == null ? FilesOf(other) : [.. FilesOf(other), .. dirty];
+            if (other.Development == null) return new(true, false, Localizer.T("It is not known which files “{0}” changes.", other.Label));
+            IReadOnlyCollection<string> its = other.Development.Parallel || dirty == null ? FilesOf(other) : [.. FilesOf(other), .. dirty];
             if (own.Where(f => its.Any(i => Meet(f, i))).ToList() is { Count: > 0 } same) return new(true, false, Localizer.T("“{0}” probably changes the same files: {1}", other.Label, Names(same)));
             if (its.Count == 0) return new(true, false, Localizer.T("It is not known which files “{0}” changes.", other.Label));
         }

@@ -364,7 +364,6 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
     public void Start()
     {
         if (Interlocked.Exchange(ref _started, 1) != 0) return;
-        var interruptedMerges = InterruptedMerges();
         var saved = (SavedFile.Read<List<Saved>>(_path) ?? []).Where(s => s.Development != null || UtcNow - s.Created <= Forget).DistinctBy(s => s.Id).ToList();
         var prerequisites = saved.Where(s => s.After != null).Select(s => s.After).ToHashSet();
         var interrupted = (SavedFile.Read<List<Interrupted>>(_interruptedPath) ?? []).Where(i => (prerequisites.Contains(i.Id) || i.Development is { Released: false, Claimed: true } && i.Ended is "failed" or Unverified || UtcNow - i.EndedAt <= Forget || i is { Ended: "completed", Attention: not null } || UtcNow - i.SettledAt <= ForgetSettled) && saved.All(s => s.Id != i.Id)).OrderBy(i => i.EndedAt).ToList();
@@ -428,26 +427,34 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         List<AgentTask> lost;
         lock (_gate) lost = tasks.Where(t => t.After is { } first && _tasks.All(o => o.Id != first)).ToList();
         foreach (var task in lost) DropFollowUp(task, FirstUnknown, report: true);
-        foreach (var task in tasks.Where(t => t is { After: null, ResumeAt: null, IsDraft: false, Ended: null }).OrderBy(t => held.Contains(t.Id)))
+        var starting = tasks.Where(t => t is { After: null, ResumeAt: null, IsDraft: false, Ended: null }).OrderBy(t => held.Contains(t.Id)).ToList();
+        // A chat that was already sent may still be writing. Restore its ownership before
+        // recovering interrupted merges, then admit work that was only queued.
+        Dictionary<AgentTask, WorkQueue<AgentTask>.Ticket> restored = [];
+        foreach (var task in starting.Where(t => !held.Contains(t.Id) && !t.Followed))
+            if (ClaimsOf(task, task.Place) is { Count: > 0 } claims) restored.Add(task, _queue.Enter(task, claims));
+        foreach (var merge in _merges.All.Where(m => m.State == MergeState.Checking))
+            _merges.Update(merge, m => m.At(MergeState.Queued));
+        _restored = true;
+        PumpMerges();
+        foreach (var task in starting)
         {
             if (held.Contains(task.Id))
             {
                 _ = RunAsync(task, stop => DeliverAsync(task, stop));
                 continue;
             }
+            task.Turn = restored.GetValueOrDefault(task);
             if (task is { Development.Sending: true } && (task.Chat.Length == 0 || (IsCodex(task.App) ? CodexAccounts.Of(task.App) == null : _others.FirstOrDefault(o => o.App == task.App) is not { } known || known is ClaudeTasks { AccountExists: false })))
             {
                 _ = RunAsync(task, _ => Task.FromResult(new RelayResult(false, ClosedEarly, "", Unsure: true)));
                 continue;
             }
-            var claims = task.Followed ? [] : ClaimsOf(task, task.Place);
-            var ticket = claims.Count == 0 ? null : _queue.Enter(task, claims);
             if (!IsCodex(task.App))
             {
                 if (_others.FirstOrDefault(o => o.App == task.App) is { } other)
                     _ = RunAsync(task, async token =>
                     {
-                        task.Turn = ticket;
                         if (other is ClaudeTasks { AccountExists: false }) return new(false, ClaudeAccounts.Missing(task.App), "");
                         var relay = OtherRelay(task, other);
                         if ((await other.ChatsAsync(token)).FirstOrDefault(c => c.Id == task.Chat) is not { } chat) return new(false, Gone, "");
@@ -457,17 +464,12 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                             : await relay.RejoinAsync(chat, task.Id, task.ClientId, task.RanHere, token);
                     });
                 else if (IsClaude(task.App))
-                    _ = RunAsync(task, _ =>
-                    {
-                        task.Turn = ticket;
-                        return Task.FromResult(new RelayResult(false, ClaudeAccounts.Missing(task.App), ""));
-                    });
+                    _ = RunAsync(task, _ => Task.FromResult(new RelayResult(false, ClaudeAccounts.Missing(task.App), "")));
                 continue;
             }
             if (CodexAccounts.Of(task.App) == null) continue;
             _ = RunAsync(task, async token =>
             {
-                task.Turn = ticket;
                 var relay = NewRelay(task);
                 relay.RejoiningPc = task.Pc;
                 Describe(task, await QueryAsync(task.App, "thread/read", new { threadId = task.Chat, includeTurns = false }, token));
@@ -475,7 +477,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                     : await relay.RejoinAsync(task.Chat, task.ClientId, task.RanHere, token);
             });
         }
-        _mergeLoop = Task.Run(() => MergeLoopAsync(interruptedMerges, _shutdown.Token));
+        _mergeLoop = Task.Run(() => MergeLoopAsync(_shutdown.Token));
         if (CleanBuildOutputs != null) _cleanup = Task.Run(() => CleanupLoopAsync(_shutdown.Token));
     }
 
@@ -1718,8 +1720,12 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         // The next one looks at how this one ended.
         finally
         {
-            task.Turn?.Dispose();
-            PumpMerges();
+            // Reserve pending merges before a writer hands off its checkout. A finished
+            // worktree, on the other hand, must be free when the merge examines it.
+            var writer = task is { Read: false, Place.IsOwn: false };
+            try { if (writer) PumpMerges(); }
+            finally { task.Turn?.Dispose(); }
+            if (!writer && !task.Read) PumpMerges();
         }
     }
 
