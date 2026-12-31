@@ -37,6 +37,21 @@ test to another agent, which then really answers. The checks with real agents tu
 
 Release builds and GitHub Actions run `Skyreach.Tests` only. `Skyreach.App.Tests` runs on a developer's computer and in Skyreach's merge check.
 
+### Reading the log of a phone microphone
+
+A release build writes one line per event. A debug build also writes the `Debug` lines with details (`Log.MinimumLevel`). Neither
+writes what was said.
+
+- `Phone press <n>`: one press of hold to talk, with the time since the key went down in `after_ms`: `key down`, `open requested`,
+  `phone confirmed`, `first audio`, `listening shown`, `released`, `recording ended` and `done`. The last line repeats `first_audio_ms`.
+  The first audio is the first block that is not silent, because a microphone that stays open sends silence. A press that could not
+  start is `Phone press refused`.
+- `Phone state`: what the iPhone app reports about itself with `phoneState`: `app`, `power` and `mic`. Apps that do not send it show as
+  `phone=unreported`.
+- `Free mic possible` and `Free mic utterance`: `playback` tells whether the PC or phone played something during the turn, `route` which way
+  the sound takes (`pc`, `virtual`, `phone-pc`, `phone-phone`), and the end of the line why the turn was accepted or ignored.
+  `Phone free mic turn` tells what became of an accepted one.
+
 ### Testing Microsoft Store PowerShell
 
 The default suite and release builds skip this integration test. Run it on a Windows machine with

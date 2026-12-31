@@ -29,7 +29,7 @@ public sealed class VirtualMicrophone : IVirtualMicrophone
     private volatile LocalVoiceProcessor? _processor;
     internal bool Processes(string id) => _outputId == id;
     internal bool CancelsEcho(string id) => Processes(id) && _echo;
-    internal string? EchoDiagnostics(string id) => Processes(id) ? $"route=virtual {_processor?.Diagnostics}" : null;
+    internal string? EchoDiagnostics(string id) => Processes(id) ? _processor?.Diagnostics : null;
 
     internal bool SpeakersOnly(string id) => Processes(id) && _processor?.SpeakersOnly == true;
 

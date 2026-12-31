@@ -29,6 +29,7 @@ public sealed class SpeakerEcho
     private readonly Lock _gate = new();
     private long _heard;
     private long _end;
+    private long _audible = -1;
 
     /// <summary>The microphone delivered this many samples.</summary>
     public void Heard(int samples) { lock (_gate) _heard += samples; }
@@ -43,8 +44,12 @@ public sealed class SpeakerEcho
             for (var i = Math.Max(_end, start - _played.Length); i < start; i++) _played[i % _played.Length] = 0;
             for (var i = 0; i < samples.Length; i++) _played[(start + i) % _played.Length] = samples[i];
             _end = start + samples.Length;
+            if (samples.ContainsAnyExceptInRange(-Audible, Audible)) _audible = _end;
         }
     }
+
+    /// <summary>Whether the speakers played something that can be heard after this sample of the microphone.</summary>
+    public bool PlayedSince(long sample) { lock (_gate) return _audible > sample; }
 
     private float[] PlayedAt(long from, int count)
     {

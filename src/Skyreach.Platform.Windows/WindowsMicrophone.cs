@@ -125,7 +125,8 @@ public sealed class WindowsMicrophone : IMicrophone
         private readonly DirectVoice? _direct;
         private readonly VirtualMicrophone? _cable;
         public bool CancelsEcho => _direct?.CancelsEcho ?? (_cable?.CancelsEcho(DeviceId) == true);
-        public string? EchoDiagnostics => _direct != null ? $"route=pc {_direct.Diagnostics}" : _cable?.EchoDiagnostics(DeviceId);
+        public string Route => _direct == null && _cable?.Processes(DeviceId) == true ? "virtual" : "pc";
+        public string? EchoDiagnostics => _direct != null ? _direct.Diagnostics : _cable?.EchoDiagnostics(DeviceId);
 
         public bool SpeakersOnly => _direct?.SpeakersOnly ?? (_cable?.SpeakersOnly(DeviceId) == true);
 
@@ -346,6 +347,7 @@ public sealed class WindowsMicrophone : IMicrophone
 
         public MicrophoneDevice Device => new(_capture.DeviceId, _capture.DeviceName);
         public bool CancelsEcho => _capture.CancelsEcho;
+        public string? Route => _capture.Route;
         public string? EchoDiagnostics => _capture.EchoDiagnostics;
         public bool SpeakersOnly => _capture.SpeakersOnly;
         public Func<SpeakerCheck>? Recheck(double seconds) => _capture.Recheck(seconds);

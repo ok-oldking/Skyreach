@@ -15,7 +15,13 @@ public static class Log
     public const string FilePrefix = "skyreach-";
     private static readonly BlockingCollection<string> Queue = new(4096);
     private static readonly Thread Writer;
-    public static LogLevel MinimumLevel { get; set; } = LogLevel.Info;
+    /// <summary>A release build writes one short line per event. A debug build also writes the details.</summary>
+    public static LogLevel MinimumLevel { get; set; } =
+#if DEBUG
+        LogLevel.Debug;
+#else
+        LogLevel.Info;
+#endif
     public static event Action<LogLevel, string>? Written;
 
     /// <summary>The app's version, written at the top of each log file this run writes to.</summary>

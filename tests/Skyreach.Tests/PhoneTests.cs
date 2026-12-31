@@ -448,6 +448,8 @@ public class PhoneTests : IDisposable
         public string? Start(string turn) => null;
         public string? Stop(string turn, bool commit) => null;
         public void StopReading() { }
+        public readonly List<string> States = [];
+        public void ReportState(PhoneState state) => States.Add(state.Full);
         public JsonObject Voice => new() { ["state"] = "idle" };
         public JsonObject Speech => [];
         public event Action? Changed { add { } remove { } }
@@ -477,6 +479,27 @@ public class PhoneTests : IDisposable
         session.Attach(peer);
         peer.Say("hello", "h", new() { ["deviceId"] = device ?? Phone.Id, ["stream"] = stream, ["lastSeq"] = last });
         return peer;
+    }
+
+    [Fact]
+    public void ThePhoneStateIsPassedOnAndChangesNothing()
+    {
+        var desk = new Desk { CanFreeMic = true };
+        using var session = new PhoneSession(Phone.Id, "PC", desk, action => action(), () => _now);
+        var peer = Connect(session);
+        peer.Say("options.set", "on", new() { ["freeMic"] = true });
+        // Without "audioEpoch", also right after the audio has moved.
+        peer.Say("options.set", "p1", new() { ["phoneState"] = new JsonObject { ["foreground"] = false, ["power"] = true, ["mic"] = "held" } });
+        Assert.Equal("p1", (string)peer.Last("ack")["replyTo"]!);
+        Assert.Equal(["app=background power=on mic=held hold=unlimited"], desk.States);
+        Assert.True(desk.FreeMicOn);
+        // Not an object, and a phone that sends none: as before.
+        peer.Say("options.set", "p2", new() { ["phoneState"] = "held" });
+        peer.Say("options.set", "p3", new() { ["freeMic"] = false });
+        Assert.Equal("p3", (string)peer.Last("ack")["replyTo"]!);
+        Assert.Single(desk.States);
+        Assert.False(desk.FreeMicOn || peer.Closed);
+        Assert.DoesNotContain("error", peer.Types);
     }
 
     [Fact]

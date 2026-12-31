@@ -489,8 +489,9 @@ The next way is tried only when one is unreachable or does not answer. A refusal
   signature covers the certificate of the encrypted connection. The private key of this PC is encrypted for your Windows account.
 - **Remove** a phone in the same place. It is disconnected at once and cannot come back without a new pairing.
 - **Hold to talk at the PC with the phone's microphone.** The phone opens its microphone when you press the key, which takes up
-  to a second and a half. The button shows **Starting…** until then. What you say before is not recorded. Skyreach has to be
-  open on the screen of the phone.
+  to a second and a half. The button shows **Starting…** until then. What you say before is not recorded. A current iPhone app
+  then keeps the microphone open for a minute, or as long as the iPhone is on power, so the next press starts at once. In
+  between it only sends silence, and nothing is recorded. If the microphone is closed, Skyreach has to be open on the screen of the phone.
 - **What stays apart.** A phone uses the same conversation, but not your draft, microphone or speakers. Speech from the phone is transcribed or sent as you chose in
   **Settings → Recording**. Whether replies are read on the phone is set there, with the voice of this PC or a Windows voice, and this PC stays quiet for them.
 - A paired phone can have the agents work on this PC, with the same rights as you have in Skyreach. Pair only your own.

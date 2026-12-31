@@ -16,7 +16,8 @@ internal sealed class PhoneVoice(PhoneAudioOutput output, Action<float[]> delive
     private long _end, _earliest, _window, _arrivalOffset;
 
     public bool CancelsEcho => _voice?.CancelsEcho == true;
-    public string EchoDiagnostics => $"route=phone-{(_local == null ? "phone" : "pc")} rtp_late_ms={_arrivalOffset / Ms} {_voice?.Diagnostics}";
+    public string Route => _local == null ? "phone-phone" : "phone-pc";
+    public string EchoDiagnostics => $"rtp_late_ms={_arrivalOffset / Ms} {_voice?.Diagnostics}";
 
     public bool SpeakersOnly => _voice?.SpeakersOnly == true;
 

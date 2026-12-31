@@ -376,6 +376,7 @@ internal sealed class PhoneSession : IDisposable
             case "agent.select":
                 return (data.Text("agentId"), data.Text("modelId")) is ({ } agent, { } model) ? Result(_desk.Select(agent, model, data.Text("effort"))) : Error("bad_message");
             case "options.set":
+                if (data["phoneState"] is JsonObject state) _speech.ReportState(PhoneState.Read(state));
                 if (data["scene"] is JsonObject actionData)
                     return data.Text("audioEpoch") == null ? Error("conflict") : Result(_speech.SceneAction(actionData));
                 if (data["audioChoices"] is JsonObject edits)

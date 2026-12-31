@@ -22,6 +22,9 @@ internal sealed class PhoneMicrophone(Func<Action<float[]>, IPhoneVoice>? create
     private Listener? _listener;
     private IPhoneVoice? _voice;
 
+    /// <summary>A recording ended and will be used: its samples, and whether there was any sound. On the thread that ends it.</summary>
+    internal event Action<int, bool>? Recorded;
+
     // Only frames from this connection ever enter the detector.
     public IMicrophoneStream Listen(string deviceName, Action<float[]> samples, Action<bool> lost)
     {
@@ -41,6 +44,10 @@ internal sealed class PhoneMicrophone(Func<Action<float[]>, IPhoneVoice>? create
         public bool CancelsEcho
         {
             get { lock (owner._gate) return owner._listener == this && owner._voice?.CancelsEcho == true; }
+        }
+        public string? Route
+        {
+            get { lock (owner._gate) return owner._listener == this ? owner._voice?.Route : null; }
         }
         public string? EchoDiagnostics
         {
@@ -138,8 +145,8 @@ internal sealed class PhoneMicrophone(Func<Action<float[]>, IPhoneVoice>? create
                 {
                     owner._voice?.Finish();
                     owner._recording = null;
+                    owner.Recorded?.Invoke(_count, Peak > 0);
                 }
-                Log.Info($"Phone audio: recording samples={_count} nonzero={Peak > 0}");
                 var all = new float[_count];
                 var at = 0;
                 foreach (var part in _parts) { part.CopyTo(all, at); at += part.Length; }
@@ -158,6 +165,7 @@ internal sealed class PhoneMicrophone(Func<Action<float[]>, IPhoneVoice>? create
 internal interface IPhoneVoice : IDisposable
 {
     bool CancelsEcho { get; }
+    string? Route => null;
     string? EchoDiagnostics => null;
     bool SpeakersOnly => false;
     Func<SpeakerCheck>? Recheck(double seconds) => null;

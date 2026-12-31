@@ -43,7 +43,11 @@ public sealed class AppHost : IAsyncDisposable
         Voice = new LocalVoice(null, platform.Audio);
         ApplyVoiceSettings();
         Dictation = new LocalDictation(platform.Microphone, _speechRecognizer);
-        FreeMic = new FreeMic(platform.Microphone, platform.Audio, _speechRecognizer.Transcribe, platform.SpeechDetector) { MinLevel = () => Settings.FreeMicMinLevel };
+        FreeMic = new FreeMic(platform.Microphone, platform.Audio, _speechRecognizer.Transcribe, platform.SpeechDetector)
+        {
+            MinLevel = () => Settings.FreeMicMinLevel,
+            PhoneState = () => MicPanel?.SourcePhone?.StateText
+        };
     }
 
     private ChatProvider _provider;
