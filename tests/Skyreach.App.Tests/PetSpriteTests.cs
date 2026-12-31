@@ -17,6 +17,80 @@ namespace Skyreach.App.Tests;
 
 public partial class CompanionOverlayTests
 {
+    [Fact]
+    public Task NavigatorSettlesBackToIdleUnlessAnotherActionStarts() => OnStage(async s =>
+    {
+        var pet = Assert.IsType<PetSprite>(s.Pet);
+        Assert.Equal(new Size(92, 100), pet.Bounds.Size);
+        var center = pet.PointToScreen(new Point(46, 50));
+        var now = DateTime.UtcNow;
+        pet.Clock = () => now;
+        pet.IdleMode = "never";
+        (int X, int Y)? pointer = null;
+        var ticks = 0;
+        pet.CursorPosition = () => { ticks++; return pointer; };
+        async Task Step(int milliseconds = 33)
+        {
+            var previous = ticks;
+            now += TimeSpan.FromMilliseconds(milliseconds);
+            await Until(() => ticks != previous);
+        }
+
+        // Clear any gaze already triggered by the stage's initial pointer position.
+        pet.State = "waiting";
+        pet.State = "idle";
+
+        byte[] Render()
+        {
+            using var image = new RenderTargetBitmap(new PixelSize(92, 100));
+            using (var context = image.CreateDrawingContext()) pet.Render(context);
+            return PetSpriteTests.Pixels(image);
+        }
+
+        var idle = Render();
+        pointer = (center.X + 60, center.Y);
+        await Step();
+        Assert.Equal((9, 4), pet.CurrentFrame);
+        pointer = null;
+        var previous = Render();
+        for (int i = 0; i < 5; i++)
+        {
+            await Step();
+            Assert.Equal((0, 0), pet.CurrentFrame);
+            var current = Render();
+            Assert.NotEqual(previous, current);
+            Assert.NotEqual(idle, current);
+            Assert.Equal(idle[(50 * 92 * 4)..], current[(50 * 92 * 4)..]);
+            previous = current;
+        }
+        await Step();
+        Assert.Equal(idle, Render());
+
+        pointer = (center.X - 60, center.Y);
+        await Step();
+        Assert.Equal((10, 4), pet.CurrentFrame);
+        await Step(5000);
+        Assert.Equal((0, 0), pet.CurrentFrame);
+        Assert.NotEqual(idle, Render());
+        pet.State = "waiting";
+        Assert.Equal((6, 0), pet.CurrentFrame);
+        pet.DragAnimation = "running-left";
+        Assert.Equal((2, 0), pet.CurrentFrame);
+        pet.DragAnimation = null;
+        pet.State = "idle";
+        Assert.Equal(idle, Render());
+
+        // An installed pet can share the folder name but use entirely different proportions.
+        pet.PetPath = InstallNavigatorCopy();
+        pointer = (center.X + 60, center.Y);
+        await Step();
+        Assert.Equal((9, 4), pet.CurrentFrame);
+        pointer = null;
+        await Step();
+        Assert.Equal((0, 0), pet.CurrentFrame);
+        Assert.Equal(idle, Render());
+    });
+
     // Override with an unpacked v2 pet to exercise real high-resolution artwork without checking it in.
     [Fact]
     public Task PetCropsMatchTheSheetInSettingsAndAtMaximumZoom() => OnStage(async s =>
@@ -170,13 +244,18 @@ public partial class CompanionOverlayTests
         }
     });
 
-    [Fact]
-    public Task InstalledNavigatorKeepsItsOwnSelectionAlongsideTheDefault() => Run((host, _, _) =>
+    private static string InstallNavigatorCopy()
     {
         var installed = Directory.CreateDirectory(Path.Combine(AppPaths.DownloadedPetsDirectory, "skyreach-navigator")).FullName;
         foreach (var file in new[] { "pet.json", "spritesheet.webp" })
             File.Copy(Path.Combine(PetCatalog.DefaultPetDirectory, file), Path.Combine(installed, file));
+        return installed;
+    }
 
+    [Fact]
+    public Task InstalledNavigatorKeepsItsOwnSelectionAlongsideTheDefault() => Run((host, _, _) =>
+    {
+        var installed = InstallNavigatorCopy();
         host.Store.Update(settings => settings.PetPath = installed);
         var settings = new SettingsViewModel(host);
         try
