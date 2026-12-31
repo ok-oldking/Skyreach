@@ -650,7 +650,7 @@ public sealed class TaskDraftTests : IDisposable
     {
         var other = new FakeOther(_project);
         await using var tasks = new AgentTasks(_ => Task.FromResult<ICodexAppServer>(new DummyCodex()), _state, other)
-            { UsageLimits = Quotas(12, 60, 9) };
+            { UsageLimits = Quotas(12, 60, 19) };
         var result = await Call(tasks, AgentTools.Send, new { project = _project, message = "Large review", dispatch = "confirm" });
         Assert.False(result.Error, result.Text);
         var draft = Assert.Single(tasks.Snapshot());
@@ -673,11 +673,11 @@ public sealed class TaskDraftTests : IDisposable
     {
         var other = new FakeOther(_project);
         await using var tasks = new AgentTasks(_ => Task.FromResult<ICodexAppServer>(new DummyCodex()), _state, other)
-            { UsageLimits = Quotas(12, 70, 10) };
+            { UsageLimits = Quotas(12, 70, 20) };
         var result = await Call(tasks, AgentTools.Send, new { project = _project, message = "Review", workload = "large", dispatch = "immediate" });
         Assert.False(result.Error, result.Text);
         Assert.Contains("Claude Code", result.Text);
-        Assert.Contains("10%", result.Text);
+        Assert.Contains("20%", result.Text);
         Assert.Contains("selection_reason", result.Text);
         Assert.Equal(1, other.Starts);
     }

@@ -201,7 +201,7 @@ public sealed partial class AgentTasks
         task.After is { } first ? _tasks.FirstOrDefault(t => t.Id == first)?.Label ?? first :
         task is { Ended: null, Integrates.Length: > 0 } ? task.Ticket?.Blocker?.Label : null);
 
-    private AgentTaskView View(AgentTask task, string? waitsFor) => new(task.Id, task.App, AppName(task.App), task.Chat, task.Title, IsOwn(task.Folder) ? "" : Path.GetFileName(task.Folder), task.Label,
+    private AgentTaskView View(AgentTask task, string? waitsFor) => new(task.Id, task.App, ShownApp(task), task.Chat, task.Title, IsOwn(task.Folder) ? "" : Path.GetFileName(task.Folder), task.Label,
         Stage(task, waitsFor), task.Note, task.Problem ?? "", waitsFor ?? "",
         task.StartedAt ?? task.Created, task.EndedAt, task.Followed, task.CanStop, CanRetry(task),
         task.Added.Select(a => new AgentTaskChange(FirstText(a.Summary, ClaudeSessions.Preview(a.Text)), a.State)).ToList())
@@ -221,7 +221,7 @@ public sealed partial class AgentTasks
         Overrides = task.Overrides, Effective = DisplayChoice(task), ModelNote = task.ModelNote,
         Work = WorkOf(task),
         Attention = task.PendingCommand?.Report.CommandReview ?? (task.IsOpen ? task.Attention! : AsksNow(task) ? task.Asked! : ""), Waiting = task.IsOpen && task.Waiting,
-        Selection = task.Selection, Notes = task.DraftNotes, DispatchAt = task.DispatchAt, CountdownLeft = task.DispatchAt == null ? task.Countdown : null, CountdownPaused = task.CountdownBegun || _countdownHold == CountdownHold.Speech, CanSend = !_denied && task is { Ended: null, IsDraft: true }
+        Selection = ShownSelection(task), Notes = task.DraftNotes, DispatchAt = task.DispatchAt, CountdownLeft = task.DispatchAt == null ? task.Countdown : null, CountdownPaused = task.CountdownBegun || _countdownHold == CountdownHold.Speech, CanSend = !_denied && task is { Ended: null, IsDraft: true }
     };
 
     /// <summary>What a task does now. It is asked often, because nothing tells about each step.</summary>

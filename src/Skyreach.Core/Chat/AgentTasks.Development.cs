@@ -5,7 +5,9 @@ public sealed partial class AgentTasks
     // Null on old records. Only an admitted edit can hold a project or resume from this queue.
     internal sealed record Development(string Key, int Order, string Branch, bool Git, bool Manual = false,
         bool Claimed = false, bool Sending = false, bool Released = false, string Target = "", bool Now = true, TaskRequirement[]? Requests = null, bool Isolated = false,
-        bool Parallel = false, string[]? Files = null);
+        bool Parallel = false, string[]? Files = null,
+        // What it probably needs of a usage window, in percent, and whether it had to wait for its turn.
+        int Demand = 0, bool Queued = false);
     internal sealed record DevelopmentResult(string Ended, DateTime At, Delivery Delivery, string? Problem, string Result,
         string? Attention, bool Waiting, bool? Done, WorkLog? Work, string? PublicRun);
 

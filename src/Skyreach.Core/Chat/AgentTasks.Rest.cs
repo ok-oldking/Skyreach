@@ -11,9 +11,11 @@ public sealed partial class AgentTasks
 {
     private async Task<RelayResult> DeliverAsync(AgentTask task, CancellationToken token)
     {
+        NoteWait(task);
         task.Turn = await TakeTurnAsync(task, token);
         // From here on the message is being written, so a change would come too late for it.
-        lock (_gate) task.Composed = true;
+        var choice = await ChooseAccountAsync(task, token);
+        if (choice.Wait is { } wait) return wait;
         var from = task.Chat;
         // Work that a usage limit cut off goes on where it was: a note cannot replace what its agent had in mind.
         var note = from.Length > 0 && !task.ResumeDelivered ? await LeaveAsync(task, token) : "";
@@ -35,6 +37,7 @@ public sealed partial class AgentTasks
             var rules = PlaceNote(task) + RequirementNote(task) + (task.Read || IsOwn(task.Folder) ? "" : CommitNote.Text) + ReviewNote(task) + review + TaskOutcome.Request(task.Label);
             var message = HandoverNote.Add(task.Message, (note.Length > 0 ? note + "\n\n" : "") + rules);
             var result = await DeliverAsync(task, message, token);
+            while (choice.Chosen && await MoveAccountAsync(task, result, choice.Tried, token)) result = await DeliverAsync(task, message, token);
             result = await RecoverAsync(task, result, HandoverNote.Add(RecoverPrompt, rules), token);
             sent = result.Sent || result.Unsure;
             if (moved && result.Sent) Schedules.ChatMoved(from, task.Chat);

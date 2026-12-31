@@ -1378,12 +1378,12 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         if (found?.Chat.CannotContinue is { } closed) return new(closed, true);
         var other = side ? _others.FirstOrDefault(o => o.App == app) : found?.Agent;
         var selection = "";
+        var demand = FiveHourDemand(message, workload.Length > 0 ? workload : dispatch, scheduled == null ? null : Schedules.Find(scheduled.Schedule));
         if (chat.Length == 0 && !side)
         {
             if (!await KnownAsync(folder, token)) return new(UnknownProject, true);
             if (app.Length == 0 && continues.Length == 0)
             {
-                var demand = FiveHourDemand(message, workload.Length > 0 ? workload : dispatch, scheduled == null ? null : Schedules.Find(scheduled.Schedule));
                 (app, selection) = await SelectAgentAsync(folder, demand, token);
                 if (app.Length == 0) return new(selection, true);
             }
@@ -1470,6 +1470,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                 }
                 if (grouped == null)
                 {
+                    if (task.Development is { } sized) task.Development = sized with { Demand = demand };
                     if (task.Development is { } queued && Expected(files) is { } expected) task.Development = queued with { Files = expected };
                     Add(task);
                     if (group != null) group.Sent = task;
@@ -1541,7 +1542,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
     /// <summary>The automatic-eligible app that the project used last and that can start a chat there.</summary>
     private async Task<string> LastAppAsync(string folder, CancellationToken token) =>
         (await ChatsAsync("", folder, "", 10, token)).Select(c => c.App)
-            .FirstOrDefault(a => !ClaudeAccounts.IsSecondary(a) && _others.FirstOrDefault(o => o.App == a)?.CannotStart(folder) == null) ?? Codex;
+            .FirstOrDefault(a => _others.FirstOrDefault(o => o.App == a)?.CannotStart(folder) == null) ?? Codex;
 
     /// <summary>What the agent needs to decide about this task and the ones beside it.</summary>
     private string Details(AgentTask task)
@@ -1554,7 +1555,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             }).ToList();
             return JsonSerializer.Serialize(new
             {
-                id = task.Id, queue = QueueInfo(task), pc = task.Pc ? true : (bool?)null, app = AppName(task.App), selection_reason = Optional(task.Selection), chat_id = Optional(task.Chat), state = task.State, delivery = Name(task.Delivery), is_draft = task.IsDraft ? true : (bool?)null,
+                id = task.Id, queue = QueueInfo(task), pc = task.Pc ? true : (bool?)null, app = ShownApp(task), selection_reason = Optional(ShownSelection(task)), chat_id = Optional(task.Chat), state = task.State, delivery = Name(task.Delivery), is_draft = task.IsDraft ? true : (bool?)null,
                 dispatch_at = task.DispatchAt is { } sendAt ? Time(new DateTimeOffset(sendAt, TimeSpan.Zero)) : null, notes = Optional(task.DraftNotes),
                 can_steer = task.CanSteer, can_stop = task.CanStop,
                 limits = Limits(task), waits = WaitsFor(task), read_only = task.Read ? true : (bool?)null, worktree = task.Place is { IsOwn: true } place ? new { folder = place.Top, branch = place.Branch } : null, moved = Moved(task), resume_at = task.ResumeAt is { } at ? Time(new DateTimeOffset(at, TimeSpan.Zero)) : null,
@@ -1863,7 +1864,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                 {
                     id = t.Id, queue = QueueInfo(t), app = t.App, chat = Brief(t) ? ShortTitle(t.Title) : t.Title, chat_id = Optional(t.Chat), earlier_chat_id = t.OldChat, project = t.Folder, state = t.State, delivery = t.Followed ? null : Name(t.Delivery),
                     read_only = t.Read ? true : (bool?)null, worktree = t.Place is { IsOwn: true } place ? new { folder = place.Top, branch = place.Branch } : null, integrates = Optional(t.Integrates),
-                    selection_reason = Brief(t) ? null : Optional(t.Selection), last_progress = t.Ended is null or "completed" ? null : Optional(Tail(t.Written ?? "")), is_draft = t.IsDraft ? true : (bool?)null, dispatch_at = t.DispatchAt is { } sendAt ? Time(new DateTimeOffset(sendAt, TimeSpan.Zero)) : null, notes = Brief(t) ? null : Optional(t.DraftNotes),
+                    selection_reason = Brief(t) ? null : Optional(ShownSelection(t)), last_progress = t.Ended is null or "completed" ? null : Optional(Tail(t.Written ?? "")), is_draft = t.IsDraft ? true : (bool?)null, dispatch_at = t.DispatchAt is { } sendAt ? Time(new DateTimeOffset(sendAt, TimeSpan.Zero)) : null, notes = Brief(t) ? null : Optional(t.DraftNotes),
                     can_steer = t.CanSteer, can_stop = t.CanStop, limits = Limits(t), sent_by_skyreach = Brief(t) && !t.Followed ? (bool?)null : !t.Followed, schedule = t.Scheduled?.Schedule, continues = t.ResumesAction?.Id ?? t.Earlier?.Id, since = Ago(t.Created), summary = Optional(t.Summary), task = Brief(t) && t.Summary.Length > 0 ? null : Short(t.Message),
                     resume_at = t.ResumeAt is { } at ? Time(new DateTimeOffset(at, TimeSpan.Zero)) : null, auto_resumes = t.ResumeCount > 0 ? t.ResumeCount : (int?)null,
                     added = t.Added.Where(a => !Brief(t) || a.State != Delivery.Active).ToList() is { Count: > 0 } added ? added.Select(a => new { message = Short(FirstText(a.Text, a.Summary)), delivery = Name(a.State) }) : null,

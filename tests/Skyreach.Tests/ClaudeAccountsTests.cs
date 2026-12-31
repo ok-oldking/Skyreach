@@ -328,7 +328,7 @@ public sealed class ClaudeAccountsTests : IDisposable
             Assert.Contains(".claude-missing", missing.Text);
             Assert.Empty(launched);
 
-            // Manual-only check 1 (PreferQuota = true): even when codex and default claude are at 0% and claude@work has 100%, auto-selection NEVER picks claude@work.
+            // Automatic selection takes the second account by its own quota when the others have none left.
             var now = clock.GetUtcNow().UtcDateTime;
             tasks.UsageLimits = new UsageLimits(new Dictionary<string, Func<CancellationToken, Task<IReadOnlyList<UsageLimit>>>>
             {
@@ -336,15 +336,15 @@ public sealed class ClaudeAccountsTests : IDisposable
                 ["claude"] = _ => Task.FromResult<IReadOnlyList<UsageLimit>>([new("", 300, 0, now.AddHours(2))]),
                 ["claude@work"] = _ => Task.FromResult<IReadOnlyList<UsageLimit>>([new("", 300, 100, now.AddHours(2))])
             }) { Now = () => clock.GetUtcNow().UtcDateTime };
-            var autoBlocked = await Call(tasks, AgentTools.Send, new { project = _project, message = "Auto task", when = "now", summary = "Auto", dispatch = "confirm" });
-            Assert.True(autoBlocked.Error);
-            Assert.DoesNotContain("claude@work", autoBlocked.Text);
+            var automatic = await Call(tasks, AgentTools.Send, new { project = _project, message = "Auto task", when = "now", summary = "Auto", dispatch = "confirm" });
+            Assert.False(automatic.Error, automatic.Text);
+            Assert.Equal("claude@work", tasks.Snapshot().Single(t => t.Summary == "Auto").App);
 
-            // Manual-only check 2 (PreferQuota = false): even though workChat is the project's newest chat, omitting app picks default claude, NEVER claude@work.
+            // Without the choice by quota it is the account of the project's newest chat, whichever that is.
             tasks.PreferQuota = false;
             var autoRecent = await Call(tasks, AgentTools.Send, new { project = _project, message = "Recent auto", when = "now", summary = "RecentAuto", dispatch = "confirm" });
             Assert.False(autoRecent.Error, autoRecent.Text);
-            Assert.Equal("claude", tasks.Snapshot().Single(t => t.Summary == "RecentAuto").App);
+            Assert.Equal("claude@work", tasks.Snapshot().Single(t => t.Summary == "RecentAuto").App);
 
             // Explicit selection in project task uses workHome and work model.
             tasks.Choose("claude", new("claude-sonnet-5-6", "low"));

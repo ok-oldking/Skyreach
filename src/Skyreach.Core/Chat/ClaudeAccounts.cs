@@ -26,7 +26,7 @@ public sealed partial record ClaudeAccount(string Id, string Name, string Home)
 
 /// <summary>
 /// The Claude Code accounts on this PC. Besides the default one, each folder <c>%USERPROFILE%\.claude-&lt;id&gt;</c> is discovered as
-/// <c>claude@&lt;id&gt;</c>. Additional Claude Code accounts are manual-only: Skyreach never chooses or switches to them automatically.
+/// <c>claude@&lt;id&gt;</c>. Project tasks choose between all of them by their quota. The main chat never switches to an additional one by itself.
 /// </summary>
 public static partial class ClaudeAccounts
 {
