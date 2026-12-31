@@ -379,7 +379,9 @@ public sealed class ParallelQueueTests : ParallelWork
             End(back);
         }
         await UntilAsync(() => tasks.Merges.Find(id) is { State: MergeState.Blocked } m && m.Text.Contains("2 times"), "given up");
-        Assert.Contains(tasks.Snapshot(), t => t.Id == AgentTasks.MergePrefix + id && t is { Stage: AgentTaskStage.Unresolved, Work.Owner: "user" });
+        // The last attempt has the only card for it.
+        Assert.Contains("2 times", Assert.Single(tasks.Snapshot(), t => t is { Stage: AgentTaskStage.Unresolved, Work.Owner: "user", Summary: "Resolve merge conflict: Apart" }).Attention);
+        Assert.DoesNotContain(tasks.Snapshot(), t => t.Id == AgentTasks.MergePrefix + id);
         // Another commit on main does not start it all over again.
         Write(_project, "more.txt", "more\n");
         Commit(_project, "More", "more.txt");

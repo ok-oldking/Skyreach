@@ -42,8 +42,9 @@ public sealed partial class AgentTasks
     {
         if (!Pending(task)) return null;
         if (Needed(task) is { } needed) return needed;
-        var recovery = task.ResumesAction ?? Before(task).Select(t => t.ResumesAction).FirstOrDefault(t => t != null);
-        return Line(task.Development!).TakeWhile(t => t != task).FirstOrDefault(t => t != recovery && !t.IsDraft && t.After == null && Needed(t) == null)
+        // What it repairs or goes on with cannot hold it up.
+        var recovery = Targets(task).ToHashSet();
+        return Line(task.Development!).TakeWhile(t => t != task).FirstOrDefault(t => !(Paused(t) && recovery.Contains(t.Id)) && !t.IsDraft && t.After == null && Needed(t) == null)
             ?? MergeBlocker(task.Development!);
     }
 
@@ -52,8 +53,9 @@ public sealed partial class AgentTasks
         lock (_gate)
         {
             if (Blocker(task) is not { } first) return null;
-            return Paused(first) ? $"paused by task {first.Id}: {PauseReason(first)}"
-                : $"waiting for task {first.Id} ({first.Label})";
+            var shown = Front(first.Id) ?? first;
+            return Paused(first) && (shown == first || shown.Ended != null) ? $"paused by task {first.Id}: {PauseReason(first)}"
+                : $"waiting for task {shown.Id} ({shown.Label})";
         }
     }
 
@@ -106,11 +108,11 @@ public sealed partial class AgentTasks
         if (prior?.Development is { } previous && SameProject(entry, previous)
             && NeededByQueue(prior))
         {
-            // A continuation takes the failed slot. An unrelated request never releases it.
+            // A continuation takes the failed slot once it has started. An unrelated request never releases it.
             index = 0;
-            // A reminder and its prerequisites still need evidence. Merely continuing it is not acceptance.
-            if (!prior.IsOpen) TransferSlot(prior, task);
         }
+        // It holds the place until the repair has started. See TakeOver.
+        else if (_tasks.Any(t => t.Id == task.Repairs && Paused(t))) index = 0;
         else if (before.Length > 0)
         {
             var at = pending.FindIndex(t => t.Id == before);
@@ -174,7 +176,7 @@ public sealed partial class AgentTasks
         if (LetGo(id)) return true;
         lock (_gate)
         {
-            if (_closing || _denied || _tasks.FirstOrDefault(t => t.Id == id) is not { Development: { } entry } task
+            if (_closing || _denied || _tasks.FirstOrDefault(t => t.Id == id) is not { } card || (PausedBy(card) ?? card) is not { Development: { } entry } task
                 || !Paused(task) || task.Delivery == Delivery.Unconfirmed && !verifiedIdle) return false;
             task.Development = entry with { Released = true };
             if (!Save())

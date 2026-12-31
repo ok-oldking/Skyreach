@@ -287,6 +287,8 @@ public static class ChineseCatalog
         ["Merge needs a decision: {0}"] = "合并需要处理：{0}",
         ["Resume queue"] = "恢复队列",
         ["Combine"] = "合并",
+        ["Takes over: {0}"] = "接替：{0}",
+        ["Open there until this is done:"] = "完成前仍待解决：",
         ["Run in parallel"] = "并行执行",
         ["Start it now in a worktree of its own. Its checked commits are merged by themselves."] = "立即在独立工作树中开始。检查通过后会自动合入。",
         ["Parallel: recommended. {0}"] = "并行：建议。{0}",

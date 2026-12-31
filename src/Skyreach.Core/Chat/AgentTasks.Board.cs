@@ -63,6 +63,10 @@ public sealed record AgentTaskView(string Id, string App, string AppName, string
     public string Selection { get; init; } = "";
     /// <summary>The interrupted tasks that this one continues. They have no line of their own any more.</summary>
     public IReadOnlyList<string> Continues { get; init; } = [];
+    /// <summary>What it replaces or repairs, or "". Its card stands for that once it has started.</summary>
+    public string Repairs { get; init; } = "";
+    /// <summary>What was open in that when this one started, or "". It is asked for again when this one ends without settling it.</summary>
+    public string StillOpen { get; init; } = "";
     /// <summary>What the work has used so far, with the interrupted tasks before it. Null when no agent told.</summary>
     public TokenUse? Tokens { get; init; }
     /// <summary>The same without the interrupted tasks.</summary>
@@ -133,14 +137,14 @@ public sealed partial class AgentTasks
     public event Action? Changed;
 
     /// <summary>What still runs first, then what ended last. A task that a busy chat did not take is left out: the agent sent it another way.
-    /// So is a task that another one continues: the user sees one line for the same work. One with something open stays, however many ended later and also after a restart.</summary>
+    /// So is a task that another one has taken over: the user sees one line for the same work. One with something open stays, however many ended later and also after a restart.</summary>
     public IReadOnlyList<AgentTaskView> Snapshot()
     {
         lock (_gate)
         {
             var scheduled = Waiting();
-            var shown = _tasks.Where(t => !t.Dismissed && (!t.Past || t.IsOpen || NeededByQueue(t)) && t.Problem != BecameBusy && Continuation(t) == null).ToList();
-            return scheduled.Concat(MergeRows()).Concat(shown.Where(t => t.Ended == null).Reverse().OrderBy(t => t.Development is { Claimed: false } d ? d.Order : int.MaxValue).Concat(shown.Where(t => t.Ended != null).OrderByDescending(t => t.EndedAt).Where((t, i) => i < ShownEnded || t.IsOpen || NeededByQueue(t))).Select(View)).ToList();
+            var shown = _tasks.Where(t => !t.Dismissed && (!t.Past || t.IsOpen || NeededByQueue(t) || Carries(t)) && t.Problem != BecameBusy && !IsShownElsewhere(t)).ToList();
+            return scheduled.Concat(MergeRows()).Concat(shown.Where(t => t.Ended == null).Reverse().OrderBy(t => t.Development is { Claimed: false } d ? d.Order : int.MaxValue).Concat(shown.Where(t => t.Ended != null).OrderByDescending(t => t.EndedAt).Where((t, i) => i < ShownEnded || t.IsOpen || NeededByQueue(t) || Carries(t))).Select(View)).ToList();
         }
     }
 
@@ -179,7 +183,9 @@ public sealed partial class AgentTasks
         }
         IReadOnlyList<AgentTaskAttempt> earlier = [];
         if (before.Count > 0) earlier = before.Select(t => new AgentTaskAttempt(t.Message, Written(t.Written ?? "", t.Result), t.Problem ?? "") { Folder = FolderOf(t) }).ToList();
-        if (ended == "completed" && result.Length > 0) return new(request, result, true, true) { Earlier = earlier, Folder = FolderOf(task) };
+        // What still fails behind this card belongs to it.
+        if (OwnedDetails(task) is { Length: > 0 } behind) result = result.Length == 0 ? behind : result + "\n\n" + behind;
+        if (ended == "completed" && result.Length > 0) return new(request, result, true, true) { Earlier = earlier, Folder = FolderOf(task), Steps = OwnedProgress(task)?.Steps ?? [], Output = OwnedProgress(task)?.Output };
         // Outside the lock, because a relay reports to this class while it holds its own.
         var written = task.Written ?? task.Here?.Written() ?? task.WrittenSoFar;
         return new(request, ended == null ? Latest(written) : Written(written, result), ended != null, false) { Earlier = earlier, Folder = FolderOf(task), Steps = ended == null ? StepsOf(task) : [] };
@@ -200,9 +206,9 @@ public sealed partial class AgentTasks
     }
 
     // Read the blocker once so the stage and the name agree even if the queue advances.
-    private AgentTaskView View(AgentTask task) => View(task,
+    private AgentTaskView View(AgentTask task) => Carry(task, View(task,
         task.After is { } first ? _tasks.FirstOrDefault(t => t.Id == first)?.Label ?? first :
-        task is { Ended: null, Integrates.Length: > 0 } ? task.Ticket?.Blocker?.Label : null);
+        task is { Ended: null, Integrates.Length: > 0 } ? task.Ticket?.Blocker?.Label : null));
 
     private AgentTaskView View(AgentTask task, string? waitsFor) => new(task.Id, task.App, ShownApp(task), task.Chat, task.Title, IsOwn(task.Folder) ? "" : Path.GetFileName(task.Folder), task.Label,
         Stage(task, waitsFor), task.Note, task.Problem ?? "", waitsFor ?? "",
@@ -215,10 +221,10 @@ public sealed partial class AgentTasks
         Branch = BranchOf(task), IsUsualBranch = IsUsual(task), ChoosesBranch = task is { Ended: null, Development.Git: true } && BranchOf(task).Length == 0,
         Joins = JoinsOf(task), Parallel = AdviceOf(task),
         Blocked = Blocker(task) is { } first
-            ? Paused(first) ? Localization.Localizer.T("Queue paused by {0} · {1}", first.Label, PauseReason(first))
-                : Localization.Localizer.T("Waiting for {0}", first.Label)
+            ? Paused(first) && Front(first.Id) is not { Ended: null } ? Localization.Localizer.T("Queue paused by {0} · {1}", (Front(first.Id) ?? first).Label, PauseReason(first))
+                : Localization.Localizer.T("Waiting for {0}", (Front(first.Id) ?? first).Label)
             : task.Ticket?.Blocker is { } owner ? Localization.Localizer.T("Waiting for {0}", owner.Label) : "",
-        Continues = Before(task).Select(t => t.Id).ToList(), Tokens = Tokens(task), OwnTokens = task.Used, NeverSent = task.Delivery == Delivery.NotSent, Ran = Ran(task),
+        Tokens = Tokens(task), OwnTokens = task.Used, NeverSent = task.Delivery == Delivery.NotSent, Ran = Ran(task),
         Schedule = task.Scheduled?.Schedule ?? "", Here = task.Here != null, Step = StepOf(task),
         ResumeAt = task.ResumeAt, ResumeRetry = task.IsPostResetRetry ? task.ImmediateLimitRetries : 0,
         Overrides = task.Overrides, Effective = DisplayChoice(task), ModelNote = task.ModelNote,
@@ -231,7 +237,7 @@ public sealed partial class AgentTasks
     public AgentStep? StepOf(string id)
     {
         if (id.StartsWith(MergePrefix, StringComparison.Ordinal)) return _merges.Find(id[MergePrefix.Length..]) is { } merge ? StepOf(merge) : null;
-        lock (_gate) return _tasks.FirstOrDefault(t => t.Id == id) is { } task ? StepOf(task) : null;
+        lock (_gate) return _tasks.FirstOrDefault(t => t.Id == id) is { } task ? StepOf(task) ?? OwnedProgress(task)?.Step : null;
     }
 
     private static AgentStep? StepOf(AgentTask task) => task switch
@@ -361,14 +367,19 @@ public sealed partial class AgentTasks
             if (_tasks.FirstOrDefault(t => t.Id == id && t.Ended != null) is { } task)
             {
                 if (task.Dismissed) return;
-                if (Paused(task)) return;
+                var (tasks, merges) = Owned(task);
+                if (PausedBy(task) != null || !task.IsOpen && merges.Any(IsUnderWay)) return;
+                // The card stands for these as well.
+                foreach (var merge in merges.Where(m => m.NeedsUser)) _merges.Update(merge.Id, m => m with { Dismissed = true });
+                var open = tasks.Prepend(task).Where(t => t is { IsOpen: true, Dismissed: false }).ToList();
                 task.Dismissed = true;
-                if (task.IsOpen)
+                foreach (var one in open)
                 {
-                    RecordChange(task, [], task.Id, "dismissed", null);
-                    task.SettledAt = UtcNow;
-                    Save();
+                    one.Dismissed = true;
+                    RecordChange(one, [], one.Id, "dismissed", null);
+                    one.SettledAt = UtcNow;
                 }
+                if (open.Count > 0) Save();
             }
         Changed?.Invoke();
     }

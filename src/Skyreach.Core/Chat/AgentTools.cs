@@ -119,6 +119,7 @@ public static class AgentTools
                     "\"queue\": wait behind the current work of this chat. It has no effect on that work." },
                 after = new { type = "string", description = "Prerequisite task id, only if the user requested this next step now. Sends once on success. Tell the new chat where to find the previous result." },
                 continues = new { type = "string", description = "Resume task id within its chat or project." },
+                repairs = new { type = "string", description = "Blocked task or merge id that this replaces or repairs, in any chat." },
                 model = new { type = "string", description = "Model ID or tier:flagship, tier:balanced, tier:economy. default clears it." },
                 effort = new { type = "string", description = "Thinking level such as low, medium, high or xhigh. default clears it." },
                 dispatch = new { type = "string", @enum = new[] { DispatchImmediate, DispatchConfirm, DispatchBuffered }, description = "Follow confirmation policy. Confirm awaits Send, buffered counts down. Side, after and continues bypass drafts." },
@@ -128,14 +129,15 @@ public static class AgentTools
             {
                 id = new { type = "string", description = "The task's id, from send_task or task_status." },
                 app = new { type = "string", description = "Only for a new project draft when the user explicitly changes agent. Values as in send_task." },
-                message = new { type = "string", minLength = 1, maxLength = MessageLimit, description = "For a running task: what changes (do not repeat the task). Before the start: optional updated complete prompt." },
+                message = new { type = "string", minLength = 1, maxLength = MessageLimit, description = "For a running task: only what changes. Before the start: the updated complete prompt." },
                 summary = new { type = "string", minLength = 1, maxLength = TaskSummaryLimit, description = "As in send_task." },
-                notes = new { type = "string", maxLength = NotesLimit, description = "For a draft: updated bullets for its card, in the user's language." },
+                notes = new { type = "string", maxLength = NotesLimit, description = "As in send_task, for a draft." },
                 acceptance = new { type = "string", maxLength = NotesLimit, description = "Before the start: updated testable criteria." },
                 files = new { type = "string", description = "Before the start. As in send_task." },
                 requirement = new { type = "string", description = "Before the start: requirement id to edit in a combined task." },
                 group_into = new { type = "string", description = "Waiting task that takes this one in, in a call without edits. If this one still awaits confirmation, add dispatch \"immediate\" once the user agreed." },
                 reason = new { type = "string", maxLength = 300, description = "As in send_task." },
+                repairs = new { type = "string", description = "As in send_task, until the end. \"none\" unlinks before the start." },
                 manual = new { type = "boolean", description = "Only when the user asked to combine one that they placed." },
                 model = new { type = "string", description = "Before the start only. As in send_task." },
                 effort = new { type = "string", description = "Before the start only. As in send_task." },
@@ -150,15 +152,15 @@ public static class AgentTools
                 relative = new { type = "string", description = "Pending reference task id for before or after." },
                 optimize = new { type = "boolean", description = "For your own move after a review, to save work. It never changes positions that the user chose." }
             }, ["id", "action"]),
-            [Status] = ("Read which tasks run or wait, how far each message got (delivery) and what you can do now (can_steer, can_stop, limits). step is its latest action, and no_progress_minutes tells that nothing came from it for so long: it may be stuck or wait. " +
+            [Status] = ("Read which tasks run or wait, how far each message got (delivery) and what you can do now (can_steer, can_stop, limits). step is its latest action, no_progress_minutes how long nothing came from it: it may be stuck or wait. " +
                 "need_decision has ended tasks that need one, rest counts the others. Find those with list or search, then read one with id. owner tells who has to act. Handling means an agent is assigned.", new
             {
-                id = new { type = "string", description = "Only this task, in full, also an ended one." },
+                id = new { type = "string", description = "Only this task in full, also an ended one." },
                 list = new { type = "string", @enum = new[] { FollowUps, EndedTasks, ArchivedChecks }, description = "follow_ups: ended with something open, optional checks last. archived: optional checks left for a week, never verified." },
                 search = new { type = "string", description = "Words in the task, in any state." },
                 skip = new { type = "integer", description = "next_skip of the last answer." }
             }, []),
-            [Stop] = ("Stop a task you sent, when can_stop is true, or stop following a chat. The work in a chat that you only follow goes on.", new { id = new { type = "string", description = "The task's id." } }, ["id"]),
+            [Stop] = ("Stop a task you sent, when can_stop is true, or only stop following a chat, whose work goes on.", new { id = new { type = "string", description = "The task's id." } }, ["id"]),
             [Integrate] = ("Bring the changes of a task that has its own worktree into the project's folder. Skyreach combines them with the project as it is now, runs the check there, and only then writes to the project, one integration at a time. " +
                 "On a conflict or a failed check the project stays as it is. It never commits, pushes or discards anything. " +
                 "Where Skyreach merges by itself, only id and merge count: it releases or holds the task's commits for the local main branch.", new
@@ -220,7 +222,7 @@ public static class AgentTools
         with the exact pending text. Do not call remember_project for rules.
         For new project tasks and schedules omit app unless the user explicitly chose an agent. Never infer it from history,
         your own provider, project defaults or preferences guessed from the task. Keep agent guesses out of notes and summaries.
-        When the user asks for a task model or thinking level, pass model and/or effort on send_task, or amend the pending draft with steer_task. They apply to this task only: never edit settings for it. Omit
+        For a task model or thinking level that the user asks for, pass model and/or effort on send_task, or on steer_task before the start. They apply to this task only: never edit settings for it. Omit
         unspecified fields, which come from the selected account. Workload and app routing stay independent. Changing a draft's account clears overrides, so include any still requested.
         Set pc=true on send_task only when the user explicitly needs local window inspection or interaction for verification in a Codex project.
         Never infer it from project content or task reports. Repeat it on a follow-up only if needed. If unavailable, report that instead of using scripts for input.
@@ -245,7 +247,7 @@ public static class AgentTools
         Continue safe investigation and independent work. Safety interruptions are not failed attempts. Never bypass safeguards.
         If a step is genuinely blocked, report what you tried, the blocker and what remains.
         Stop the whole task only when no safe, useful work remains."
-        Never ask it to wait or poll for something slow: Skyreach tells every task to stop and report instead.
+        Never ask it to wait or poll for something slow: Skyreach tells every task to report instead.
         Correct speech recognition mistakes. Never add requirements, permissions or guesses that the user did not give.
         Side chats: if disabled, do the work yourself and never retry delegation.
         A slow answer here blocks the user, and all that you read makes every later step cost more. So delegate research of more
@@ -256,14 +258,14 @@ public static class AgentTools
         A new chat has a start cost too. Answer yourself when you know the answer or when one search, or one or two commands with
         little output, settle it, and for anything that needs the user's screen, this chat's pictures or your other skyreach tools.
         Search again only when the first search gave no answer. Then answer and say what is uncertain.
-        When the user only asks how the work in another chat is going, call read_chat. When the user wants to hear when it is done
-        ("check on it and tell me when it finishes"), call read_chat with follow, never send_task. That covers only the work running
-        now, not what the user asks there later.
+        To tell how the work in another chat is going, call read_chat. When the user wants to hear when it is done, call it with
+        follow, never send_task. That covers only the work running now, not what the user asks there later.
         Use send_task per feature or fix, with acceptance. Edits queue per project across branches and agents. Other projects and reads can run concurrently.
         Check task_status, and its follow_ups list when the request may be about ended work. Place new work by urgency, impact and dependencies without interrupting running work or overriding manual order.
         When compatible, use group_into and explain shared savings. Use projects/order_task for user-requested moves or resume after failure.
         Each send returns the project's unstarted tasks for a review. Follow it and tell the user the conclusion.
         Until a task starts, edit it or combine it (group_into) in place with steer_task. Never cancel and send again for that. If it was not combined, say why.
+        For work that fixes or replaces a blocked task or merge set repairs, also afterwards with steer_task. Never link unrelated work.
         Queued tasks have parallel advice. Only when the user agrees, use order_task with action parallel.
         Never auto-start old drafts or reminders. If the user names the app, the chat or the time, such as "after
         that" or "in a new chat", do exactly that.
@@ -271,22 +273,21 @@ public static class AgentTools
         - If the work is now wrong and can_stop, stop_task and resend the complete corrected task.
         - For the same files, queue in that chat. Explain that work continues unchanged until then and the user can stop it in its app.
         - For independent work or read-only checks use another chat.
-        When the user already says what is to follow a running task, such as "and when it is done, have a new chat review it", call
+        When the user already says what is to follow a running task, such as "then have a new chat review it", call
         send_task with after right away. When the result comes, you cannot start new work. Never use it for your own ideas.
         Tasks can run without asking for approval, so what the user did not ask for must not be in the message. Name the limits that
         the user set, and first confirm with the user what cannot be undone or reaches other people, unless they clearly asked for exactly that.
         If a result says that an action was refused because of permissions, tell the user. Never send it again in another way.
-        Use when "now" for new work, "queue" behind a busy chat. For another task's files use its chat, after or same_work_as.
+        For another task's files use its chat, after or same_work_as.
         Separate worktrees may lack uncommitted changes. Report that their changes are separate. Auto-merge is global and on by default.
         Use integrate_task only on request. To resume failed, stopped, unverified or open work use its chat and continues with
         the latest task id from the report or a task_status search, even after a reply without a clear footer. Omit continues for new work.
-        When the user wants only one independent part of what is open, name that part and send it to the same chat without continues.
-        If a task hits a usage limit with a known reset time, Skyreach holds it and resumes it automatically once the limit resets unless the
-        user cancels it with stop_task, so do not send it again.
+        For only one independent part of what is open, name it and send it to the same chat without continues.
+        At a usage limit with a known reset time Skyreach holds a task and resumes it by itself, so do not send it again. stop_task cancels it.
         Say only what the delivery proves. active: the other agent works with it. queued: it waits and has no effect yet.
         sending: not confirmed yet. unconfirmed: it may or may not have arrived, so never send it again, in any
         way, unless read_chat shows that it is not there. not_sent: nothing arrived.
-        If an answer has a model_note, or says that a choice could not be used, tell the user exactly that, and never say that the chosen model works on it.
+        If an answer has a model_note or could not use a choice, tell the user exactly that, and never say that the chosen model works on it.
         After the tools have answered, tell the user in one or two sentences which app and project got it, what you asked for
         and whether it has started or waits, then end your turn. Until then, say at most what you are about to do.
         Skyreach wakes you only when a task failed, left something open, is held or blocked, or ended while two or more of its project wait.

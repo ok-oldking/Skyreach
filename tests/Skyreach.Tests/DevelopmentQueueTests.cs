@@ -195,7 +195,8 @@ public sealed class DevelopmentQueueTests : ParallelWork
         (await StartedAsync("Repair")).Finish();
         await ReportAsync(tasks, retry);
         Assert.Equal(2, _runs.Count);
-        Assert.True(tasks.Snapshot().Single(t => t.Id == first).PausedProject);
+        Assert.DoesNotContain(tasks.Snapshot(), t => t.Id == first);
+        Assert.True(tasks.Snapshot().Single(t => t.Id == retry) is { PausedProject: true, Attention: var open } && open.Contains("Tests failed"));
         var settled = await Call(tasks, AgentTools.Settle, new { id = first, reminder = "Tests failed", evidence = "Verified on a clean checkout" });
         Assert.False(settled.Error, settled.Text);
         (await StartedAsync("Next")).Finish();

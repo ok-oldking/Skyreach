@@ -31,7 +31,7 @@ public sealed partial class AgentTasks
         if (source.Pc || target.Pc) return "Desktop verification needs a task of its own.";
         if (source.HoldMerge || target.HoldMerge || entry.Isolated || source.Development?.Isolated == true) return "One of them needs a separate worktree.";
         if (source.Scheduled != null || target.Scheduled != null) return "One of them belongs to a schedule.";
-        if (source.Earlier != null || source.ResumesAction != null || target.Earlier != null || target.ResumesAction != null) return "One of them continues earlier work.";
+        if (source.Earlier != null || source.ResumesAction != null || target.Earlier != null || target.ResumesAction != null || source.Repairs != target.Repairs) return "One of them continues or repairs earlier work.";
         if (source.After != target.After || source.Shares != target.Shares || source.Awaited != target.Awaited) return "They have different prerequisites.";
         return Length(target) + Length(source) > GroupLimit ? "Together their messages are too long." : null;
 
@@ -273,6 +273,7 @@ public sealed partial class AgentTasks
             if (rows.Count > 0)
                 text += "Review every unstarted task of this project now, also against each other: can any be combined (steer_task with group_into), reordered (order_task with optimize) or otherwise save work? " +
                     "Stay within what the user asked for, and leave running work and user_position alone. Then tell the user your conclusion in one short sentence, also when nothing changes.\nUnstarted: " + JsonSerializer.Serialize(rows, Compact) + "\n";
+            text += BlockersFor(task);
         }
         if (text.Length == 0) return result;
         // The details stay the last line.

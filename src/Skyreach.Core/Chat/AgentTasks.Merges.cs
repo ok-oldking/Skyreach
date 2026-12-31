@@ -617,7 +617,7 @@ public sealed partial class AgentTasks
                     Work in your worktree {merge.Top} on its branch {merge.Branch}. Merge the local branch {merge.Target} into it and resolve the conflicts so that the intent of both sides is kept. Read the commits of the other side for that.
                     Run the checks that fit and commit the result. Change nothing else, do not rebase or reset, and do not touch the project's own folder. Skyreach then tries the merge again.
                     If the two sides cannot both be kept, commit nothing, describe the decision that is needed and end with attention. Answer in the language of this chat.
-                    """, AgentTools.Queue, Localization.Localizer.T("Resolve merge conflict: {0}", label), "", "", _shutdown.Token, bypassDraft: true, work: AgentTools.WorkEdit);
+                    """, AgentTools.Queue, Localization.Localizer.T("Resolve merge conflict: {0}", label), "", "", _shutdown.Token, bypassDraft: true, work: AgentTools.WorkEdit, repairs: MergePrefix + merge.Id);
                 if (sent.Error) Log.Warning($"The conflict of merge {merge.Id} could not be sent to its chat.");
             }
             catch (OperationCanceledException) { }
@@ -670,6 +670,7 @@ public sealed partial class AgentTasks
         {
             _merges.Update(merge.Id, m => m.At(MergeState.Merged, MergeNeed.None, m.Passed == Unchecked ? MergedUnchecked : "") with { Merged = DateTime.UtcNow, Returns = 0 });
             _worktrees.Integrated(merge.Top, merge.Commit);
+            RetryRepaired(merge);
         }
         else _merges.Update(merge.Id, m => m.At(MergeState.Waiting, MergeNeed.Folder, "{0}", problem));
         Log.Info($"Merge {merge.Id} landed={problem == null}");
@@ -840,21 +841,28 @@ public sealed partial class AgentTasks
         foreach (var merge in _merges.All)
         {
             if (merge.Dismissed || merge.State is MergeState.Working or MergeState.Nothing || !IsAuto(merge)) continue;
-            if (merge.State == MergeState.Merged && !(DateTime.UtcNow - merge.Merged < MergedShown)) continue;
-            string? blocker = null;
-            lock (_pumps) if (merge.State == MergeState.Waiting && _pumps.TryGetValue(merge.Repo, out var pump)
-                && pump.Folders.TryGetValue(merge.ProjectTop, out var ticket)) blocker = ticket.Blocker?.Label;
+            if (merge.State == MergeState.Merged && !(DateTime.UtcNow - merge.Merged < MergedShown) || IsShownElsewhere(merge)) continue;
             var needs = merge.NeedsUser;
+            var (stage, blocker, step) = Progress(merge);
             yield return new(MergePrefix + merge.Id, "", "Skyreach", "", merge.Branch, Path.GetFileName(merge.Project), Localization.Localizer.T("Merge: {0}", merge.Label),
-                merge.State == MergeState.Merged ? AgentTaskStage.Completed : needs ? AgentTaskStage.Unresolved : blocker != null ? AgentTaskStage.WaitsForTask
-                    : merge.State is MergeState.Checking or MergeState.Landing ? AgentTaskStage.Working : AgentTaskStage.Queued,
+                merge.State == MergeState.Merged ? AgentTaskStage.Completed : needs ? AgentTaskStage.Unresolved : stage,
                 "", "", blocker ?? "", merge.Changed, merge.State == MergeState.Merged || needs ? merge.Merged ?? merge.Changed : null, false, false, false, [])
             {
                 Here = true, NeverSent = true, Attention = needs ? Told(merge) : "",
                 Work = needs ? new("user", 0, [new(1, "user", Told(merge))], null) : null,
-                Step = StepOf(merge)
+                Step = step
             };
         }
+    }
+
+    /// <summary>How far a merge is that needs nobody now.</summary>
+    private (AgentTaskStage Stage, string? Blocker, AgentStep? Step) Progress(BranchMerge merge)
+    {
+        string? blocker = null;
+        lock (_pumps) if (merge.State == MergeState.Waiting && _pumps.TryGetValue(merge.Repo, out var pump)
+            && pump.Folders.TryGetValue(merge.ProjectTop, out var ticket)) blocker = ticket.Blocker?.Label;
+        return (blocker != null ? AgentTaskStage.WaitsForTask : merge.State is MergeState.Checking or MergeState.Landing or MergeState.Working ? AgentTaskStage.Working : AgentTaskStage.Queued,
+            blocker, StepOf(merge));
     }
 
     private AgentTaskContent? ReadMerge(string id) => !id.StartsWith(MergePrefix, StringComparison.Ordinal) || _merges.Find(id[MergePrefix.Length..]) is not { } merge ? null
@@ -868,6 +876,6 @@ public sealed partial class AgentTasks
         .OrderByDescending(m => m.NeedsUser).ThenByDescending(m => m.Changed).Take(10).Select(object (m) => new
         {
             id = m.Id, task = m.Label, branch = m.Branch, into = m.Target, state = m.State.ToString().ToLowerInvariant(), needs = m.Need == MergeNeed.None ? null : m.Need.ToString().ToLowerInvariant(),
-            reason = Optional(IsAuto(m) || m.State == MergeState.Merged ? m.Text : MergeOff), commit = Optional(m.Commit), merge_commit = m.State == MergeState.Merged ? Optional(m.Candidate) : null
+            taken_over_by = Front(m)?.Id, reason = Optional(IsAuto(m) || m.State == MergeState.Merged ? m.Text : MergeOff), commit = Optional(m.Commit), merge_commit = m.State == MergeState.Merged ? Optional(m.Candidate) : null
         }).ToArray() is { Length: > 0 } rows ? rows : null;
 }

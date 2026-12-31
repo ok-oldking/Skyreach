@@ -334,7 +334,9 @@ public sealed partial class AgentTasksTests
             Assert.Contains("continues " + prior.Id, steer.Text);
             var sent = await Call(tasks, "send_task", new { chat = ChatId, message = "Resume", when = "now", summary = Asked, continues = link ? prior.Id : "" });
             Assert.False(sent.Error, sent.Text);
-            Assert.Contains(tasks.Snapshot(), t => t.Id == prior.Id && t.Attention == prior.Attention);
+            // The continuation has the card from its start on, and still tells what is open.
+            if (link) Assert.Contains(prior.Attention!, Assert.Single(tasks.Snapshot(), t => t.Id == Id(sent)).StillOpen);
+            Assert.Equal(!link, tasks.Snapshot().Any(t => t.Id == prior.Id && t.Attention == prior.Attention));
             codex.Status = "completed";
             tasks.Reported((await ReportAsync(tasks)).Id);
             Assert.Equal(!resolved, tasks.Snapshot().Any(t => t.Stage == AgentTaskStage.Unresolved && !t.Waiting));
@@ -343,7 +345,7 @@ public sealed partial class AgentTasksTests
         await using var again = Tasks(codex);
         again.Start();
         Assert.Equal(!resolved, again.Snapshot().Any(t => t.Stage == AgentTaskStage.Unresolved && !t.Waiting));
-        if (answer.Contains("waiting")) Assert.Contains(again.Snapshot(), t => t.Waiting);
+        if (answer.Contains("waiting")) Assert.Contains(again.Snapshot(), t => t.Waiting || t.Work!.Criteria.Any(c => c.Owner == "external"));
     }
 
     private AgentTasks.Interrupted ActionRow(string id, int minute, string? action)
@@ -408,7 +410,7 @@ public sealed partial class AgentTasksTests
             Assert.Equal(3, shown.Count);
             Assert.Contains(shown, t => t.Id == "license1");
             Assert.Contains(shown, t => t.Id == "outside1" && t.Waiting);
-            Assert.Contains(shown, t => t.Id == "1bb01de0" && t.Continues.SequenceEqual(["31872edd"]));
+            Assert.Contains(shown, t => t is { Id: "b2bb8e60", Stage: AgentTaskStage.Unresolved } && t.Attention.Contains("Check preview"));
             Assert.Equal(4, tasks.Read("eca46f9f")!.Earlier.Count);
             File.Delete(path);
         }
@@ -431,7 +433,7 @@ public sealed partial class AgentTasksTests
             id = Id(await Call(tasks, "send_task", new { chat = ChatId, message = "Preview", when = "now", summary = Asked, continues = linked ? prior.Id : "" }));
             codex.Status = "completed";
             tasks.Reported((await ReportAsync(tasks)).Id);
-            Assert.Contains(tasks.Snapshot(), t => t.Id == prior.Id);
+            Assert.Contains(tasks.Snapshot(), t => t.Id == (linked ? id : prior.Id) && t.Attention.Contains("Review preview"));
         }
         var row = System.Text.Json.JsonSerializer.Deserialize<AgentTasks.Interrupted[]>(File.ReadAllText(path))!.Single(i => i.Id == id);
         Assert.Equal(done, row.Done);
@@ -450,7 +452,7 @@ public sealed partial class AgentTasksTests
             Assert.Single(again.Read(id)!.Earlier);
             return;
         }
-        Assert.Equal(prior.Id, again.Snapshot().Single().Id);
+        Assert.Equal((id, AgentTaskStage.Unresolved), (again.Snapshot().Single().Id, again.Snapshot().Single().Stage));
         var sent = await Call(again, "send_task", new { chat = ChatId, message = "Verify", when = "now", summary = Asked, continues = id });
         Assert.False(sent.Error, sent.Text);
         retry.Status = "completed";
@@ -476,7 +478,8 @@ public sealed partial class AgentTasksTests
         }));
         await using var tasks = Tasks(new Codex(_wow));
         tasks.Start();
-        Assert.Equal(["first", "second"], tasks.Snapshot().Select(t => t.Id).Order());
+        // One clear link moves the card, but what is open stays open there.
+        Assert.Equal([("missing", "1. Sign in"), ("second", "License")], tasks.Snapshot().Select(t => (t.Id, t.Attention)).Order());
     }
 
     [Fact]

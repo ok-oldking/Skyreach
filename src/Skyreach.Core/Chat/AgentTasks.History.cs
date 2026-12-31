@@ -44,8 +44,13 @@ public sealed partial class AgentTasks
     // What task_status tells
 
     /// <summary>Ended, but somebody has to decide how it goes on, or the agent has not heard of it yet.</summary>
-    private bool NeedsDecision(AgentTask task) => task is { Ended: not null, Dismissed: false } && Continuation(task) == null
-        && (!task.Reported || Paused(task) || WorkOf(task)?.Owner == "user" || task.Ended is "failed" or Unverified || task is { Ended: not "completed", Delivery: Delivery.Unconfirmed });
+    private bool NeedsDecision(AgentTask task)
+    {
+        if (task is not { Ended: not null, Dismissed: false } || Continuation(task) != null) return false;
+        // A repair takes the card over, but not the user's decision. That is still settled here.
+        if (!task.Reported || WorkOf(task)?.Owner == "user" || Paused(task) && Front(task.Id) is not { Ended: null }) return true;
+        return !IsShownElsewhere(task) && (task.Ended is "failed" or Unverified || task is { Ended: not "completed", Delivery: Delivery.Unconfirmed });
+    }
 
     private object? Rest()
     {
@@ -68,7 +73,7 @@ public sealed partial class AgentTasks
         {
             id = task.Id, app = task.App, chat = ShortTitle(task.Title), chat_id = Optional(task.Chat), project = task.Folder, state = task.State, delivery = task.Followed || task.Delivery == Delivery.Active ? null : Name(task.Delivery),
             ended = task.EndedAt is { } at ? Ago(at) : null, summary = Short(task.Label), problem = task.Problem is { Length: > 0 } problem ? Short(problem) : null, branch = task.Place is { IsOwn: true } place ? place.Branch : null,
-            paused = Paused(task) ? true : (bool?)null, continues = task.ResumesAction?.Id ?? task.Earlier?.Id, not_reported = task is { Ended: not null, Reported: false } ? true : (bool?)null,
+            paused = Paused(task) ? true : (bool?)null, continues = task.ResumesAction?.Id ?? task.Earlier?.Id, repairs = Optional(task.Repairs), taken_over_by = Front(task.Id)?.Id, not_reported = task is { Ended: not null, Reported: false } ? true : (bool?)null,
             owner = work == null ? null : work.Criteria.Select(c => c.Owner).Distinct().Count() < 2 || work.Handling != null ? work.Owner : string.Join(", ", work.Criteria.Select(c => $"{c.Number} {c.Owner}")),
             handling = work?.Handling, revision = work?.Revision.ToString(), attention = work == null ? null : task.Attention,
             archived = HasArchive(task) ? ArchivedChecks(task.Work).Select(c => c.Text) : null, dismissed = task.Dismissed ? true : (bool?)null

@@ -58,7 +58,8 @@ public sealed partial class AgentTasksTests
             tasks.Start();
             var sent = await Call(tasks, "send_task", new { chat = ChatId, message = "Install", when = "now", summary = Asked, continues = id });
             await UntilAsync(() => codex.Whole != null);
-            Assert.Equal(Id(sent), tasks.Snapshot().Single(t => t.Id == id).Work!.Handling);
+            await UntilAsync(() => tasks.Snapshot().Count == 1);
+            Assert.Equal((Id(sent), "• Install\n• Test recording"), (tasks.Snapshot().Single().Id, tasks.Snapshot().Single().StillOpen));
             codex.Answer = $"Installed.\nSKYREACH-RESOLVED {KeyOf(codex, id)} | MET 1 | Verified installation receipt.\nSKYREACH: done | Installed.";
             codex.Status = "completed";
             tasks.Reported((await ReportAsync(tasks)).Id);
@@ -138,8 +139,9 @@ public sealed partial class AgentTasksTests
         var sent = await Call(tasks, "send_task", new { app = "codex", project = _wow, message = "Verify", when = "now", summary = Asked, continues = prior.Id });
         Assert.False(sent.Error, sent.Text);
         await UntilAsync(() => codex.Whole != null);
-        var work = tasks.Snapshot().Single(t => t.Id == prior.Id).Work!;
-        Assert.Equal(("handling", Id(sent)), (work.Owner, work.Handling));
+        await UntilAsync(() => tasks.Snapshot().All(t => t.Id != prior.Id));
+        Assert.Equal(Id(sent), Row(await Call(tasks, "task_status", new { id = prior.Id }), prior.Id).Str("taken_over_by"));
+        Assert.Contains("Fix label test", tasks.Snapshot().Single(t => t.Id == Id(sent)).StillOpen);
         codex.Answer = $"Verified.\nSKYREACH-RESOLVED {KeyOf(codex, prior.Id)} | MET 1 | 52634c3 label test passed.\nSKYREACH: done | Verified.";
         codex.Status = "completed";
         tasks.Reported((await ReportAsync(tasks)).Id);

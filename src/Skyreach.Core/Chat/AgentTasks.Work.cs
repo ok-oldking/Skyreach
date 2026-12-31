@@ -19,9 +19,10 @@ public sealed partial class AgentTasks
         if (!task.IsOpen || task.Dismissed) return null;
         var criteria = Criteria(task);
         var next = _tasks.FirstOrDefault(t => t.Ended == null && !t.IsDraft && !t.Dismissed &&
-            (t.ResumesAction == task || Before(t).Any(p => p.ResumesAction == task)));
+            (t.ResumesAction == task || t.Repairs == task.Id || Before(t).Any(p => p.ResumesAction == task || p.Repairs == task.Id)));
         // Assignment of a compound request is not a claim on every independent user action.
-        var owner = next != null && (criteria.Length == 1 || criteria.All(c => c.Owner != "user")) ? "handling" :
+        // One that only waits has not taken anything over yet.
+        var owner = next != null && Took(next) && (criteria.Length == 1 || criteria.All(c => c.Owner != "user")) ? "handling" :
             criteria.Any(c => c.Owner == "user") ? "user" :
             criteria.Any(c => c.Owner == "agent") ? "agent" :
             criteria.Any(c => c.Owner == "review") ? "review" :
