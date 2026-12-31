@@ -966,6 +966,8 @@ public partial class CompanionOverlayTests
             async Task Look(string name)
             {
                 await Drawn();
+                // Windows changes the size of the window by itself, which takes longer on a busy computer.
+                for (var until = DateTime.UtcNow.AddSeconds(10); Bottom(input) > window.Bounds.Height && DateTime.UtcNow < until;) await Drawn();
                 Picture(window, $"main-{name}-{(light ? "light" : "dark")}");
                 AtEnd();
                 Assert.True(chat.Viewport.Height >= 115, $"{chat.Viewport}");

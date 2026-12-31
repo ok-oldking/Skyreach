@@ -28,7 +28,9 @@ public sealed class TaskStatusTests : QueuedAgents
         for (var tries = 0; ; tries++)
             try
             {
-                foreach (var file in Directory.EnumerateFiles(Path.Combine(_project, ".git"), "*", SearchOption.AllDirectories)) File.SetAttributes(file, FileAttributes.Normal);
+                // An earlier try can have removed a part of it already.
+                if (Path.Combine(_project, ".git") is var git && Directory.Exists(git))
+                    foreach (var file in Directory.EnumerateFiles(git, "*", SearchOption.AllDirectories)) File.SetAttributes(file, FileAttributes.Normal);
                 base.Dispose();
                 return;
             }
