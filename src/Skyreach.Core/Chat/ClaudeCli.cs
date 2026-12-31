@@ -8,7 +8,11 @@ using Skyreach.Core.Localization;
 
 namespace Skyreach.Core.Chat;
 
-internal sealed class ClaudeError(string message) : Exception(message);
+internal sealed class ClaudeError(string message) : Exception(message)
+{
+    /// <summary>What Claude Code said about an error that ended a turn, or null when it said nothing.</summary>
+    public TurnFailure? Failure { get; init; }
+}
 
 /// <summary>One hidden print-mode process per turn. Only the session ID and options go on the command line.</summary>
 internal static class ClaudeCli
@@ -22,11 +26,15 @@ internal static class ClaudeCli
     /// <summary>What Claude Code says about a used-up limit in a row that reports an error, or null when the error is another one.</summary>
     internal static string? LimitIn(JsonElement row)
     {
-        var content = row.Prop("message").Prop("content");
-        var text = row.Str("result") is { Length: > 0 } result ? result : content.ValueKind == JsonValueKind.String ? content.GetString()!
-            : string.Join("\n", content.Items().Select(p => p.Str("text")).Where(t => t.Length > 0));
+        var text = ErrorText(row);
         if (text.Length > 300) text = text[..299] + "…";
         return UserErrors.IsLimit(text) ? text : row.Str("error") == "rate_limit" ? ("Claude Code usage limit. " + text).Trim() : null;
+    }
+    internal static string ErrorText(JsonElement row)
+    {
+        var content = row.Prop("message").Prop("content");
+        return row.Str("result") is { Length: > 0 } result ? result : content.ValueKind == JsonValueKind.String ? content.GetString()!
+            : string.Join("\n", content.Items().Select(p => p.Str("text")).Where(t => t.Length > 0));
     }
     internal const string FullAccess = "bypassPermissions";
 
@@ -590,7 +598,7 @@ internal sealed class ClaudeTurnOrder(string message)
 
 /// <param name="joins">Keep every answer when there are several, because a message was added.</param>
 /// <param name="message">The ID that the message was sent with, or "".</param>
-internal sealed class ClaudeStream(string id, Action sent, Action<string> update, bool joins = false, string message = "", ClaudeInput? input = null)
+internal sealed partial class ClaudeStream(string id, Action sent, Action<string> update, bool joins = false, string message = "", ClaudeInput? input = null)
 {
     private readonly ClaudeTurnOrder _order = new(message);
     private string _answers = "";
@@ -605,6 +613,54 @@ internal sealed class ClaudeStream(string id, Action sent, Action<string> update
     private readonly Dictionary<string, string> _refused = [];
     public IReadOnlyList<string> Refused => _refused.Values.ToList();
 
+    // What was certainly done when an error ends the turn.
+    private readonly HashSet<string> _running = [];
+    private bool _background, _begun;
+    private (string Kind, int? Status)? _retry;
+
+    private void Observe(JsonElement row)
+    {
+        switch (row.Str("type"))
+        {
+            case "system" when row.Str("subtype") == "api_retry":
+                _retry = (row.Str("error"), Status(row, "error_status"));
+                Log.Info($"Claude Code retries its API request by itself ({TurnFailure.Describe(_retry.Value.Kind, _retry.Value.Status)}) attempt={row.Num("attempt")}/{row.Num("max_retries")}");
+                break;
+            case "system" when row.Str("subtype") == "background_tasks_changed":
+                _background = row.Items("tasks").Any();
+                break;
+            case "stream_event":
+            case "assistant" when row.Str("error").Length == 0:
+                (_begun, _retry) = (true, null);
+                foreach (var part in row.Prop("message").Items("content"))
+                    if (part.Str("type") == "tool_use") _running.Add(part.Str("id"));
+                break;
+            case "user":
+                foreach (var part in row.Prop("message").Items("content"))
+                    if (part.Str("type") == "tool_result") _running.Remove(part.Str("tool_use_id"));
+                break;
+        }
+    }
+
+    private static int? Status(JsonElement row, string field) => row.Num(field) is >= 100 and < 600 and var code ? (int)code : null;
+
+    /// <summary>Claude Code has made its own retries when it ends a turn with an API error.</summary>
+    private ClaudeError Failure(JsonElement row)
+    {
+        var kind = row.Str("error");
+        if (kind == "authentication_failed") return new(ClaudeCli.SignedOut);
+        var limit = ClaudeCli.LimitIn(row);
+        var status = Status(row, "api_error_status") ?? (ApiError().Match(ClaudeCli.ErrorText(row)) is { Success: true } named ? int.Parse(named.Groups[1].Value) : _retry?.Status);
+        // Without a kind of its own, only a retry that Claude Code had begun for this request tells that it was a temporary one.
+        static bool Temporary(string? of) => of is "server_error" or "overloaded";
+        var temporary = limit == null && (status is { } code ? TurnFailure.IsTemporary(code) && (kind is "" or "unknown" || Temporary(kind))
+            : Temporary(kind) || kind is "" or "unknown" && (Temporary(_retry?.Kind) || _retry?.Kind == "unknown"));
+        var cause = TurnFailure.Describe(kind is "" or "unknown" && _retry is { } retry ? retry.Kind : kind, status);
+        return new(limit ?? ClaudeCli.Failed) { Failure = new(temporary, cause, _running.Count == 0 && !_background, !_begun && _running.Count == 0) };
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"^API Error: (?:Repeated )?(\d{3})\b")] private static partial System.Text.RegularExpressions.Regex ApiError();
+
     public void Accept(JsonElement row)
     {
         if (row.Str("session_id") is { Length: > 0 } session && session != id)
@@ -615,8 +671,9 @@ internal sealed class ClaudeStream(string id, Action sent, Action<string> update
             return;
         }
         Tokens.Accept(row);
-        if (row.Bool("is_error") || row.Str("error").Length > 0)
-            throw new ClaudeError(row.Str("error") == "authentication_failed" ? ClaudeCli.SignedOut : ClaudeCli.LimitIn(row) ?? ClaudeCli.Failed);
+        Observe(row);
+        // What the system tells names errors too that did not end the turn, such as one that Claude Code retries by itself.
+        if (row.Bool("is_error") || row.Str("error").Length > 0 && row.Str("type") != "system") throw Failure(row);
         if (!_sent && row.Str("session_id") == id)
         {
             _sent = true;

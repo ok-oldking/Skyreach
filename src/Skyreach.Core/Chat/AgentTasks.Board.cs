@@ -178,7 +178,7 @@ public sealed partial class AgentTasks
         if (before.Count > 0) earlier = before.Select(t => new AgentTaskAttempt(t.Message, Written(t.Written ?? "", t.Result), t.Problem ?? "") { Folder = FolderOf(t) }).ToList();
         if (ended == "completed" && result.Length > 0) return new(request, result, true, true) { Earlier = earlier, Folder = FolderOf(task) };
         // Outside the lock, because a relay reports to this class while it holds its own.
-        var written = task.Written ?? task.Here?.Written() ?? task.Relay?.Written ?? "";
+        var written = task.Written ?? task.Here?.Written() ?? task.WrittenSoFar;
         return new(request, ended == null ? Latest(written) : Written(written, result), ended != null, false) { Earlier = earlier, Folder = FolderOf(task), Steps = ended == null ? StepsOf(task) : [] };
     }
 
@@ -215,7 +215,7 @@ public sealed partial class AgentTasks
             ? Paused(first) ? Localization.Localizer.T("Queue paused by {0} · {1}", first.Label, first.Attention ?? first.Problem ?? "")
                 : Localization.Localizer.T("Waiting for {0}", first.Label)
             : task.Ticket?.Blocker is { } owner ? Localization.Localizer.T("Waiting for {0}", owner.Label) : "",
-        Continues = Before(task).Select(t => t.Id).ToList(), Tokens = Tokens(task), OwnTokens = task.Tokens ?? task.Relay?.Tokens, NeverSent = task.Delivery == Delivery.NotSent, Ran = Ran(task),
+        Continues = Before(task).Select(t => t.Id).ToList(), Tokens = Tokens(task), OwnTokens = task.Used, NeverSent = task.Delivery == Delivery.NotSent, Ran = Ran(task),
         Schedule = task.Scheduled?.Schedule ?? "", Here = task.Here != null, Step = StepOf(task),
         ResumeAt = task.ResumeAt, ResumeRetry = task.IsPostResetRetry ? task.ImmediateLimitRetries : 0,
         Overrides = task.Overrides, Effective = DisplayChoice(task), ModelNote = task.ModelNote,
@@ -232,6 +232,7 @@ public sealed partial class AgentTasks
 
     private static AgentStep? StepOf(AgentTask task) => task switch
     {
+        { Ended: null, Recovery: { } pause } => pause,
         { Ended: null, IntegrationStep: { } step } => step with { Text = Localization.Localizer.T(step.Text) },
         { Works: true, Note: "" } => task.Relay?.Step,
         _ => null
@@ -242,12 +243,12 @@ public sealed partial class AgentTasks
         var steps = task.Relay?.Steps ?? [];
         // Its turn is over, whatever the agent told last.
         if (!task.Works && steps.Any(s => s.Runs)) steps = steps.Select(s => s with { Runs = false }).ToList();
-        return task.IntegrationStep is { } own ? [.. steps, new("skyreach", Localization.Localizer.T(own.Text), own.Progress, null, true)] : steps;
+        return (task.IntegrationStep ?? task.Recovery) is { } own ? [.. steps, new("skyreach", Localization.Localizer.T(own.Text), own.Progress, null, true)] : steps;
     }
 
     private static TokenUse? Tokens(AgentTask task)
     {
-        var parts = Before(task).Where(t => t.Delivery != Delivery.NotSent).Append(task).Select(t => t.Tokens ?? t.Relay?.Tokens).ToList();
+        var parts = Before(task).Where(t => t.Delivery != Delivery.NotSent).Append(task).Select(t => t.Used).ToList();
         var known = parts.OfType<TokenUse>().ToList();
         if (known.Count == 0) return null;
         var sum = known.Aggregate((a, b) => a + b);

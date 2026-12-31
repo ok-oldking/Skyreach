@@ -212,6 +212,7 @@ public sealed partial class AgentTasks
             StartedAt = nowUtc,
             Run = task.Run, Overrides = task.Overrides,
             Earlier = task,
+            Recoveries = task.Recoveries,
             ResumeCount = task.ResumeCount + 1,
             ImmediateLimitRetries = task.ImmediateLimitRetries,
             ResumeDelivered = task.ResumeDelivered,

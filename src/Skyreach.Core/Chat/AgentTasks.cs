@@ -210,6 +210,15 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         public bool CountdownBegun;
         /// <summary>Concise user-language summary / key points shown on the draft card.</summary>
         public string DraftNotes = "";
+        /// <summary>How often Skyreach went on in its chat after a temporary error of the provider. It counts for the whole task.</summary>
+        public int Recoveries;
+        /// <summary>It waits a moment for the provider before it goes on in its chat. It keeps its place, its files and its chat meanwhile.</summary>
+        public volatile AgentStep? Recovery;
+        /// <summary>What its turns before the latest one used and wrote.</summary>
+        public volatile TokenUse? Spent;
+        public volatile string Drafted = "";
+        public TokenUse? Used => Tokens ?? (Spent is { } spent ? Relay?.Tokens is { } more ? spent + more : spent : Relay?.Tokens);
+        public string WrittenSoFar => Drafted.Length == 0 ? Relay?.Written ?? "" : Relay?.Written is { Length: > 0 } more ? Drafted + "\n\n" + more : Drafted;
         /// <summary>Its message is being written or was sent, so nothing about the request can change any more.</summary>
         public bool Composed;
         /// <summary>The files that it probably changes, with what that was worked out from.</summary>
@@ -222,7 +231,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             Added.AddRange(added);
             return this;
         }
-        public string State => Ended ?? (IsDraft ? (DispatchAt is { } sendAt ? $"pending dispatch (sends at {sendAt:O})" : Countdown is { } left ? $"pending dispatch (countdown {(CountdownBegun ? "paused" : "starts after the reply")}, {Math.Ceiling(left.TotalSeconds)}s left)" : "awaiting confirmation") : ResumeAt is { } at ? $"waiting for usage limit reset (resumes at {at:O})" : After is { } first ? $"waiting for task {first}" : Ticket?.Blocker is { } blocker ? $"waiting for task {blocker.Id} to finish with the same files or desktop" : Integrates.Length > 0 ? IntegrationStep?.Text ?? "waiting to start" : Note.Length > 0 ? Waiting(Note) : Followed || Relay is { OwnsRunningTask: true } or { RunsElsewhere: true } ? "working" : "waiting to start");
+        public string State => Ended ?? (IsDraft ? (DispatchAt is { } sendAt ? $"pending dispatch (sends at {sendAt:O})" : Countdown is { } left ? $"pending dispatch (countdown {(CountdownBegun ? "paused" : "starts after the reply")}, {Math.Ceiling(left.TotalSeconds)}s left)" : "awaiting confirmation") : ResumeAt is { } at ? $"waiting for usage limit reset (resumes at {at:O})" : After is { } first ? $"waiting for task {first}" : Ticket?.Blocker is { } blocker ? $"waiting for task {blocker.Id} to finish with the same files or desktop" : Integrates.Length > 0 ? IntegrationStep?.Text ?? "waiting to start" : Recovery is { } pause ? pause.Text : Note.Length > 0 ? Waiting(Note) : Followed || Relay is { OwnsRunningTask: true } or { RunsElsewhere: true } ? "working" : "waiting to start");
         public bool Works => Ended == null && !IsDraft && Relay is { OwnsRunningTask: true } or { RunsElsewhere: true };
         public bool CanSteer => Works && Relay!.CanSteer;
         /// <summary>In another app only the user can stop it. While it is being handed over, nobody knows yet.</summary>
@@ -343,7 +352,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
     /// <summary>A task still runs or its result is not in Skyreach's chat yet. Chats that Skyreach only follows do not count.</summary>
     public bool HasOpenTasks { get { lock (_gate) return _tasks.Any(t => t is { Followed: false, Reported: false }); } }
     /// <summary>Skyreach runs a task itself now, so it ends when Skyreach does.</summary>
-    public bool OwnsRunningTask { get { lock (_gate) return _tasks.Any(t => t is { Ended: null, Relay.OwnsRunningTask: true }); } }
+    public bool OwnsRunningTask { get { lock (_gate) return _tasks.Any(t => t is { Ended: null } && (t.Recovery != null || t.Relay is { OwnsRunningTask: true })); } }
 
     /// <summary>Go on waiting for the tasks from before Skyreach was closed.</summary>
     public void Start()
@@ -1623,6 +1632,8 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         if (message.Length is 0 or > AgentTools.MessageLimit) return new($"Write a message of at most {AgentTools.MessageLimit} characters.", true);
         // It may have been sent only a moment ago.
         for (var until = DateTime.UtcNow + SteerWait; task is { Ended: null, Works: false } && DateTime.UtcNow < until;) await Task.Delay(100, token);
+        if (task.Recovery != null)
+            return new($"Task {id} waits a moment after a temporary error of its provider and then goes on in the same chat by itself. Nothing was added. Add it again once task_status shows that it works.\n" + Details(task), true);
         if (task is { Ended: null, Works: false })
             return new($"Task {id} has not started yet, so there is nothing to steer. Nothing was added. " +
                 (task.CanStop ? "Stop it with stop_task and send the corrected task again.\n" : "Look at task_status again in a moment.\n") + Details(task), true);
@@ -1734,9 +1745,9 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         if (IsCodex(task.App) && task.Chat.Length > 0) try { Describe(task, await QueryAsync(task.App, "thread/read", new { threadId = task.Chat, includeTurns = false }, _shutdown.Token)); }
         catch (Exception error) when (error is CodexAppServerException or AgentError or OperationCanceledException or ObjectDisposedException) { }
         if (_closing) return;
-        if (result.Error != null) task.Written = TaskOutcome.Read(task.Relay?.Written ?? "").Result;
+        if (result.Error != null) task.Written = TaskOutcome.Read(task.WrittenSoFar).Result;
         // The model call that was cut off may never be counted.
-        if (task.Relay?.Tokens is { } tokens) task.Tokens = result.Error != null ? tokens with { AtLeast = true } : tokens;
+        if (task.Used is { } tokens) task.Tokens = result.Error != null ? tokens with { AtLeast = true } : tokens;
         if (task.Followed && result.Error is TooLong or CodexAppServerBackend.TimedOut) task.Problem = "Skyreach stopped following this after a long time. It may still be running.";
         else if (!task.Followed && result is { Sent: false, Unsure: true })
             task.Problem = "It is not certain whether the message was delivered. Look into the chat before anything is sent again. " + result.Error;

@@ -290,9 +290,10 @@ internal sealed class ClaudeTasks : IOtherAgent
             catch (OperationCanceledException) { return new(sent, "Stopped", answer); }
             catch (Exception error) when (error is ClaudeError or IOException or JsonException or System.ComponentModel.Win32Exception)
             {
-                Log.Warning($"{owner.Name} task failed ({error.GetType().Name}).");
-                var reason = error is ClaudeError ? (error.Message == ClaudeCli.SignedOut ? ClaudeAccounts.SignedOut(owner._account) : error.Message) : ClaudeCli.Failed;
-                return new(sent, reason, answer);
+                var failure = (error as ClaudeError)?.Failure;
+                Log.Warning($"{owner.Name} task failed ({error.GetType().Name})." + (failure == null ? "" : $" cause={failure.Cause} temporary={failure.Temporary} settled={failure.Settled} untouched={failure.Untouched}"));
+                var reason = failure is { Temporary: true } ? failure.Message : error is ClaudeError ? (error.Message == ClaudeCli.SignedOut ? ClaudeAccounts.SignedOut(owner._account) : error.Message) : ClaudeCli.Failed;
+                return new(sent, reason, answer, Failure: failure);
             }
             finally
             {

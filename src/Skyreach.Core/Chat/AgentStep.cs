@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Skyreach.Core.Localization;
 
 namespace Skyreach.Core.Chat;
 
@@ -82,11 +83,28 @@ internal sealed partial class AgentSteps
     }
 
     /// <param name="at">When it happened, or null for now. An agent can hand over old events again.</param>
-    public void Seen(string text = "", DateTime? at = null) => _now = new(text.Length > 0 ? text : _now?.Text ?? "", at ?? DateTime.UtcNow);
+    public void Seen(string text = "", DateTime? at = null)
+    {
+        _now = new(text.Length > 0 ? text : _beforeRetry ?? _now?.Text ?? "", at ?? DateTime.UtcNow);
+        _beforeRetry = null;
+    }
+
+    private volatile string? _beforeRetry;
+    /// <summary>The agent sends a request to its provider again by itself. That shows until anything else comes.</summary>
+    private void Retrying(string cause, double? attempt, double? most)
+    {
+        _beforeRetry ??= _now?.Text ?? "";
+        _now = new(attempt is { } number && most is { } all ? Localizer.T("Temporary API error ({0}), retry {1} of {2}", cause, number, all) : Localizer.T("Temporary API error ({0}), retrying", cause), DateTime.UtcNow);
+    }
+
+    /// <summary>Codex reports an error of its provider and goes on by itself.</summary>
+    public void CodexRetries(JsonElement error) => Retrying(CodexThreads.ErrorKind(error) is var (kind, status) ? TurnFailure.Describe(kind, status) : "", null, null);
 
     /// <summary>A row of Claude Code's output or transcript. Its notes about a command that still runs are no progress.</summary>
     public void Claude(JsonElement row)
     {
+        if (row.Str("subtype") == "api_retry")
+            Retrying(TurnFailure.Describe(row.Str("error"), row.Num("error_status") is { } status ? (int)status : null), row.Num("attempt"), row.Num("max_retries"));
         if (row.Str("type") is not ("assistant" or "user" or "stream_event" or "result")) return;
         DateTime? at = DateTime.TryParse(row.Str("timestamp"), System.Globalization.CultureInfo.InvariantCulture,
             System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out var time) ? time : null;

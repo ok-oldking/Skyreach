@@ -602,6 +602,41 @@ public sealed partial class AgentTasksTests : IDisposable
         Assert.Contains("All done.", (await ReportAsync(tasks)).Text);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ATemporaryErrorOfCodexGoesOnInTheSameChatOnlyWhenNoCommandRuns(bool finished)
+    {
+        var codex = new Codex(_wow) { Picked = false, RunsHere = true };
+        var clock = new HandClock(DateTimeOffset.UtcNow);
+        await using var tasks = new AgentTasks((_, _) => Task.FromResult<ICodexAppServer>(codex), _state, clock);
+        await Call(tasks, "send_task", new { chat = ChatId, message = "Work" });
+        await UntilAsync(() => tasks.Snapshot().Single().Stage == AgentTaskStage.Working);
+        int Turns() => codex.Calls.Count(c => c.Method == "thread/queue/start");
+        Assert.Equal(1, Turns());
+        object command = new { type = "commandExecution", id = "go", command = "dotnet build" };
+        codex.Notify("item/started", new { threadId = ChatId, turnId = "own", item = command });
+        if (finished) codex.Notify("item/completed", new { threadId = ChatId, turnId = "own", item = command });
+        codex.Notify("error", new { threadId = ChatId, turnId = "own", willRetry = true, error = new { message = "Reconnecting", codexErrorInfo = "serverOverloaded" } });
+        await UntilAsync(() => tasks.Snapshot().Single().Step?.Text.Contains("serverOverloaded") == true);
+        Assert.Equal(1, Turns());
+        codex.Notify("turn/completed", new { threadId = ChatId, turn = new { id = "own", status = "failed", error = new { message = "Overloaded", codexErrorInfo = "serverOverloaded" } } });
+        if (!finished)
+        {
+            await UntilAsync(() => tasks.Snapshot().Single().Ended != null);
+            Assert.Equal((AgentTaskStage.Failed, 1), (tasks.Snapshot().Single().Stage, Turns()));
+            return;
+        }
+        await UntilAsync(() => clock.WaitsFor(AgentTasks.RecoverAfter[0]));
+        clock.Advance(AgentTasks.RecoverAfter[0]);
+        await UntilAsync(() => Turns() == 2);
+        Assert.Equal(ChatId, codex.Called("thread/queue/start")!.Value.Str("threadId"));
+        Assert.Equal(AgentTasks.RecoverPrompt, codex.Sent);
+        codex.Say("4", "All done.");
+        codex.Notify("turn/completed", new { threadId = ChatId, turn = new { id = "own", status = "completed" } });
+        await UntilAsync(() => tasks.Snapshot().Single().Stage == AgentTaskStage.Completed);
+    }
+
     [Fact]
     public async Task DetailsShowTheStepsOfACodexTurnThatWritesNoText()
     {

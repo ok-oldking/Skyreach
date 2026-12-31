@@ -515,6 +515,8 @@ chat that fits decides, and a new chat uses automatic quota selection or the app
 
 A long chat (more than 100,000 tokens) that has rested as long as described in [One conversation](#one-conversation) gets no more tasks, because its agent would have to read all of it again.
 Skyreach starts a new chat with a note about the latest work and says so. A task that a usage limit interrupted goes on in its own chat.
+Claude Code and Codex repeat a request themselves when the API of the provider fails for a moment, and the task list shows that. If such a turn still ends with an error that the provider calls temporary, Skyreach goes on in the same chat
+after 30 seconds, 2 minutes and 4 minutes, at most three times for a task. The task keeps its account and its place in the queue. Skyreach does not go on by itself when it is not certain how far a command or background work got, and then says so.
 
 **The task list.** In the full view it sits above the conversation, in three parts:
 

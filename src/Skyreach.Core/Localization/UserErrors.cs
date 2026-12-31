@@ -35,7 +35,9 @@ public static partial class UserErrors
         "The message was not delivered.",
         "It is not certain whether the message was delivered. Look into the chat before anything is sent again.",
         "Codex could not do this:",
-        "Antigravity refused the message."
+        "Antigravity refused the message.",
+        Chat.AgentTasks.RecoverGaveUp,
+        Chat.AgentTasks.RecoverUnsafe
     ];
     /// <summary>What <see cref="Voice.RemoteSpeech"/> puts before its errors.</summary>
     private const string RemoteVoice = "Remote voice: ";
@@ -67,6 +69,7 @@ public static partial class UserErrors
         if (translated != message || HasChinese(message) || ChineseCatalog.Strings.ContainsKey(message)) return translated;
         if (Chat.ClaudeAccounts.IsMissingError(message) || Chat.ClaudeAccounts.IsSignedOutError(message)
             || message.StartsWith("The Codex account ", StringComparison.Ordinal)) return message;
+        if (Chat.TurnFailure.CauseIn(message) is { } cause) return Localizer.T(Chat.TurnFailure.Text, cause);
         if (message.IndexOf(RemoteVoice, StringComparison.Ordinal) is >= 0 and var at)
             return message.Contains("the key was refused", StringComparison.Ordinal) ? Localizer.T("The voice server refused the API key. Check it in Settings → Reading aloud.")
                 : Localizer.T("The voice server could not read this. Check it in Settings → Reading aloud. It said: {0}", message[(at + RemoteVoice.Length)..]);

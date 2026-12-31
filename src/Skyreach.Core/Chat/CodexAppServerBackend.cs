@@ -432,7 +432,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IVoiceCorrections
     {
         var turn = await RunTurnAsync(threadId, message, [], token, clientId: clientId, now: now);
         if (token.IsCancellationRequested || turn.Error == TimedOut) _server?.EndAll();
-        return await WithTokensAsync(threadId, new(turn.Sent, turn.Error ?? CodexThreads.Unanswered(turn.Answer), turn.Answer, Unsure: turn.Unsure), token);
+        return await WithTokensAsync(threadId, new(turn.Sent, turn.Error ?? CodexThreads.Unanswered(turn.Answer), turn.Answer, Unsure: turn.Unsure, Failure: turn.Failure), token);
     }
 
     /// <summary>Tells whether an app has the chat open. Null if that is unknown. Without it, every unfinished turn counts as running.</summary>
@@ -1494,7 +1494,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IVoiceCorrections
 
     // Read Aloud uses the last answer, while the overlay can also show progress.
     // Lost: Skyreach did not see the end, so the turn may still run. Unsure: Codex may have the message.
-    private sealed record TurnResult(bool Sent, string? Error, string Answer = "", bool Lost = false, bool Unsure = false);
+    private sealed record TurnResult(bool Sent, string? Error, string Answer = "", bool Lost = false, bool Unsure = false, TurnFailure? Failure = null);
 
     /// <summary>Queues a message and follows its reply, in the app that has the chat open or in Skyreach's own app server.</summary>
     private async Task<TurnResult> RunTurnAsync(string threadId, string text, IReadOnlyList<byte[]> pictures,
@@ -1872,6 +1872,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IVoiceCorrections
         var finals = new HashSet<string>();
         var previews = new Dictionary<string, string>();
         var order = new List<string>();
+        var working = new HashSet<string>();
+        var begun = false;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(ReplyLimit);
         try
@@ -1889,6 +1891,12 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IVoiceCorrections
                 var eventTurn = data.Str("turnId", data.Prop("turn").Str("id"));
                 if (turnId.Length > 0 && eventTurn.Length > 0 && eventTurn != turnId) continue;
                 _steps.Seen();
+                if (method is "item/started" or "item/completed" && data.Prop("item") is var any && any.Str("type") is not ("" or "userMessage"))
+                {
+                    begun = true;
+                    if (method == "item/completed") working.Remove(any.Str("id"));
+                    else if (CodexThreads.IsWork(any)) working.Add(any.Str("id"));
+                }
                 if (data.Str("itemId", data.Prop("item").Str("id")) is { Length: > 0 } itemId)
                 {
                     if (earlier.Contains(itemId))
@@ -1975,14 +1983,18 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IVoiceCorrections
                         replies[done.Str("id")] = done.Str("text");
                         Publish(string.Join("\n\n", order.Select(id => replies[id])));
                         break;
+                    case "error" when data.Bool("willRetry"):
+                        _steps.CodexRetries(data.Prop("error"));
+                        break;
                     case "turn/completed":
                         _ownTurn = null;
                         _steps.Finish();
+                        var failure = CodexThreads.Failure(data.Prop("turn"), working.Count == 0, !begun && replies.Count == 0);
                         // An answer that was ready before a message was added is a response of its own.
                         if (_taskSteered && order.Where(finals.Contains).ToList() is { Count: > 1 } several)
-                            return new TurnResult(true, CodexThreads.TurnError(data.Prop("turn")), string.Join("\n\n", several.Select(id => replies[id])));
+                            return new TurnResult(true, CodexThreads.TurnError(data.Prop("turn")), string.Join("\n\n", several.Select(id => replies[id])), Failure: failure);
                         var answer = order.LastOrDefault(id => !commentary.Contains(id) && !string.IsNullOrWhiteSpace(replies[id]));
-                        return new TurnResult(true, CodexThreads.TurnError(data.Prop("turn")), answer == null ? "" : replies[answer]);
+                        return new TurnResult(true, CodexThreads.TurnError(data.Prop("turn")), answer == null ? "" : replies[answer], Failure: failure);
                 }
             }
         }
@@ -2229,7 +2241,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IVoiceCorrections
 
 /// <summary>How a message to another chat ended. <paramref name="Message"/> is only filled in after a restart.</summary>
 /// <param name="Unsure">Nobody knows whether the message arrived, so it must not be sent again without a look.</param>
-internal sealed record RelayResult(bool Sent, string? Error, string Answer, string Message = "", bool Unsure = false);
+/// <param name="Failure">What the provider's error tells for certain. Only for a turn that Skyreach ran itself.</param>
+internal sealed record RelayResult(bool Sent, string? Error, string Answer, string Message = "", bool Unsure = false, TurnFailure? Failure = null);
 
 /// <summary>Reads app-server thread JSON.</summary>
 internal static class CodexThreads
@@ -2423,4 +2436,23 @@ internal static class CodexThreads
         "interrupted" => "Stopped",
         _ => turn.Prop("error").Str("message", "Codex could not finish the reply.")
     };
+
+    /// <summary>The kind that Codex gives an error, with the HTTP status when it names one.</summary>
+    public static (string Kind, int? Status) ErrorKind(JsonElement error)
+    {
+        var info = error.Prop("codexErrorInfo");
+        if (info.ValueKind == JsonValueKind.String) return (info.GetString()!, null);
+        if (info.ValueKind != JsonValueKind.Object || info.EnumerateObject().FirstOrDefault() is not { Value.ValueKind: JsonValueKind.Object } only) return ("", null);
+        return (only.Name, only.Value.Num("httpStatusCode") is { } status ? (int)status : null);
+    }
+
+    /// <summary>Codex has made its own retries when it ends a turn with one of these. Everything that it does not classify stays an ordinary error.</summary>
+    public static TurnFailure? Failure(JsonElement turn, bool settled, bool untouched)
+    {
+        if (turn.Str("status") != "failed") return null;
+        var (kind, status) = ErrorKind(turn.Prop("error"));
+        var temporary = kind is "serverOverloaded" or "internalServerError"
+            || kind is "httpConnectionFailed" or "responseStreamConnectionFailed" or "responseStreamDisconnected" or "responseTooManyFailedAttempts" && (status is not { } code || TurnFailure.IsTemporary(code));
+        return new(temporary, TurnFailure.Describe(kind, status), settled, untouched);
+    }
 }
