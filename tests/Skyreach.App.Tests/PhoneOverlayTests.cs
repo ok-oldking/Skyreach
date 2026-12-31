@@ -88,7 +88,6 @@ public partial class CompanionOverlayTests
         Assert.Equal(width, s.Window.Bounds.Width);
         Assert.Null(s.Window.FindControl<Button>("PhoneAudioButton"));
         var picker = s.Window.FindControl<Button>("MicrophonePicker")!;
-        var free = s.Window.FindControl<Button>("FreeMicButton")!;
         var mic = s.Window.FindControl<Button>("Mic")!;
         var speaker = s.Window.FindControl<Control>("ReadAloudSwitch")!;
         var send = s.Window.FindControl<Button>("SendButton")!;
@@ -128,7 +127,6 @@ public partial class CompanionOverlayTests
             Assert.Equal(pc, s.Vm.PcAudio);
             Assert.Equal(pc ? localHint : "Ask anything", input.PlaceholderText);
             Assert.Null(speaker);
-            Assert.False(free.IsEffectivelyVisible);
             Assert.True(mic.IsEffectivelyVisible);
             Assert.Equal(owner == "phone", peer.AcceptsAudio);
             Assert.True(picker.IsEffectivelyVisible && picker.IsEffectivelyEnabled);

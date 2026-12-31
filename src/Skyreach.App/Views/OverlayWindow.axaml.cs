@@ -161,36 +161,6 @@ public partial class OverlayWindow : Window
         Pet.ContextMenu = _audioMenu;
         _audioMenu.Opening += (_, _) => BuildAudioMenu();
         MicrophonePicker.Flyout = SceneMenu.Create(vm, () => VirtualMicSettingsRequested?.Invoke());
-        FreeMicButton.Click += (_, _) => { if (vm.StopVisible) vm.ToggleFreeMicCommand.Execute(null); };
-        IPointer? pressed = null;
-        ulong down = 0;
-        bool ending = false;
-        Mic.AddHandler(PointerPressedEvent, (_, e) =>
-        {
-            if (!e.GetCurrentPoint(Mic).Properties.IsLeftButtonPressed || pressed != null) return;
-            e.Handled = true;
-            pressed = e.Pointer;
-            pressed.Capture(Mic);
-            down = e.Timestamp;
-            ending = vm.RecordingNow;
-            if (ending) vm.EndTalk("draft");
-            else vm.BeginTalk(draft: true);
-        }, RoutingStrategies.Tunnel);
-        Mic.AddHandler(PointerReleasedEvent, (_, e) =>
-        {
-            if (pressed != e.Pointer) return;
-            e.Handled = true;
-            pressed = null;
-            e.Pointer.Capture(null);
-            if (ending) return;
-            if (!new Rect(Mic.Bounds.Size).Contains(e.GetPosition(Mic))) vm.EndTalk("cancel");
-            else if (e.Timestamp - down >= 350) vm.EndTalk("send");
-        }, RoutingStrategies.Tunnel);
-        Mic.PointerCaptureLost += (_, _) =>
-        {
-            if (pressed != null && !ending) vm.EndTalk("cancel");
-            pressed = null;
-        };
         SetPetHeight(host.Settings.PetHeight);
         MinWidth = MinimumViewWidth;
         Pet.PointerWheelChanged += ZoomPet;

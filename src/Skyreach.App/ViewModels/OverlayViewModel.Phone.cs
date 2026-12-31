@@ -62,7 +62,6 @@ public sealed partial class OverlayViewModel
         ? T("Connected to {0} · {1}", phone.DeviceName, AudioStatus)
         : T("Phone disconnected · Computer audio");
     public bool CanUseMic => !MicPanel.Waiting || IsDictating;
-    public string DictateTip => CanUseMic ? T("Dictate (click again to stop)") : MicPanel.Status;
     public string PetTip => PhoneStatus + "\n" +
         T("Right-click to choose the microphone and speaker") + "\n" + T("Scroll to resize the pet");
     internal bool RecordingNow => IsDictating || _phoneAudio?.Recording == true;
@@ -229,7 +228,6 @@ public sealed partial class OverlayViewModel
         OnPropertyChanged(nameof(FreeMicTip));
         OnPropertyChanged(nameof(FreeMicSelected));
         OnPropertyChanged(nameof(CanUseMic));
-        OnPropertyChanged(nameof(DictateTip));
         OnPropertyChanged(nameof(ComposerHint));
         OnPropertyChanged(nameof(HasPhoneAudioControl));
         OnPropertyChanged(nameof(CanSwitchAudio));

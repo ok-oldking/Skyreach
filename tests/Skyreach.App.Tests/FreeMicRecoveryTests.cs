@@ -113,7 +113,7 @@ public partial class CompanionOverlayTests
     {
         var microphone = await LoseMicrophoneAsync(host, vm);
         var warning = vm.Status;
-        vm.ToggleDictationCommand.Execute(null);
+        vm.ToggleTalk();
         Assert.False(vm.IsDictating);
         await Task.Delay(200);
         Assert.Equal("Free mic · disconnected, waiting for Synthetic", vm.FreeMicStatus);

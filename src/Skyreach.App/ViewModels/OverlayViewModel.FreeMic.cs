@@ -31,7 +31,7 @@ public sealed partial class OverlayViewModel
 
 
     public bool ShowFreeMicStatus => FreeMicOn && !IsDictating;
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(FreeMicTip))] private string _freeMicStatus = "";
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(FreeMicTip), nameof(MicTip))] private string _freeMicStatus = "";
     /// <summary>Free mic is on, but does not listen at the moment.</summary>
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(SpeakFreely), nameof(ComposerHint))] private bool _freeMicWaiting;
     /// <summary>The user can talk without holding a key.</summary>
@@ -230,7 +230,7 @@ public sealed partial class OverlayViewModel
         _freeMicStarting = false;
         RememberFreeMic(true);
         StartFreeMic();
-        AnnounceProactive(T("Free mic is on. {0} turns it off.", Settings.HotkeyFreeMic.Length > 0 ? Settings.HotkeyFreeMic : T("The free mic button")));
+        AnnounceProactive(T("Free mic is on. {0} turns it off.", Settings.HotkeyFreeMic.Length > 0 ? Settings.HotkeyFreeMic : T("The microphone button")));
     }
 
     private void StartFreeMic()

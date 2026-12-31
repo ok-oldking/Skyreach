@@ -89,8 +89,8 @@ transcript is available, the bubble keeps the **Voice message** label.
 Codex can keep the audio and transcript in chat history. Skyreach removes its temporary
 attachment after the turn.
 
-Hold a shortcut to send on release. To prepare a draft, click the microphone to
-start and click again to stop. Add text and press **Send**, or
+Hold the talk key to record and release it to send. If Skyreach keeps a recording as a
+draft, for example after a very long one, add text and press **Send**, or
 remove the recording by clicking its **×**.
 
 Skyreach opens the microphone in the communications mode of Windows, as calling apps
@@ -250,7 +250,10 @@ Skyreach leaves browser profiles untouched.
 Just speak: there is no key to hold. Each time you pause for about two seconds, Skyreach sends what you said.
 After more than 5 seconds of speech the pause may be longer, up to 3 seconds after 25 seconds. Messages take along
 [what you pasted](#paste-pictures-files-and-text), but no picture of the screen; see [Automatic screenshots](#automatic-screenshots). Free mic is on by
-default. Press **Right Ctrl**, or click the **sound wave** beside the microphone button, to turn it off or on.
+default. Press **Right Ctrl**, or click the **microphone button** next to the message box, to turn it off or on.
+The button shows the current mode: a sound wave with **Free mic**, or a microphone with **Hold Right Alt to talk** and the talk
+key that you chose. A click only switches between the two. The button never records, also when you hold it. During a
+recording with the talk key a click changes nothing.
 Skyreach remembers your choice. A reply that is read aloud pauses while you speak, with free mic or the talk key, and
 then continues where it was. A new reply waits until you are done and the one before it has ended. What you say joins the
 task Codex is working on, without stopping it. If the task cannot take it, because another app runs it, your message is
@@ -312,12 +315,12 @@ and its own words.
 While you speak, with free mic or the talk key, the overlay shows a waveform of your voice and the length of this recording. It
 starts from 00:00 for each one and does not count the time in which free mic only listens.
 
-The button is blue while free mic listens, solid and pulsing while it hears you, and amber while it waits. The
-status is in its tooltip. Skyreach closes the microphone while the
+The button is blue in free mic mode and shows the waveform while it hears you. Its tooltip tells what free mic does, for
+example that it waits. Skyreach closes the microphone while the
 overlay is hidden or minimized, and after ten minutes without speech, mouse, keyboard or controller input. It opens
 again when you are back. The overlay does not hide by itself while free mic listens. The talk keys keep working.
 If the microphone is disconnected while free mic is on, free mic waits for that same microphone and continues by itself
-within seconds after it is back. The button is amber and the status names the microphone. Skyreach does not switch to another one meanwhile.
+within seconds after it is back. The tooltip of the button and the status name the microphone. Skyreach does not switch to another one meanwhile.
 Turn free mic off to stop waiting, or choose another microphone in **Settings → Recording**. A sentence that the disconnection cut off is not sent.
 After three minutes of speech without such a pause, Skyreach stops and keeps the recording as a draft for you to check.
 

@@ -68,7 +68,7 @@ public partial class CompanionOverlayTests
         // No check runs here: the first sound itself has to hold it.
         if (microphone != null) microphone.Speak(1);
         else if (way == "hold") hotkeys.Press();
-        else vm.ToggleDictationCommand.Execute(null);
+        else vm.ToggleTalk();
         await Until(() => countdown.Held);
         Assert.True(countdown.Task.CountdownPaused);
         countdown.Pass(100);
@@ -81,7 +81,7 @@ public partial class CompanionOverlayTests
         else if (way == "hold") hotkeys.Release();
         else
         {
-            vm.ToggleDictationCommand.Execute(null);
+            vm.ToggleTalk();
             await Until(() => vm.HasRecording);
             countdown.Pass(100);
             Assert.True(countdown.Held);
@@ -143,7 +143,7 @@ public partial class CompanionOverlayTests
         countdown.Pass(18);
         if (microphone != null) microphone.Speak(1);
         else if (what == "short") hotkeys.Press();
-        else vm.ToggleDictationCommand.Execute(null);
+        else vm.ToggleTalk();
         await Until(() => countdown.Held);
         if (what == "noise") vm.OnUtteranceRejected(1, "no speech");
         else if (what == "closed") vm.StopFreeMic();
@@ -152,7 +152,7 @@ public partial class CompanionOverlayTests
         {
             await Until(() => vm.IsListening);
             await Task.Delay(550);
-            vm.ToggleDictationCommand.Execute(null);
+            vm.ToggleTalk();
             await Until(() => vm.HasRecording);
             vm.RemoveRecordingCommand.Execute(null);
         }

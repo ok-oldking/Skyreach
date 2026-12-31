@@ -38,7 +38,6 @@
         <c:LevelWave Width="52" Height="20" Heard="True" Levels="{Binding RecordingLevels}" Shift="{Binding RecordingShift}" />
         <TextBlock Text="{Binding RecordingLabel}" FontSize="13" VerticalAlignment="Center" />
         <TextBlock Text="{Binding ElapsedTime}" FontFeatures="tnum" FontSize="13" VerticalAlignment="Center" />
-        <Border Width="9" Height="9" Background="{StaticResource TextBrush}" CornerRadius="2" VerticalAlignment="Center" />
       </StackPanel>
     </DataTemplate>
     <!-- What the agent says before its answer, a little fainter because the answer takes its place. -->
@@ -695,14 +694,12 @@
     </Style>
     <Style Selector="Button.record">
       <Setter Property="Height" Value="30" />
-      <Setter Property="MinWidth" Value="30" />
-      <Setter Property="Padding" Value="0" />
-      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Padding" Value="10,0" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="BorderBrush" Value="Transparent" />
       <Setter Property="HorizontalContentAlignment" Value="Center" />
     </Style>
     <Style Selector="Button.record.active">
-      <Setter Property="Padding" Value="10,0" />
-      <Setter Property="BorderThickness" Value="1" />
       <Setter Property="BorderBrush" Value="{StaticResource AccentDeepBrush}" />
       <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
     </Style>
@@ -1191,59 +1188,57 @@
                 </Grid>
               </StackPanel>
             </Panel>
-            <StackPanel x:Name="ComposerTools" HorizontalAlignment="Right" Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Bottom" Margin="0,0,0,5">
-              <Button x:Name="FreeMicButton" Classes="chip record active" IsVisible="{Binding StopVisible}"
-                      Classes.hearing="{Binding IsTakingSpeech}" ToolTip.Tip="{l:Tr 'Stop free mic'}"
-                      AutomationProperties.Name="{l:Tr 'Stop free mic'}">
+            <!-- The mic button takes the room that the others leave. -->
+            <Grid x:Name="ComposerTools" HorizontalAlignment="Right" Grid.Column="2" ColumnDefinitions="*,Auto" ColumnSpacing="4" VerticalAlignment="Bottom" Margin="0,0,0,5">
+              <!-- Free mic or hold to talk. A click only changes the mode. -->
+              <Button x:Name="Mic" Classes="chip record" Classes.active="{Binding StopVisible}" Classes.hearing="{Binding IsTakingSpeech}"
+                      Command="{Binding SwitchMicModeCommand}" ToolTip.Tip="{Binding MicTip}" AutomationProperties.Name="{Binding MicName}">
                 <Panel>
-                  <TextBlock Text="{Binding StopLabel}" IsVisible="{Binding !IsTakingSpeech}" FontSize="13" VerticalAlignment="Center" />
+                  <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6" IsVisible="{Binding !IsTakingSpeech}">
+                    <c:AudioIcon x:Name="HoldIcon" IsVisible="{Binding !StopVisible}" Kind="Microphone" Width="18" Height="18" VerticalAlignment="Center" />
+                    <PathIcon x:Name="FreeMicIcon" IsVisible="{Binding StopVisible}" Data="{StaticResource IconFreeMic}" Width="15" Height="15" VerticalAlignment="Center" />
+                    <!-- The name of a long shortcut gets smaller, so that all of it can be read. -->
+                    <Viewbox Grid.Column="1" StretchDirection="DownOnly" MaxWidth="210" VerticalAlignment="Center">
+                      <TextBlock x:Name="MicModeText" Text="{Binding MicLabel}" FontSize="13" />
+                    </Viewbox>
+                  </Grid>
                   <ContentControl Content="{Binding}" ContentTemplate="{StaticResource RecordingButtonContent}" IsVisible="{Binding IsTakingSpeech}" />
                 </Panel>
               </Button>
-              <Button x:Name="Mic" AutomationProperties.Name="{Binding DictateTip}" IsVisible="{Binding !StopVisible}"
-                      Classes="chip record" Classes.active="{Binding TalkActive}" Classes.hearing="{Binding IsTakingSpeech}"
-                      IsEnabled="{Binding CanUseMic}" Command="{Binding ToggleDictationCommand}"
-                      ToolTip.Tip="{l:Tr 'Hold to send. Click twice to record a draft.'}">
-                <Panel>
-                  <c:AudioIcon IsVisible="{Binding !TalkActive}" Kind="Microphone" Width="19" Height="19" />
-                  <Panel IsVisible="{Binding TalkActive}">
-                    <TextBlock Text="{Binding TalkLabel}" IsVisible="{Binding !IsTakingSpeech}" />
-                    <ContentControl Content="{Binding}" ContentTemplate="{StaticResource RecordingButtonContent}" IsVisible="{Binding IsTakingSpeech}" />
-                  </Panel>
-                </Panel>
-              </Button>
-              <Button x:Name="MicrophonePicker" Classes="chip" Height="30" Padding="9,0" Background="{StaticResource DeviceBrush}"
-                      AutomationProperties.Name="{Binding DeviceTip}">
-                <ToolTip.Tip>
-                  <ToolTip IsHitTestVisible="False" Content="{Binding DeviceTip}" />
-                </ToolTip.Tip>
-                <StackPanel Orientation="Horizontal" Spacing="7">
+              <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4">
+                <Button x:Name="MicrophonePicker" Classes="chip" Height="30" Padding="9,0" Background="{StaticResource DeviceBrush}"
+                        AutomationProperties.Name="{Binding DeviceTip}">
+                  <ToolTip.Tip>
+                    <ToolTip IsHitTestVisible="False" Content="{Binding DeviceTip}" />
+                  </ToolTip.Tip>
+                  <StackPanel Orientation="Horizontal" Spacing="7">
+                    <Panel>
+                      <c:AudioIcon Kind="{Binding RecordingDevice.Icon}" Width="18" Height="18" />
+                      <Ellipse Width="8" Height="8" Fill="{StaticResource WarningBrush}" Margin="0,-1,-4,0"
+                               HorizontalAlignment="Right" VerticalAlignment="Top" IsVisible="{Binding RecordingDevice.Disconnected}" />
+                    </Panel>
+                    <c:AudioIcon Kind="Cable" Foreground="{StaticResource AccentBrush}" Width="18" Height="18" IsVisible="{Binding MicPanel.Requested}" />
+                    <Border Width="1" Height="15" VerticalAlignment="Center" Background="{StaticResource FaintTextBrush}" />
+                    <Panel>
+                      <c:AudioIcon Kind="{Binding ReadingDevice.Icon}" Width="18" Height="18" />
+                      <Ellipse Width="8" Height="8" Fill="{StaticResource WarningBrush}" Margin="0,-1,-4,0"
+                               HorizontalAlignment="Right" VerticalAlignment="Top" IsVisible="{Binding ReadingDevice.Disconnected}" />
+                    </Panel>
+                    <PathIcon Data="{StaticResource IconChevronDown}" Width="8" Height="8" Foreground="{StaticResource MutedTextBrush}" />
+                  </StackPanel>
+                </Button>
+                <ToggleButton x:Name="AutoScreenshotsSwitch" Classes="icon" IsVisible="{Binding HasAutoScreenshots}" IsChecked="{Binding AutoScreenshots}"
+                              ToolTip.Tip="{Binding AutoScreenshotsTip}" AutomationProperties.Name="{l:Tr 'Auto screenshots'}">
                   <Panel>
-                    <c:AudioIcon Kind="{Binding RecordingDevice.Icon}" Width="18" Height="18" />
-                    <Ellipse Width="8" Height="8" Fill="{StaticResource WarningBrush}" Margin="0,-1,-4,0"
-                             HorizontalAlignment="Right" VerticalAlignment="Top" IsVisible="{Binding RecordingDevice.Disconnected}" />
+                    <PathIcon Data="{StaticResource IconCamera}" IsVisible="{Binding AutoScreenshots}" />
+                    <PathIcon Data="{StaticResource IconCameraOff}" IsVisible="{Binding !AutoScreenshots}" />
                   </Panel>
-                  <c:AudioIcon Kind="Cable" Foreground="{StaticResource AccentBrush}" Width="18" Height="18" IsVisible="{Binding MicPanel.Requested}" />
-                  <Border Width="1" Height="15" VerticalAlignment="Center" Background="{StaticResource FaintTextBrush}" />
-                  <Panel>
-                    <c:AudioIcon Kind="{Binding ReadingDevice.Icon}" Width="18" Height="18" />
-                    <Ellipse Width="8" Height="8" Fill="{StaticResource WarningBrush}" Margin="0,-1,-4,0"
-                             HorizontalAlignment="Right" VerticalAlignment="Top" IsVisible="{Binding ReadingDevice.Disconnected}" />
-                  </Panel>
-                  <PathIcon Data="{StaticResource IconChevronDown}" Width="8" Height="8" Foreground="{StaticResource MutedTextBrush}" />
-                </StackPanel>
-              </Button>
-              <ToggleButton x:Name="AutoScreenshotsSwitch" Classes="icon" IsVisible="{Binding HasAutoScreenshots}" IsChecked="{Binding AutoScreenshots}"
-                            ToolTip.Tip="{Binding AutoScreenshotsTip}" AutomationProperties.Name="{l:Tr 'Auto screenshots'}">
-                <Panel>
-                  <PathIcon Data="{StaticResource IconCamera}" IsVisible="{Binding AutoScreenshots}" />
-                  <PathIcon Data="{StaticResource IconCameraOff}" IsVisible="{Binding !AutoScreenshots}" />
-                </Panel>
-              </ToggleButton>
-              <Button x:Name="SendButton" Classes="primary" Width="30" Height="30" CornerRadius="15" Command="{Binding SendCommand}" ToolTip.Tip="{Binding SendTip}" AutomationProperties.Name="{Binding SendTip}" IsDefault="False">
-                <PathIcon Data="{StaticResource IconSend}" Width="15" Height="15" />
-              </Button>
-            </StackPanel>
+                </ToggleButton>
+                <Button x:Name="SendButton" Classes="primary" Width="30" Height="30" CornerRadius="15" Command="{Binding SendCommand}" ToolTip.Tip="{Binding SendTip}" AutomationProperties.Name="{Binding SendTip}" IsDefault="False">
+                  <PathIcon Data="{StaticResource IconSend}" Width="15" Height="15" />
+                </Button>
+              </StackPanel>
+            </Grid>
             </Grid>
           </c:ShrinkStack>
         </Border>

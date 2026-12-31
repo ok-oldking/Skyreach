@@ -167,7 +167,7 @@ public partial class CompanionOverlayTests
             window.Show();
             Control Shown() => vm.IsSmallView && !vm.ShowComposer
                 ? Assert.Single(window.GetVisualDescendants().OfType<RecordingMeter>(), m => m.IsEffectivelyVisible)
-                : vm.FreeMicOn ? window.FreeMicButton : window.Mic;
+                : window.Mic;
             void Fits()
             {
                 var meter = Shown();
@@ -182,7 +182,7 @@ public partial class CompanionOverlayTests
                 await Drawn();
                 Assert.DoesNotContain(window.GetVisualDescendants().OfType<LevelWave>(), m => m.IsEffectivelyVisible);
                 await Until(() => vm.ListeningState == "listening");
-                Assert.Equal(language == "zh" ? "自由麦 ■" : "Free mic ■", vm.StopLabel);
+                Assert.Equal(language == "zh" ? "自由麦克风" : "Free mic", vm.MicLabel);
                 if (expanded) Look(window, $"audio-free-{language}");
                 microphone.Speak(0.5);
                 await Until(() => vm.IsTakingSpeech);
@@ -243,11 +243,11 @@ public partial class CompanionOverlayTests
             void Shows(bool inBox, Size size)
             {
                 var meter = Assert.Single(window.GetVisualDescendants().OfType<LevelWave>(), w => w.IsEffectivelyVisible);
-                Assert.True(In(vm.FreeMicOn ? window.FreeMicButton : window.Mic).Contains(In(meter)));
+                Assert.True(In(window.Mic).Contains(In(meter)));
                 Assert.Equal(inBox, vm.BoxIsEmpty);
                 Assert.Equal(size, composer.Bounds.Size);
                 Assert.False(HintShows());
-                Assert.Equal(!vm.FreeMicOn, window.FindControl<Button>("Mic")!.IsEffectivelyVisible);
+                Assert.True(window.Mic.IsEffectivelyVisible);
                 Assert.All(new[] { "AutoScreenshotsSwitch", "MicrophonePicker", "SendButton" },
                     name => Assert.True(window.GetVisualDescendants().OfType<Control>().Single(c => c.Name == name).IsEffectivelyVisible, name));
             }
@@ -268,31 +268,27 @@ public partial class CompanionOverlayTests
                 var (empty, size, height) = (draft.Length == 0, composer.Bounds.Size, window.Bounds.Height);
                 Quiet(!empty, size);
 
-                // Hold-to-talk and the microphone button say how to stop.
-                foreach (var button in new[] { false, true })
-                {
-                    // Every recording clears it.
-                    vm.Status = "";
-                    await Drawn();
-                    height = window.Bounds.Height;
-                    if (button) vm.ToggleDictationCommand.Execute(null);
-                    else keys.Press();
-                    await Until(() => vm.IsListening);
-                    await Drawn();
-                    Shows(empty, size);
-                    Assert.Equal(height, window.Bounds.Height);
-                    Assert.NotEqual(idle, vm.ComposerHint);
-                    Assert.Single(window.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == vm.ComposerHint && t.IsEffectivelyVisible && t.Opacity > 0);
-                    Assert.Equal((empty, draft), (dictation.IsEffectivelyVisible, input.Text));
-                    Assert.True(input.IsEffectivelyVisible);
-                    Look(window, $"box-{(button ? "button" : "held")}-{language}-{(empty ? "empty" : "draft")}");
-                    vm.CancelTalking();
-                    if (!button) keys.Release();
-                    await Until(() => !vm.IsDictating);
-                    await Drawn();
-                    Quiet(!empty, size);
-                    Assert.Equal(draft, vm.ComposerText);
-                }
+                // Hold-to-talk says how to stop.
+                // Every recording clears it.
+                vm.Status = "";
+                await Drawn();
+                height = window.Bounds.Height;
+                keys.Press();
+                await Until(() => vm.IsListening);
+                await Drawn();
+                Shows(empty, size);
+                Assert.Equal(height, window.Bounds.Height);
+                Assert.NotEqual(idle, vm.ComposerHint);
+                Assert.Single(window.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == vm.ComposerHint && t.IsEffectivelyVisible && t.Opacity > 0);
+                Assert.Equal((empty, draft), (dictation.IsEffectivelyVisible, input.Text));
+                Assert.True(input.IsEffectivelyVisible);
+                Look(window, $"box-held-{language}-{(empty ? "empty" : "draft")}");
+                vm.CancelTalking();
+                keys.Release();
+                await Until(() => !vm.IsDictating);
+                await Drawn();
+                Quiet(!empty, size);
+                Assert.Equal(draft, vm.ComposerText);
 
                 // Free mic: the box still takes what is typed, and typing moves the recording out of the way.
                 var opened = microphone.Opened.Count;

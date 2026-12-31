@@ -1,3 +1,4 @@
+using CommunityToolkit.Mvvm.Input;
 using Skyreach.App.Services;
 using static Skyreach.Core.Localization.Localizer;
 
@@ -14,16 +15,51 @@ public sealed partial class OverlayViewModel
         AudioOwner?.State ?? (FreeMicWaiting ? "waiting" : FreeMicHearing ? "hearing" :
         _freeMicStarting ? "starting" : "listening");
     public string RecordingLabel => Instance.Language == "zh" ? T("Recording now") : T("Recording");
-    /// <summary>The microphone of a phone takes up to a second and a half to open. Words before that are lost.</summary>
-    public string TalkLabel => AudioOwner?.State == "starting" ? T("Starting…") + " ■" : "■";
-    public string StopLabel => ListeningState switch
+    /// <summary>
+    /// The one microphone button switches between free mic and hold to talk, and never records. Its label is the mode. Only the
+    /// microphone of a phone takes up to a second and a half to open, and words before that are lost.
+    /// </summary>
+    public string MicLabel => StopVisible ? T("Free mic")
+        : AudioOwner?.State == "starting" ? T("Starting…")
+        : Settings.HotkeyTalk.Length > 0 ? T("Hold {0} to talk", Settings.HotkeyTalk) : T("Hold to talk");
+    /// <summary>What free mic does right now, and what a click does.</summary>
+    public string MicTip
     {
-        "hearing" => T("Recording now"),
-        "listening" => T("Free mic ■"),
-        "transcribing" => T("Transcribing…") + " ■",
-        "starting" => T("Starting…") + " ■",
-        _ => T("Waiting…") + " ■"
-    };
+        get
+        {
+            if (!StopVisible)
+            {
+                var click = TipWithKey(T("Click to switch to free mic"), Settings.HotkeyFreeMic);
+                return Settings.HotkeyTalk.Length > 0 ? click : T("Choose a key to hold in Settings, Shortcuts") + "\n" + click;
+            }
+            var status = FreeMicOn && !WaitingForInput ? FreeMicStatus : ListeningState switch
+            {
+                "hearing" => T("Free mic · hearing you…"),
+                "listening" => T("Free mic · listening"),
+                "transcribing" => T("Transcribing…"),
+                "starting" => T("Starting…"),
+                _ => WaitingForInput ? FreeMicTip : T("Free mic · waiting")
+            };
+            return status + "\n" + TipWithKey(T("Click to switch to hold to talk"), Settings.HotkeyFreeMic);
+        }
+    }
+    /// <summary>For a screen reader: the mode, and that the button changes it.</summary>
+    public string MicName => MicLabel + ". " + (StopVisible ? T("Click to switch to hold to talk") : T("Click to switch to free mic"));
+    /// <summary>A recording with the talk key goes on in its mode until the key is released and the words are sent.</summary>
+    internal bool CanSwitchMicMode => !SwitchingAudio && (StopVisible || !RecordingNow);
+
+    [RelayCommand]
+    private void SwitchMicMode()
+    {
+        if (CanSwitchMicMode) ToggleFreeMic();
+    }
+
+    private void ShowMicMode()
+    {
+        OnPropertyChanged(nameof(MicLabel));
+        OnPropertyChanged(nameof(MicTip));
+        OnPropertyChanged(nameof(MicName));
+    }
 
     internal void RefreshScene()
     {
@@ -31,10 +67,9 @@ public sealed partial class OverlayViewModel
         RefreshDevices();
         OnPropertyChanged(nameof(Muted));
         OnPropertyChanged(nameof(StopVisible));
-        OnPropertyChanged(nameof(StopLabel));
         OnPropertyChanged(nameof(RecordingLabel));
         OnPropertyChanged(nameof(TalkActive));
-        OnPropertyChanged(nameof(TalkLabel));
+        ShowMicMode();
         foreach (var phone in _connectedPhones) phone.NotifyAudio();
     }
 
@@ -134,7 +169,7 @@ public sealed partial class OverlayViewModel
     {
         if (_remoteTalk == phone) EndTalk(action);
     }
-    internal void BeginTalk(bool draft = false, PhoneSpeech? remote = null)
+    internal void BeginTalk(PhoneSpeech? remote = null)
     {
         if (StopVisible || SwitchingAudio || !CanUseMic || RecordingNow || _holding || HasRecording) return;
         if (remote != null && !PcAudio) return;
@@ -143,8 +178,8 @@ public sealed partial class OverlayViewModel
         {
             if (phone.StartDesktopTurn() != null) return;
         }
-        else StartDictation(!draft, draft ? TimeSpan.FromSeconds(1) : default);
-        _holding = !draft && RecordingNow;
+        else StartDictation();
+        _holding = RecordingNow;
     }
 
     internal void EndTalk(string action)

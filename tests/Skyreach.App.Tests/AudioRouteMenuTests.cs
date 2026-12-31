@@ -43,46 +43,6 @@ public partial class CompanionOverlayTests
     private static MicInput Checked(VirtualMicPanel panel) => panel.Inputs().Concat(panel.PhoneInputs()).Single(i => i.Selected);
 
     [Fact]
-    public Task SceneClickTwiceKeepsADraftAndStopIsOneClick() => Run(async (host, vm, _) =>
-    {
-        host.Settings.SttBackend = "codex";
-        var window = new OverlayWindow(host, vm) { KeepPosition = true, Width = 700 };
-        try
-        {
-            window.Show();
-            await Drawn();
-            void Tap(Button b)
-            {
-                var point = b.TranslatePoint(new Point(12, 12), window)!.Value;
-                window.MouseDown(point, MouseButton.Left);
-                window.MouseUp(point, MouseButton.Left);
-            }
-            Tap(window.Mic);
-            await Until(() => vm.IsListening);
-            Tap(window.Mic);
-            await Until(() => vm.HasRecording);
-            Assert.False(vm.IsDictating);
-            vm.RemoveRecordingCommand.Execute(null);
-            await Drawn();
-            Tap(window.MicrophonePicker);
-            await Drawn();
-            var menu = Assert.IsType<Flyout>(window.MicrophonePicker.Flyout);
-            Assert.True(menu.IsOpen);
-            PressScene(Assert.Single(SceneButtons(menu), b => AutomationProperties.GetName(b) == Localizer.T("Free mic")));
-            await Drawn();
-            Assert.True(menu.IsOpen);
-            menu.Hide();
-            await Drawn();
-            Assert.False(window.Mic.IsEffectivelyVisible);
-            Assert.True(window.FreeMicButton.IsEffectivelyVisible);
-            Tap(window.FreeMicButton);
-            await Drawn();
-            Assert.False(vm.StopVisible || window.FreeMicButton.IsEffectivelyVisible);
-        }
-        finally { window.Close(); }
-    });
-
-    [Fact]
     public Task SceneSharingNeedsConsentAndACableButOrdinaryCaptureDoesNot() => Run((host, vm, _) =>
     {
         ((SyntheticMicrophone)host.Platform.Microphone).VirtualMic = new TestCable();
@@ -183,7 +143,7 @@ public partial class CompanionOverlayTests
         }
         Assert.Equal("starting", phone.State);
         Assert.True(vm.TalkActive && !vm.IsTakingSpeech);
-        Assert.Equal("Starting… ■", vm.TalkLabel);
+        Assert.Equal("Starting…", vm.MicLabel);
         // The report about the end of the turn before can come late.
         phone.ReportProcessing(false);
         await Task.Delay(250);
@@ -199,7 +159,7 @@ public partial class CompanionOverlayTests
         if (proof == "report") phone.ReportProcessing(true);
         else peer.Feed(Enumerable.Repeat(0.01f, 320).ToArray());
         await Until(() => vm.IsTakingSpeech);
-        Assert.Equal("■", vm.TalkLabel);
+        Assert.Equal("Hold Right Alt to talk", vm.MicLabel);
         vm.EndTalk("cancel");
         await Until(() => phone.State == "idle");
     }, services => services with { PhoneVoice = null }, Fake(new SkilledChat()));
@@ -260,7 +220,7 @@ public partial class CompanionOverlayTests
             Assert.Equal(AudioIconKind.Microphone, vm.RecordingDevice.Icon);
             var positions = Positions();
             microphone.Level = -20;
-            vm.BeginTalk(draft: true);
+            vm.BeginTalk();
             await Until(() => vm.IsTakingSpeech);
             ((HandClock)vm.RecordingClock).Advance(7);
             await Until(() => vm.ElapsedTime == "0:07" && vm.RecordingLevels[^1] > 0.5);
@@ -286,7 +246,7 @@ public partial class CompanionOverlayTests
             ToolTip.SetIsOpen(picker, false);
             for (var i = 0; i < 2; i++)
             {
-                vm.BeginTalk(draft: true);
+                vm.BeginTalk();
                 peer.Feed(new float[320]);
                 await Until(() => vm.IsTakingSpeech);
                 Assert.Equal("0:00", vm.ElapsedTime);
@@ -305,7 +265,7 @@ public partial class CompanionOverlayTests
             await Drawn();
             var sharing = Positions();
             Assert.Contains(picker.GetVisualDescendants().OfType<AudioIcon>(), a => a.IsEffectivelyVisible && a.Kind == AudioIconKind.Cable);
-            vm.BeginTalk(draft: true);
+            vm.BeginTalk();
             await Until(() => vm.IsTakingSpeech);
             ((HandClock)vm.RecordingClock).Advance(7);
             await Until(() => vm.ElapsedTime == "0:07");
@@ -386,7 +346,7 @@ public partial class CompanionOverlayTests
         vm.SetFreeMic(true);
         peer.Feed(new float[320]);
         await Until(() => phone.State == "listening");
-        Assert.Equal("Free mic ■", vm.StopLabel);
+        Assert.Equal(("Free mic", true), (vm.MicLabel, vm.MicTip.StartsWith("Free mic · listening\n")));
         Assert.False(vm.IsTakingSpeech);
         peer.Feed(Enumerable.Range(0, 16000).Select(i => 0.25f * MathF.Sin(i * 0.15f)).ToArray());
         await Until(() => vm.IsTakingSpeech);
@@ -637,7 +597,7 @@ public partial class CompanionOverlayTests
         Assert.Null(phone.SwitchAudio("released"));
         var stale = panel.PhoneInputs().Single();
         Assert.False(stale.Confirm);
-        vm.ToggleDictationCommand.Execute(null);
+        vm.ToggleTalk();
         await Until(() => vm.IsListening);
         Assert.All(panel.Inputs(), i => Assert.False(i.Enabled));
         panel.Select(stale);

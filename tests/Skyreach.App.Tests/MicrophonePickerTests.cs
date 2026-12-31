@@ -51,11 +51,11 @@ public partial class CompanionOverlayTests
             Assert.True(flyout.IsOpen);
             flyout.Hide();
             Assert.Equal("Synthetic", host.RecordingInput);
-            vm.ToggleDictationCommand.Execute(null);
+            vm.ToggleTalk();
             await Until(() => vm.IsListening);
             Assert.Equal("Synthetic", mic.RecordedFrom);
             Assert.False(host.MicPanel.Inputs()[1].Enabled);
-            vm.ToggleDictationCommand.Execute(null);
+            vm.ToggleTalk();
             await Until(() => !vm.IsDictating);
             page.ShowPage("recording");
             page.Show();
@@ -181,7 +181,7 @@ public partial class CompanionOverlayTests
         host.Settings.SttBackend = "codex";
         var mic = (SyntheticMicrophone)host.Platform.Microphone;
         mic.VirtualMic = new TestCable();
-        vm.ToggleDictationCommand.Execute(null);
+        vm.ToggleTalk();
         await Until(() => vm.IsListening);
         using var phone = vm.CreateDesk().CreateSpeech("paired");
         var peer = new AudioPeer();
@@ -190,7 +190,7 @@ public partial class CompanionOverlayTests
         phone.NegotiateAudio(new());
         phone.Peer = peer;
         Assert.True(vm.PcAudio && vm.IsListening && !peer.AcceptsAudio);
-        vm.ToggleDictationCommand.Execute(null);
+        vm.ToggleTalk();
         await Until(() => vm.HasRecording && peer.AcceptsAudio);
         vm.PendingAudio = null;
         var panel = host.MicPanel;
@@ -199,7 +199,7 @@ public partial class CompanionOverlayTests
         Assert.Null(phone.SwitchAudio("mic.open"));
         peer.SendMic(0, [1]);
         panel.Advance();
-        vm.ToggleDictationCommand.Execute(null);
+        vm.ToggleTalk();
         await Until(() => vm.IsListening);
         Assert.Equal("CABLE Output (VB-Audio Virtual Cable)", mic.RecordedFrom);
         phone.Peer = null;

@@ -386,9 +386,9 @@ public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop)
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         async Task Record()
         {
-            vm.ToggleDictationCommand.Execute(null);
+            vm.ToggleTalk();
             while (!vm.IsListening) await Task.Delay(10, timeout.Token);
-            vm.ToggleDictationCommand.Execute(null);
+            vm.ToggleTalk();
             var keys = Assert.IsType<Hotkeys>(host.Platform.Hotkeys);
             keys.Press();
             keys.Release();
@@ -1051,7 +1051,7 @@ public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop)
     {
         var microphone = (SyntheticMicrophone)host.Platform.Microphone;
         Assert.True(host.Settings.FreeMic);
-        Assert.Contains(host.Settings.HotkeyTalk, vm.ComposerHint);
+        Assert.Contains(host.Settings.HotkeyTalk, vm.MicLabel);
         vm.StartSavedFreeMic();
         await Until(() => microphone.Samples != null);
         Assert.True(vm.SpeakFreely);
@@ -1061,7 +1061,7 @@ public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop)
         hotkeys.Tap(HotkeyAction.ToggleFreeMic);
         await Until(() => !vm.FreeMicOn);
         Assert.False(host.Settings.FreeMic);
-        Assert.Contains(host.Settings.HotkeyTalk, vm.ComposerHint);
+        Assert.Contains(host.Settings.HotkeyTalk, vm.MicLabel);
         vm.StartSavedFreeMic();
         Assert.False(vm.FreeMicOn);
 
@@ -1102,7 +1102,7 @@ public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop)
         microphone.Speak(1);
         await Until(() => vm.FreeMicHearing);
         var stream = microphone.Samples;
-        vm.ToggleDictationCommand.Execute(null);
+        vm.ToggleTalk();
         var keys = (Hotkeys)host.Platform.Hotkeys;
         keys.Press();
         keys.Release();

@@ -154,6 +154,7 @@ public sealed partial class OverlayViewModel : ObservableObject
             OnPropertyChanged(nameof(PetIdleMode));
             OnPropertyChanged(nameof(PetIdleSeconds));
             OnPropertyChanged(nameof(ComposerHint));
+            ShowMicMode();
             OnPropertyChanged(nameof(AutoScreenshots));
             OnPropertyChanged(nameof(AutoScreenshotsTip));
             ShowReadAloud();
@@ -328,15 +329,14 @@ public sealed partial class OverlayViewModel : ObservableObject
     public string ComposerHint => Dictation switch
     {
         DictationPhase.Starting => T("Starting the microphone…"),
-        DictationPhase.Listening when !_sendOnFinish => T("Recording… click to stop"),
         DictationPhase.Listening when _directAudio => T("Recording… release to send audio"),
         DictationPhase.Listening => T("Listening… release to send"),
         DictationPhase.Finishing when _directAudio => T("Preparing audio…"),
         DictationPhase.Finishing => T("Transcribing…"),
         DictationPhase.Cancelling => T("Cancelling…"),
         _ when SpeakFreely => T("Ask anything · just speak"),
-        _ when FreeMicOn || !PcAudio => T("Ask anything"),
-        _ => T("Ask anything · hold {0} to talk", Settings.HotkeyTalk),
+        // The button beside it names the key.
+        _ => T("Ask anything"),
     };
 
     /// <summary>Show the overlay (auto-hide mode); the view decides how.</summary>
@@ -385,6 +385,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         OnPropertyChanged(nameof(PetTip));
         OnPropertyChanged(nameof(AudioStatus));
         ShowReadAloud();
+        ShowMicMode();
         OnPropertyChanged(nameof(ComposerHint));
         OnPropertyChanged(nameof(ConnectionLabel));
         OnPropertyChanged(nameof(AgentModelLabel));
@@ -444,7 +445,6 @@ public sealed partial class OverlayViewModel : ObservableObject
     {
         RefreshScene();
         OnPropertyChanged(nameof(CanUseMic));
-        OnPropertyChanged(nameof(DictateTip));
         HoldPlayback();
         PauseCountdowns();
         if (value != DictationPhase.Idle) InterruptObservation();
@@ -858,8 +858,6 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     internal void OnHotkeyPressed(HotkeyAction action)
     {
-        // A click recording stays a draft even if the talk shortcut is pressed.
-        if (IsDictating && !_sendOnFinish && action is not HotkeyAction.ToggleFreeMic) return;
         switch (action)
         {
             // Until its microphone page, the setup wizard hides what would be recorded and sent.
@@ -906,32 +904,11 @@ public sealed partial class OverlayViewModel : ObservableObject
     // ------------------------------------------------------------------
     // Dictation (hold to talk)
 
-    /// <summary>Click twice to record a draft, then send it from the composer.</summary>
-    [RelayCommand]
-    private void ToggleDictation()
-    {
-        if (AudioOwner != null)
-        {
-            if (RecordingNow) EndTalk("draft");
-            else BeginTalk(draft: true);
-            return;
-        }
-        if (!PcAudio || FreeMicOn || !CanUseMic) return;
-        if (Dictation == DictationPhase.Idle)
-        {
-            // A click has no hold, so the short-press cancel does not apply.
-            StartDictation(sendOnFinish: false, initialHeld: TimeSpan.FromSeconds(1));
-        }
-        else
-            FinishDictation();
-    }
-
-    private void StartDictation(bool sendOnFinish, TimeSpan initialHeld = default)
+    private void StartDictation(TimeSpan initialHeld = default)
     {
         if (!PcAudio || FreeMicOn || !CanUseMic) return;
         if (Dictation == DictationPhase.Idle) _dictationHeard = HeardNow();
-        _sendOnFinish = sendOnFinish;
-        _dictationHeld = sendOnFinish;
+        _sendOnFinish = _dictationHeld = true;
         _pressedAt = DateTime.UtcNow - initialHeld;
         if (Dictation != DictationPhase.Idle) return;
         RevealRequested?.Invoke();
@@ -1039,7 +1016,7 @@ public sealed partial class OverlayViewModel : ObservableObject
 
         if (restart)
         {
-            StartDictation(_sendOnFinish, heldFor);
+            StartDictation(heldFor);
             return;
         }
         if (finalInput && TrySpokenDecision(approval, final)) return;

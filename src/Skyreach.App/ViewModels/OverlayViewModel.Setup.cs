@@ -63,7 +63,7 @@ public sealed partial class OverlayViewModel
     internal bool FreeMicOpen => _freeOptions != null;
 
     /// <summary>Like pressing the talk key.</summary>
-    internal void StartTalking() => StartDictation(sendOnFinish: true, initialHeld: TimeSpan.FromSeconds(1));
+    internal void StartTalking() => StartDictation(TimeSpan.FromSeconds(1));
     /// <summary>Like releasing it: the recording is sent.</summary>
     internal void FinishTalking() => FinishDictation();
     /// <summary>Drop the recording that is going on.</summary>

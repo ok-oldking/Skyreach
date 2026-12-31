@@ -173,14 +173,14 @@ public partial class CompanionOverlayTests
     public Task AReplyThatArrivesDuringARecordingWaitsForItsEnd() => RunAloud(async (host, vm, speakers) =>
     {
         // Click to record and click to stop.
-        vm.ToggleDictationCommand.Execute(null);
+        vm.ToggleTalk();
         Assert.True(speakers.Paused);
         await Until(() => vm.IsListening);
         host.Voice.Update("1.", final: true);
         await Until(() => vm.IsReading);
         await HearsNothing(speakers);
         Assert.Empty(speakers.Heard);
-        vm.ToggleDictationCommand.Execute(null);
+        vm.ToggleTalk();
         await Until(() => speakers.Heard.Length == 60);
         Assert.Equal(Spoken(1), speakers.Heard);
         Assert.NotNull(vm.PendingAudio);

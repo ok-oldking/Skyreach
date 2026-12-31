@@ -79,11 +79,11 @@ internal sealed class SceneMenu(OverlayViewModel vm, Action setup)
         return button;
     }
 
-    private void Header(string title, string label, bool on, bool enabled, Action toggle)
+    private void Header(string title, Control? label = null, Control? toggle = null)
     {
         var heading = Text(title, 14);
         heading.FontWeight = FontWeight.Bold;
-        var line = Line(heading, Text(label, 13, "MutedTextBrush"), Switch(label, on, enabled, toggle), "*,Auto,Auto");
+        var line = Line(heading, label ?? new Panel(), toggle ?? new Panel(), "*,Auto,Auto");
         line.Margin = new Thickness(8, 3, 5, 4);
         _rows.Children.Add(line);
     }
@@ -158,7 +158,7 @@ internal sealed class SceneMenu(OverlayViewModel vm, Action setup)
         // The virtual microphone publishes status on a timer. Leave focus, scrolling
         // and a pending confirmation alone until a visible choice actually changes.
         object state = (vm.AudioEpoch, vm.Inputs, vm.Outputs, vm.ConnectedPhones.Count, recording,
-            vm.OfflinePhone, vm.PcInput, vm.PcOutput, vm.ReadingOnPhone, vm.Narrating, vm.StopVisible,
+            vm.OfflinePhone, vm.PcInput, vm.PcOutput, vm.ReadingOnPhone, vm.Narrating,
             vm.RecordingNow, panel.Busy, panel.Requested, panel.Status, panel.Installing, panel.CableStatus,
             recording?.Outputs, recording?.SelectedOutput, Instance.Language);
         if (state.Equals(_state)) return;
@@ -168,8 +168,7 @@ internal sealed class SceneMenu(OverlayViewModel vm, Action setup)
         _rows.Children.Clear();
         _message = null;
 
-        Header(T("Recording"), T("Free mic"), vm.StopVisible, !vm.SwitchingAudio && (vm.StopVisible || !vm.RecordingNow),
-            () => vm.ToggleFreeMicCommand.Execute(null));
+        Header(T("Recording"));
         if (vm.OfflinePhone)
         {
             Device(vm.RecordingDevice, true, _ => false, T("Disconnected"));
@@ -188,7 +187,8 @@ internal sealed class SceneMenu(OverlayViewModel vm, Action setup)
             Device(AudioDevice.Input(vm.PcInput), recording == null && !vm.OfflinePhone, _ => false, T("Disconnected"));
 
         _rows.Children.Add(new Border { Height = 1, Background = Brush("MenuFlyoutPresenterBorderBrush"), Margin = new Thickness(0, 8) });
-        Header(T("Reading aloud"), T("Read replies aloud"), vm.Narrating, true, () => vm.SetNarration(!vm.Narrating));
+        var read = T("Read replies aloud");
+        Header(T("Reading aloud"), Text(read, 13, "MutedTextBrush"), Switch(read, vm.Narrating, true, () => vm.SetNarration(!vm.Narrating)));
         if (vm.OfflinePhone)
             Device(vm.RecordingDevice with { Icon = AudioIconKind.PhoneSpeaker }, vm.ReadingOnPhone, _ => false, T("Disconnected"));
         foreach (var phone in vm.ConnectedPhones)
