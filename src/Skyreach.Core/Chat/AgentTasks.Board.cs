@@ -212,7 +212,7 @@ public sealed partial class AgentTasks
         Branch = BranchOf(task), IsUsualBranch = IsUsual(task), ChoosesBranch = task is { Ended: null, Development.Git: true } && BranchOf(task).Length == 0,
         Joins = JoinsOf(task), Parallel = AdviceOf(task),
         Blocked = Blocker(task) is { } first
-            ? Paused(first) ? Localization.Localizer.T("Queue paused by {0} · {1}", first.Label, first.Attention ?? first.Problem ?? "")
+            ? Paused(first) ? Localization.Localizer.T("Queue paused by {0} · {1}", first.Label, PauseReason(first))
                 : Localization.Localizer.T("Waiting for {0}", first.Label)
             : task.Ticket?.Blocker is { } owner ? Localization.Localizer.T("Waiting for {0}", owner.Label) : "",
         Continues = Before(task).Select(t => t.Id).ToList(), Tokens = Tokens(task), OwnTokens = task.Used, NeverSent = task.Delivery == Delivery.NotSent, Ran = Ran(task),
@@ -298,6 +298,7 @@ public sealed partial class AgentTasks
     public async Task<bool> StopTaskAsync(string id, CancellationToken token = default)
     {
         if (Schedules.FindRun(id) is { Run.State: ScheduleRunState.Queued } waiting) return Schedules.Skip(waiting.Schedule.Id) == null;
+        lock (_gate) if (_tasks.FirstOrDefault(t => t.Id == id) is { } task) task.StoppedInList = true;
         var stopped = !(await StopAsync(id, token)).Error;
         Changed?.Invoke();
         return stopped;

@@ -69,7 +69,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         public readonly List<Addition> Added = [];
         /// <summary>A tool call still waits for this task and tells how it went, so a report would come twice.</summary>
         public bool Answering;
-        /// <summary>It has ended, and its schedule is not told yet. The report says what the schedule makes of it.</summary>
+        /// <summary>It has ended, and its schedule is not told yet, or Skyreach still looks at what it left. The report has both.</summary>
         public bool Settling;
         public string Title = "", Folder = "", Message = "", Result = "";
         /// <summary>What the user asked for, in the user's language.</summary>
@@ -114,6 +114,12 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         // Acknowledging a turn prompt must not acknowledge the still-running task.
         public AgentReport? Prompt;
         public string? PromptAnswer;
+        /// <summary>What the user was already told of the answer that it ended with.</summary>
+        public string? Heard;
+        /// <summary>The user stopped it in the task list, so no answer of the agent tells that.</summary>
+        public volatile bool StoppedInList;
+        /// <summary>The files that it changed in commits, for the review of the queue.</summary>
+        public volatile IReadOnlyList<string>? Committed;
         public AgentReport? StatePrompt;
         public readonly List<CommandPrompt> Commands = [];
         public TestGrant? Grant;
@@ -414,6 +420,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         }
         foreach (var named in tasks.Where(t => t is { Ended: null, Development: { Git: true, Branch.Length: > 0 } }).DistinctBy(t => t.Development!.Key)) Track(LearnBranchAsync(named.Development!.Key, named.Folder));
         _summaryUntil = DateTime.UtcNow + SummaryWait;
+        BeginStatus();
         StartQuotaResumes();
         _ = CheckOutsideWaitsAsync();
         Schedules.Start(run => tasks.FirstOrDefault(t => t.Scheduled?.Run == run)?.Id);
@@ -591,6 +598,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         string Field(string name) => args.Str(name).Trim();
         try
         {
+            if (!maySend && tool is (AgentTools.Send or AgentTools.Steer or AgentTools.Order)) return await HandleReportAsync(tool, args, token);
             return tool switch
             {
                 AgentTools.Find => await FindAsync(Field("app"), Field("project"), Field("search"), args.Bool("all"), token),
@@ -598,8 +606,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                 AgentTools.ReadChat when !maySend => new("This message is a report, not a request from the user. Follow a chat only when the user asks for it.", true),
                 AgentTools.ReadChat => await FollowAsync(Field("chat"), token),
                 AgentTools.ReadProject => await ReadProjectAsync(Field("project"), token),
-                AgentTools.Send or AgentTools.Create or AgentTools.Stop or AgentTools.Order or AgentTools.Remember or AgentTools.Integrate when !maySend =>
-                    new("This message is a report, not a request from the user. Suggest the change and let the user decide.", true),
+                AgentTools.Create or AgentTools.Stop or AgentTools.Remember or AgentTools.Integrate when !maySend => new(OnlyReport, true),
                 AgentTools.Remember => await RememberAsync(Field("project"), Field("summary"), Field("language"), token),
                 AgentTools.Create => await CreateAsync(Field("name"), Field("parent"), token),
                 AgentTools.Send when new Grouping(Current(Field("group_into")), Field("reason"), Field("acceptance")) is var group => Reviewed(await SendAsync(Field("app"), Field("chat"), Field("project"), Field("message"), Field("when"), Field("summary"), Current(Field("after")), Current(Field("continues")), token, dispatch: Field("dispatch"), notes: Field("notes"), workload: Field("workload"), pc: args.Prop("pc").ValueKind == JsonValueKind.True, overrides: new(Field("model"), Field("effort")), work: Field("work"), sameWork: Current(Field("same_work_as")), holdMerge: Field("merge") == AgentTools.MergeHold,
@@ -614,11 +621,10 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                     _ => new("Cannot change that queue. Check task_status for pending tasks in one project, prerequisites or an unresolved failure.", true)
                 },
                 AgentTools.Integrate => await MergeByHandAsync(Field("id"), Field("merge"), token) ?? Integrate(Field("id"), Field("verify"), Field("conflicts")),
-                AgentTools.Steer when !maySend => new("This message is a report, not a request from the user. Suggest the change and let the user decide.", true),
                 AgentTools.Steer => await SteerAsync(Field("id"), Field("message"), Field("summary"), Field("notes"), Field("dispatch"), Field("app"), new(Field("model"), Field("effort")), token, Field("acceptance"), Field("requirement"), Field("group_into"), Field("reason"), args.Bool("manual"), Field("files")),
                 AgentTools.Settle => SettleReminder(Field("id"), Field("reminder"), Field("evidence"), Field("verified_by"), maySend, Field("criteria"), Field("revision"), Field("combine_into"), Field("target_revision"), Field("owner")),
                 AgentTools.Status => Status(Current(Field("id"))),
-                AgentTools.Stop => await StopAsync(Field("id"), token),
+                AgentTools.Stop => ReviewedAfter(await StopAsync(Field("id"), token), Field("id")),
                 ScheduleTools.List or ScheduleTools.Save or ScheduleTools.Delete or ScheduleTools.Run => await ScheduleAsync(tool, args, maySend, token),
                 _ => new("Unknown tool.", true)
             };
@@ -1037,7 +1043,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
     {
         _tasks.Add(task);
         // What is completed has nothing left to go on with.
-        if (_tasks.Count > 80 && (_tasks.FirstOrDefault(t => t is { Reported: true, Ended: "completed" } && (!t.IsOpen || t.Dismissed)) ?? _tasks.FirstOrDefault(t => t.Reported && !t.IsOpen && !Paused(t))) is { } old) _tasks.Remove(old);
+        if (_tasks.Count > 80 && (_tasks.FirstOrDefault(t => t is { Reported: true, Ended: "completed" } && (!t.IsOpen || t.Dismissed)) ?? _tasks.FirstOrDefault(t => t.Reported && !t.IsOpen && !NeededByQueue(t))) is { } old) _tasks.Remove(old);
     }
 
     private async Task<ToolResult> ReadProjectAsync(string project, CancellationToken token)
@@ -1144,6 +1150,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             // It still waits, so its beginning is yet to come.
             if (state == Delivery.Queued) task.SentBefore = false;
             if (arrived && task is { Followed: false, SentBefore: false }) task.Began = UtcNow;
+            if (arrived) LearnStart(task);
         }
         if (arrived)
         {
@@ -1764,7 +1771,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             if (result.Error != null) (task.Prompt, task.PromptAnswer) = (null, null);
         }
         if (await TryHoldForLimitResetAsync(task, result)) return;
-        bool report;
+        bool report, looks;
         List<AgentTask> next;
         lock (_gate)
         {
@@ -1784,23 +1791,29 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             next = SettleFollowUps(task);
             foreach (var prior in _tasks.Where(t => t.Development != null && t.ResolvedBy == task.Id))
                 next.AddRange(SettleFollowUps(prior));
+            var wakes = Wakes(task);
+            if (!wakes && task is { StoppedInList: true, Ended: "stopped" }) Learn(task, "was stopped by the user in the task list. It stays stopped.");
+            if (wakes && task.PromptAnswer != null && task.Prompt == null) (task.Heard, task.PromptAnswer) = (task.Attention ?? task.Say, null);
             // A later answer, failure, refusal or follow-up still needs its own report.
             if (task.PromptAnswer != null && (ending != "completed" || task.PromptAnswer != result.Answer || task.Next != null || task.ModelNote.Length > 0
                 || task.Added.Any(a => a.State != Delivery.Active) || IsApart(task) || task.MovedFrom != null && !task.MoveTold))
                 task.PromptAnswer = null;
             if (task.PromptAnswer != null && task.Prompt == null) task.Reported = true;
             report = task is { Reported: false, Answering: false };
+            looks = !task.Reported && task.Development != null && (Paused(task) || Memory.Reviews.Contains(task.Id));
+            task.Settling |= looks;
         }
         // Saved before the task is, so a restart finds the result.
         EndRun(task);
         if (task is { Scheduled: { } run, PromptAnswer: not null, Reported: true }) Schedules.Told([run.Run]);
-        lock (_gate) task.Settling = false;
+        lock (_gate) task.Settling = looks;
         Log.Info($"Task {task.Id} {task.Ended} delivery={Name(task.Delivery)} minutes={(DateTime.UtcNow - task.Created).TotalMinutes:F1} characters={result.Answer.Length}");
         // Follow-ups in the same worktree are listed already, so this waits for them.
         await SettleMergeAsync(task);
         if (Save()) StartFollowUps(next);
         LookAtFiles(task);
         Changed?.Invoke();
+        if (looks) await LookAtRestAsync(task);
         if (task.Relay is { } relay) await relay.DisposeAsync();
         if (report) ReportReady?.Invoke();
     }
@@ -1944,6 +1957,8 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         var added = "";
         var summary = NextSummary(out var waits);
         if (summary != null) return summary;
+        if (NextUpdates(waits) is { } updates) return updates;
+        object? care, queue;
         lock (_gate)
         {
             task = _tasks.FirstOrDefault(t => t is { Ended: not null, Reported: false, Answering: false, Settling: false } && !(waits && t.ForSummary));
@@ -1958,13 +1973,12 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             next = task?.Next;
             work = task == null ? null : WorkOf(task);
             meanwhile = task == null ? [] : OpenedMeanwhile(task);
-            simple = meanwhile.Count == 0 && task is { Ended: "completed", Followed: false, Problem: null, Next: null, ModelNote: "", Say: not null, Rejoined: false } && !IsApart(task)
-                && task.Added.All(a => a.State == Delivery.Active) && (task.MovedFrom == null || task.MoveTold)
-                && (task.Scheduled is not { } scheduled || Schedules.FindRun(scheduled.Run) is { Schedule.Paused: false });
+            simple = task != null && IsSimple(task);
+            (care, queue) = task == null ? (null, null) : (CareOf(task), ReviewOf(task));
         }
         return task == null ? NextQuestion() : AgentReport.Create(task.Id, task.Ended!, task.Title, task.Folder, task.Message + added, task.Result, task.Problem, task.Followed, task.Label, next, Optional(task.ModelNote), AppName(task.App),
             task is { Followed: false, Ended: "failed" or "stopped" or Unverified, Delivery: not Delivery.NotSent } or { CanGoOn: true } ? task.Chat : "", About(task.Scheduled), Moved(task), simple ? task.Say : null, task.Chat, DisplayChoice(task), Apart(task), task.IsOpen ? task.Attention : null, task.Waiting,
-            meanwhile.Select(p => (object)new { id = p.Id, request = p.Label, reminder = p.Attention }).ToList(), work);
+            meanwhile.Select(p => (object)new { id = p.Id, request = p.Label, reminder = p.Attention }).ToList(), work, care, queue, task.Heard);
     }
 
     private const string PromptId = "prompt:";
@@ -1992,6 +2006,12 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
     public void Reported(string id)
     {
         List<string> runs = [];
+        if (id.StartsWith(UpdatesId, StringComparison.Ordinal))
+        {
+            var ended = TellUpdates(id);
+            if (ended.Length > 0) Reported(SummaryId + string.Join(',', ended));
+            return;
+        }
         if (id.StartsWith(PromptId, StringComparison.Ordinal))
         {
             lock (_gate)
@@ -2015,6 +2035,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                 foreach (var task in _tasks.Where(t => ids.Contains(t.Id)))
                 {
                     task.Reported = true;
+                    Memory.News.RemoveAll(n => n.Task == task.Id);
                     if (task.Scheduled is { } scheduled) runs.Add(scheduled.Run);
                 }
         }

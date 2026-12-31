@@ -285,7 +285,11 @@ public sealed class QuotaResumeTests : IDisposable
         var expectedResume = new DateTime(2026, 12, 25, 11, 22, 0, DateTimeKind.Utc);
         await UntilAsync(() => tasks.Snapshot().SingleOrDefault()?.Stage == AgentTaskStage.WaitsForReset);
 
-        // No main-chat LLM report emitted! Local notice emitted instead!
+        // The main chat hears of the hold once, because it could move the task. The user gets the local notice.
+        var held = tasks.NextReport()!;
+        Assert.Equal("updates:held:" + firstId, held.Id);
+        Assert.Null(held.Say);
+        tasks.Reported(held.Id);
         Assert.Null(tasks.NextReport());
         var waiting = Assert.Single(tasks.Snapshot());
         Assert.Equal((firstId, AgentTaskStage.WaitsForReset, true, expectedResume), (waiting.Id, waiting.Stage, waiting.CanStop, waiting.ResumeAt));

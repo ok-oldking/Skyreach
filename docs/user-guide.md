@@ -519,6 +519,20 @@ chat that fits decides, and a new chat uses automatic quota selection or the app
    When a task simply succeeded, Skyreach reads you its closing sentence itself, without asking the chat's model, which saves some of your plan. The chat learns of it with
    your next message. Failures, questions and results that need more than a sentence still go through the chat.
 
+**What the chat learns by itself.** A task that failed, left something open, waits for a usage limit or cannot be merged reaches the chat at once, also while you are away, but never in the middle of a reply or while you speak. Changes that
+come close together are one message, and none is reported twice, also after a restart. Tasks that started, resumed or simply finished use none of your plan: the chat learns of them with your next message. The same goes for a limit that Skyreach
+solves itself, such as by choosing another account for a Claude Code task that has not begun. Such a message never allows new work.
+
+**When something goes wrong while you are away.** The chat can handle the problem without you, within what you already asked for:
+
+- It can go on with the same work in its chat, or in a new one, also on another account of the same provider. It does so at most twice for a piece of work, and restarting Skyreach does not start the count again. After that it needs you. Your own “go on” is always possible.
+- It can set a failed task aside, so that the tasks that do not need it go on. The ones that need it wait. When the task left unfinished changes in the project, or Skyreach cannot tell, the queue stays paused, because the next task could
+  mix them into its commit. The task list then names the files. Skyreach never removes or moves such changes. In a project without Git, a failed task always pauses the queue.
+- What you stopped stays stopped, and a message whose arrival nobody confirmed is not sent again.
+- Approvals, refused actions, publishing, deleting, spending money, another provider and anything new wait for you.
+
+When you are back, the reply to your next message sums up what went wrong, what was done and what still needs you.
+
 A long chat (more than 100,000 tokens) that has rested as long as described in [One conversation](#one-conversation) gets no more tasks, because its agent would have to read all of it again.
 Skyreach starts a new chat with a note about the latest work and says so. A task that a usage limit interrupted goes on in its own chat.
 Claude Code and Codex repeat a request themselves when the API of the provider fails for a moment, and the task list shows that. If such a turn still ends with an error that the provider calls temporary, Skyreach goes on in the same chat
@@ -584,7 +598,7 @@ restarted, for a week. The agent in Skyreach's chat says that a message continue
 never guesses, so another request to the same chat gets its own entry. For this, Skyreach saves the request and the progress of the last 20 interrupted tasks on this PC.
 
 **What comes next.** Ask for a follow-up in advance, such as “review it when the fix is done”. Skyreach sends it once, when the first task completes,
-and drops it if that task fails or is stopped. The list shows it and can cancel it. A result alone never starts new work.
+and drops it if that task fails or is stopped. The list shows it and can cancel it. A result alone never starts new work. At most, the chat goes on with work that failed.
 
 **Work you started yourself.** Ask “How is the website chat doing?” and Skyreach only reads the chat. Say “Check on it and tell
 me when it finishes” and Skyreach follows what is running there now and brings you the result once. It sends nothing to that
@@ -605,7 +619,9 @@ The agent is asked to check and locally commit each finished change separately u
   explains the addition. Open the request to see the individual acceptance criteria, tested revisions and reported checks.
 - **Review with each new task.** Whenever you add a task, the agent looks at all tasks of that project that have not
   started, checks whether to combine or reorder them, and tells you its conclusion in a sentence. Running work and the
-  positions you chose stay as they are.
+  positions you chose stay as they are. The same happens when a task ends and at least two others of the project have not
+  started, with what that task changed. The queue does not wait for this. The agent can also add to a waiting request, but
+  never drops anything from it, and tells you only when it changed something. Work in parallel still needs your word.
 - **Combine waiting tasks.** Say “do the login fix together with number 7” or click **Combine** on a waiting card and
   choose the other one. That card keeps its position and takes over the full request with its own acceptance criteria.
   A draft can join a queued task too. Your click or your word confirms it, and nothing starts because of it. Tasks for
@@ -622,7 +638,7 @@ The agent is asked to check and locally commit each finished change separately u
   run. A task for an existing chat or a named branch, and one that belongs to another waiting task, stays in the queue.
   When such a task is done, its commits are merged as described under **Merging completed tasks**. A failure there does not
   pause the queue.
-- **Recover.** When a failure pauses a project, ask the agent to continue the failed task. Use **Retry** when the message
+- **Recover.** When a failure pauses a project and the agent could not solve it by itself, ask it to continue the failed task. Use **Retry** when the message
   never arrived. **Resume queue** lets independent work continue without resending or accepting the failed task. Work
   that depends on it still needs its prerequisite. If delivery is uncertain, check the original chat before telling
   Skyreach that it is idle and asking to resume. The order and groups survive a restart. Unsent drafts wait for confirmation.
@@ -693,7 +709,7 @@ unless you name another folder.
 - Quitting Skyreach ends the tasks it runs itself, and it warns you first. Tasks in a chat that is open in another app go on, and Skyreach
   reports them after the next start.
 
-A task report alone cannot authorize stopping tasks, changing project summaries, sending new tasks, creating projects or integrating changes. Ask for these actions in a user message.
+A task report alone cannot authorize stopping tasks, changing project summaries, sending new tasks, creating projects or integrating changes. Ask for these actions in a user message. It only lets the chat go on with the work it is about, set that aside, and arrange the waiting tasks of its project, as described above.
 
 ### Scheduled tasks
 

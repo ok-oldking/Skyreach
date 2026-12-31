@@ -29,7 +29,7 @@ public sealed partial class AgentTasks
 
     // Resuming independent work does not discharge an unsatisfied dependency. Keep even
     // a pre-dispatch failure (no chat id) until its last dependent is cancelled or transferred.
-    private bool NeededByQueue(AgentTask task) => Paused(task) ||
+    private bool NeededByQueue(AgentTask task) => Paused(task) || IsNeeded(task) ||
         task is { Ended: not null, Development: not null } && _tasks.Any(t => t.Ended == null && t.After == task.Id);
 
     private static bool Pending(AgentTask task) => task is { Ended: null, Development: { Claimed: false, Parallel: false } };
@@ -41,8 +41,9 @@ public sealed partial class AgentTasks
     private AgentTask? Blocker(AgentTask task)
     {
         if (!Pending(task)) return null;
+        if (Needed(task) is { } needed) return needed;
         var recovery = task.ResumesAction ?? Before(task).Select(t => t.ResumesAction).FirstOrDefault(t => t != null);
-        return Line(task.Development!).TakeWhile(t => t != task).FirstOrDefault(t => t != recovery && !t.IsDraft && t.After == null);
+        return Line(task.Development!).TakeWhile(t => t != task).FirstOrDefault(t => t != recovery && !t.IsDraft && t.After == null && Needed(t) == null);
     }
 
     private string? DevelopmentWait(AgentTask task)
@@ -50,7 +51,7 @@ public sealed partial class AgentTasks
         lock (_gate)
         {
             if (Blocker(task) is not { } first) return null;
-            return Paused(first) ? $"paused by task {first.Id}: {first.Attention ?? first.Problem}"
+            return Paused(first) ? $"paused by task {first.Id}: {PauseReason(first)}"
                 : $"waiting for task {first.Id} ({first.Label})";
         }
     }
@@ -130,6 +131,7 @@ public sealed partial class AgentTasks
             follow.After = next.Id;
             if (follow.Shares == previous.Id) follow.Shares = next.Id;
         }
+        foreach (var waiting in Memory.Needs.Where(n => n.Value == previous.Id).Select(n => n.Key).ToList()) Memory.Needs[waiting] = next.Id;
     }
 
     private static void Number(List<AgentTask> pending)
@@ -168,6 +170,7 @@ public sealed partial class AgentTasks
 
     public bool ResumeProject(string id, bool verifiedIdle = false)
     {
+        if (LetGo(id)) return true;
         lock (_gate)
         {
             if (_closing || _denied || _tasks.FirstOrDefault(t => t.Id == id) is not { Development: { } entry } task

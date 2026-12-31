@@ -802,7 +802,6 @@ public sealed partial class OverlayViewModel : ObservableObject
         _typedWithAudio = null;
         OpenTask = null;
         History.Clear();
-        _told.Clear();
         Prompt = "";
         PromptIsReport = false;
         PromptTask = null;
@@ -1182,6 +1181,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         _host.PrepareMessage();
         _steeredFrom = null;
         NextReply();
+        _host.Agents.BeginReport(request.Report ? _sendingReport?.Id : null, away: IdleTime() >= InUse);
         request = WithNews(WithHandover(request));
         ShowQuestion(request);
         ReplyActivity = T("Sending…");

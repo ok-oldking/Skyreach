@@ -145,6 +145,10 @@ public abstract class ParallelWork : IDisposable
             {
                 tasks.Reported(next.Id);
                 _reports[next.Id] = next.Text;
+                // Several that ended close together come in one message.
+                if (!next.Id.StartsWith("updates:", StringComparison.Ordinal)) continue;
+                var updates = JsonSerializer.Deserialize<JsonElement>(next.Text[(next.Text.IndexOf("\n{", StringComparison.Ordinal) + 1)..(next.Text.LastIndexOf('}') + 1)]).Items("updates").ToList();
+                foreach (var part in next.Id["updates:".Length..].Split(',').Where(p => !p.Contains(':'))) _reports[part] = updates.First(u => u.Str("task_id") == part).GetRawText();
             }
             return _reports.ContainsKey(id);
         }, "report of " + id);
