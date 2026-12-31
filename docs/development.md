@@ -12,6 +12,31 @@ dotnet test Skyreach.slnx --no-build
 ./tools/run-dev.ps1
 ```
 
+### Tests
+
+A full run starts one process for `Skyreach.Tests` and several for `Skyreach.App.Tests`. The overlay tests share one Avalonia UI thread and
+mostly wait, so `tests/Skyreach.App.Tests/TestParts.targets` gives each process some of them. Every process prints its own result line. The
+last part takes whatever the others leave, so a new test needs no entry there.
+
+A run with `--filter`, `--list-tests` or a `LogFileName` for the results uses one process. To get result files of a full run, use a prefix:
+
+```powershell
+dotnet test Skyreach.slnx --no-build --logger "trx;LogFilePrefix=full" --results-directory .cache/test-results
+```
+
+`-p:SkyreachOneTestProcess=1` turns the split off, for example to look for tests that depend on each other.
+
+With speech models in `.cache\models`, the default run recognizes speech only with the preselected model. To run the others too:
+
+```powershell
+dotnet test tests/Skyreach.Tests --filter FullyQualifiedName~RecognizesSpeech --environment SKYREACH_TEST_SPEECH_MODELS=1
+```
+
+Tests do not see the agent programs of this computer (`InstalledAgents.Hidden`). Otherwise a used-up limit of a real account moves the chat of a
+test to another agent, which then really answers. The checks with real agents turn this off through their environment variables.
+
+Release builds and GitHub Actions run `Skyreach.Tests` only. `Skyreach.App.Tests` runs on a developer's computer and in Skyreach's merge check.
+
 ### Testing Microsoft Store PowerShell
 
 The default suite and release builds skip this integration test. Run it on a Windows machine with

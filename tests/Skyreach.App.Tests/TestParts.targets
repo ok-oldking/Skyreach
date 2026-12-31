@@ -1,0 +1,32 @@
+<Project>
+  <!--
+    The overlay tests share one Avalonia UI thread, so xunit can only run them one after another, and they mostly wait. A run of all tests therefore starts several processes
+    with a part each. Each part has its own UI thread, application and temporary folders.
+    The parts go by the first letters of a method in CompanionOverlayTests. "Rest" is everything that no other part has, so a new test always runs somewhere.
+    Balance them by the times in a .trx file when one part takes much longer than the others.
+  -->
+  <PropertyGroup>
+    <Overlay>FullyQualifiedName~CompanionOverlayTests.</Overlay>
+    <NotOverlay>FullyQualifiedName!~CompanionOverlayTests.</NotOverlay>
+  </PropertyGroup>
+  <ItemGroup>
+    <TestPart Include="Others" Filter="$(NotOverlay)" />
+    <TestPart Include="A" Filter="$(Overlay)a" />
+    <TestPart Include="CSW" Filter="$(Overlay)c|$(Overlay)s|$(Overlay)w" />
+    <TestPart Include="EFHLOP" Filter="$(Overlay)e|$(Overlay)f|$(Overlay)h|$(Overlay)l|$(Overlay)o|$(Overlay)p" />
+    <TestPart Include="TheP" Filter="$(Overlay)thep|$(Overlay)thes|$(Overlay)thet" />
+    <TestPart Include="TheD" Filter="$(Overlay)thed|$(Overlay)theo|$(Overlay)ther|$(Overlay)thev|$(Overlay)thew" />
+    <TestPart Include="Rest" Filter="$(Overlay)&amp;$(NotOverlay)a&amp;$(NotOverlay)c&amp;$(NotOverlay)s&amp;$(NotOverlay)w&amp;$(NotOverlay)e&amp;$(NotOverlay)f&amp;$(NotOverlay)h&amp;$(NotOverlay)l&amp;$(NotOverlay)o&amp;$(NotOverlay)p&amp;$(NotOverlay)thep&amp;$(NotOverlay)thes&amp;$(NotOverlay)thet&amp;$(NotOverlay)thed&amp;$(NotOverlay)theo&amp;$(NotOverlay)ther&amp;$(NotOverlay)thev&amp;$(NotOverlay)thew" />
+  </ItemGroup>
+
+  <!-- In place of the target of the SDK. The inner runs have a filter, so they do not get here again. -->
+  <Target Name="VSTest">
+    <CallTarget Condition="'$(VSTestNoBuild)' != 'true'" Targets="BuildProject" />
+    <ItemGroup>
+      <TestRun Include="$(MSBuildProjectFullPath)">
+        <AdditionalProperties>VSTestTestCaseFilter=%(TestPart.Filter);VSTestNoBuild=true</AdditionalProperties>
+      </TestRun>
+    </ItemGroup>
+    <MSBuild Projects="@(TestRun)" Targets="VSTest" BuildInParallel="true" />
+  </Target>
+</Project>

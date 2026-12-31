@@ -48,6 +48,20 @@ because its private copy of `%APPDATA%\Skyreach` can be stale. Reading logs does
 The Claude desktop app sees a private, outdated copy of files in `%APPDATA%\Skyreach`. Read or change the settings there only through
 a tool outside it, such as ok-use, and only while Skyreach is stopped.
 
+# Running tests
+
+- While working, run only the tests that cover the change, with `--filter`.
+- Before committing a shared or high-risk change, run `dotnet build Skyreach.slnx` and then `dotnet test Skyreach.slnx --no-build` once.
+  The result holds until a file, the configuration or the merged result changes. Do not repeat it for a commit, a review or a report.
+- For a task in its own worktree that Skyreach merges, Skyreach runs the whole suite on the merged result. Focused tests are enough there,
+  unless the change is shared or high-risk.
+- Run one full suite at a time on this computer. Look for a running `testhost.exe` first: it can be Skyreach's merge check, which must not be stopped.
+- When a test fails, run that test alone, not the suite. If it then passes, find what it depends on (time, load, order, another process) and fix that.
+  Do not raise a timeout or repeat runs until one passes. After a failed merge check, the log names the failed tests, also when the second try passes.
+- Tests use a `TimeProvider` that they move themselves instead of measuring real time. A fixed delay is only for showing that nothing happens.
+
+See [Tests](docs/development.md#tests) for how the suite is split and for the tests that need an environment variable.
+
 # Skyreach integration testing
 
 The user authorizes sending harmless test messages through Skyreach and its chat integrations without asking again. This includes generated test images and follow-up prompts to verify delivery, history and replies. Prefer the existing **Skyreach test reply** chat in the **wow forever** ChatGPT project when testing Codex Desktop. Use synthetic data, avoid private screen content, and leave unrelated conversations untouched.
