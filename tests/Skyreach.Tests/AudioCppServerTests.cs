@@ -63,8 +63,12 @@ public sealed class AudioCppServerTests : IDisposable
                         if (length > 0) File.AppendAllText("requests.txt", asked + "\n");
                         byte[] body = first.Contains("/health") ? Encoding.UTF8.GetBytes("{\"status\":\"ok\"}") : Sound(channels, !asked.Contains("pcm"));
                         byte[] head = Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: " + body.Length + "\r\n\r\n");
-                        stream.Write(head, 0, head.Length);
-                        stream.Write(body, 0, body.Length);
+                        try
+                        {
+                            stream.Write(head, 0, head.Length);
+                            stream.Write(body, 0, body.Length);
+                        }
+                        catch (IOException) { } // A busy computer: the health check has given up, and asks again.
                     }
             }
             // The left side is loud and the right side is silent.

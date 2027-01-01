@@ -388,6 +388,7 @@ public sealed class ClaudeAccountsTests : IDisposable
             launched.Clear();
             var continued = await Call(tasks, AgentTools.Send, new { project = _project, continues = interrupted.Id, work = "read", message = "Continue interrupted work", when = "now", summary = "ContinuedWork", dispatch = "immediate" });
             Assert.False(continued.Error, continued.Text);
+            await UntilAsync(() => !launched.IsEmpty);
             Assert.Equal("claude@work", Assert.Single(launched).App);
 
             // Quota-reset auto-resume retains claude@work and uses claude@work's reset window.

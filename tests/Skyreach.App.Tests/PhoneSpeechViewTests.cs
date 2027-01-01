@@ -19,6 +19,8 @@ public partial class CompanionOverlayTests
     {
         var (host, vm) = (s.Host, s.Vm);
         host.Settings.SttBackend = "codex";
+        // No time passes for the phone, or a slow run would report that nothing has come from it for five seconds.
+        vm.RecordingClock = new HandClock();
         var microphone = (SyntheticMicrophone)host.Platform.Microphone;
         PhoneSpeech? phone = null;
         AudioPeer? peer = null;

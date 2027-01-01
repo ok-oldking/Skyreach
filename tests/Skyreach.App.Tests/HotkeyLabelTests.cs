@@ -18,8 +18,14 @@ public partial class CompanionOverlayTests
     [InlineData("zh", "右", "左", "按住右 Alt 说话")]
     public Task ShortcutLabelsNameTheSideInTheLanguageAndKeepTheKey(string language, string right, string left, string hold) => Run(async (host, vm, _) =>
     {
+        // The window applies the saved settings a moment after each change, also the language. It has to be the one shown here.
+        void Speak(string code)
+        {
+            host.Store.Update(s => s.Language = code);
+            Localizer.Instance.SetLanguage(code);
+        }
         host.Store.Update(s => s.FreeMic = false);
-        Localizer.Instance.SetLanguage(language);
+        Speak(language);
         var settings = new SettingsViewModel(host);
         var window = new SettingsWindow(settings) { Width = 900, Height = 900 };
         var overlay = new OverlayWindow(host, vm) { KeepPosition = true };
@@ -71,7 +77,7 @@ public partial class CompanionOverlayTests
 
             // An open window follows a change of the language.
             var other = language == "zh" ? "Right" : "右";
-            Localizer.Instance.SetLanguage(language == "zh" ? "en" : "zh");
+            Speak(language == "zh" ? "en" : "zh");
             await Drawn();
             Shows($"{other} Alt", $"{other} Ctrl", "Right Alt", "Right Ctrl");
         }
