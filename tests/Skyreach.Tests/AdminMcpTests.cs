@@ -225,7 +225,8 @@ public sealed class AdminMcpTests : CliProcessFixture
         Task<JsonElement> Ask(object args) => call(new { name = OnDemandTools.Use, arguments = new { tool = AdminMcp.Tool, arguments = args, guide = AdminMcp.Group.Code } });
         var request = new { game_pid = AdminProject.Game, reason = "Check `the` game" };
         var asked = 0;
-        tasks.NeedsUser += (_, _) => asked++;
+        // Another test can shorten the wait after which a task counts as quiet, and that notice is none of these requests.
+        tasks.NeedsUser += (_, text) => { if (text.Contains("administrator", StringComparison.Ordinal)) Interlocked.Increment(ref asked); };
         Assert.True((await call(new { name = AdminMcp.Tool, arguments = request })).Bool("isError")); // Not without its rules.
         var pending = Ask(request);
         AgentReport? report = null;
@@ -234,7 +235,7 @@ public sealed class AdminMcpTests : CliProcessFixture
         Assert.Contains(AdminMcp.Launcher, report.CommandReview);
         Assert.Contains($"--game-pid {AdminProject.Game}", report.CommandReview);
         Assert.Contains("any code as administrator", report.CommandReview);
-        Assert.Contains("Check \\u0060the\\u0060 game", report.CommandReview);
+        Assert.Contains("Check `the` game", report.CommandReview);
         Assert.Null(report.Check);
         Assert.Empty(report.News);
         Assert.Contains("No matching", tasks.AnswerCommand(report, true)); // Not shown yet.

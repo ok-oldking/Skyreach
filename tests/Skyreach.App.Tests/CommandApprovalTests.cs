@@ -35,19 +35,20 @@ public partial class CompanionOverlayTests
             return Task.FromResult(JsonSerializer.SerializeToElement(answer));
         }
 
-        public async Task<Task<string>> Ask(OverlayViewModel vm, AgentTasks tasks, string id, bool cancel = false)
+        public async Task<Task<string>> Ask(OverlayViewModel vm, AgentTasks tasks, string id, bool cancel = false, string? command = null)
         {
+            command ??= "Write-Output " + id;
             var answer = Reviews.ReplyAsync(JsonSerializer.SerializeToElement(new
             {
                 id, method = CodexCommandReview.Method, @params = new
                 {
-                    threadId = _thread, turnId = "turn", itemId = id, cwd = folder, command = "Write-Output " + id,
+                    threadId = _thread, turnId = "turn", itemId = id, cwd = folder, command,
                     reason = "Check marker", availableDecisions = new[] { "accept", cancel ? "cancel" : "decline" }
                 }
             }));
             await Until(() => tasks.NextReport() != null);
             vm.Deliver(tasks.NextReport()!);
-            Assert.Contains("Write-Output " + id, vm.ReplyText);
+            Assert.Contains(command, vm.ReplyText);
             Assert.Contains("Check marker", vm.ReplyText);
             if (cancel) Assert.Contains("entire turn", vm.ReplyText);
             return Decision();
@@ -128,6 +129,43 @@ public partial class CompanionOverlayTests
             Assert.Equal("cancel", await second.WaitAsync(TimeSpan.FromSeconds(2)));
             await Drawn();
             Assert.DoesNotContain(window.GetVisualDescendants().OfType<Button>(), b => b.Content as string == "Approve once");
+        }
+        finally { window.Close(); }
+    });
+
+    [Theory]
+    [InlineData("git status --short", false)]
+    [InlineData("\"C:\\\\Program Files\\\\PowerShell\\\\7\\\\pwsh.exe\" -Command \"Write-Output \\\"a  b\\\" 'c'\"", true)]
+    [InlineData("bash -lc 'echo `date`\n```\n  <b>**x**</b> [y](https://example.org) &amp;\n\nexit 0'", false)]
+    [InlineData("bash -lc 'echo `date`\n```\n  <b>**x**</b> [y](https://example.org) &amp;\n\nexit 0'", true)]
+    public Task ACommandToApproveIsALiteralCodeBlock(string command, bool codex) => Reviewing(async (host, vm, chat, server) =>
+    {
+        var window = new OverlayWindow(host, vm) { KeepPosition = true };
+        try
+        {
+            window.Show();
+            vm.IsExpanded = true;
+            var answer = await server.Ask(vm, host.Agents, "shown", command: command);
+            var reply = window.FindControl<ReplyView>("Reply")!;
+            reply.IsCodex = codex;
+            void Check(ReplyView view)
+            {
+                var blocks = view.GetVisualDescendants().OfType<SelectableTextBlock>().ToArray();
+                var code = blocks.Where(b => b.Tag as string == "pre").ToArray();
+                Assert.Equal(command, code[0].Text);
+                Assert.All(code, b => Assert.Equal(Avalonia.Media.TextWrapping.Wrap, b.TextWrapping));
+                Assert.Empty(blocks.SelectMany(b => b.Inlines?.OfType<ReplyView.LinkRun>() ?? []));
+                Assert.DoesNotContain(blocks, b => (b.Text ?? b.Inlines?.Text ?? "").Contains("\"command\""));
+            }
+            await Drawn();
+            Check(reply);
+            // The next message moves it into the history, where it looks the same.
+            var next = await server.Ask(vm, host.Agents, "next");
+            await Drawn();
+            Check(window.GetVisualDescendants().OfType<ReplyView>().First(v => v != reply && v.Text?.Contains(command) == true));
+            Assert.False(answer.IsCompleted || next.IsCompleted);
+            vm.DecideCommand(vm.PromptTask!.CommandPrompt!, false);
+            Assert.Equal("decline", await next.WaitAsync(TimeSpan.FromSeconds(2)));
         }
         finally { window.Close(); }
     });

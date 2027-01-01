@@ -414,10 +414,14 @@ public sealed record AgentReport(string Id, string Text)
     public string? Say { get; private init; }
     /// <summary>Local display only. Never read a command aloud or include its reply code in model context.</summary>
     public string? CommandReview { get; private init; }
+    /// <summary>The same for the overlay. Empty when there is only the text.</summary>
+    public string CommandReviewHtml { get; private init; } = "";
     internal System.Threading.Tasks.Task? ReviewFinished { get; private init; }
     internal bool DenialStopsTurn { get; private init; }
     internal TaskCompletionSource<(CommandAssessment? Assessment, bool Automatic)>? Check { get; private init; }
     /// <param name="assessed">The main chat gives its opinion. Otherwise only the user looks at it.</param>
+    internal AgentReport ForCommand(CommandReviewText text, System.Threading.Tasks.Task? finished = null, bool cancelsTurn = false, bool assessed = true) =>
+        ForCommand(text.Text, finished, cancelsTurn, assessed) with { CommandReviewHtml = text.Html };
     internal AgentReport ForCommand(string text, System.Threading.Tasks.Task? finished = null, bool cancelsTurn = false, bool assessed = true) =>
         this with { CommandReview = text, News = "", ReviewFinished = finished, DenialStopsTurn = cancelsTurn,
             Check = assessed ? new(TaskCreationOptions.RunContinuationsAsynchronously) : null };

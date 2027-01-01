@@ -301,17 +301,19 @@ public sealed partial class ReplyView : StackPanel
             inner.Attributes.GetValueOrDefault("class") is { } name && name.StartsWith("language-", StringComparison.Ordinal))
             language = name["language-".Length..];
         var source = text.ToString().TrimEnd('\n');
-        if (IsCodex) return CodexCode(node, language, source);
+        // The end of a command that needs approval must not hide behind a scroll bar.
+        var wraps = node.Attributes.ContainsKey("data-skyreach-wrap");
+        if (IsCodex) return CodexCode(node, language, source, wraps);
         var code = new SelectableTextBlock
         {
             Tag = "pre", Text = source,
             FontFamily = Monospace,
             FontSize = 13,
-            TextWrapping = TextWrapping.NoWrap,
+            TextWrapping = wraps ? TextWrapping.Wrap : TextWrapping.NoWrap,
         };
         var scroller = new ScrollViewer
         {
-            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = wraps ? Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled : Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
             VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
             Content = code,
         };

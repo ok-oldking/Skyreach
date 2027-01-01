@@ -147,13 +147,12 @@ public sealed partial class AgentTasks
         using var late = timeout.Token.Register(() => review.Decide(false));
         using var stopped = token.Register(() => review.Decide(false));
         var say = T("A task wants to start its game MCP server as administrator. Check the details in the chat and decide within five minutes.");
-        // Quoted as data, like a command.
-        var action = JsonSerializer.Serialize(new { command, cwd = plan.Folder, game = plan.Game, reason = plan.Request.Reason },
-            new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }).Replace("`", "\\u0060");
-        var text = $"{say}\n\n{task.App} · {task.Id}\n\n```json\n{action}\n```\n\n" +
-            T("While this server runs, the task can run any code as administrator through it. The task can also change the code in this folder. Approve only if you trust this task with the whole PC.") + "\n\n" +
-            T("The approval covers this one start. Skyreach ends the server with the task. Voice can only refuse.") + "\n\n" +
-            T("Allow once with `/approve {0}` or refuse with `/deny {0}`.", key);
+        var text = new CommandReviewText().Say($"{say}\n\n{task.App} · {task.Id}")
+            .Code(T("Command"), command).Code(T("Working folder"), plan.Folder).Code(T("Game"), plan.Game)
+            .Quote(T("Reason given by the agent"), plan.Request.Reason).ExplainMarks()
+            .Say(T("While this server runs, the task can run any code as administrator through it. The task can also change the code in this folder. Approve only if you trust this task with the whole PC."))
+            .Say(T("The approval covers this one start. Skyreach ends the server with the task. Voice can only refuse."))
+            .Say(T("Allow once with `/approve {0}` or refuse with `/deny {0}`.", key));
         CommandPrompt prompt;
         lock (_gate)
         {

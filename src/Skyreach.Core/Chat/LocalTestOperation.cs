@@ -68,15 +68,16 @@ internal sealed record LocalTestOperation(string Folder, string Script, string? 
     }
 
     /// <summary>False when a field is there twice or is new, because it could mean something that nobody checks.</summary>
-    internal static bool HasOnlyKnownFields(JsonElement data)
+    internal static bool HasOnlyKnownFields(JsonElement data) => !UnknownFields(data).Any();
+
+    internal static IEnumerable<string> UnknownFields(JsonElement data)
     {
         var seen = new HashSet<string>();
         foreach (var field in data.EnumerateObject())
             if (!seen.Add(field.Name) || field.Name is not ("command" or "cwd" or "itemId" or "threadId" or "turnId"
                 or "kind" or "reason" or "environmentId" or "startedAtMs" or "availableDecisions" or "commandActions"
                 or "approvalId" or "additionalPermissions" or "networkApprovalContext" or "proposedExecpolicyAmendment"
-                or "proposedNetworkPolicyAmendments")) return false;
-        return true;
+                or "proposedNetworkPolicyAmendments")) yield return field.Name;
     }
 
     internal static bool LocalPath(string path)

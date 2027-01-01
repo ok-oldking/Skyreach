@@ -1,5 +1,4 @@
 using System.Security.Cryptography;
-using System.Text.Json;
 using Skyreach.Core.Diagnostics;
 using static Skyreach.Core.Localization.Localizer;
 
@@ -16,18 +15,12 @@ public sealed partial class AgentTasks
     private async Task AskCommandAsync(AgentTask task, CodexCommandReview request)
     {
         var key = task.Id + "-" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(6));
-        var data = request.Data;
         var say = T("Codex needs your approval for one command. Check the command in the chat and decide within five minutes.");
-        // Quote the action as data. A command or reason may itself contain Markdown, links, or instructions.
-        var action = JsonSerializer.Serialize(new
-        {
-            command = data.Str("command"), cwd = data.Str("cwd"), environment = data.Str("environmentId"), reason = data.Str("reason")
-        }, new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping })
-            .Replace("`", "\\u0060");
-        var text = $"{say}\n\n{task.App} · {task.Id}\n\n```json\n{action}\n```";
-        if (request.CancelsTurn) text += "\n\n" + T("For this request, refusing or timing out stops the entire turn.");
-        text += "\n\n" + T("Use the buttons or, for a single request, say “Approve once” or “Deny approval”.") +
-            "\n\n" + T("Allow once with `/approve {0}` or refuse with `/deny {0}`.", key);
+        // A command or reason may itself contain Markdown, links, or instructions. They are shown as data.
+        var text = new CommandReviewText().Say($"{say}\n\n{task.App} · {task.Id}").Request(request.Data).ExplainMarks();
+        if (request.CancelsTurn) text.Say(T("For this request, refusing or timing out stops the entire turn."));
+        text.Say(T("Use the buttons or, for a single request, say “Approve once” or “Deny approval”."))
+            .Say(T("Allow once with `/approve {0}` or refuse with `/deny {0}`.", key));
         using var stop = task.Stop.Token.Register(() => request.Decide(false));
         CommandAssessment? assessment = null;
         var assessed = false;
@@ -40,7 +33,7 @@ public sealed partial class AgentTasks
             Changed?.Invoke();
             if (request.Answer.IsCompleted) return;
             assessed = assessment != null;
-            text += "\n\n" + T("Not approved automatically: {0}", SafeCommand.Explain(concern));
+            text.Say(T("Not approved automatically: {0}", SafeCommand.Explain(concern)));
             Log.Info($"Task {task.Id} Codex command review: left to the user ({concern}).");
             lock (_gate) if (task.Ended == null) Decided(task, T("Left to you: a command. {0}", SafeCommand.Explain(concern)));
         }

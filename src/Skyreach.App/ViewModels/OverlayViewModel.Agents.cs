@@ -142,6 +142,7 @@ public sealed partial class OverlayViewModel
         if (report.ReviewFinished != null && PromptTask is { } task)
             PromptTask = task with { CommandPrompt = report };
         ReplyText = report.CommandReview ?? say;
+        ReplyHtml = report.CommandReviewHtml;
         // Codex reads replies from its own chat, and this one is not there.
         if (_readCodexReply) _host.Voice.ReadCodexHint(say);
         else if (_readLocalReply) _host.Voice.Update(say, final: true);
