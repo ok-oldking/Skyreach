@@ -137,9 +137,11 @@ public sealed partial class AgentTasksTests : IDisposable
                 "thread/turns/list" when IdleLooks > 0 && IdleLooks-- > 0 => new { data = Array.Empty<object>() },
                 "thread/queue/delete" => new { deleted = !Keeps },
                 "thread/turns/list" => new { data = ClientId != null && Picked ? new[] { Turn() } : [] },
+                // Publishing an answer can race serialization of this page. Only advance the
+                // item cursor for a message that has text in this snapshot.
                 "thread/items/list" when ListsItems => new { data = Work.Append(new { type = "agentMessage", id = "a", phase = Phase, text = Answer })
                     .Select(i => Json(i)).SkipWhile(i => data.Prop("cursor").Str("itemId") is var after && after != "u" && Work.Any(w => Json(w).Str("id") == after) && i.Str("id") != after)
-                    .Where(i => i.Str("id") != data.Prop("cursor").Str("itemId") && (i.Str("type") != "agentMessage" || Answer.Length > 0)).Select(item => new { item }) },
+                    .Where(i => i.Str("id") != data.Prop("cursor").Str("itemId") && (i.Str("type") != "agentMessage" || i.Str("text").Length > 0)).Select(item => new { item }) },
                 "thread/items/list" => throw new CodexAppServerException("no anchors", refused: true),
                 "thread/queue/list" => new { data = ClientId != null && !Picked ? new[] { new { id = "q1", clientUserMessageId = ClientId, input = new[] { new { type = "text", text = Sent } } } } : [] },
                 "thread/queue/start" when RunsHere => new { turn = new { id = "own" } },
