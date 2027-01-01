@@ -36,8 +36,12 @@ public partial class OverlayWindow
     private void DraftAgentSelected(object? sender, SelectionChangedEventArgs e)
     {
         if (sender is not ComboBox { DataContext: TaskItem row, SelectedItem: Choice choice } box) return;
-        box.SelectedIndex = -1;
+        // The binding also selects the default on first render and on snapshot refresh.
+        if (!row.CanChooseAgent || choice.Value == row.SelectedAgent?.Value) return;
         row.PickAgentCommand.Execute(choice.Value);
+        // A rejected change must leave the actual account selected.
+        if (box.DataContext == row && box.SelectedItem != row.SelectedAgent)
+            box.SetCurrentValue(ComboBox.SelectedItemProperty, row.SelectedAgent);
     }
 
 

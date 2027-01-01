@@ -47,6 +47,9 @@ public partial class CompanionOverlayTests
             Assert.Equal((source, TaskTab.Completed), (completed.Id, completed.Tab));
             Assert.Same(completed, row.Investigation);
             Assert.False(row.CanChooseAgent);
+            var fixedAgent = window.GetVisualDescendants().OfType<ContentControl>().Single(b => b.IsEffectivelyVisible && b.Classes.Contains("fixedAgent"));
+            Assert.Equal(row.App, Assert.IsType<Choice>(fixedAgent.Content).Value);
+            Assert.Contains(fixedAgent.GetVisualDescendants().OfType<PathIcon>(), icon => icon.IsEffectivelyVisible && icon.Classes.Contains("agentCheck"));
             Assert.Contains("depends", row.AgentNotice);
             Assert.False(agents.ChangeDraftAgent(row.Id, "codex"));
             Assert.Equal(TaskTab.NeedsYou, row.Tab);
@@ -192,7 +195,9 @@ public partial class CompanionOverlayTests
                 Assert.True(row.EditingAssignment);
                 var editor = Field<ContentControl>("draftEditor");
                 Assert.DoesNotContain(editor.GetVisualDescendants().OfType<TextBox>(), b => b.IsEffectivelyVisible);
-                Field<ComboBox>("draftAgent").SelectedItem = row.AgentChoices.Single(c => c.Value == work.App);
+                var account = Field<ComboBox>("draftAgent");
+                Assert.Equal(other.App, Assert.IsType<Choice>(account.SelectedItem).Value);
+                account.SetCurrentValue(ComboBox.SelectedItemProperty, row.AgentChoices.Single(c => c.Value == work.App));
                 await Until(() => row.DraftPicker?.Busy == false);
                 var picker = row.DraftPicker!;
                 picker.Model = picker.Models.Single(m => m.Value == "opus");
@@ -200,7 +205,7 @@ public partial class CompanionOverlayTests
                 picker.Effort = picker.Efforts.Single(e => e.Value == "high");
                 vm.RefreshTasks();
                 await Drawn();
-                Assert.Equal(work.Name, row.AssignmentName);
+                Assert.Equal(work.Name, Assert.IsType<Choice>(account.SelectedItem).Label);
                 Assert.Equal("high", picker.Effort!.Value);
             }
             await Choose();
@@ -475,7 +480,9 @@ public partial class CompanionOverlayTests
                 Assert.Equal(2, options.GetVisualDescendants().OfType<ComboBox>().Count(b => b.IsEffectivelyVisible));
                 // A snapshot with no backing draft must not offer nonfunctional choices.
                 Assert.False(pendingItem.CanChooseAgent);
-                Assert.Contains("Codex", pendingItem.Metadata);
+                Assert.Equal(new Choice("codex", "Codex"), pendingItem.SelectedAgent);
+                Assert.All(cards, card => Assert.Single(card.GetVisualDescendants().OfType<PathIcon>(),
+                    icon => icon.IsEffectivelyVisible && icon.Classes.Contains("agentCheck")));
                 Assert.Contains("Most remaining quota (82%)", pendingItem.Notes);
 
                 // Live countdown updates smoothly as time passes
@@ -551,6 +558,7 @@ public partial class CompanionOverlayTests
             var state = Path.Combine(Path.GetTempPath(), $"skyreach-ui-state-{Guid.NewGuid():N}");
             Directory.CreateDirectory(project);
             Directory.CreateDirectory(state);
+            var window = new OverlayWindow(host, vm) { KeepPosition = true, Width = 520, RequestedThemeVariant = ThemeVariant.Dark };
             try
             {
                 var other = new UiFakeOther(project)
@@ -586,22 +594,31 @@ public partial class CompanionOverlayTests
                 Assert.True(card.IsDraft && card.CanSend);
                 Assert.Equal(0, other.Starts);
 
-                Assert.Contains("Codex", card.Metadata);
+                window.Show();
+                await Drawn();
+                var selector = window.GetVisualDescendants().OfType<ComboBox>().Single(b => b.IsEffectivelyVisible && b.Classes.Contains("draftAgent"));
+                Assert.Equal(new Choice("codex", "Codex"), selector.SelectedItem);
+                Assert.Single(selector.GetVisualDescendants().OfType<PathIcon>(), i => i.IsEffectivelyVisible && i.Classes.Contains("agentCheck"));
+                Assert.Same(selector.FindResource(ThemeVariant.Dark, "ComboBoxItemBackgroundSelected"), selector.Background);
+                Picture(window, "default-agent");
                 Assert.True(card.CanChooseAgent);
-                Assert.DoesNotContain(card.AgentChoices, c => c.Value == "codex");
+                Assert.Single(card.AgentChoices, c => c.Value == "codex");
                 Assert.NotNull(card.DraftPicker);
                 card.DraftPicker.Model = new Choice("tier:economy", "Economy");
                 vm.RefreshTasks();
                 Assert.Contains("tier:economy", card.ModelSummary);
                 card.PickAgentCommand.Execute("claude");
                 vm.RefreshTasks();
-                Assert.Contains("Claude Code", card.Metadata);
-                Assert.DoesNotContain(card.AgentChoices, c => c.Value == "claude");
+                Assert.Equal(new Choice("claude", "Claude Code"), card.SelectedAgent);
+                Assert.Equal(card.SelectedAgent, selector.SelectedItem);
+                Assert.Single(card.AgentChoices, c => c.Value == "claude");
                 Assert.DoesNotContain("tier:economy", card.ModelSummary);
                 Assert.DoesNotContain("87%", card.Notes);
                 Assert.True(agents.ChangeDraftModel(card.Id, "claude", new("opus", "high")));
                 vm.RefreshTasks();
                 Assert.Contains("Claude Code · opus · High", card.Metadata);
+                Assert.DoesNotContain("Claude Code", card.InlineMetadata);
+                Assert.Contains("opus · High", card.InlineMetadata);
 
                 // Click Send on the card -> launches directly in C#, ZERO main-chat LLM messages!
                 await vm.SendDraftCommand.ExecuteAsync(card);
@@ -627,6 +644,7 @@ public partial class CompanionOverlayTests
             }
             finally
             {
+                window.Close();
                 Directory.Delete(project, recursive: true);
                 Directory.Delete(state, recursive: true);
             }
@@ -654,6 +672,7 @@ public partial class CompanionOverlayTests
 
     [Theory]
     [InlineData("buffered", true)]
+    [InlineData("confirm", true)]
     [InlineData("confirm", false)]
     public Task ExistingChatDraftCanBeEditedAndRetargetedBeforeSending(string dispatch, bool switchAccount) => Run(async (host, vm, _) =>
     {
@@ -682,11 +701,36 @@ public partial class CompanionOverlayTests
             var row = Assert.Single(vm.VisibleTasks);
             Assert.Equal(TaskTab.NeedsYou, row.Tab);
             Assert.Contains("Claude Code (work)", row.Metadata);
+            Assert.DoesNotContain("Claude Code (work)", row.InlineMetadata);
             Assert.Contains("without the previous chat history", row.AgentNotice);
             T Field<T>(string style) where T : Control => window.GetVisualDescendants().OfType<T>()
                 .Single(b => b.IsEffectivelyVisible && b.Classes.Contains(style));
             var edit = Field<Button>("editDraft");
             var picker = Field<ComboBox>("draftAgent");
+            void CheckClosed(UiFakeOther expected)
+            {
+                var choice = Assert.IsType<Choice>(picker.SelectedItem);
+                Assert.Equal((expected.App, expected.Name), (choice.Value, choice.Label));
+                Assert.Equal(row.SelectedAgent, choice);
+                Assert.Same(picker.FindResource(picker.ActualThemeVariant, "ComboBoxItemBackgroundSelected"), picker.Background);
+                var check = Assert.Single(picker.GetVisualDescendants().OfType<PathIcon>(), i => i.IsEffectivelyVisible && i.Classes.Contains("agentCheck"));
+                Assert.True(check.Bounds.Width > 0 && check.Data != null);
+                var label = Assert.Single(picker.GetVisualDescendants().OfType<TextBlock>(), t => t.IsEffectivelyVisible && t.Text == expected.Name);
+                Assert.True(label.Bounds.Width > 0 && label.TranslatePoint(new Point(label.Bounds.Width, 0), picker)!.Value.X <= picker.Bounds.Width);
+            }
+            async Task CheckOpen(UiFakeOther expected)
+            {
+                picker.IsDropDownOpen = true;
+                await Drawn();
+                var items = Enumerable.Range(0, picker.ItemCount).Select(i => (ComboBoxItem)picker.ContainerFromIndex(i)!).ToArray();
+                Assert.Equal(expected.App, Assert.IsType<Choice>(Assert.Single(items, i => i.IsSelected).Content).Value);
+                foreach (var item in items)
+                {
+                    var check = Assert.Single(item.GetVisualDescendants().OfType<PathIcon>(), i => i.Classes.Contains("agentCheck"));
+                    Assert.Equal(item.IsSelected, check.IsEffectivelyVisible);
+                }
+            }
+            CheckClosed(work);
             Assert.True(edit.Bounds.Width > 0 && picker.Bounds.Width > 80);
             Picture(window, $"draft-{dispatch}");
             Assert.Equal("Change agent or account", picker.PlaceholderText);
@@ -694,8 +738,7 @@ public partial class CompanionOverlayTests
             Assert.Equal(dispatch == "buffered" ? TimeSpan.FromSeconds(19) : (TimeSpan?)null, agents.Snapshot().Single().CountdownLeft);
             if (switchAccount)
             {
-                picker.IsDropDownOpen = true;
-                await Drawn();
+                await CheckOpen(work);
                 agents.HoldCountdowns(CountdownHold.None);
                 clock.Now = clock.Now.AddMinutes(1);
                 agents.CheckPendingDispatches();
@@ -718,10 +761,14 @@ public partial class CompanionOverlayTests
             {
                 picker = Field<ComboBox>("draftAgent");
                 picker.IsDropDownOpen = true;
-                picker.SelectedItem = row.AgentChoices.Single(c => c.Value == other.App);
+                picker.SetCurrentValue(ComboBox.SelectedItemProperty, row.AgentChoices.Single(c => c.Value == other.App));
                 picker.IsDropDownOpen = false;
                 await Drawn();
                 Assert.Equal((other.App, ""), (row.App, row.ChatId));
+                CheckClosed(other);
+                Picture(window, $"switched-{dispatch}");
+                await CheckOpen(other);
+                picker.IsDropDownOpen = false;
                 Assert.Contains("New session", row.AgentNotice);
                 Assert.DoesNotContain("(work)", row.Metadata);
             }

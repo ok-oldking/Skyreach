@@ -60,6 +60,8 @@ public sealed partial class TaskItem(string id) : ObservableObject
     [ObservableProperty] private bool _canChooseAgent;
     [ObservableProperty] private string _agentNotice = "";
     [ObservableProperty] private IReadOnlyList<Choice> _agentChoices = [];
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(InlineMetadata), nameof(InlineTime), nameof(CardNote))]
+    private Choice? _selectedAgent;
     [ObservableProperty] private AgentModelPicker? _draftPicker;
     [ObservableProperty] private string _modelSummary = "";
     private (string Id, string App, ModelChoice Overrides, ModelChoice Effective)? _pickerKey;
@@ -71,17 +73,21 @@ public sealed partial class TaskItem(string id) : ObservableObject
     private ModelChoice _pending = new();
     [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowAssignment))]
     private bool _editingAssignment;
-    [ObservableProperty] private string _assignmentName = "";
     public bool ShowAssignment => CanSend || EditingAssignment;
 
-    private void Options(DraftTargets? targets)
+    private void Options(DraftTargets? targets, AgentTaskView? draft = null)
     {
         var choices = targets?.Choices ?? [];
         var options = choices.Where(a => a.Reason.Length == 0).Select(a => new Choice(a.App, a.Name)).ToArray();
         CanChooseAgent = options.Length > 0;
+        // Draft targets are alternatives only. Include the actual account for display,
+        // without making a locked draft switchable or changing the queue's allowed targets.
+        if (draft is { CanSend: true, App.Length: > 0, AppName.Length: > 0 })
+            options = [new(draft.App, draft.AppName), .. options.Where(c => c.Value != draft.App)];
         AgentNotice = string.Join("\n", choices.Where(a => a.Reason.Length > 0)
             .Select(a => $"{a.Name} · {a.Reason}").Prepend(targets?.Note ?? "").Where(s => s.Length > 0));
         if (!AgentChoices.SequenceEqual(options)) AgentChoices = options;
+        SelectedAgent = AgentChoices.FirstOrDefault(c => c.Value == draft?.App);
     }
 
     internal void BeginAssignment(AgentTasks agents)
@@ -100,12 +106,12 @@ public sealed partial class TaskItem(string id) : ObservableObject
         _picked = picked;
         if (picked && _selected == app) return;
         _selected = app;
-        AssignmentName = agents.AppName(app);
+        SelectedAgent = AgentChoices.FirstOrDefault(c => c.Value == app);
         var initial = app == original.App ? original.Effective : agents.Choice(app);
         var current = initial;
         var basis = app == original.App ? original.Overrides : new ModelChoice();
         _pending = basis;
-        DraftPicker = new(app, AssignmentName, agents, () => current, choice =>
+        DraftPicker = new(app, agents.AppName(app), agents, () => current, choice =>
         {
             if (_original != original || _selected != app) return;
             static string Field(string value, string initial, string saved) =>
@@ -135,7 +141,7 @@ public sealed partial class TaskItem(string id) : ObservableObject
             if (Editable?.Id == _original.Id && !task.CanSend) return;
             FinishAssignment(agents, false);
         }
-        Options(task.CanSend ? agents.TargetsForDraft(task.Id) : null);
+        Options(task.CanSend ? agents.TargetsForDraft(task.Id) : null, task);
         if (!task.CanSend)
         {
             _pickerKey = null;
@@ -209,11 +215,19 @@ public sealed partial class TaskItem(string id) : ObservableObject
     [ObservableProperty] private MergeAction[] _mergeActions = [];
     [ObservableProperty] private string _mergeError = "";
     [ObservableProperty] private TaskReport? _finished;
-    [ObservableProperty] private string _metadata = "";
-    [ObservableProperty] private string _inlineTime = "";
-    [ObservableProperty] private string _cardNote = "";
-    public string Caption => Metadata + InlineTime + CardNote;
-    [ObservableProperty] private string _cardTime = "";
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(InlineMetadata), nameof(InlineTime), nameof(CardNote))]
+    private string _metadata = "";
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(InlineMetadata), nameof(InlineTime), nameof(CardNote))]
+    private string _metadataWithoutAgent = "";
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(InlineTime), nameof(CardNote))]
+    private string _cardTime = "";
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CardNote))]
+    private string _cardReason = "";
+    // Keep the complete caption. Only the visible row shares its account label with the picker.
+    public string Caption => string.Join(" · ", new[] { Metadata, CardTime, CardReason }.Where(s => s.Length > 0));
+    public string InlineMetadata => SelectedAgent == null ? Metadata : MetadataWithoutAgent;
+    public string InlineTime => CardTime.Length == 0 || InlineMetadata.Length == 0 ? CardTime : " · " + CardTime;
+    public string CardNote => CardReason.Length == 0 || InlineMetadata.Length + CardTime.Length == 0 ? CardReason : " · " + CardReason;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(FullState))] private string _finishedAt = "";
     [ObservableProperty] private bool _showCombine;
     /// <summary>The place without the model and the project, which the step takes the room of.</summary>
@@ -597,14 +611,16 @@ public sealed partial class OverlayViewModel
             AgentTaskStage.Stopped => "stopped", _ => "no longer followed"
         }, task.Summary, task.AppName, task.Project, "", "", task.Problem, false)
         { Ended = task.Ended, Model = name, Effort = task.ProposedEffort ? "" : task.Effective.Effort };
-        item.Metadata = quotaBlock ? state : item.Finished != null ? task.Project : string.Join(" · ", new[]
+        string Metadata(string account) => quotaBlock ? state : item.Finished != null ? task.Project : string.Join(" · ", new[]
         {
             item.Tab == TaskTab.Running && !task.Here ? task.AppName : "",
-            item.Tab == TaskTab.Queue ? "" : task.Project, isDraftStage || item.Tab == TaskTab.Queue ? task.AppName : "", name, effort
+            item.Tab == TaskTab.Queue ? "" : task.Project,
+            isDraftStage || item.Tab == TaskTab.Queue ? account : "", name, effort
         }
             .Where(s => !string.IsNullOrWhiteSpace(s)).Distinct(StringComparer.CurrentCultureIgnoreCase));
-        item.InlineTime = item.CardTime.Length == 0 || item.Metadata.Length == 0 ? item.CardTime : " · " + item.CardTime;
-        item.CardNote = reason.Length == 0 ? "" : (item.Metadata.Length + item.CardTime.Length == 0 ? "" : " · ") + reason.ReplaceLineEndings(" ");
+        item.Metadata = Metadata(task.AppName);
+        item.MetadataWithoutAgent = isDraftStage || item.Tab == TaskTab.Queue ? Metadata("") : item.Metadata;
+        item.CardReason = reason.ReplaceLineEndings(" ");
         item.IsWaitingForReset = task.Stage == AgentTaskStage.WaitsForReset;
         item.IsDraft = task.Stage == AgentTaskStage.Draft;
         item.IsPendingDispatch = task.Stage == AgentTaskStage.PendingDispatch;
