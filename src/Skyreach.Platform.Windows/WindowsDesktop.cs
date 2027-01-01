@@ -15,10 +15,14 @@ public sealed partial class WindowsDesktop : IDesktopIntegration
     public static PlatformServices CreateServices()
     {
         var audio = new WindowsAudioOutput();
-        return new(new WindowsHotkeyService(), new WindowsScreenCapture(), audio, new WindowsDesktop(), new WindowsMicrophone(),
+        return new(new WindowsHotkeyService(), new WindowsScreenCapture(), audio, new WindowsDesktop(), new WindowsMicrophone(audio),
             WindowsVoice.Installed(), new Core.Voice.CodexReadAloud(audio), Control: new WindowsDesktopControl())
         {
-            PhoneRadio = () => new WindowsPhoneRadio(), PhoneBeacon = () => new WindowsPhoneBeacon()
+            PhoneRadio = () => new WindowsPhoneRadio(), PhoneBeacon = () => new WindowsPhoneBeacon(),
+            PhoneVoice = (output, deliver) => new PhoneVoice(output, deliver),
+            CleanBuildOutputs = WindowsBuildOutputs.CleanAsync,
+            InspectBuild = BuildOutputHandles.Inspect,
+            OwnsMcpListener = McpListener.Owned
         };
     }
 
@@ -29,6 +33,9 @@ public sealed partial class WindowsDesktop : IDesktopIntegration
     }
 
     public nint RememberedWindow => _rememberedWindow;
+
+    private const uint GetClientAreaAnimation = 0x1042;
+    public bool ReducedMotion => Native.SystemParametersInfo(GetClientAreaAnimation, 0, out var animates, 0) && animates == 0;
 
     [StructLayout(LayoutKind.Sequential)] private struct LastInput { public uint Size, Time; }
     [DllImport("user32.dll")] private static extern bool GetLastInputInfo(ref LastInput info);

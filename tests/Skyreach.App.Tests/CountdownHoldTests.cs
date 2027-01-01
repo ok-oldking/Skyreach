@@ -21,7 +21,7 @@ public partial class CompanionOverlayTests
         public int Starts => other.Starts;
         public AgentTaskView Task => tasks.Snapshot().Single();
         public bool Held => Task.CountdownLeft != null;
-        public Task Create() => tasks.CallAsync(AgentTools.Send, JsonSerializer.SerializeToElement(new
+        public Task Create() => tasks.AskAsync(AgentTools.Send, JsonSerializer.SerializeToElement(new
         {
             project = other.Project, app = "claude", message = "Medium task", when = "now", summary = "Medium task", dispatch = "buffered"
         }), maySend: true, CancellationToken.None);
@@ -63,12 +63,12 @@ public partial class CompanionOverlayTests
         var microphone = way == "free" ? await StartFreeMicAsync(host, vm) : null;
         await countdown.Create();
         countdown.Pass(8);
-        Assert.Equal(12, countdown.Left);
+        Assert.Equal(22, countdown.Left);
 
         // No check runs here: the first sound itself has to hold it.
         if (microphone != null) microphone.Speak(1);
         else if (way == "hold") hotkeys.Press();
-        else vm.ToggleDictationCommand.Execute(null);
+        else vm.ToggleTalk();
         await Until(() => countdown.Held);
         Assert.True(countdown.Task.CountdownPaused);
         countdown.Pass(100);
@@ -81,7 +81,7 @@ public partial class CompanionOverlayTests
         else if (way == "hold") hotkeys.Release();
         else
         {
-            vm.ToggleDictationCommand.Execute(null);
+            vm.ToggleTalk();
             await Until(() => vm.HasRecording);
             countdown.Pass(100);
             Assert.True(countdown.Held);
@@ -93,8 +93,8 @@ public partial class CompanionOverlayTests
 
         vm.OnResponseFinished(true, "");
         await countdown.Runs();
-        Assert.Equal(12, countdown.Left);
-        countdown.Pass(12);
+        Assert.Equal(22, countdown.Left);
+        countdown.Pass(22);
         await Until(() => countdown.Starts == 1);
     });
 
@@ -110,7 +110,7 @@ public partial class CompanionOverlayTests
         vm.IsReplyPending = true;
         await countdown.Create();
         countdown.Pass(100);
-        Assert.Equal((TimeSpan.FromSeconds(20), false), (countdown.Task.CountdownLeft, countdown.Task.CountdownPaused));
+        Assert.Equal((TimeSpan.FromSeconds(30), false), (countdown.Task.CountdownLeft, countdown.Task.CountdownPaused));
         if (end is "read" or "stopped" or "failed")
         {
             host.Voice.Update("1. 2.", final: true);
@@ -125,7 +125,7 @@ public partial class CompanionOverlayTests
         else if (end == "silent") vm.OnResponseFinished(true, "");
         await countdown.Runs();
         if (end == "read") Assert.Equal(Spoken(1, 2), speakers.Heard);
-        Assert.Equal((20, 0), (countdown.Left, countdown.Starts));
+        Assert.Equal((30, 0), (countdown.Left, countdown.Starts));
     });
 
     [Theory]
@@ -140,10 +140,10 @@ public partial class CompanionOverlayTests
         var hotkeys = (Hotkeys)host.Platform.Hotkeys;
         var microphone = what is "noise" or "closed" or "reply failed" ? await StartFreeMicAsync(host, vm) : null;
         await countdown.Create();
-        countdown.Pass(18);
+        countdown.Pass(28);
         if (microphone != null) microphone.Speak(1);
         else if (what == "short") hotkeys.Press();
-        else vm.ToggleDictationCommand.Execute(null);
+        else vm.ToggleTalk();
         await Until(() => countdown.Held);
         if (what == "noise") vm.OnUtteranceRejected(1, "no speech");
         else if (what == "closed") vm.StopFreeMic();
@@ -152,7 +152,7 @@ public partial class CompanionOverlayTests
         {
             await Until(() => vm.IsListening);
             await Task.Delay(550);
-            vm.ToggleDictationCommand.Execute(null);
+            vm.ToggleTalk();
             await Until(() => vm.HasRecording);
             vm.RemoveRecordingCommand.Execute(null);
         }

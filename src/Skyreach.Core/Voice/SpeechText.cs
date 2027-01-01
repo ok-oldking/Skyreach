@@ -108,10 +108,11 @@ public static partial class SpeechText
     /// Clean markdown, tables and symbols, and end with punctuation. Autoregressive models such as
     /// Higgs Audio miss the end of chunk, mispronounce symbols or loop on raw markup.
     /// </summary>
-    public static string PrepareForTts(string text)
+    public static string PrepareForTts(string text, string? language = null)
     {
         var s = InvisibleCharacters().Replace(text, "");
         s = UnicodeSpaces().Replace(s, " ");
+        s = Pronounce(s, language);
         s = MarkdownFormatting().Replace(s, "");
         var cjk = Cjk().IsMatch(s);
         var separator = cjk ? "，" : ", ";
@@ -131,7 +132,7 @@ public static partial class SpeechText
         var circledSuffix = cjk ? "、" : ", ";
         s = CircledNumbers().Replace(s, m => $"{separator}{m.Value[0] - 0x2460 + 1}{circledSuffix}");
         s = Regex.Replace(s, @"(?m)^[ \t]*(?:#{1,6}|>+|[+\-–—－])[ \t]+", "");
-        s = Regex.Replace(s, @"(\d+(?:\.\d+)?)\s*[～~–—\-－]\s*(\d+(?:\.\d+)?)", $"$1{range}$2");
+        s = Regex.Replace(s, @"(?<![\d.\-])(\d+(?:\.\d+)?)\s*[～~–—\-－]\s*(\d+(?:\.\d+)?)(?![\d\-]|\.\d)", $"$1{range}$2");
         s = Regex.Replace(s, @"(?<!\d)[～~≈]\s*(\d)", $"{approx}$1");
         s = Regex.Replace(s, @"\s*≈\s*", cjk ? "约等于" : " about ");
         s = Regex.Replace(s, "[～~]+", separator);

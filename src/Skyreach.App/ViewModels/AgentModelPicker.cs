@@ -2,6 +2,7 @@ using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Skyreach.Core.Chat;
+using Skyreach.Core.Chat.Dsh;
 using Skyreach.Core.Diagnostics;
 using static Skyreach.Core.Localization.Localizer;
 
@@ -19,15 +20,16 @@ public sealed partial class AgentModelPicker(string app, string name, AgentTasks
     [ObservableProperty] private Choice? _model;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(HasEfforts))] private IReadOnlyList<Choice> _efforts = [];
     [ObservableProperty] private Choice? _effort;
+    /// <summary>The one for side chats shows the list of the picker above it, which reads it again for both.</summary>
+    public bool ShowRefresh { get; init; } = !side;
     public bool HasEfforts => Efforts.Count > 1;
     [ObservableProperty] private bool _busy;
     [ObservableProperty] private string _status = "";
     [ObservableProperty] private bool _failed;
 
-    [ObservableProperty] private IReadOnlyList<SidePermissionRow> _permissions = [];
-    internal Func<string, SidePermission>? ReadPermission { get; init; }
-    internal Action<string, SidePermission>? WritePermission { get; init; }
     private AgentModels? _list;
+    private bool IsDsh => app == DshBackend.Id;
+    private string _error = "";
     private bool _active, _showing, _unread;
     private string _dropped = "";
 
@@ -52,9 +54,7 @@ public sealed partial class AgentModelPicker(string app, string name, AgentTasks
 
     private void Take(AgentModels models)
     {
-        (_list, _unread) = (models, false);
-        if (ReadPermission != null && WritePermission != null)
-            Permissions = models.Models.Select(m => new SidePermissionRow(m.Name, ReadPermission(m.Id), value => WritePermission(m.Id, value))).ToList();
+        (_list, _unread, _error) = (models, false, "");
         Show();
     }
 
@@ -69,7 +69,12 @@ public sealed partial class AgentModelPicker(string app, string name, AgentTasks
         try { Take(await Task.Run(() => agents.ModelsAsync(app, refresh, CancellationToken.None))); }
         catch (Exception error)
         {
-            Log.Warning($"Could not read the models of {app} ({error.GetType().Name}): {error.Message}");
+            Log.Warning($"Could not read the models of {app} ({error.GetType().Name}).");
+            if (IsDsh)
+            {
+                _list = null;
+                _error = DshCli.Error(error);
+            }
             _unread = true;
         }
         finally
@@ -107,34 +112,39 @@ public sealed partial class AgentModelPicker(string app, string name, AgentTasks
         try
         {
             var models = new List<Choice>();
-            if (!side) models.Add(new("", T("Default")));
-            models.AddRange(AgentModels.TierNames.Select(t => new Choice(AgentModels.OfTier(t), Label(t))));
+            if (!side && (!IsDsh || _list?.DefaultAvailable == true)) models.Add(new("", T("Default")));
+            if (!IsDsh) models.AddRange(AgentModels.TierNames.Select(t => new Choice(AgentModels.OfTier(t), Label(t))));
             models.AddRange((_list?.Models ?? []).Select(m => new Choice(m.Id, m.Name)));
-            if (models.All(m => m.Value != choice.Model)) models.Add(new(choice.Model, _list == null ? choice.Model : T("{0} (not available)", choice.Model)));
+            if (!IsDsh && models.All(m => m.Value != choice.Model)) models.Add(new(choice.Model, _list == null ? choice.Model : T("{0} (not available)", choice.Model)));
             Models = models;
-            Model = models.First(m => m.Value == choice.Model);
+            Model = models.FirstOrDefault(m => m.Value == choice.Model);
 
             var selected = _list?.Find(choice.Model);
             var fitting = _list?.Efforts(choice.Model);
-            var fallback = side && selected != null ? AgentModels.SideEffort(selected, choice.Effort) : choice.Effort;
+            var fallback = side && !IsDsh && selected != null ? AgentModels.SideEffort(selected, choice.Effort) : choice.Effort;
             var efforts = new List<Choice>();
             // Where each level is a model of its own, there may be no default level.
-            if (!side && (selected?.NeedsEffort != true || choice.Effort.Length == 0)) efforts.Add(new("", T("Default")));
+            if ((!side || IsDsh) && (selected?.NeedsEffort != true || choice.Effort.Length == 0)) efforts.Add(new("", T("Default")));
             efforts.AddRange((fitting ?? []).Select(e => new Choice(e, Level(e))));
-            if (efforts.All(e => e.Value != fallback)) efforts.Add(new(fallback, fallback.Length == 0 ? T("No thinking level")
+            if (!IsDsh && efforts.All(e => e.Value != fallback)) efforts.Add(new(fallback, fallback.Length == 0 ? T("No thinking level")
                 : _list == null ? Level(fallback) : T("{0} (not available)", Level(fallback))));
             Efforts = efforts;
-            Effort = efforts.First(e => e.Value == fallback);
+            Effort = efforts.FirstOrDefault(e => e.Value == fallback) ?? efforts[0];
 
-            var missing = _list != null && choice.Model.Length > 0 && _list.Find(choice.Model) == null;
+            var missing = _list != null && (choice.Model.Length > 0 ? selected == null : !_list.DefaultAvailable);
             var unfit = _list != null && !missing && (choice.Effort.Length > 0 && !fitting!.Contains(choice.Effort) || choice.Effort.Length == 0 && _list.Find(choice.Model)?.NeedsEffort == true);
             Failed = _unread || missing || unfit;
-            Status = Busy && _list == null ? T("Loading models…")
+            // Why the list is missing is told once, by the picker above it.
+            Status = side && _list == null ? ""
+                : Busy && _list == null ? T("Loading models…")
+                : _error.Length > 0 ? T(_error)
+                : IsDsh && (missing || unfit) ? T(DshCli.Model)
                 : draft && (missing || unfit) ? T("{0} (not available)", missing ? choice.Model : Effort.Label)
                 : unfit && side ? T("{0} does not support {1}. Side chats use {2} instead.", selected!.Name, Level(choice.Effort), Effort.Label)
                 : missing && side ? T("{0} does not offer this choice now. Side chats use what {0} is set to until it does.", name)
                 : missing ? T("{0} does not offer this choice now. It gets no messages or tasks until you pick another one.", name)
                 : unfit ? T("This model does not have the chosen thinking level. The agent gets no messages or tasks until you pick another one.")
+                : _unread && !ShowRefresh ? T("Could not read the models of {0}. Check that it is installed and signed in.", name)
                 : _unread ? T("Could not read the models of {0}. Check that it is installed and signed in, then refresh.", name)
                 : _dropped.Length > 0 ? T("This model does not have the level {0}, so the level is now {1}.", Level(_dropped), Effort.Label) : "";
         }
@@ -148,7 +158,7 @@ public sealed partial class AgentModelPicker(string app, string name, AgentTasks
         _dropped = "";
         if (_list?.Efforts(value.Value) is { } fitting)
         {
-            if (side && _list.Find(value.Value) is { } model)
+            if (side && !IsDsh && _list.Find(value.Value) is { } model)
             {
                 var next = AgentModels.SideEffort(model, effort);
                 if (effort != next) _dropped = effort;

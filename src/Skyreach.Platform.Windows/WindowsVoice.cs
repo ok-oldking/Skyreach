@@ -34,7 +34,7 @@ internal sealed class WindowsVoice(VoiceInformation voice) : ISystemVoice
 
     public async IAsyncEnumerable<float[]> SynthesizeAsync(string text, [EnumeratorCancellation] CancellationToken ct)
     {
-        var cleaned = SpeechText.PrepareForTts(text);
+        var cleaned = SpeechText.PrepareForTts(text, Language);
         if (cleaned.Length == 0) yield break;
         float[] samples;
         try

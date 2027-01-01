@@ -35,6 +35,8 @@ internal sealed record AppSetting(string Key, string Group, string Description)
     public string? ConfirmRule { get; init; }
     /// <summary>What the user has to agree to, or null when this change needs no question.</summary>
     public Func<SettingsDraft, SettingsDraft, string?> Confirm { get; init; } = (_, _) => null;
+    /// <summary>A yes counts only in the user's next message after the question, whatever the chat says. For what a text that the chat reads must never turn on.</summary>
+    public bool AsksFirst { get; init; }
     public Timing Timing { get; init; }
     /// <summary>Goes on in the background after the change.</summary>
     public bool Starts { get; init; }
@@ -70,7 +72,7 @@ internal sealed record AppSetting(string Key, string Group, string Description)
 /// </summary>
 internal sealed class AppSettingsCatalog
 {
-    public const string StartWithWindows = "start_with_windows", CodexVoice = "codex_voice", ChatAgent = "chat_agent",
+    public const string ApproveSafeCommands = "approve_safe_commands", StartWithWindows = "start_with_windows", CodexVoice = "codex_voice", ChatAgent = "chat_agent",
         SttModel = "stt_model", SttBackend = "stt_backend", PlayingBackend = "playing_backend", AudioCppModel = "audiocpp_model", GsvFolder = "gsv_folder", GsvGpt = "gsv_gpt_path", GsvSovits = "gsv_sovits_path", FreeMic = "free_mic", HotkeyTalk = "hotkey_talk", HotkeyFreeMic = "hotkey_free_mic";
 
     /// <summary>The properties that the chat does not get as settings, and why.</summary>
@@ -93,14 +95,18 @@ internal sealed class AppSettingsCatalog
         [nameof(AppSettings.Unknown)] = "Internal.",
         [nameof(AppSettings.PetWasOnRight)] = "Internal.",
         [nameof(AppSettings.WindowGeometry)] = "The user places the window with the mouse.",
+        [nameof(AppSettings.KeepExpanded)] = "The user pins the expanded overlay with its header button.",
         [nameof(AppSettings.PetHeight)] = "The user sizes the pet with the mouse wheel.",
         [nameof(AppSettings.ExpandedReplyHeight)] = "The user sizes the window with the mouse.",
         [nameof(AppSettings.CodexChat)] = "Internal. open_chat opens a chat.",
         [nameof(AppSettings.CodexAccountChats)] = "Internal. open_chat opens a chat.",
-        [nameof(AppSettings.SidePermissions)] = "Per-model side chat permissions are controlled only by the user in Settings.",
+        [nameof(AppSettings.AllowSideChats)] = "Side chat permissions are controlled only by the user in Settings.",
         [nameof(AppSettings.SideChatModels)] = "Exposed per agent and account as <app>_side_chat_model and <app>_side_chat_effort.",
         [nameof(AppSettings.CodexAccountModels)] = "Exposed per Codex account as codex@<id>_model and codex@<id>_effort.",
         [nameof(AppSettings.ClaudeChat)] = "Internal. open_chat opens a chat.",
+        [nameof(AppSettings.ClaudeAccountChats)] = "Internal. open_chat opens a chat.",
+        [nameof(AppSettings.ClaudeAccountModels)] = "Exposed per Claude Code account as claude@<id>_model and claude@<id>_effort.",
+        [nameof(AppSettings.DshChat)] = "Internal. open_chat opens a chat.",
         [nameof(AppSettings.AntigravityChat)] = "Internal. open_chat opens a chat.",
         [nameof(AppSettings.MirrorCdk)] = "A secret. Only whether it is set is told.",
         [nameof(AppSettings.RemoteTtsKey)] = "A secret. Only whether it is set is told.",
@@ -152,40 +158,48 @@ internal sealed class AppSettingsCatalog
             // Chat
             new(ChatAgent, AppTools.ChatGroup, "The agent that runs Skyreach's main chat. Each one keeps its own model. After a change, another agent answers the user, not you. It gets the latest part of this conversation.")
             {
-                Properties = [nameof(AppSettings.DefaultProvider), nameof(AppSettings.CodexAccount)], Choices = () => ChatProviders.All.Select(p => new SettingChoice(p.Id, p.Name)),
-                Read = d => ChatProviders.Find(d.Values.DefaultProvider, d.Values.CodexAccount)?.Id ?? d.Values.DefaultProvider,
+                Properties = [nameof(AppSettings.DefaultProvider), nameof(AppSettings.CodexAccount), nameof(AppSettings.ClaudeAccount)], Choices = () => ChatProviders.All.Select(p => new SettingChoice(p.Id, p.Name)),
+                Read = d => ChatProviders.Find(d.Values.DefaultProvider, d.Values.CodexAccount, d.Values.ClaudeAccount)?.Id ?? d.Values.DefaultProvider,
                 Write = (d, v) => Choose(v, ChatProviders.All.Select(p => new SettingChoice(p.Id, p.Name)), id =>
                 {
                     var picked = ChatProviders.Find(id)!;
                     d.Values.DefaultProvider = picked.StorageId;
                     if (picked.StorageId == CodexAppServerBackend.Id) d.Values.CodexAccount = picked.AccountId;
+                    if (picked.StorageId == ClaudeCodeBackend.Id) d.Values.ClaudeAccount = picked.AccountId;
                 }),
-                Timing = Timing.AfterReply, Commit = d => host.SwitchProvider(ChatProviders.Find(d.Values.DefaultProvider, d.Values.CodexAccount)!)
+                Timing = Timing.AfterReply, Commit = d => host.SwitchProvider(ChatProviders.Find(d.Values.DefaultProvider, d.Values.CodexAccount, d.Values.ClaudeAccount)!)
             },
             .. ChatProviders.All.SelectMany(p => AgentModel(p, host.ApplyModels)),
             Number("compact_chat_at", AppTools.ChatGroup, "The size in tokens from which Skyreach shortens this chat in a pause after a reply, with every agent. The chat keeps a summary, and the user still sees every message. The default is the lowest. Higher keeps more detail and uses more of the plan.",
                 nameof(AppSettings.CompactChatAt), ChatLength.Least, ChatLength.Most, s => s.CompactChatAt, (s, v) => s.CompactChatAt = v) with { Apply = Chat },
             .. ChatProviders.All.SelectMany(p => SideModel(p, host.ApplySideModels)),
-            Switch("pc_control", AppTools.ChatGroup, "Let this chat and Codex project tasks explicitly requesting local verification see and operate this PC. On from the next message, off at once.", nameof(AppSettings.PcControl), s => s.PcControl, (s, v) => s.PcControl = v) with
+            Switch("pc_control", AppTools.ChatGroup, "Let this chat control the PC and grant a task one app window or read-only access to one browser tab when needed. On from the next message, off at once.", nameof(AppSettings.PcControl), s => s.PcControl, (s, v) => s.PcControl = v) with
             {
                 ConfirmRule = "to turn it on", Apply = Chat,
                 Confirm = (before, after) => after.Values.PcControl && !before.Values.PcControl
-                    ? "Turns on PC control. From the next message on, this chat and Codex project tasks requesting local verification can see and operate every window without asking each time." : null
+                    ? "Turns on PC control. From the next message on, this chat can see and operate every window without asking each time. Project and side tasks need a separate grant for one window or read-only tab." : null
             },
-            Switch("agent_tasks", AppTools.ChatGroup, "Let this chat read the user's other Codex, Claude Code and Antigravity chats and give them work. Scheduled tasks need it too. On from the next message, off at once. Running tasks go on. The settings window only offers to turn it on again.",
+            Switch("agent_tasks", AppTools.ChatGroup, "Let this chat read the user's other Codex, Claude Code, Antigravity and DeepSeek Harness chats and give them work. Scheduled tasks need it too. On from the next message, off at once. Running tasks go on. The settings window only offers to turn it on again.",
                 nameof(AppSettings.AgentTasks), s => s.AgentTasks, (s, v) => s.AgentTasks = v) with
             {
                 ConfirmRule = "to turn it on", Apply = Chat,
                 Confirm = (before, after) => after.Values.AgentTasks && !before.Values.AgentTasks
-                    ? "Turns on work in other chats. From the next message on, this chat can read the user's other Codex, Claude Code and Antigravity chats and send them tasks. Tasks can run without approval. Codex can request a user decision for a specific command." : null
+                    ? "Turns on work in other chats. From the next message on, this chat can read the user's other Codex, Claude Code, Antigravity and DeepSeek Harness chats and send them tasks. Tasks can run without approval. Codex can request a user decision for a specific command." : null
             },
             Switch("prefer_quota", AppTools.ChatGroup, "Prefer quota likely to go unused before reset. For new chats and schedules without a chosen agent, use consumption speed and reset times to choose an agent. Turn off to use the project’s most recent agent.",
                 nameof(AppSettings.PreferQuota), s => s.PreferQuota, (s, v) => s.PreferQuota = v) with { Apply = Chat },
-            Text("task_confirmation", AppTools.ChatGroup, "Whether tasks for other projects pause for confirmation or a countdown before launching. Applies to the next message.",
+            Switch(ApproveSafeCommands, AppTools.ChatGroup, "When a project task asks to run a command, approve it without the user if a local check finds it harmless and this chat's assessment is clearly low risk and part of the task. Everything else still asks the user. Off by default.",
+                nameof(AppSettings.ApproveSafeCommands), s => s.ApproveSafeCommands, (s, v) => s.ApproveSafeCommands = v) with
+            {
+                ConfirmRule = "to turn it on", AsksFirst = true, Apply = Chat,
+                Confirm = (before, after) => after.Values.ApproveSafeCommands && !before.Values.ApproveSafeCommands
+                    ? "Turns on automatic approval. Commands of project tasks that only read in the project, make a folder there, commit locally or clean up a verified temporary build directory then run without asking, once each, if this chat also finds them low risk and part of the task. Everything else still asks." : null
+            },
+            Text("task_confirmation", AppTools.ChatGroup, "Whether tasks for other projects wait for the user, count down or start at once. Applies to the next message.",
                 nameof(AppSettings.TaskConfirmation), s => s.TaskConfirmation, (s, v) => s.TaskConfirmation = v,
-                () => [new(TaskConfirmation.Smart, "confirm larger tasks, countdown for medium ones"), new(TaskConfirmation.Immediate, "always send immediately"), new(TaskConfirmation.Always, "always confirm before sending")])
+                () => [new(TaskConfirmation.Smart, "Skyreach decides by risk, clarity and a target that the user named"), new(TaskConfirmation.Immediate, "always send immediately"), new(TaskConfirmation.Always, "always confirm before sending")])
                 with { Apply = Chat },
-            Number("task_countdown_seconds", AppTools.ChatGroup, "How long a medium task counts down before it is sent, with task_confirmation smart. The countdown starts when the reply has been read aloud and pauses while the user speaks. Applies to the next countdown.",
+            Number("task_countdown_seconds", AppTools.ChatGroup, "How long a clear and safe task counts down before it is sent, with task_confirmation smart. A task that more details would help counts down for at least 120 seconds. The countdown starts when the reply has been read aloud and pauses while the user speaks. Applies to the next countdown.",
                 nameof(AppSettings.TaskCountdownSeconds), TaskConfirmation.ShortestCountdown, TaskConfirmation.LongestCountdown, s => s.TaskCountdownSeconds, (s, v) => s.TaskCountdownSeconds = v)
                 with { Apply = Chat },
             Switch("auto_screenshots", AppTools.ChatGroup, "While the user speaks, keep pictures of the screen that you can look at with list_snapshots.", nameof(AppSettings.AutoScreenshots), s => s.AutoScreenshots, (s, v) => s.AutoScreenshots = v) with
@@ -194,7 +208,7 @@ internal sealed class AppSettingsCatalog
             },
             Switch("built_in_guide", AppTools.ChatGroup, "Skyreach's own guide for this chat, such as leading with the answer and handling dictation. The user's AGENTS.md applies either way.",
                 nameof(AppSettings.BuiltInGuide), s => s.BuiltInGuide, (s, v) => s.BuiltInGuide = v) with { Apply = Chat },
-            Switch("learn_preferences", AppTools.ChatGroup, "Keep notes about the user in AGENTS.md, use them, and review new messages once a day when Skyreach starts. Turning it off keeps the notes.",
+            Switch("learn_preferences", AppTools.ChatGroup, "Review new main-chat input locally once a day while idle. Enabled notes still apply when off.",
                 nameof(AppSettings.LearnPreferences), s => s.LearnPreferences, (s, v) => s.LearnPreferences = v) with { Apply = host.ApplyLearning },
 
             // Recording
@@ -202,7 +216,7 @@ internal sealed class AppSettingsCatalog
             {
                 Commit = d => { vm.SetFreeMic(d.Values.FreeMic); return true; }
             },
-            Switch("free_mic_headphones", AppTools.Recording, "The user wears headphones, so free mic may listen while sound plays.", nameof(AppSettings.FreeMicHeadphones), s => s.FreeMicHeadphones, (s, v) => s.FreeMicHeadphones = v)
+            Switch("free_mic_headphones", AppTools.Recording, "The user wears headphones, so free mic skips comparing microphone audio with speaker playback.", nameof(AppSettings.FreeMicHeadphones), s => s.FreeMicHeadphones, (s, v) => s.FreeMicHeadphones = v)
                 with { Timing = Timing.AfterSpeech },
             Number("free_mic_min_level", AppTools.Recording, $"Free mic ignores quieter sound, in dB. {LevelGate.Off} hears everything.", nameof(AppSettings.FreeMicMinLevel), LevelGate.Off, LevelGate.Highest, s => s.FreeMicMinLevel, (s, v) => s.FreeMicMinLevel = v),
             Text(SttBackend, AppTools.Recording, "Who turns speech into text.", nameof(AppSettings.SttBackend), s => s.SttBackend, (s, v) => s.SttBackend = v,
@@ -332,9 +346,10 @@ internal sealed class AppSettingsCatalog
     private static IEnumerable<AppSetting> SideModel(ChatProvider provider, Action apply)
     {
         ModelChoice Saved(AppSettings s) => s.SideChatChoice(provider.App);
-        yield return SideSetting(SideModelKey(provider), $"Side chats only when {provider.Name} runs the main chat. A model ID or tier, initially tier:economy.",
-            s => Saved(s).Model, (s, v) => s.SideChatModels[provider.App] = Saved(s) with { Model = v.Length == 0 ? AgentTasks.DefaultSideModel.Model : v }, apply);
-        yield return SideSetting(SideEffortKey(provider), $"Thinking level for {provider.Name} side chats only. Defaults to medium when supported.",
+        var dsh = provider == ChatProviders.DeepSeekHarness;
+        yield return SideSetting(SideModelKey(provider), dsh ? "DeepSeek Harness side chats initially follow its main model." : $"Side chats run by {provider.Name}. A model ID or tier, initially tier:economy.",
+            s => Saved(s).Model, (s, v) => s.SideChatModels[provider.App] = Saved(s) with { Model = v.Length == 0 && !dsh ? AgentTasks.DefaultSideModel.Model : v }, apply);
+        yield return SideSetting(SideEffortKey(provider), dsh ? "DeepSeek Harness side chats initially follow its main thinking level." : $"Thinking level for {provider.Name} side chats only. Defaults to medium when supported.",
             s => Saved(s).Effort, (s, v) => s.SideChatModels[provider.App] = Saved(s) with { Effort = v }, apply);
     }
 
@@ -348,7 +363,7 @@ internal sealed class AppSettingsCatalog
         var s = draft.Values;
         if ((changed.Contains(HotkeyTalk) || changed.Contains(HotkeyFreeMic)) && _host.Platform.Hotkeys.Conflict(s.HotkeyTalk, s.HotkeyFreeMic))
             return $"{HotkeyTalk} \"{s.HotkeyTalk}\" and {HotkeyFreeMic} \"{s.HotkeyFreeMic}\" use the same key. One key cannot do both.";
-        var sameAgent = (ChatProviders.Find(s.DefaultProvider, s.CodexAccount)?.Id ?? s.DefaultProvider) == _host.Provider.Id;
+        var sameAgent = (ChatProviders.Find(s.DefaultProvider, s.CodexAccount, s.ClaudeAccount)?.Id ?? s.DefaultProvider) == _host.Provider.Id;
         if (changed.Contains(SttBackend) && s.SttBackend == "codex" && sameAgent && _host.Chat is not IAudioChat)
             return $"{_host.ChatName} cannot hear recordings, so stt_backend has to stay sherpa.";
         var transcribes = s.SttBackend == "sherpa" || sameAgent && _host.Chat is not IAudioChat;
@@ -410,7 +425,13 @@ internal sealed class AppSettingsCatalog
     private static AppSetting SideSetting(string key, string description, Func<AppSettings, string> read, Action<AppSettings, string> write, Action apply) =>
         new(key, AppTools.ChatGroup, description + " An empty value restores the default.")
         {
-            CopyEntry = (from, to) => write(to, read(from)), Read = d => read(d.Values), Write = (d, v) => { write(d.Values, v.Trim()); return null; }, Apply = apply
+            CopyEntry = (from, to) => write(to, read(from)), Read = d => read(d.Values), Apply = apply,
+            Write = (d, v) =>
+            {
+                if (!d.Values.AllowSideChats) return "Enable side chats in Settings before changing their model or thinking level.";
+                write(d.Values, v.Trim());
+                return null;
+            }
         };
 
     private AppSetting Hotkey(string key, string description, string name, string property, Func<AppSettings, string> read, Action<AppSettings, string> write) =>
@@ -432,22 +453,29 @@ internal sealed class AppSettingsCatalog
     /// <summary>The one model and level of an agent.</summary>
     private static IEnumerable<AppSetting> AgentModel(ChatProvider provider, Action apply)
     {
-        ModelChoice Saved(SettingsDraft d) => provider.SavedModel!(d.Values) ?? new();
+        ModelChoice SavedOf(AppSettings s) => provider.SavedModel!(s) ?? new();
+        ModelChoice Saved(SettingsDraft d) => SavedOf(d.Values);
         string[] names = provider.App switch
         {
             "codex" => [nameof(AppSettings.CodexModel), nameof(AppSettings.CodexEffort)],
             "claude" => [nameof(AppSettings.ClaudeModel), nameof(AppSettings.ClaudeEffort)],
-            _ => [nameof(AppSettings.AntigravityModel), nameof(AppSettings.AntigravityEffort)]
+            "dsh" => [nameof(AppSettings.DshModel), nameof(AppSettings.DshEffort)],
+            "antigravity" => [nameof(AppSettings.AntigravityModel), nameof(AppSettings.AntigravityEffort)],
+            _ => []
         };
         const string both = "It counts for the main chat when this agent runs it, and for the tasks given to it.";
         const string from = "\"\" leaves it to the agent. Applies to the next message and the next task.";
         yield return new(ModelKey(provider), AppTools.ChatGroup, $"The model of {provider.Name}. {both} {from} A tier follows new versions.")
         {
-            Properties = [names[0]], Read = d => Saved(d).Model, Write = (d, v) => { provider.SaveModel!(d.Values, Saved(d) with { Model = v.Trim() }); return null; }, Apply = apply
+            Properties = names.Length > 0 ? [names[0]] : [],
+            CopyEntry = names.Length > 0 ? null : (src, dst) => provider.SaveModel!(dst, SavedOf(dst) with { Model = SavedOf(src).Model }),
+            Read = d => Saved(d).Model, Write = (d, v) => { provider.SaveModel!(d.Values, Saved(d) with { Model = v.Trim() }); return null; }, Apply = apply
         };
         yield return new(EffortKey(provider), AppTools.ChatGroup, $"The thinking level of {provider.Name}. {both} {from}")
         {
-            Properties = [names[1]], Read = d => Saved(d).Effort, Write = (d, v) => { provider.SaveModel!(d.Values, Saved(d) with { Effort = v.Trim() }); return null; }, Apply = apply
+            Properties = names.Length > 0 ? [names[1]] : [],
+            CopyEntry = names.Length > 0 ? null : (src, dst) => provider.SaveModel!(dst, SavedOf(dst) with { Effort = SavedOf(src).Effort }),
+            Read = d => Saved(d).Effort, Write = (d, v) => { provider.SaveModel!(d.Values, Saved(d) with { Effort = v.Trim() }); return null; }, Apply = apply
         };
     }
 

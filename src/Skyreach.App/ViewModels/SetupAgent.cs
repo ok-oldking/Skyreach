@@ -38,6 +38,7 @@ public sealed partial class SetupAgent(ChatProvider provider) : ObservableObject
     public string Help => Provider.Setup is not { } setup ? "" : Readiness switch
     {
         AgentReadiness.SignedOut => T("Run “{0}” in a terminal to sign in, then check again.", setup.SignIn),
+        AgentReadiness.Missing when Provider == ChatProviders.DeepSeekHarness => T("Install DeepSeek Harness with the dsh command line program, then reconnect."),
         AgentReadiness.Missing => T("Install {0} and sign in with “{1}”, then check again.", setup.Program, setup.SignIn),
         AgentReadiness.TooOld => T("Update {0}, then check again.", setup.Program),
         AgentReadiness.Unusable => T("Reinstall {0}, then check again.", setup.Program),
@@ -46,7 +47,7 @@ public sealed partial class SetupAgent(ChatProvider provider) : ObservableObject
     };
 
     /// <summary>How it takes the user's voice, which is what the choice changes most.</summary>
-    public string Voice => Provider.Id switch
+    public string Voice => Provider.StorageId switch
     {
         CodexAppServerBackend.Id => T("Hears your voice directly and can read its replies aloud with your ChatGPT voice."),
         AntigravityBackend.Id => T("Hears your voice directly with its Gemini models."),

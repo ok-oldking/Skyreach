@@ -5,7 +5,6 @@ using Skyreach.Core.Voice;
 
 namespace Skyreach.Tests;
 
-[Collection("Codex waits")] // Both classes shorten the same static times.
 public partial class CodexAppServerTests
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(6);
@@ -79,7 +78,12 @@ public partial class CodexAppServerTests
             return Task.FromResult(FullAccess.Grant(method, Json(result ?? new { })));
         }
 
-        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        public ValueTask DisposeAsync()
+        {
+            // A new connection can get the same object, but nothing more comes through the old one.
+            Notified = null;
+            return ValueTask.CompletedTask;
+        }
     }
 
     private static object Thread(object[] turns) => new
@@ -1054,10 +1058,14 @@ public partial class CodexAppServerTests
         chat.ResponseFinished += (ok, _) => done.TrySetResult(ok);
         chat.LocalVoiceUpdated += (text, final) => { if (final) output.Enqueue("voice: " + text); };
         chat.SpeechLineReady += (text, answer) => output.Enqueue((answer ? "answer: " : "early: ") + text);
-        chat.AnswerRestarted += () => output.Enqueue("restarted");
+        chat.AnswerRestarted += _ => output.Enqueue("restarted");
         chat.Start();
         var session = await opened.Task.WaitAsync(Timeout);
-        chat.RequestSend(new(session.Id, "One", []));
+        var stamp = new MessageStamp(DateTimeOffset.Now, MessageInput.Voice);
+        var edit = Tool("edit", "show_transcript", $"#{stamp.VoiceId} Won");
+        var corrections = new List<(string, string)>();
+        chat.VoiceCorrected += (id, words) => corrections.Add((id, words));
+        chat.RequestSend(new(session.Id, "One", []) { Stamp = stamp });
         await UntilAsync(() => chat.OwnsRunningTask);
         Item(Tool("p", "set_progress", "Looking"));
         if (saysFirst) Item(Note("n1", "Let me look."));
@@ -1065,8 +1073,10 @@ public partial class CodexAppServerTests
         Item(Command("c1"));
         Item(Note("n2", "A note."));
         Item(Command("c2"), "item/started");
+        Item(edit, "item/started");
         Assert.True(await chat.SteerAsync(new(session.Id, "Two", [])));
         // Codex takes the message only after the steps that it had already asked for.
+        Item(edit);
         Item(Command("c2"));
         Item(Command("c3"));
         Item(Said("u2", "Two"));
@@ -1076,7 +1086,66 @@ public partial class CodexAppServerTests
         Item(Answer("Both are done."));
         server.Notify("turn/completed", new { threadId = "t1", turn = new { id = "turn1", status = "completed" } });
         Assert.True(await done.Task.WaitAsync(Timeout));
+        Assert.Equal((stamp.VoiceId, "Won"), Assert.Single(corrections));
+        Assert.Single(server.Calls, c => c.Method == "thread/queue/start");
         Assert.Equal([.. saysFirst ? ["early: Let me look."] : Array.Empty<string>(), "restarted", "early: Two as well, then.", "voice: Both are done."], output);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)] // The last text is then the answer.
+    public async Task AWorkingNoteIsHiddenOnceCodexHasSpoken(bool displays)
+    {
+        Server? server = null;
+        void Item(object item, string method = "item/completed") => server!.Notify(method, new { threadId = "t1", turnId = "turn1", item });
+        void Write(string id, string text)
+        {
+            Item(Note(id, ""), "item/started");
+            foreach (var piece in text.Chunk(7)) server!.Notify("item/agentMessage/delta", new { threadId = "t1", turnId = "turn1", itemId = id, delta = new string(piece) });
+            Item(Note(id, text));
+        }
+        server = new Server((method, data) => method switch
+        {
+            "thread/read" => new { thread = new { id = "t1", cwd = LocalProjects.CodexFolder } },
+            "thread/turns/list" => new { data = Array.Empty<object>() },
+            "thread/loaded/list" => new { data = new[] { "t1" } },
+            "thread/queue/add" => Queued(data.Str("clientUserMessageId"), data),
+            "thread/queue/list" => new { data = new[] { new { id = "q1" } } },
+            "thread/queue/start" => new { turn = new { id = "turn1" } },
+            "turn/steer" => new { turnId = "turn1" },
+            _ => null
+        });
+        await using var chat = new CodexAppServerBackend(_ => Task.FromResult<ICodexAppServer>(server)) { EnablePresentation = true, RestoreChat = "t1" };
+        var opened = new TaskCompletionSource<ChatSession>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var output = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        chat.SessionChanged += s => { if (s != null) opened.TrySetResult(s); };
+        chat.ResponseFinished += (ok, _) => done.TrySetResult(ok);
+        chat.ResponseChanged += (_, text) => { if (text.Length > 0) output.Enqueue("shown: " + text); };
+        chat.InterimReply += m => output.Enqueue("interim: " + m.Text);
+        chat.SpeechLineReady += (text, answer) => output.Enqueue((answer ? "answer: " : "early: ") + text);
+        chat.AnswerRestarted += _ => output.Enqueue("restarted");
+        chat.Start();
+        var session = await opened.Task.WaitAsync(Timeout);
+        chat.RequestSend(new(session.Id, "One", []));
+        await UntilAsync(() => chat.OwnsRunningTask);
+        Write("n1", "Look.");
+        Item(Tool("s1", "speak", "I send it on."));
+        Item(Command("c1"));
+        Write("n2", "Now the layout task goes back in.");
+        Item(Command("c2"));
+        Assert.True(await chat.SteerAsync(new(session.Id, "Two", [])));
+        Item(Said("u2", "Two"));
+        Write("n3", "Two as well, then.");
+        Item(Command("c3"));
+        Item(Tool("s2", "speak", "It is on its way."));
+        Write("n4", "Another note.");
+        if (displays) Item(Tool("d", "display_message", "The task runs again."));
+        Item(Answer("Told the user."));
+        server.Notify("turn/completed", new { threadId = "t1", turn = new { id = "turn1", status = "completed" } });
+        Assert.True(await done.Task.WaitAsync(Timeout));
+        Assert.Equal(["shown: Look.", "early: Look.", "interim: Look.", "answer: I send it on.", "interim: I send it on.", "restarted",
+            "answer: It is on its way.", "interim: It is on its way.", "shown: " + (displays ? "The task runs again." : "Told the user.")], output.Distinct());
     }
 
     [Theory]
@@ -1266,13 +1335,13 @@ public partial class CodexAppServerTests
         chat.Notice += notices.Add;
         chat.ResponseFinished += (ok, _) => done.TrySetResult(ok);
         var voice = new List<string>();
-        chat.AnswerRestarted += () => voice.Add("restarted");
+        chat.AnswerRestarted += _ => voice.Add("restarted");
         chat.LocalVoiceUpdated += (text, _) => voice.Add(text);
         chat.Start();
         var session = await opened.Task.WaitAsync(Timeout);
 
         chat.RequestSend(new(session.Id, "First", [], FreeMic: true));
-        Assert.True(await chat.SteerAsync(new(session.Id, "Second", [], FreeMic: true)));
+        Assert.True(await chat.SteerAsync(new(session.Id, "Second", [], FreeMic: true) { Handover = "Something is open." }));
         Assert.True(await chat.SteerAsync(new(session.Id, "Third", [], FreeMic: true)));
         // Both arrived while the reply was still being written.
         Assert.False(done.Task.IsCompleted);
@@ -1284,7 +1353,7 @@ public partial class CodexAppServerTests
         // The new answer comes after both, and nothing said before them is repeated.
         Assert.Equal(["restarted", "restarted"], voice[..2]);
         Assert.StartsWith("All three.", Assert.Single(voice[2..]));
-        Assert.Equal(["Second", "Third"], steered.Select(s => Assert.Single(s.Items("input")).Str("text")));
+        Assert.Equal([HandoverNote.Add("Second", "Something is open."), "Third"], steered.Select(s => Assert.Single(s.Items("input")).Str("text")));
         Assert.All(steered, s => Assert.Equal("copy", s.Str("threadId")));
         Assert.Equal("copy", Assert.Single(server.Calls, c => c.Method == "thread/queue/add").Params.Str("threadId"));
         var fork = Assert.Single(server.Calls, c => c.Method == "thread/fork").Params;

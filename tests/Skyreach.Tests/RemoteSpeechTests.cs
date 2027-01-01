@@ -71,6 +71,21 @@ public sealed class RemoteSpeechTests
         return samples;
     }
 
+    [Theory]
+    [InlineData("我会按你的要求直接处理 OK-WW 的 #1996 和 #2008，OK-Script 3.0.39 已完成 12.5%。",
+        "我会按你的要求直接处理 OK WW的一九九六号和二零零八号，OK Script三点零点三九已完成百分之十二点五。")]
+    [InlineData("Fix OK-WW #1996 and #2008 in OK-Script v3.0.39 at 12.5%.",
+        "Fix OK WW number 1996 and number 2008 in OK Script three point zero point thirty-nine at twelve point five percent.")]
+    public async Task SendsOnlySpokenFormsToTheVoiceServer(string input, string spoken)
+    {
+        using var server = new Server((_, _, stream) => SendAsync(stream, "200 OK", "audio/pcm;rate=16000", Pcm(new short[10])));
+        using var voice = Voice(server.Address);
+        var sentence = Assert.Single(SpeechText.CompletedSentences(input, final: true).Sentences);
+        await ReadAsync(voice, sentence);
+        using var request = JsonDocument.Parse(Assert.Single(server.Requests).Body);
+        Assert.Equal(spoken, request.RootElement.GetProperty("input").GetString());
+    }
+
     [Fact]
     public async Task PlaysAudioWhileTheResponseIsStillArriving()
     {

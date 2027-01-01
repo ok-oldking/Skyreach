@@ -48,15 +48,14 @@ public static class Snapshots
                     ShowTasks(vm, language == "zh");
                     await Settle();
                     Save(overlay, Path.Combine(folder, $"tasks-{language}.png"));
-                    // Folded, as it is until the user opens it.
-                    vm.EndedOpen = false;
+                    vm.SelectedTab = ViewModels.TaskTab.Queue;
                     await Settle();
                     Save(overlay, Path.Combine(folder, $"tasks-folded-{language}.png"));
                     var usual = overlay.Width;
                     overlay.Width = overlay.MinWidth;
                     await Settle();
                     Save(overlay, Path.Combine(folder, $"tasks-folded-narrow-{language}.png"));
-                    vm.EndedOpen = true;
+                    vm.SelectedTab = ViewModels.TaskTab.NeedsYou;
                     await Settle();
                     Save(overlay, Path.Combine(folder, $"tasks-narrow-{language}.png"));
                     overlay.Width = usual;
@@ -65,7 +64,7 @@ public static class Snapshots
                     ShowTasks(vm, language == "zh");
                     await ShowTaskDetailsAsync(overlay, vm, language == "zh", state => Save(overlay, Path.Combine(folder, $"task-{state}-{language}.png")));
                     vm.ShowTaskList([], DateTime.UtcNow);
-                    vm.EndedOpen = false;
+                    vm.SelectedTab = ViewModels.TaskTab.Running;
                     await ShowReportsAsync(vm, language == "zh", state => Save(overlay, Path.Combine(folder, $"report-{state}{language}.png")), async () =>
                     {
                         var width = overlay.Width;
@@ -142,7 +141,7 @@ public static class Snapshots
         vm.ReplyText = chinese ? "等 Boss 抬起双手再翻滚，然后打两下就退开。" : "Roll when the boss raises both arms, then hit twice and step back.";
         await Settle();
         save("hearing-reply");
-        (vm.FreeMicHearing, vm.FreeMicWaiting, vm.FreeMicStatus) = (false, true, Localizer.T("Free mic · paused while the speakers play"));
+        (vm.FreeMicHearing, vm.FreeMicStatus) = (false, Localizer.T("Free mic · listening"));
         (vm.Prompt, vm.ReplyText, vm.IsReplyPending, vm.ReplyActivity) = (chinese ? "这个 Boss 怎么打？" : "How do I beat this boss?", "", true, Localizer.T("Waiting for the reply…"));
         await Settle();
         save("waiting-reply");
@@ -202,7 +201,7 @@ public static class Snapshots
     {
         var now = DateTime.UtcNow;
         vm.ShowMadeUpUsage([
-            new("codex", [new("", 300, 36, now.AddHours(2.3)), new("", 10080, 41, now.AddDays(3))], now),
+            new("codex", [new("", 300, 36, now.AddHours(2.3)), new("", 10080, 41, now.AddDays(3))], now) { ManualResets = new(2, [new("made-up", now.AddHours(5.2))]) },
             new("claude", [new("", 300, 0.4, now.AddMinutes(-1)), new("", 10080, 10, now.AddDays(5.4))], now.AddHours(-1), UsageLimits.Failed),
             new("antigravity", [new("Gemini Models", 300, 100, null), new("Gemini Models", 10080, 21, now.AddDays(6.5)), new("Claude and GPT models", 300, 100, null), new("Claude and GPT models", 10080, 88, now.AddDays(6.5))], now)
         ], announced);
@@ -345,11 +344,11 @@ public static class Snapshots
             Sample("2", "codex", "Codex", AgentTaskStage.Working, "每天审查 PR", "Daily pull request review", 4, canStop: true),
             Sample("3", "antigravity", "Antigravity", AgentTaskStage.Completed, "整理昨天的提交", "Sum up yesterday's commits", 9, ended: true),
         ], now);
-        vm.EndedOpen = true;
+        vm.SelectedTab = ViewModels.TaskTab.NeedsYou;
         await Settle();
         save("list");
         vm.ShowTaskList([], now);
-        vm.EndedOpen = false;
+        vm.SelectedTab = ViewModels.TaskTab.Running;
         var (prompt, text, html, expanded) = (vm.Prompt, vm.ReplyText, vm.ReplyHtml, vm.IsExpanded);
         TaskReport Report(string state, string title, string app, string project) => new("", state, title, app, project, "Do it", "OK", "", false) { IsScheduled = true };
         var (review, drink) = chinese ? ("每天审查 PR", "提醒我喝水") : ("Daily pull request review", "Remind me to drink");
@@ -442,7 +441,6 @@ public static class Snapshots
         var now = DateTime.UtcNow;
         AgentTaskView Sample(string id, AgentTaskStage stage, string zh, string en, int minutes, bool ended = false, string note = "", string problem = "", bool canStop = false, bool canRetry = false, params AgentTaskChange[] changes) =>
             new(id, "codex", "Codex", "", "", "website", chinese ? zh : en, stage, note, problem, chinese ? "修复登录页报错" : "Fix the login page", now.AddMinutes(-minutes), ended ? now : null, false, canStop, canRetry, changes);
-        vm.EndedOpen = true;
         vm.ShowTaskList([
             Sample("1", AgentTaskStage.NeedsUser, "整理发布说明", "Write the release notes", 9, note: "Another app may be waiting for your approval in this chat. Check it there."),
             Sample("2", AgentTaskStage.Working, "修复登录页报错", "Fix the login page", 12, changes: new AgentTaskChange(chinese ? "保留旧按钮" : "Keep the old button", Delivery.NotSent)),
@@ -450,7 +448,7 @@ public static class Snapshots
             Sample("4", AgentTaskStage.Failed, "统计测试数量", "Count the tests", 1, ended: true, problem: "The message was not delivered. stream disconnected before completion", canRetry: true),
             Sample("5", AgentTaskStage.Unverified, "更新依赖", "Update the dependencies", 18, ended: true, problem: "It ended without a final answer, so it is not known whether the work is finished.")
         ], now);
-        vm.EndedOpen = true;
+        vm.SelectedTab = ViewModels.TaskTab.NeedsYou;
     }
 
     /// <summary>What tasks used, in the tips of the rings, and the conversation in the header.</summary>
@@ -464,15 +462,17 @@ public static class Snapshots
             Sample("claude", "Claude Code", AgentTaskStage.Completed, "审查修复", "Review the fix", new(240_000, 2_100_000, 31_000, AtLeast: true) { Cost = 2.54m }),
             Sample("antigravity", "Antigravity", AgentTaskStage.Completed, "统计测试数量", "Count the tests", null)
         ], now);
-        vm.EndedOpen = true;
+        vm.SelectedTab = ViewModels.TaskTab.Completed;
         vm.ShowMadeUpFacts(new(new(979_000, 6_340_000, 61_600, AtLeast: true) { Cost = 14.25m, CostAtLeast = true }, new(261_000, 2_260_000, 34_400, AtLeast: true) { Cost = 2.96m }, new TimeSpan(2, 14, 0), false));
         await Settle();
         save("");
         foreach (var ring in overlay.GetVisualDescendants().OfType<Border>().Where(b => b.Classes.Contains("usage") && b.IsEffectivelyVisible).ToList())
         {
-            if (ring.FindAncestorOfType<Controls.UsageRing>() is { TakeOver: not null } header)
+            // With something to press, it has a popup instead of a tip.
+            if (ToolTip.GetTip(ring) == null && ring.FindAncestorOfType<Controls.UsageRing>() is { } header)
             {
-                await SaveSheetAsync(header, "chat");
+                await SaveSheetAsync(header, header.TakeOver != null ? "chat" : header.Agent!.App);
+                if (header.TakeOver != null) await SaveSheetAsync(header, "chat-reset", () => header.Agent!.AskResetCommand.Execute(null));
                 continue;
             }
             ToolTip.SetIsOpen(ring, true);
@@ -480,6 +480,7 @@ public static class Snapshots
             saveTip((ToolTip)ToolTip.GetTip(ring)!, ((ViewModels.UsageAgent)ring.DataContext!).App);
             ToolTip.SetIsOpen(ring, false);
         }
+        vm.SelectedTab = ViewModels.TaskTab.Running;
         // With a global reset, the ring of a task has a popup too.
         ShowUsage(vm, new(now.AddHours(23.99), GlobalResets.Site, GlobalResets.Url));
         await Settle();
@@ -489,9 +490,10 @@ public static class Snapshots
         vm.ShowMadeUpUsage([new("codex", [], default), new("claude", [], now, UsageLimits.NotInstalled), new("antigravity", [], now, UsageLimits.SignedOut)]);
         await SaveSheetAsync(overlay.FindControl<Controls.UsageRing>("ChatUsageRing")!, "chat-empty");
         ShowUsage(vm);
-        async Task SaveSheetAsync(Controls.UsageRing header, string name)
+        async Task SaveSheetAsync(Controls.UsageRing header, string name, Action? then = null)
         {
             header.Open();
+            then?.Invoke();
             await Settle();
             saveTip(header.Body, name);
             header.Close();
@@ -512,7 +514,13 @@ public static class Snapshots
         var (request, result) = chinese ? (TaskSampleChinese.Request, TaskSampleChinese.Result) : (TaskSampleEnglish.Request, TaskSampleEnglish.Result);
         var steps = chinese ? "我先看一下登录页的代码。\n\n找到原因了：会话过期后没有**重新登录**。现在修复 `Login.cs`。"
             : "I'll look at the code of the login page first.\n\nFound it: an expired session never **signs in again**. Fixing `Login.cs` now.";
-        vm.ReadTask = _ => new(request, steps, false, false);
+        var began = DateTime.UtcNow;
+        AgentTaskStep Step(string id, string zh, string en, int ago, int took) => new(id, chinese ? zh : en, began.AddSeconds(-ago), took < 0 ? null : began.AddSeconds(took - ago), took < 0);
+        vm.ReadTask = _ => new(request, steps, false, false)
+        {
+            Steps = [Step("1", "Read: Login.cs", "Read: Login.cs", 190, 0), Step("2", "查找会话过期的处理", "Find where an expired session is handled", 171, 4),
+                Step("3", "Edit: Login.cs", "Edit: Login.cs", 140, 1), Step("4", "运行登录页的测试", "Run the tests of the login page", 128, -1)]
+        };
         vm.ShowTaskCommand.Execute(vm.Tasks[1]);
         // Off the screen, the window finds no room to grow.
         vm.ReplyMaxHeight = 520;

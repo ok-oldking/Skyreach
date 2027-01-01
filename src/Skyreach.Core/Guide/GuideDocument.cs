@@ -44,6 +44,8 @@ public sealed partial class GuideDocument
     /// <summary>The user's own part of this text, with the notes of another.</summary>
     public GuideDocument WithOwnOf(GuideDocument other) => new() { Before = other.Before, After = other.After, Notes = Notes };
 
+    internal GuideDocument WithOwn(string before, string after) => new() { Before = before, After = after, Notes = Notes };
+
     public bool SameOwn(GuideDocument other) => Before.Trim() == other.Before.Trim() && After.Trim() == other.After.Trim();
 
     /// <summary>What the user wrote, without comments. "" when there are only headings.</summary>
@@ -102,10 +104,10 @@ public sealed partial class GuideDocument
     {
         var zh = language == "zh";
         var learned = Learned(language);
-        return Before.TrimEnd() + (Before.Trim().Length > 0 ? "\n\n" : "") + Start + "\n"
+        return Before + (Before.Length > 0 && !Before.EndsWith('\n') ? "\n" : "") + Start + "\n"
             + (zh ? "## Skyreach 学到的内容\n\n<!-- 由 Skyreach 维护。你可以直接修改或删除，它不会改动你写的条目。 -->\n"
                   : "## Learned by Skyreach\n\n<!-- Skyreach maintains this part. You can edit or delete anything here. It leaves lines that you wrote alone. -->\n")
-            + (learned.Length > 0 ? "\n" + learned + "\n" : "") + End + "\n" + (After.Trim().Length > 0 ? "\n" + After.Trim() + "\n" : "");
+            + (learned.Length > 0 ? "\n" + learned + "\n" : "") + End + (After.Length == 0 ? "\n" : After);
     }
 
     public static GuideDocument New(string language, string own = "")
@@ -114,8 +116,8 @@ public sealed partial class GuideDocument
         return new()
         {
             Before = (zh ? Titles[1] : Titles[0]) + "\n\n"
-                + (zh ? "<!-- Codex、Claude Code 和 Antigravity 在 Skyreach 主对话中共用这个文件。 -->\n\n## 我的说明\n\n<!-- 在下面写任何长期有效的要求。Skyreach 不会改动这一部分。 -->\n"
-                      : "<!-- Codex, Claude Code and Antigravity share this file in Skyreach's main chat. -->\n\n## My instructions\n\n<!-- Write anything below that should always apply. Skyreach never changes this part. -->\n")
+                + (zh ? "<!-- Codex、Claude Code、Antigravity 和 DeepSeek Harness 在 Skyreach 主对话中共用这个文件。 -->\n\n## 我的说明\n\n<!-- 在下面写任何长期有效的要求。Skyreach 不会改动这一部分。 -->\n"
+                      : "<!-- Codex, Claude Code, Antigravity and DeepSeek Harness share this file in Skyreach's main chat. -->\n\n## My instructions\n\n<!-- Write anything below that should always apply. Skyreach never changes this part. -->\n")
                 + (own.Trim().Length > 0 ? "\n" + own.Trim().ReplaceLineEndings("\n") + "\n" : "")
         };
     }

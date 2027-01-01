@@ -35,7 +35,10 @@ public static partial class UserErrors
         "The message was not delivered.",
         "It is not certain whether the message was delivered. Look into the chat before anything is sent again.",
         "Codex could not do this:",
-        "Antigravity refused the message."
+        "Antigravity refused the message.",
+        Chat.AgentTasks.RecoverGaveUp,
+        Chat.AgentTasks.RecoverInterrupted,
+        Chat.AgentTasks.RecoverUnsafe
     ];
     /// <summary>What <see cref="Voice.RemoteSpeech"/> puts before its errors.</summary>
     private const string RemoteVoice = "Remote voice: ";
@@ -65,9 +68,14 @@ public static partial class UserErrors
         var translated = Localizer.T(message);
         // What is in the catalog is a text of Skyreach, in every language.
         if (translated != message || HasChinese(message) || ChineseCatalog.Strings.ContainsKey(message)) return translated;
+        if (Chat.ClaudeAccounts.IsMissingError(message) || Chat.ClaudeAccounts.IsSignedOutError(message)
+            || message.StartsWith("The Codex account ", StringComparison.Ordinal)) return message;
+        if (Chat.TurnFailure.CauseIn(message) is { } cause) return Localizer.T(Chat.TurnFailure.Text, cause);
         if (message.IndexOf(RemoteVoice, StringComparison.Ordinal) is >= 0 and var at)
             return message.Contains("the key was refused", StringComparison.Ordinal) ? Localizer.T("The voice server refused the API key. Check it in Settings → Reading aloud.")
                 : Localizer.T("The voice server could not read this. Check it in Settings → Reading aloud. It said: {0}", message[(at + RemoteVoice.Length)..]);
+        // What Git said stays as it is. It can name a network or a sign-in that has nothing to do with the agent.
+        if (message.StartsWith(Chat.AgentTasks.SyncHold, StringComparison.Ordinal)) return Localizer.T(Chat.AgentTasks.SyncHold) + message[Chat.AgentTasks.SyncHold.Length..];
         foreach (var opening in Openings)
             if (message.StartsWith(opening, StringComparison.Ordinal))
                 return (Localizer.T(opening) + " " + Explain(message[opening.Length..], agent)).Trim();

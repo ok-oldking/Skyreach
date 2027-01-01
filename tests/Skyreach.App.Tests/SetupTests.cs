@@ -436,7 +436,6 @@ public partial class CompanionOverlayTests
     [InlineData("zh")]
     public Task TheWizardShowsEveryPageInBothLanguages(string language) => Run(async (host, vm, _) =>
     {
-        AddTheme();
         Localizer.Instance.SetLanguage(language);
         var setup = new SetupViewModel(host, vm);
         var window = new SetupWindow(setup);
@@ -445,16 +444,16 @@ public partial class CompanionOverlayTests
             window.Show();
             foreach (var step in Enum.GetValues<SetupStep>())
             {
-                setup.Preview(step, AgentReadiness.Ready, AgentReadiness.SignedOut, AgentReadiness.Missing);
+                setup.Preview(step, AgentReadiness.Ready, AgentReadiness.SignedOut, AgentReadiness.Missing, AgentReadiness.Unknown);
                 Dispatcher.UIThread.RunJobs();
                 window.UpdateLayout();
                 var shown = window.GetVisualDescendants().Where(v => v.IsEffectivelyVisible).ToArray();
                 var texts = shown.OfType<TextBlock>().Select(t => t.Text ?? "").Where(t => t.Length > 0).ToArray();
                 Assert.DoesNotContain(texts, t => t.Contains("{0}") || t.Contains("{1}") || t.Contains("{}"));
                 // In Chinese, only names stay as they are.
-                if (language == "zh") Assert.All(texts, t => Assert.True(t.Any(c => c >= 0x2E80) || t is "Codex" or "Claude Code" or "Antigravity" || t == setup.TalkKey || t == "sherpa-onnx · Kokoro INT8" || t == host.Dictation.InputDevices()[0], t));
+                if (language == "zh") Assert.All(texts, t => Assert.True(t.Any(c => c >= 0x2E80) || t is "Codex" or "Claude Code" or "Antigravity" or "DeepSeek Harness" || t == setup.TalkKey || t == "sherpa-onnx · Kokoro INT8" || t == host.Dictation.InputDevices()[0], t));
                 Assert.All(shown.OfType<ToggleSwitch>(), t => Assert.False(string.IsNullOrEmpty(AutomationProperties.GetName(t))));
-                if (step == SetupStep.Agent) Assert.Equal(3, shown.OfType<RadioButton>().Count());
+                if (step == SetupStep.Agent) Assert.Equal(4, shown.OfType<RadioButton>().Count());
                 if (step == SetupStep.Voice)
                 {
                     Assert.Single(shown.OfType<ReadingOptions>());
@@ -473,7 +472,8 @@ public partial class CompanionOverlayTests
                     Assert.Contains(language == "zh" ? "“你可以干什么？”" : "“What can you do?”", texts);
                     Assert.Contains(setup.Instruction, texts);
                     // The key is there only for those who hold it.
-                    Assert.Equal(!freeMic, texts.Contains(host.Settings.HotkeyTalk));
+                    Assert.Equal(!freeMic, texts.Contains(language == "zh" ? "右 Alt" : "Right Alt"));
+                    Assert.Equal("Right Alt", host.Settings.HotkeyTalk);
                     Assert.Equal(!freeMic, shown.Any(v => v is Button { Name: "TalkButton" }));
                     Assert.Single(shown.OfType<LevelWave>());
                     if (language == "zh") Assert.All(texts, t => Assert.True(t.Any(c => c >= 0x2E80) || t == setup.TalkKey || t == host.Dictation.InputDevices()[0], t));

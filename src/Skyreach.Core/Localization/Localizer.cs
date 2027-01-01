@@ -30,10 +30,28 @@ public sealed class Localizer : INotifyPropertyChanged
     public string this[string key] => Translate(key);
 
     public static string T(string key) => Instance.Translate(key);
-    public static string T(string key, params object[] args) =>
-        string.Format(CultureInfo.CurrentCulture, Instance.Translate(key), args);
+    public static string T(string key, params object[] args) => Instance.Render(key, args);
 
-    public string Translate(string key) =>
+    // Retain the template (weakly) for live status lines. Never guess which part was a formatted argument.
+    private sealed record Source(string Key, object[]? Args);
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<string, Source> Rendered = new();
+
+    private string Render(string key, object[]? args)
+    {
+        var source = Lookup(key);
+        var value = ProductName.Label(source, format: args != null);
+        if (args != null) value = string.Format(CultureInfo.CurrentCulture, value, args);
+        if (source.Contains(ProductName.Default, StringComparison.Ordinal) && value.Length > 0)
+        {
+            value = new string(value.AsSpan());
+            Rendered.Add(value, new(key, args));
+        }
+        return value;
+    }
+
+    public string Translate(string key) => Render(key, null);
+
+    private string Lookup(string key) =>
         _catalog is not null && _catalog.TryGetValue(key, out var value) ? value : key;
 
     /// <summary>
@@ -43,6 +61,7 @@ public sealed class Localizer : INotifyPropertyChanged
     public static string Retranslate(string text)
     {
         if (text.Length == 0) return text;
+        if (Rendered.TryGetValue(text, out var original)) return Instance.Render(original.Key, original.Args);
         foreach (var catalog in Catalogs.Values)
             foreach (var (key, value) in catalog)
                 if (value == text) return T(key);
@@ -76,6 +95,14 @@ public sealed class Localizer : INotifyPropertyChanged
         if (language == Language && (_catalog is not null || language == "en")) return;
         Language = language;
         _catalog = Catalogs.GetValueOrDefault(language);
+        Refresh();
+    }
+
+    public int Revision { get; private set; }
+    internal void Refresh()
+    {
+        Revision++;
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Revision)));
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs("Item[]"));
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Language)));
         LanguageChanged?.Invoke();

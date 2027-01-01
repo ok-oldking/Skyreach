@@ -50,6 +50,11 @@ public partial class CompanionOverlayTests
         public void Accept() => SendFinished?.Invoke(true, Sent[^1].Text, "");
         public void Break(string error) => ResponseFinished?.Invoke(false, error);
         public void Name(string id) => ChatOpened?.Invoke(id);
+        public void Connect(bool connected, string status)
+        {
+            ConnectionChanged?.Invoke(connected);
+            StatusChanged?.Invoke(status);
+        }
         public void FailToOpen(string error) => OpeningFailed?.Invoke(error);
         public void Finish()
         {
@@ -82,17 +87,18 @@ public partial class CompanionOverlayTests
         public event Action<bool, string>? ModelSelected;
     }
 
-    private sealed class SkilledChat : PlainChat, ISteeringChat, IRecoveringChat, IAudioChat, ITranscriptChat, IToolChat, IProactiveChat
+    private sealed class SkilledChat : PlainChat, IVoiceCorrections, ISteeringChat, IRecoveringChat, IAudioChat, ITranscriptChat, IToolChat, IProactiveChat
     {
         public Func<byte[], CancellationToken, Task<string?>>? Transcribe { get; set; }
         public readonly List<ChatRequest> Steered = [];
+        public TaskCompletionSource<bool>? JoinReceipt;
         public readonly SilentObserver Observer = new();
         public string? ObservedFolder;
         public bool Forgotten;
         public Task<bool> SteerAsync(ChatRequest request)
         {
             Steered.Add(request);
-            return Task.FromResult(true);
+            return JoinReceipt?.Task ?? Task.FromResult(true);
         }
         public void ForgetInterrupted() => Forgotten = true;
         public IWindowObserver CreateObserver(string folder)
@@ -111,9 +117,12 @@ public partial class CompanionOverlayTests
         public void Ignore() => UtteranceIgnored?.Invoke();
         public void Operate(string title) => Operating?.Invoke(title);
         public void Request(string tool, string text) => ProactiveRequested?.Invoke(tool, text);
+        public event Action<string, string>? VoiceCorrected;
+        public void Correct(string id, string text) => VoiceCorrected?.Invoke(id, text);
         public void Hear(string session, string text) => VoicePromptUpdated?.Invoke(session, text);
 
-        public event Action? AnswerRestarted;
+        public event Action<ChatRequest>? AnswerRestarted;
+        public void Restart() => AnswerRestarted?.Invoke(Steered[^1]);
         public event Action<string, RecoveredReply, ChatMessage?>? ReplyRecovered;
         public event Action<string, string>? VoicePromptUpdated;
         public event Action<string>? Operating;
@@ -203,17 +212,14 @@ public partial class CompanionOverlayTests
     }
 
     [Fact]
-    public Task SpeechAndAddedMessagesAreKeptForTheReviewButReportsAndIgnoredSpeechAreNot()
+    public Task SpeechAndAddedMessagesNeverCreateAReviewJournal()
     {
         var chat = new SkilledChat();
         return Run(async (host, vm, _) =>
         {
             host.Settings.SttBackend = "codex";
-            string[] Kept()
-            {
-                var file = Path.Combine(Path.GetDirectoryName(host.Guide.Path)!, "guide-messages.json");
-                return File.Exists(file) ? System.Text.Json.JsonDocument.Parse(File.ReadAllText(file)).RootElement.EnumerateArray().Select(m => m.GetProperty("Text").GetString()!).ToArray() : [];
-            }
+            vm.ReviewsGuide = true;
+            var file = Path.Combine(Path.GetDirectoryName(host.Guide.Path)!, "guide-messages.json");
             await vm.SendKeepingDraftAsync("", audio: [1], freeMic: true);
             chat.Hear("s", "From now on, be brief");
             await Until(() => vm.Prompt == "From now on, be brief");
@@ -221,7 +227,7 @@ public partial class CompanionOverlayTests
             await Until(() => vm.Prompt == "And use metric");
             chat.Finish();
             await Until(() => !vm.IsReplyPending);
-            Assert.Equal(["From now on, be brief", "And use metric"], Kept());
+            Assert.False(File.Exists(file));
             // Nobody wrote this recording down.
             await vm.SendKeepingDraftAsync("", audio: [1], freeMic: true);
             chat.Finish();
@@ -232,14 +238,13 @@ public partial class CompanionOverlayTests
             Dispatcher.UIThread.RunJobs();
             chat.Finish();
             await Until(() => !vm.IsReplyPending);
-            Assert.Equal(2, Kept().Length);
+            Assert.False(File.Exists(file));
         }, provider: Fake(chat));
     }
 
     [Fact]
     public Task TheOverlayLeavesOutTheButtonsOfMissingFeatures() => Run(async (host, vm, _) =>
     {
-        AddTheme();
         host.Store.Update(s => s.FreeMic = false);
         var window = new Skyreach.App.Views.OverlayWindow(host, vm) { KeepPosition = true };
         window.Show();
@@ -247,15 +252,18 @@ public partial class CompanionOverlayTests
         {
             Dispatcher.UIThread.RunJobs();
             await Task.Delay(100);
-            Assert.Null(window.FindControl<Button>("MoreButton"));
             Assert.Null(window.FindControl<TextBox>("NotesInput"));
-            var autoHide = window.FindControl<ToggleButton>("AutoHideButton")!;
-            var lockButton = window.FindControl<ToggleButton>("LockButton")!;
+            var more = window.FindControl<Button>("MoreButton")!;
+            more.Flyout!.ShowAt(more);
+            Dispatcher.UIThread.RunJobs();
+            var autoHide = window.FindControl<MenuItem>("AutoHideItem")!;
+            var lockItem = window.FindControl<MenuItem>("LockItem")!;
             Assert.Equal(host.Settings.AutoHide, autoHide.IsChecked);
-            lockButton.IsChecked = !vm.IsLocked;
-            Assert.Equal(lockButton.IsChecked, vm.IsLocked);
+            lockItem.IsChecked = !vm.IsLocked;
+            Assert.Equal(lockItem.IsChecked, vm.IsLocked);
+            more.Flyout.Hide();
             Assert.False(window.FindControl<ToggleButton>("AutoScreenshotsSwitch")!.IsVisible);
-            Assert.True(window.FindControl<Button>("FreeMicButton")!.IsVisible);
+            Assert.True(window.FindControl<Button>("Mic")!.IsVisible);
         }
         finally { window.Close(); }
     }, provider: Fake(new PlainChat()));
@@ -268,7 +276,6 @@ public partial class CompanionOverlayTests
         var chat = new SkilledChat();
         return Run(async (host, vm, _) =>
         {
-            AddTheme();
             vm.IsExpanded = true;
             var window = new Skyreach.App.Views.OverlayWindow(host, vm) { KeepPosition = true };
             window.Show();

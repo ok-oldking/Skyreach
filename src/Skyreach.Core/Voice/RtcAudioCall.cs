@@ -328,6 +328,9 @@ internal sealed record SdpAnswer(string User, string Password, byte[] Fingerprin
     }
 }
 
+/// <summary>RTP timestamp of the first sample (48 kHz), arrival in local 100 ns monotonic ticks.</summary>
+internal readonly record struct DecodedAudio(uint Source, uint Timestamp, long Arrival, float[] Samples);
+
 /// <summary>Puts packets in order and decodes them, concealing the ones that never arrive.</summary>
 internal sealed class OpusReceiver(int sampleRate = RtcAudioCall.SampleRate)
 {
@@ -336,14 +339,16 @@ internal sealed class OpusReceiver(int sampleRate = RtcAudioCall.SampleRate)
     private const int Patience = 5; // Packets to wait for a missing one: 100 ms.
     private const int LongestGap = 25;
     private readonly IOpusDecoder _decoder = OpusCodecFactory.CreateDecoder(sampleRate, 1);
-    private readonly SortedDictionary<long, byte[]> _waiting = [];
+    private readonly SortedDictionary<long, (byte[] Payload, uint Timestamp, long Arrival)> _waiting = [];
     private readonly float[] _buffer = new float[sampleRate * 120 / 1000];
     private uint _source;
     private long _next = -1;
 
-    public List<float[]> Add(RtpPacket packet)
+    public IEnumerable<float[]> Add(RtpPacket packet) => Add(packet, 0, 0).Select(block => block.Samples);
+
+    public List<DecodedAudio> Add(RtpPacket packet, uint timestamp, long arrival)
     {
-        var output = new List<float[]>();
+        var output = new List<DecodedAudio>();
         if (_next >= 0 && packet.Source != _source)
         {
             _waiting.Clear();
@@ -352,32 +357,33 @@ internal sealed class OpusReceiver(int sampleRate = RtcAudioCall.SampleRate)
         _source = packet.Source;
         if (_next < 0) _next = packet.Index;
         if (packet.Index < _next || packet.Payload.Length == 0) return output;
-        _waiting[packet.Index] = packet.Payload;
+        _waiting[packet.Index] = (packet.Payload, timestamp, arrival);
         while (_waiting.Count > 0)
         {
-            var (index, payload) = _waiting.First();
+            var (index, (payload, time, received)) = _waiting.First();
             if (index > _next)
             {
                 if (_waiting.Count < Patience) break;
                 if (index - _next > LongestGap) _next = index;
                 // The packet after a gap can carry a low-quality copy of the lost one.
                 for (; _next < index; _next++)
-                    Decode(_next == index - 1 ? payload : [], recover: true, output);
+                    Decode(_next == index - 1 ? payload : [], recover: true,
+                        unchecked(time - (uint)(index - _next) * 960), received, output);
             }
             _waiting.Remove(index);
-            Decode(payload, recover: false, output);
+            Decode(payload, recover: false, time, received, output);
             _next = index + 1;
         }
         return output;
     }
 
-    private void Decode(byte[] payload, bool recover, List<float[]> output)
+    private void Decode(byte[] payload, bool recover, uint timestamp, long arrival, List<DecodedAudio> output)
     {
         try
         {
             var count = _decoder.Decode(payload, _buffer, recover ? _frame : _maxFrame, recover && payload.Length > 0);
-            if (count > 0) output.Add(_buffer[..count]);
+            if (count > 0) output.Add(new(_source, timestamp, arrival, _buffer[..count]));
         }
-        catch (OpusException) { output.Add(new float[_frame]); }
+        catch (OpusException) { output.Add(new(_source, timestamp, arrival, new float[_frame])); }
     }
 }

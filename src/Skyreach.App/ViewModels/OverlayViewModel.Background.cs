@@ -53,7 +53,7 @@ public sealed partial class OverlayViewModel
         if (speech.Length > 0 && _readLocalReply)
         {
             AwaitVoice();
-            _host.Voice.Update(speech, final: true);
+            _host.Voice.Update(Core.Localization.ProductName.Assistant(speech), final: true);
         }
         _readLocalReply = _readCodexReply = false;
         (_lastReply, _compactionTried) = (DateTime.UtcNow, false);

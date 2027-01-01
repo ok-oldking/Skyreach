@@ -3,14 +3,12 @@ using Skyreach.Core.Diagnostics;
 namespace Skyreach.Core.Chat;
 
 /// <summary>
-/// Several tasks in one Git repository at once, from any mix of agents and accounts. The first one that changes files works in the project's folder. Each independent one
-/// beside it gets a worktree and a branch of its own. Without Git, those that change files take turns, also when one works in a folder above or below the other. What goes on with a task stays where that one worked and waits for its turn there. Only <see cref="AgentTools.Integrate"/> brings
-/// the changes of a worktree into the project.
+/// Serial development chooses the project turn first. Checkout and desktop claims also protect
+/// overlapping folders, explicit parallel worktrees, integrations and previously dispatched work.
 /// </summary>
 public sealed partial class AgentTasks
 {
     internal const string ClosedIntegrating = "Skyreach was closed before the changes were integrated. Nothing was discarded. Integrate them again.";
-    private const string DesktopKey = "desktop";
     private readonly RepoWorktrees _worktrees;
     private readonly WorkQueue<AgentTask> _queue = new((a, b) => a.Chat.Length > 0 && a.Chat == b.Chat);
 
@@ -20,7 +18,7 @@ public sealed partial class AgentTasks
     private static List<WorkQueue<AgentTask>.Claim> ClaimsOf(AgentTask task, WorkPlace? place)
     {
         var claims = new List<WorkQueue<AgentTask>.Claim>();
-        if (task.Pc) claims.Add(new(DesktopKey));
+        if (task.Prepared is { Scope: var scope } && (scope.Interactive || scope.Tab.Length != 0)) claims.Add(new(scope.Key));
         if (place != null) claims.Add(new(place.Top, task.Read, place.IsOwn ? "" : RepoWorktrees.RealPath(place.Top), place.Plain));
         return claims;
     }
@@ -30,6 +28,11 @@ public sealed partial class AgentTasks
     /// </summary>
     private async Task<IDisposable?> TakeTurnAsync(AgentTask task, CancellationToken token)
     {
+        if (task.Development != null)
+        {
+            await ClaimDevelopmentAsync(task, token);
+            if (!Directory.Exists(task.Folder)) throw new AgentError("The project folder no longer exists.");
+        }
         var claims = ClaimsOf(task, null);
         if (task.Followed || IsOwn(task.Folder) || !Directory.Exists(task.Folder)) return claims.Count == 0 ? null : await WaitAsync(task, _queue.Enter(task, claims), token);
 
@@ -46,9 +49,25 @@ public sealed partial class AgentTasks
             while (place == null && with is { Ended: null, Place: null, Read: false }) await Task.Delay(50, token);
             place ??= with?.Place;
         }
-        if (task.Read && place == null) return claims.Count == 0 ? null : await WaitAsync(task, _queue.Enter(task, claims), token);
+        if (task.Development is { Git: true, Isolated: false }) place = null; // Resolve again after every wait or restart.
+        // Skyreach ended right after it made the worktree.
+        if (task.Development is { Isolated: true }) place ??= _worktrees.MadeFor(task.Id);
+        if (task.Read)
+        {
+            // A read of a known checkout needs its shared claim, but no Git setup or repository gate.
+            if (place != null)
+            {
+                task.Place = place;
+                if (_worktrees.Of(place.Top) is { } reused) _worktrees.Reusing(reused);
+                claims = ClaimsOf(task, place);
+            }
+            return claims.Count == 0 ? null : await WaitAsync(task, _queue.Enter(task, claims), token);
+        }
 
         var repo = place != null ? null : await RepoWorktrees.FindAsync(task.Folder, token);
+        if (task.Development is { Git: true } entry && ((repo?.Common ?? place?.Repo) is not { } common ||
+            !entry.Key.Equals(RepoWorktrees.RealPath(common), StringComparison.OrdinalIgnoreCase)))
+            throw new AgentError("The project repository changed while this task waited.");
         if (place == null && repo == null)
         {
             // Nothing can bring two versions of a file together here.
@@ -56,27 +75,72 @@ public sealed partial class AgentTasks
             place = new(folder, folder, task.Folder, Plain: true);
         }
 
-        WorkQueue<AgentTask>.Ticket ticket;
+        WorkQueue<AgentTask>.Ticket? ticket = null;
         var gate = _worktrees.Gate(place?.Repo ?? repo!.Common);
-        await gate.WaitAsync(token);
+        // The project's checkout, only while its main branch is updated for a new worktree. Nobody waits for it inside the gate.
+        IDisposable? updating = null;
+        bool? apart = null;
         try
         {
-            if (place == null && repo is { HasCommits: true } && task.Chat.Length == 0 && await IsOccupiedAsync(task, repo.Top, token))
-                try { place = (await _worktrees.CreateAsync(repo, task.Id, task.Folder, StartOf(task, repo.Top), token)).Place; }
-                catch (AgentError error)
+            while (ticket == null)
+            {
+                var behind = false;
+                await gate.WaitAsync(token);
+                try
                 {
-                    // Taking turns in the project's folder is safe as well.
-                    Log.Warning($"Task {task.Id} gets no worktree and waits for the project's folder instead. {error.Message}");
+                    if (task.Development is { Isolated: true } && place == null && repo is not { HasCommits: true })
+                        throw new AgentError("A separate worktree requires a local commit.");
+                    if (task.Development is { Isolated: false } dev && repo != null)
+                    {
+                        var (checkout, target) = await RepoWorktrees.CheckoutAsync(repo, task.Folder, FirstText(dev.Target, dev.Branch), task.Chat.Length > 0, token);
+                        place = checkout;
+                        task.Development = dev with { Target = target };
+                    }
+                    else if (place == null && repo is { HasCommits: true } && task.Chat.Length == 0 && (apart ??= task.Development?.Isolated == true || task.HoldMerge || await IsOccupiedAsync(task, repo.Top, token)))
+                    {
+                        var synced = await SyncBaseAsync(task, repo.Common, repo.Top, holds: updating != null, token);
+                        behind = synced.NeedsCheckout;
+                        if (!behind)
+                            try { place = await CreateCommittedAsync(task, repo, synced.Upstream, token) ?? (await _worktrees.CreateAsync(repo, task.Id, task.Folder, StartOf(task, repo.Top), token, upstream: synced.Upstream)).Place; }
+                            catch (AgentError error)
+                            {
+                                if (task.HoldMerge || task.Development?.Isolated == true) throw;
+                                // Taking turns in the project's folder is safe as well.
+                                Log.Warning($"Task {task.Id} gets no worktree and waits for the project's folder instead. {error.Message}");
+                            }
+                    }
+                    if (!behind)
+                    {
+                        task.Place = place ??= new(repo!.Common, repo.Top, task.Folder);
+                        if (_worktrees.Of(place.Top) is { } reused) _worktrees.Reusing(reused);
+                        WorksAgain(task);
+                        if (task.Development is { Isolated: true } && !place.IsOwn) throw new AgentError("This task needs a separate worktree and did not get one. Nothing was changed.");
+                        // Inside the gate, so that the next task sees it.
+                        ticket = _queue.Enter(task, ClaimsOf(task, place));
+                    }
                 }
-            task.Place = place ??= new(repo!.Common, repo.Top, task.Folder);
-            // Inside the gate, so that the next task sees it.
-            ticket = _queue.Enter(task, ClaimsOf(task, place));
+                finally { gate.Release(); }
+                if (behind) updating = await WaitAsync(task, _queue.Enter(task, new WorkQueue<AgentTask>.Claim(repo!.Top, Path: RepoWorktrees.RealPath(repo.Top))), token);
+            }
         }
-        finally { gate.Release(); }
-        Log.Info($"Task {task.Id} app={task.App} worktree={place.IsOwn} read={task.Read} waits={!ticket.Granted}");
+        finally { updating?.Dispose(); }
+        Log.Info($"Task {task.Id} app={task.App} worktree={place!.IsOwn} read={task.Read} waits={!ticket.Granted}");
         await WaitAsync(task, ticket, token);
         try
         {
+            if (task.Development is { Git: true, Isolated: false } dev)
+            {
+                var head = await RepoWorktrees.MustAsync(place.Top, token, "symbolic-ref", "-q", "HEAD");
+                if (head.Trim() != "refs/heads/" + dev.Target) throw new AgentError("The checkout changed branch. Check it before retrying.");
+                if (await OutsiderAsync(place.Top, token) is { } busy)
+                    throw new AgentError($"Another chat uses this checkout: {busy}. Retry after it finishes.");
+            }
+            if (place is { IsOwn: false, Plain: false })
+            {
+                await gate.WaitAsync(token);
+                try { await SyncBaseAsync(task, place.Repo, place.Top, holds: true, token); }
+                finally { gate.Release(); }
+            }
             if (place is { IsOwn: false, Plain: false } && !task.Read && (place.Base == null || task.ResumeCount == 0)) await RememberStartAsync(task, place, token);
             Save();
             return ticket;
@@ -164,9 +228,12 @@ public sealed partial class AgentTasks
     }
 
     /// <summary>What the agent has to know about where it works, for its first message there.</summary>
-    private static string PlaceNote(AgentTask task) => task switch
+    private string PlaceNote(AgentTask task) => task.SyncNote + task switch
     {
         { Read: true } => "This task only reads. Do not change, create or delete files of the project, and do not change its Git state. Other tasks may be changing files at the same time.\n\n",
+        _ when MergeOf(task) is { } merge && IsAuto(merge) => MergeNote(merge),
+        { Development: { Git: true, Isolated: false } development } => $"Work in the actual local checkout {FolderOf(task)} on branch {development.Target}. Check the branch before editing. Do not switch branches or edit other checkouts. " +
+            "Skyreach waits until you finish before it merges parallel work into this checkout.\n\n",
         { Place: { IsOwn: true } place } => $"""
             Skyreach gave this task a Git worktree of its own, because other tasks work in the same repository now. Work only in {place.Top}, on its branch {place.Branch}. Never change
             files in the project's own folder {task.Folder} or in another worktree, also when the message names paths there: use the same path in your worktree. Do not switch
@@ -181,10 +248,12 @@ public sealed partial class AgentTasks
 
     /// <summary>Its changes are in a worktree that the project does not have yet.</summary>
     private static bool IsApart(AgentTask task) => task is { Read: false, Followed: false, Integrates: "", Place.IsOwn: true };
-    private static string? Apart(AgentTask task) => IsApart(task)
+    private string? Apart(AgentTask task) => MergeOf(task) is { } merge && IsApart(task) && IsAuto(merge)
+        ? $"This task worked in its own worktree {merge.Top} on branch {merge.Branch}. Skyreach merges its commits into the local {merge.Target} by itself after the main writer finishes, so do not integrate or merge them. State: {merge.State.ToString().ToLowerInvariant()}. {merge.Text}".TrimEnd()
+        : IsApart(task)
         ? $"This task worked in its own worktree {task.Place!.Top} on branch {task.Place.Branch}. Its changes are not in the project's folder. When the user wants them there, use integrate_task with id {task.Id}." : null;
 
-    private string? WaitsFor(AgentTask task) => task.Ticket?.Blocker is not { } first ? null
+    private string? WaitsFor(AgentTask task) => task.Ticket?.Blocker is not { } first ? DevelopmentWait(task)
         : $"waiting for task {first.Id} (\"{first.Label}\") to finish with the same {(task.Pc && first.Pc ? "desktop" : "files")}";
 
     private ToolResult? CannotShare(string id, string chat, string folder)
@@ -193,7 +262,7 @@ public sealed partial class AgentTasks
         if (chat.Length > 0) return new("A chat always works in its own folder. Leave same_work_as out, or give project instead of chat.", true);
         if (_tasks.FirstOrDefault(t => t.Id == id) is not { } task) return new("Unknown task in same_work_as. Nothing was sent. Use an id from task_status.", true);
         if (!task.Folder.Equals(folder, StringComparison.OrdinalIgnoreCase)) return new($"Task {id} belongs to another project. Nothing was sent.", true);
-        if (task is { Ended: null, IsDraft: true } or { Ended: null, After: not null }) return new($"Task {id} has not started. Nothing was sent. Use after with its id instead.", true);
+        if (Pending(task) || task is { Ended: null, IsDraft: true } or { Ended: null, After: not null }) return new($"Task {id} has not started. Nothing was sent. Use after with its id instead.", true);
         return null;
     }
 
@@ -247,7 +316,7 @@ public sealed partial class AgentTasks
             return Failed($"Another chat is working in the project's folder now ({outsider}). Nothing was integrated. Try again when it is done.");
         try
         {
-            var result = await _worktrees.IntegrateAsync(work, verify, mark, step => { task.Step = step; Changed?.Invoke(); }, token);
+            var result = await _worktrees.IntegrateAsync(work, verify, mark, step => { task.IntegrationStep = new(step, UtcNow); Changed?.Invoke(); }, token);
             Log.Info($"Task {task.Id} integration applied={result.Applied}");
             return result.Applied ? new(true, null, result.Text) : Failed(result.Problem!);
         }

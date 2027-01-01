@@ -21,7 +21,15 @@ public sealed class ReplyScope(bool freeMic)
     internal bool IsQuiet => _ignoredLast && (_answered || OnlyNoise);
 
     /// <summary>Text before further steps is not worth hearing. It can still be about ignored speech after another message joined.</summary>
-    internal bool KeepsEarlyTextSilent => IsQuiet || OnlyNoise;
+    internal bool KeepsEarlyTextSilent => IsQuiet || OnlyNoise || HasPresented;
+
+    /// <summary>
+    /// The agent has spoken or displayed something with Skyreach's tools, so it knows how to reach the user. What it writes before further
+    /// steps is then only a working note, also after another message joined.
+    /// </summary>
+    internal bool HasPresented { get; private set; }
+
+    internal void Present() => HasPresented = true;
 
     /// <summary>The agent used a tool for the user or answered.</summary>
     internal bool HasWorked => _worked;

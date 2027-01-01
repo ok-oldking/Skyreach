@@ -51,6 +51,11 @@ public sealed partial class ReplyView : StackPanel
 
     private string _rendered = "";
 
+    public static readonly StyledProperty<bool> IsApprovalProperty = AvaloniaProperty.Register<ReplyView, bool>(nameof(IsApproval));
+    public bool IsApproval { get => GetValue(IsApprovalProperty); set => SetValue(IsApprovalProperty, value); }
+    public static readonly StyledProperty<string?> MainNameProperty = AvaloniaProperty.Register<ReplyView, string?>(nameof(MainName));
+    public string? MainName { get => GetValue(MainNameProperty); set => SetValue(MainNameProperty, value); }
+
     public ReplyView()
     {
         Spacing = 8;
@@ -68,7 +73,7 @@ public sealed partial class ReplyView : StackPanel
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
-        var restyled = change.Property == IsCodexProperty || change.Property == IsCompactProperty;
+        var restyled = change.Property == IsApprovalProperty || change.Property == MainNameProperty || change.Property == IsCodexProperty || change.Property == IsCompactProperty;
         if (restyled) _rendered = "";
         if (restyled || change.Property == HtmlProperty || change.Property == TextProperty) Render();
     }
@@ -84,13 +89,25 @@ public sealed partial class ReplyView : StackPanel
         if (html.Length > 0)
         {
             var root = Parse(html);
+            if (!IsApproval && MainName != null) Personalize(root);
             FindCommands(root);
             RenderBlocks(root.Children, Children);
         }
-        else RenderPlainText(Text ?? "");
+        else RenderPlainText(IsApproval || MainName == null ? Text ?? "" : Core.Localization.ProductName.Assistant(Text ?? ""));
         // The space above a heading separates it from the section before it. The first one has none.
         if (IsCompact && Children.FirstOrDefault() is { Tag: "h1" or "h2" or "h3" or "h4" or "h5" or "h6" } first) first.Margin = default;
         this.FindAncestorOfType<ChatTranscript>()?.RefreshSelection();
+    }
+
+    private static void Personalize(Node node)
+    {
+        if (node.Tag is "code" or "pre" or "kbd" or "samp" or "blockquote" or "q" or "script") return;
+        for (var i = 0; i < node.Children.Count; i++)
+        {
+            var child = node.Children[i];
+            if (child.Text is { } words) node.Children[i] = new Node("#text", text: Core.Localization.ProductName.Assistant(words));
+            else Personalize(child);
+        }
     }
 
     private void RenderPlainText(string text)
@@ -301,17 +318,19 @@ public sealed partial class ReplyView : StackPanel
             inner.Attributes.GetValueOrDefault("class") is { } name && name.StartsWith("language-", StringComparison.Ordinal))
             language = name["language-".Length..];
         var source = text.ToString().TrimEnd('\n');
-        if (IsCodex) return CodexCode(node, language, source);
+        // The end of a command that needs approval must not hide behind a scroll bar.
+        var wraps = node.Attributes.ContainsKey("data-skyreach-wrap");
+        if (IsCodex) return CodexCode(node, language, source, wraps);
         var code = new SelectableTextBlock
         {
             Tag = "pre", Text = source,
             FontFamily = Monospace,
             FontSize = 13,
-            TextWrapping = TextWrapping.NoWrap,
+            TextWrapping = wraps ? TextWrapping.Wrap : TextWrapping.NoWrap,
         };
         var scroller = new ScrollViewer
         {
-            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = wraps ? Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled : Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
             VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
             Content = code,
         };

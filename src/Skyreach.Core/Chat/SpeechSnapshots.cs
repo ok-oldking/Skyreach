@@ -42,6 +42,8 @@ public sealed class SpeechSnapshots(ISnapshotCamera camera) : ISnapshotTools
     public const string Foreground = "foreground", Screen = "screen";
     /// <summary>The time between two sets while the user speaks.</summary>
     public TimeSpan Interval { get; init; } = TimeSpan.FromSeconds(1);
+    /// <summary>What the times of the sets go by.</summary>
+    internal TimeProvider Time { get; init; } = TimeProvider.System;
     /// <summary>The utterances kept, the newest ones.</summary>
     internal int KeptUtterances { get; init; } = 6;
     /// <summary>Pictures kept per utterance. Over it, the oldest after the first set go.</summary>
@@ -51,11 +53,12 @@ public sealed class SpeechSnapshots(ISnapshotCamera camera) : ISnapshotTools
     /// <summary>How long the pictures stay after speech ended. Long enough for a message that waits behind a long reply; after that they only show an old screen.</summary>
     internal TimeSpan KeptFor { get; init; } = TimeSpan.FromHours(1);
 
-    private sealed class Recording(int id, DateTime started)
+    private sealed class Recording(int id, DateTime started, TimeProvider time)
     {
         public readonly int Id = id;
         public readonly DateTime Started = started;
-        public readonly System.Diagnostics.Stopwatch Clock = System.Diagnostics.Stopwatch.StartNew();
+        private readonly long _begun = time.GetTimestamp();
+        public TimeSpan Elapsed => time.GetElapsedTime(_begun);
         public readonly List<Snapshot> Pictures = [];
         public readonly CancellationTokenSource Stop = new();
         public TimeSpan? Length;
@@ -73,7 +76,7 @@ public sealed class SpeechSnapshots(ISnapshotCamera camera) : ISnapshotTools
         Recording recording;
         lock (_gate)
         {
-            recording = new Recording(++_next, DateTime.Now);
+            recording = new Recording(++_next, DateTime.Now, Time);
             _recordings.Add(recording);
         }
         recording.Running = Task.Run(() => RecordAsync(recording));
@@ -86,7 +89,7 @@ public sealed class SpeechSnapshots(ISnapshotCamera camera) : ISnapshotTools
         lock (_gate)
         {
             if (Find(utterance) is not { } recording || recording.Length != null) return;
-            recording.Length = recording.Clock.Elapsed;
+            recording.Length = recording.Elapsed;
             recording.Stop.Cancel();
         }
         // Only the number, so that pictures which go earlier are not held until then.
@@ -99,7 +102,7 @@ public sealed class SpeechSnapshots(ISnapshotCamera camera) : ISnapshotTools
         lock (_gate)
         {
             if (Find(utterance) is not { } recording) return;
-            recording.Length ??= recording.Clock.Elapsed;
+            recording.Length ??= recording.Elapsed;
             recording.Stop.Cancel();
             _recordings.Remove(recording);
         }
@@ -113,7 +116,7 @@ public sealed class SpeechSnapshots(ISnapshotCamera camera) : ISnapshotTools
             Interlocked.Increment(ref _generation);
             foreach (var recording in _recordings)
             {
-                recording.Length ??= recording.Clock.Elapsed;
+                recording.Length ??= recording.Elapsed;
                 recording.Stop.Cancel();
             }
             _recordings.Clear();
@@ -160,7 +163,7 @@ public sealed class SpeechSnapshots(ISnapshotCamera camera) : ISnapshotTools
             }
             // Sets follow the start of speech, not each other, so slow pictures do not move the times.
             var due = Interval * (set + 1);
-            var late = recording.Clock.Elapsed - due;
+            var late = recording.Elapsed - due;
             if (late > TimeSpan.Zero)
             {
                 var missed = (int)(late / Interval) + 1;
@@ -168,7 +171,7 @@ public sealed class SpeechSnapshots(ISnapshotCamera camera) : ISnapshotTools
                 set += missed;
                 due = Interval * (set + 1);
             }
-            try { await Task.Delay(due - recording.Clock.Elapsed, recording.Stop.Token); }
+            try { await Task.Delay(due - recording.Elapsed, Time, recording.Stop.Token); }
             catch (OperationCanceledException) { return; }
         }
     }
@@ -288,7 +291,7 @@ public sealed class SpeechSnapshots(ISnapshotCamera camera) : ISnapshotTools
                 "Get one with get_snapshot(utterance, second, view).\n");
             foreach (var recording in shown)
             {
-                var length = recording.Length ?? recording.Clock.Elapsed;
+                var length = recording.Length ?? recording.Elapsed;
                 text.Append(CultureInfo.InvariantCulture, $"\nUtterance {recording.Id}: began {recording.Started:HH:mm:ss} ({Ago(recording.Started)}), ")
                     .Append(recording.Length == null ? $"still speaking ({length.TotalSeconds:0} s so far)" : $"spoke {length.TotalSeconds:0.#} s")
                     .Append(CultureInfo.InvariantCulture, $", {recording.Sets} sets every {Interval.TotalSeconds:0.#} s");

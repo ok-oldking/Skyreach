@@ -6,9 +6,12 @@ using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Skyreach.App.Services;
+using Skyreach.App.ViewModels;
 using Skyreach.App.Views;
 using Skyreach.Core.Configuration;
 using Skyreach.Core;
+using Skyreach.Platform.Windows;
 
 namespace Skyreach.App.Tests;
 
@@ -18,7 +21,6 @@ public partial class CompanionOverlayTests
     [Fact]
     public Task TheSmallViewIsEasyToReachFromThePet() => Run(async (host, vm, _) =>
     {
-        AddTheme();
         var (cursor, front) = (((int X, int Y)?)(5, 5), (nint)0);
         var window = new OverlayWindow(host, vm) { CursorSource = () => cursor, ForegroundSource = () => front };
         try
@@ -155,7 +157,6 @@ public partial class CompanionOverlayTests
     [Fact]
     public Task TheListeningLabelIsAboveTheWordsOfTheSmallView() => Run(async (host, vm, _) =>
     {
-        AddTheme();
         var window = new OverlayWindow(host, vm) { KeepPosition = true };
         try
         {
@@ -169,12 +170,12 @@ public partial class CompanionOverlayTests
             Assert.True(label.IsEffectivelyVisible && label.Classes.Contains("hearing"));
             Assert.InRange(In(words).Y - In(label).Bottom, 4, 10);
             Assert.Equal(In(label).X, In(words).X, 1.0);
-            int Shown() => window.GetVisualDescendants().OfType<TextBlock>().Count(t => t.Text == vm.FreeMicStatus && t.IsEffectivelyVisible);
-            Assert.Equal(1, Shown());
+            int Shown(string text) => window.GetVisualDescendants().OfType<TextBlock>().Count(t => t.Text == text && t.IsEffectivelyVisible);
+            Assert.Equal((1, 0), (Shown("Recording"), Shown(vm.FreeMicStatus)));
             vm.IsExpanded = true;
             await Drawn();
             Assert.False(label.IsEffectivelyVisible);
-            Assert.Equal(1, Shown());
+            Assert.Equal((1, 0), (Shown("Recording"), Shown(vm.FreeMicStatus)));
         }
         finally { vm.IsReplyPending = false; window.Close(); }
     });
@@ -182,18 +183,19 @@ public partial class CompanionOverlayTests
     [Theory]
     [InlineData(700)]
     [InlineData(520)]
-    public Task TheButtonsBesideTheMessageBoxAreIconsWithTips(int width) => Run(async (host, vm, _) =>
+    [InlineData(600)]
+    [InlineData(920)]
+    public Task ComposerGroupsRecordingAndPlaybackAndFits(int width) => Run(async (host, vm, _) =>
     {
-        AddTheme();
         host.Settings.PlayingBackend = "codex";
-        var window = new OverlayWindow(host, vm) { KeepPosition = true, Width = width };
+        var window = new OverlayWindow(host, vm) { KeepPosition = true, Width = width, RequestedThemeVariant = Avalonia.Styling.ThemeVariant.Dark };
         try
         {
             window.Show();
             await Drawn();
             var composer = window.FindControl<Border>("Composer")!;
-            var (camera, speaker) = (window.FindControl<ToggleButton>("AutoScreenshotsSwitch")!, window.FindControl<ToggleButton>("ReadAloudSwitch")!);
-            foreach (var button in new[] { camera, speaker })
+            var camera = window.FindControl<ToggleButton>("AutoScreenshotsSwitch")!;
+            foreach (var button in new[] { camera })
             {
                 Assert.True(button.IsChecked);
                 Assert.Empty(button.GetVisualDescendants().OfType<TextBlock>());
@@ -207,16 +209,24 @@ public partial class CompanionOverlayTests
                 Assert.EndsWith(button == camera ? "Click to turn them on." : "Click to have them read aloud.", (string)ToolTip.GetTip(button)!);
                 Assert.Single(button.GetVisualDescendants().OfType<PathIcon>(), i => i.IsVisible);
             }
+            var menu = Assert.IsType<Flyout>(window.MicrophonePicker.Flyout);
+            menu.ShowAt(window.MicrophonePicker);
+            await Drawn();
+            PressScene(SceneButtons(menu).Single(b => AutomationProperties.GetName(b) == "Read replies aloud"));
+            Assert.True(menu.IsOpen);
+            menu.Hide();
             Assert.Equal((false, "none"), (host.Settings.AutoScreenshots, host.Settings.PlayingBackend));
 
             // During a reply there is the same button to send, and none to stop.
             vm.IsReplyPending = true;
             await Drawn();
             var buttons = composer.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible && b.TemplatedParent == null).ToList();
-            Assert.Equal(["AutoScreenshotsSwitch", "ReadAloudSwitch", "VirtualMicButton", "PhoneAudioButton", "FreeMicButton", "Mic", "SendButton"], buttons.Select(b => b.Name));
+            Assert.Equal(["Mic", "MicrophonePicker", "AutoScreenshotsSwitch", "SendButton"], buttons.Select(b => b.Name));
             for (var i = 1; i < buttons.Count; i++)
                 Assert.True(buttons[i - 1].TranslatePoint(new Point(buttons[i - 1].Bounds.Width, 0), composer)!.Value.X <= buttons[i].TranslatePoint(default, composer)!.Value.X);
             Assert.True(window.FindControl<TextBox>("Input")!.Bounds.Width >= 150);
+            Assert.All(buttons, b => Assert.InRange(b.TranslatePoint(default, composer)!.Value.X, 0, composer.Bounds.Width - b.Bounds.Width));
+            Look(window, $"composer-{width}");
         }
         finally { vm.IsReplyPending = false; window.Close(); }
     });
@@ -265,29 +275,28 @@ public partial class CompanionOverlayTests
     [Theory]
     [InlineData(700)]
     [InlineData(520)]
-    public Task TopRightHeaderHasStandaloneIconTogglesWithoutMoreMenuOrWatchingNotes(int width) => Run(async (host, vm, _) =>
+    public Task TopRightHeaderKeepsWhatIsUsedOftenAndHasTheRestInAMenu(int width) => Run(async (host, vm, _) =>
     {
-        AddTheme();
         var window = new OverlayWindow(host, vm) { KeepPosition = true, Width = width };
         try
         {
             window.Show();
             await Drawn();
-            Assert.Null(window.FindControl<Button>("MoreButton"));
             Assert.Null(window.FindControl<MenuItem>("EarlierChats"));
             Assert.Null(window.FindControl<TextBox>("NotesInput"));
 
             var header = window.FindControl<Grid>("Header")!;
             var agent = window.FindControl<Button>("AgentButton")!;
             var pin = window.FindControl<ToggleButton>("PinButton")!;
-            var autoHide = window.FindControl<ToggleButton>("AutoHideButton")!;
-            var lockPos = window.FindControl<ToggleButton>("LockButton")!;
+            var more = window.FindControl<Button>("MoreButton")!;
+            var autoHide = window.FindControl<MenuItem>("AutoHideItem")!;
+            var lockPos = window.FindControl<MenuItem>("LockItem")!;
             var settings = window.FindControl<Button>("SettingsButton")!;
             var close = window.FindControl<Button>("CloseButton")!;
 
             vm.ModelLabel = "GPT-5 · Thinking";
             await Drawn();
-            var rightButtons = new Button[] { pin, autoHide, lockPos, settings, close };
+            var rightButtons = new Button[] { pin, more, settings, close };
             Assert.All(rightButtons, b => Assert.True(b.IsEffectivelyVisible));
             Assert.True(agent.Bounds.Width >= 120, $"AgentButton width too narrow: {agent.Bounds.Width}");
 
@@ -302,26 +311,25 @@ public partial class CompanionOverlayTests
                     <= rightButtons[i].TranslatePoint(default, header)!.Value.X);
 
             // Check English tooltips & accessible names, then Chinese localization.
-            Assert.Equal(("Keep expanded", "Hide the overlay when idle", "Lock position"),
-                ((string)ToolTip.GetTip(pin)!, (string)ToolTip.GetTip(autoHide)!, (string)ToolTip.GetTip(lockPos)!));
-            Assert.Equal(("Keep expanded", "Hide the overlay when idle", "Lock position"),
-                (AutomationProperties.GetName(pin), AutomationProperties.GetName(autoHide), AutomationProperties.GetName(lockPos)));
+            (string, string, string, string) Words() => ((string)ToolTip.GetTip(pin)!, (string)ToolTip.GetTip(more)!, (string)autoHide.Header!, (string)lockPos.Header!);
+            Assert.Equal(("Keep expanded", "More window options", "Hide the overlay when idle", "Lock position"), Words());
+            Assert.Equal(("Keep expanded", "More window options"), (AutomationProperties.GetName(pin), AutomationProperties.GetName(more)));
 
             Skyreach.Core.Localization.Localizer.Instance.SetLanguage("zh");
             await Drawn();
-            Assert.Equal(("固定展开", "空闲时隐藏悬浮窗", "锁定位置"),
-                ((string)ToolTip.GetTip(pin)!, (string)ToolTip.GetTip(autoHide)!, (string)ToolTip.GetTip(lockPos)!));
-            Assert.Equal(("固定展开", "空闲时隐藏悬浮窗", "锁定位置"),
-                (AutomationProperties.GetName(pin), AutomationProperties.GetName(autoHide), AutomationProperties.GetName(lockPos)));
+            Assert.Equal(("固定展开", "更多窗口选项", "空闲时隐藏悬浮窗", "锁定位置"), Words());
+            Assert.Equal(("固定展开", "更多窗口选项"), (AutomationProperties.GetName(pin), AutomationProperties.GetName(more)));
             Skyreach.Core.Localization.Localizer.Instance.SetLanguage("en");
             await Drawn();
 
-            // Clicking each standalone toggle updates ViewModel, settings, and visual state.
+            // Clicking each of them updates ViewModel, settings, and visual state.
             void Click(Control control)
             {
-                var at = control.TranslatePoint(new Point(control.Bounds.Width / 2, control.Bounds.Height / 2), window)!.Value;
-                window.MouseDown(at, MouseButton.Left);
-                window.MouseUp(at, MouseButton.Left);
+                var top = TopLevel.GetTopLevel(control)!;
+                var at = control.TranslatePoint(new Point(control.Bounds.Width / 2, control.Bounds.Height / 2), top)!.Value;
+                top.MouseMove(at);
+                top.MouseDown(at, MouseButton.Left);
+                top.MouseUp(at, MouseButton.Left);
             }
 
             Assert.False(vm.KeepExpanded);
@@ -330,16 +338,23 @@ public partial class CompanionOverlayTests
             Assert.True(vm.KeepExpanded && pin.IsChecked == true);
 
             Assert.False(vm.AutoHide);
+            // The full view stays while the menu is open.
+            vm.KeepExpanded = false;
+            Click(more);
+            await Drawn();
+            Assert.True(more.Flyout!.IsOpen && window.KeepFullView());
             Click(autoHide);
             await Drawn();
-            Assert.True(vm.AutoHide && autoHide.IsChecked == true && host.Settings.AutoHide);
+            // The choice closes the menu.
+            Assert.True(vm.AutoHide && host.Settings.AutoHide && !more.Flyout.IsOpen);
 
             Assert.False(vm.IsLocked);
-            Assert.Single(lockPos.GetVisualDescendants().OfType<PathIcon>(), i => i.IsVisible);
+            if (!more.Flyout.IsOpen) Click(more);
+            await Drawn();
+            Assert.True(autoHide.IsChecked);
             Click(lockPos);
             await Drawn();
-            Assert.True(vm.IsLocked && lockPos.IsChecked == true && host.Settings.WindowLocked);
-            Assert.Single(lockPos.GetVisualDescendants().OfType<PathIcon>(), i => i.IsVisible);
+            Assert.True(vm.IsLocked && host.Settings.WindowLocked && vm.AutoHide);
         }
         finally
         {
@@ -349,15 +364,80 @@ public partial class CompanionOverlayTests
     });
 
     [Fact]
+    public Task HeaderTogglesSurviveClosingAndStartingSkyreach() => desktop.Session.Dispatch(async () =>
+    {
+        var previous = AppPaths.ConfigDirectory;
+        var folder = Directory.CreateTempSubdirectory("skyreach-header-");
+        AppPaths.ConfigDirectory = folder.FullName;
+        try
+        {
+            File.WriteAllText(AppPaths.ConfigFile, """
+                { "auto_hide": true, "window_locked": false, "check_updates": false, "free_mic": false, "playing_backend": "none" }
+                """);
+            // Start with an older config, then close the window and dispose the host between starts.
+            await Start(false, true, false, change: (true, false, true));
+            await Start(true, false, true, change: (true, true, true));
+            await Start(true, true, true, minimized: true);
+            await Start(true, true, true, change: (false, false, false));
+            await Start(false, false, false);
+            return true;
+        }
+        finally
+        {
+            AppPaths.ConfigDirectory = previous;
+            folder.Delete(true);
+        }
+
+        async Task Start(bool pinned, bool autoHide, bool locked, (bool Pin, bool Idle, bool Lock)? change = null, bool minimized = false)
+        {
+            var store = new SettingsStore(AppPaths.ConfigFile);
+            var services = WindowsDesktop.CreateServices() with
+            {
+                Hotkeys = new Hotkeys(), Microphone = new SyntheticMicrophone(), Capture = new Synthetic(), CodexReader = null
+            };
+            await using var host = new AppHost(services, store, Fake(new PlainChat()));
+            var vm = new OverlayViewModel(host);
+            var window = new OverlayWindow(host, vm) { CursorSource = () => null, ForegroundSource = () => 0 };
+            try
+            {
+                window.ShowOnStartup(minimized);
+                vm.Start();
+                await Drawn();
+                window.UpdateView();
+                Assert.True(window.IsVisible);
+                Assert.Equal(pinned, vm.IsExpanded);
+                var pin = window.FindControl<ToggleButton>("PinButton")!;
+                var more = window.FindControl<Button>("MoreButton")!;
+                var idle = window.FindControl<MenuItem>("AutoHideItem")!;
+                var position = window.FindControl<MenuItem>("LockItem")!;
+                if (!pinned) window.ShowFull();
+                more.Flyout!.ShowAt(more);
+                await Drawn();
+                Assert.Equal(pinned, pin.IsChecked);
+                Assert.Equal(autoHide, idle.IsChecked);
+                Assert.Equal(locked, position.IsChecked);
+                if (change is not { } next) return;
+                window.ShowFull();
+                pin.IsChecked = next.Pin;
+                idle.IsChecked = next.Idle;
+                position.IsChecked = next.Lock;
+                await Drawn();
+            }
+            finally { window.Close(); }
+        }
+    }, CancellationToken.None);
+
+    [Fact]
     public Task PinButtonKeepsOverlayExpandedUntilUnpinnedOrHidden() => Run(async (host, vm, _) =>
     {
-        AddTheme();
         var (cursor, front) = (((int X, int Y)?)(5, 5), (nint)100);
         var window = new OverlayWindow(host, vm) { CursorSource = () => cursor, ForegroundSource = () => front };
         try
         {
             window.Show();
             vm.IsConnected = true;
+            // High enough to keep its size with the pin and without it.
+            (vm.Prompt, vm.ReplyText) = ("Question", Lines(12));
             await Drawn();
             var screen = window.Screens.Primary!.WorkingArea;
             window.Position = new PixelPoint(300, screen.Bottom - 300);

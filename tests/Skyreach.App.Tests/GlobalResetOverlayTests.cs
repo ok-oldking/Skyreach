@@ -26,6 +26,13 @@ public partial class CompanionOverlayTests
         await Drawn();
     }
 
+    /// <summary>A ring comes up with its first reading, which the open view asks for by itself.</summary>
+    private static async Task FirstReading(OverlayViewModel vm, UsageRing ring)
+    {
+        vm.KeepRingsFresh(DateTime.UtcNow);
+        await Shown(() => ring.GetVisualDescendants().OfType<Border>().First(b => b.Classes.Contains("usage")).IsEffectivelyVisible);
+    }
+
     /// <summary>What a ring and its tip say.</summary>
     private static (string Rows, string Note, string Ring, double Used, GlobalReset? Reset) Says(UsageAgent agent) => (string.Join("\n", agent.Rows), agent.Note, agent.RingTip, agent.RingUsed, agent.GlobalReset);
 
@@ -179,7 +186,7 @@ public partial class CompanionOverlayTests
         host.GlobalResets = new(new HttpClient(site));
         host.Limits = new(new[] { "codex", "claude", "antigravity" }.ToDictionary(a => a, _ => (Func<CancellationToken, Task<IReadOnlyList<UsageLimit>>>)(_ => throw new AgentError(UsageLimits.NotInstalled))));
         vm.LookAtUsageCommand.Execute(vm.UsageAgents);
-        await Shown(() => vm.UsageAgents.All(a => a.Note == "Not installed"));
+        await Shown(() => vm.UsageAgents.All(a => a.Note == (a.App == "dsh" ? "Quota unknown" : "Not installed")));
         Assert.Empty(site.Requests);
     });
 
@@ -188,7 +195,6 @@ public partial class CompanionOverlayTests
     [InlineData("zh", @"^23 小时 5\d 分钟后全局重置$", "官方已宣布全局重置。", "来源：")]
     public Task ThePopupOfTheHeaderMarksTheGlobalResetAndOpensItsSource(string language, string reset, string announced, string source) => WithDesktop(async (host, vm, desktop) =>
     {
-        AddTheme();
         var now = DateTime.UtcNow;
         UsageLimit[] limits = [new("", 300, 70, now.AddHours(2.3)), new("", 10080, 20, now.AddDays(6.9))];
         host.Limits = LimitsOf(new() { ["codex"] = limits, ["claude"] = limits, ["antigravity"] = [new("Gemini Models", 300, 100, null), new("Gemini Models", 10080, 5, now.AddDays(6.9))] });
@@ -205,9 +211,10 @@ public partial class CompanionOverlayTests
                 window.Width = width;
                 vm.ShowMadeUpFacts(new(new(1_240_000, 8_600_000, 96_000) { Cost = 17.21m }, null, TimeSpan.FromHours(2), false));
                 await Drawn();
+                await FirstReading(vm, header);
                 var ring = header.GetVisualDescendants().OfType<Border>().First(b => b.Classes.Contains("usage"));
                 window.MouseMove(ring.TranslatePoint(new Point(15, 15), window)!.Value);
-                await Shown(() => header.IsOpen && vm.UsageAgents[0].GlobalReset != null && vm.UsageAgents.All(a => a.Rows.Count > 0 && !a.IsReading));
+                await Shown(() => header.IsOpen && vm.UsageAgents[0].GlobalReset != null && vm.UsageAgents.All(a => (a.App == "dsh" || a.Rows.Count > 0) && !a.IsReading));
                 var popup = header.Body;
                 var texts = popup.GetVisualDescendants().OfType<TextBlock>().Where(t => t.IsEffectivelyVisible && !string.IsNullOrEmpty(t.Text)).ToList();
                 double Top(Visual text) => text.TranslatePoint(default, popup)!.Value.Y;
@@ -265,7 +272,6 @@ public partial class CompanionOverlayTests
     [InlineData("zh", "23 小时 59 分钟后全局重置", "官方已宣布全局重置。", "6 天 21 小时后重置")]
     public Task TheTipOfATaskLetsTheMouseInWhileItHasALink(string language, string reset, string announced, string usual) => WithDesktop(async (host, vm, desktop) =>
     {
-        AddTheme();
         var now = DateTime.UtcNow;
         host.Limits = LimitsOf(new() { ["codex"] = [new("", 300, 70, now.AddHours(2.3)), new("", 10080, 20, now.AddDays(6.9))], ["claude"] = [new("", 10080, 20, now.AddDays(6.9))] });
         var answer = new TaskCompletionSource<HttpResponseMessage>();
@@ -284,6 +290,7 @@ public partial class CompanionOverlayTests
             var usages = window.FindControl<StackPanel>("TaskList")!.GetVisualDescendants().OfType<UsageRing>().Where(r => r.IsEffectivelyVisible).ToList();
             Assert.Equal(["Codex", "Claude Code"], usages.Select(r => r.Agent!.Name));
             var usage = usages[0];
+            await FirstReading(vm, usage);
             Border Ring(UsageRing of) => of.GetVisualDescendants().OfType<Border>().First(b => b.Classes.Contains("usage"));
             var ring = Ring(usage);
             void Move(PixelPoint to)
@@ -296,7 +303,7 @@ public partial class CompanionOverlayTests
             // As usual while the site has not answered: a tip that only shows.
             Move(ring.PointToScreen(new Point(15, 15)));
             await Shown(() => ToolTip.GetIsOpen(ring) && usage.Agent!.Rows.Count == 2);
-            Assert.Equal((false, false), (usage.IsOpen, ring.Focusable));
+            Assert.Equal((false, true), (usage.IsOpen, ring.Focusable));
             // The announcement comes while it is open, so a popup with the link takes its place.
             answer.SetResult(ResetSite.Says(ResetSite.At(now.AddHours(23.99))));
             await Shown(() => usage.IsOpen);
@@ -363,7 +370,9 @@ public partial class CompanionOverlayTests
             host.GlobalResets = new(new HttpClient(new ResetSite(ResetSite.Without("nothing", now))));
             vm.LookAtUsageCommand.Execute(vm.UsageAgents);
             await Shown(() => usage.Agent!.GlobalReset == null);
-            Assert.False(ring.Focusable);
+            Assert.True(ring.Focus(NavigationMethod.Tab));
+            await Shown(() => ToolTip.GetIsOpen(ring));
+            Assert.False(usage.IsOpen);
             var tip = Assert.IsType<ToolTip>(ToolTip.GetTip(ring));
             Move(ring.PointToScreen(new Point(15, 15)));
             await Shown(() => ToolTip.GetIsOpen(ring));

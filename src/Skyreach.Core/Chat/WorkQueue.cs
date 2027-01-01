@@ -15,8 +15,9 @@ internal sealed class WorkQueue<T>(Func<T, T, bool> together) where T : class
     private readonly Lock _gate = new();
     private readonly List<Ticket> _tickets = [];
 
-    internal sealed class Ticket(WorkQueue<T> queue, T owner, IReadOnlyList<Claim> claims) : IDisposable
+    internal sealed class Ticket(WorkQueue<T> queue, T owner, IReadOnlyList<Claim> claims, bool merge) : IDisposable
     {
+        internal bool Merge => merge;
         internal readonly TaskCompletionSource Turn = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal IReadOnlyList<Claim> Claims => claims;
         public T Owner => owner;
@@ -27,12 +28,21 @@ internal sealed class WorkQueue<T>(Func<T, T, bool> together) where T : class
         public void Dispose() => queue.Leave(this);
     }
 
-    public Ticket Enter(T owner, params IReadOnlyList<Claim> claims)
+    public Ticket Enter(T owner, params IReadOnlyList<Claim> claims) => Enter(owner, claims, false);
+
+    /// <summary>Reserve the checkout ahead of waiting writers, never ahead of a granted ticket.</summary>
+    public Ticket EnterMerge(T owner, Claim checkout) => Enter(owner, [checkout], true);
+
+    private Ticket Enter(T owner, IReadOnlyList<Claim> claims, bool merge)
     {
-        var ticket = new Ticket(this, owner, claims);
+        var ticket = new Ticket(this, owner, claims, merge);
         lock (_gate)
         {
+            // Granted tickets can be interleaved with waiters for unrelated resources.
+            var waiting = merge ? _tickets.Where(t => !t.Granted).ToList() : null;
+            if (waiting != null) _tickets.RemoveAll(t => !t.Granted);
             _tickets.Add(ticket);
+            if (waiting != null) _tickets.AddRange(waiting);
             Grant();
         }
         return ticket;
@@ -56,7 +66,12 @@ internal sealed class WorkQueue<T>(Func<T, T, bool> together) where T : class
             if (Before(ticket) == null) ticket.Turn.TrySetResult();
     }
 
-    private Ticket? Before(Ticket ticket) => _tickets.TakeWhile(t => t != ticket).FirstOrDefault(t => Conflict(t, ticket));
+    // A reader can overtake a waiting writer, so whoever is granted counts wherever it stands.
+    private Ticket? Before(Ticket ticket) => _tickets.TakeWhile(t => t != ticket).Where(t => t.Granted || !Overtakes(ticket, t))
+        .Concat(_tickets.Where(t => t != ticket && t.Granted)).FirstOrDefault(t => Conflict(t, ticket));
+
+    // While a merge keeps a writer waiting anyway, that writer does not hold up what only reads.
+    private bool Overtakes(Ticket reader, Ticket writer) => reader.Claims.All(c => c.Shared) && _tickets.Any(t => t is { Merge: true, Granted: true } && Conflict(t, writer));
 
     private bool Conflict(Ticket a, Ticket b) => !together(a.Owner, b.Owner)
         && a.Claims.Any(x => b.Claims.Any(y => !(x.Shared && y.Shared) && (x.Key.Equals(y.Key, StringComparison.OrdinalIgnoreCase)

@@ -34,6 +34,7 @@ public sealed class ChatUseReader
                 "codex" => new CodexChat(_codex, id).Read,
                 _ when CodexAccounts.Of(app) is { } account => new CodexChat(account.Home, id).Read,
                 "claude" => new ClaudeChat(_claude, id).Read,
+                _ when ClaudeAccounts.Of(app) is { } account && ClaudeAccounts.Exists(account) => new ClaudeChat(new ClaudeSessions(account.Home), id).Read,
                 "antigravity" => Antigravity(id),
                 _ => () => null
             };

@@ -17,38 +17,56 @@ namespace Skyreach.App.Tests;
 public partial class CompanionOverlayTests
 {
     [Fact]
+    public Task ApiRowsAreScopedToTheOpenSessionAndOmitUnknowns() => Run((_, vm, _) =>
+    {
+        vm.OnChatNamed("current");
+        vm.ReportUsage("current", new(42, 100, 0, 9), null);
+        Assert.Equal(["42 / 100", "0%"], vm.ChatFacts!.Items.Skip(5).Select(f => f.Value));
+        vm.ReportUsage("other", new(80, 100, 1), null);
+        Assert.Equal("0%", vm.ChatFacts!.Items.Last().Value);
+        vm.OnChatLeft();
+        Assert.Null(vm.ChatFacts);
+        vm.OnChatNamed("other");
+        vm.ReportUsage("other", new(), null);
+        Assert.Equal(5, vm.ChatFacts!.Items.Count);
+        Assert.Equal("Codex · High", OverlayViewModel.TaskHeading("Codex", "", "High"));
+        Assert.Empty(OverlayViewModel.TaskHeading("", ""));
+        return Task.CompletedTask;
+    });
+
+    [Fact]
     public Task TheTokensOfATaskAreInTheTipOfItsRing() => Run(async (host, vm, _) =>
     {
-        if (!Application.Current!.Styles.OfType<Fluent2Theme>().Any()) Application.Current.Styles.Add(new Fluent2Theme());
-        var theme = new Avalonia.Markup.Xaml.Styling.StyleInclude((Uri?)null) { Source = new Uri("avares://Skyreach/Styles/Theme.axaml") };
-        Application.Current.Styles.Add(theme);
         var window = new OverlayWindow(host, vm) { KeepPosition = true };
         try
         {
             window.Show();
             vm.ShowTaskList([
-                Task_("a", AgentTaskStage.Working) with { Tokens = new(21_000, 160_000, 3_400, AtLeast: true) },
-                Task_("b", AgentTaskStage.Completed, ended: true) with { Tokens = new(240_000, 2_100_000, 31_000, AtLeast: true) },
+                Task_("a", AgentTaskStage.Working) with { Tokens = new(21_000, 160_000, 3_400, AtLeast: true), Usage = new(50, 100, .25m, 0) },
+                Task_("b", AgentTaskStage.Completed, ended: true) with { Tokens = new(240_000, 2_100_000, 31_000, AtLeast: true), Usage = new(0, null, null, 1) },
                 Task_("c", AgentTaskStage.Completed, ended: true),
                 Task_("d", AgentTaskStage.Working),
                 Task_("e", AgentTaskStage.Failed, ended: true) with { NeverSent = true }
             ], Now);
-            vm.EndedOpen = true;
+            Assert.Equal(["50 / 100", "25%", "0"], vm.Tasks[0].Facts!.Items.Skip(1).Select(f => f.Value));
+            Assert.Equal(["0", "1"], vm.Tasks[1].Facts!.Items.Skip(1).Select(f => f.Value));
             // While it runs, every count is only what there is so far.
             Assert.Equal(["184k", "≥2.4M", "–", "", ""], vm.Tasks.Select(t => t.Tokens));
             Assert.Contains("240k new input · 2.1M from cache · 31k output", vm.Tasks[1].Facts!.Note);
             foreach (var width in new[] { 700, 520 })
+            foreach (var tab in Enum.GetValues<TaskTab>())
             {
+                vm.SelectedTab = tab;
                 window.Width = width;
                 await Drawn();
                 // The entry stays clean. The number is in the tip of its ring. What failed is first, then the active tasks.
                 var list = window.FindControl<StackPanel>("TaskList")!.GetVisualDescendants().ToList();
                 Assert.DoesNotContain(list.OfType<TextBlock>(), t => t.IsEffectivelyVisible && t.Text is "184k" or "≥2.4M" or "–");
-                Assert.Equal([null, "184k", "–", "≥2.4M", "–"], list.OfType<UsageRing>().Select(r => r.Facts?.Items.Single().Value));
+                Assert.Equal(vm.VisibleTasks.Select(t => t.Facts?.Text), list.OfType<UsageRing>().Select(r => r.Facts?.Text));
             }
             // The details have no other place for the number, and say nothing about an unknown one.
             Assert.EndsWith(" · 184k", vm.Tasks[0].FullState);
-            Assert.Equal(vm.Tasks[2].State, vm.Tasks[2].FullState);
+            Assert.Equal(vm.Tasks[2].State + " · " + vm.Tasks[2].FinishedAt, vm.Tasks[2].FullState);
             Assert.Equal(vm.Tasks[3].State, vm.Tasks[3].FullState);
         }
         finally
@@ -56,7 +74,6 @@ public partial class CompanionOverlayTests
             // A later change of the language refreshes the list, which a closed window cannot take.
             vm.ShowTaskList([], Now);
             window.Close();
-            Application.Current.Styles.Remove(theme);
         }
 
         static async Task Drawn()
@@ -68,7 +85,6 @@ public partial class CompanionOverlayTests
     [Fact]
     public Task TheRingOfATaskShowsTheAccountOfItsAgentAndIgnoresClicks() => Run(async (host, vm, _) =>
     {
-        AddTheme();
         List<string> asked = [];
         var reset = DateTime.UtcNow.AddHours(1);
         Func<CancellationToken, Task<IReadOnlyList<UsageLimit>>> Answer(string app, double left) => _ =>
@@ -144,7 +160,6 @@ public partial class CompanionOverlayTests
     [Fact]
     public Task TheRingInTheHeaderTellsAboutTheWholeConversation() => Run(async (host, vm, _) =>
     {
-        AddTheme();
         host.Limits = new(new Dictionary<string, Func<CancellationToken, Task<IReadOnlyList<UsageLimit>>>> { ["codex"] = _ => Task.FromResult<IReadOnlyList<UsageLimit>>([]) }) { Now = () => Now };
         var now = DateTime.UtcNow;
         List<string> read = [];
@@ -204,7 +219,6 @@ public partial class CompanionOverlayTests
     [Fact]
     public Task HeaderUsesTheCurrentAntigravityModelEvenWhenOtherQuotasAreExhausted() => Run(async (host, vm, _) =>
     {
-        AddTheme();
         var window = new OverlayWindow(host, vm) { KeepPosition = true };
         try
         {
@@ -262,7 +276,6 @@ public partial class CompanionOverlayTests
     [Fact]
     public Task TheReportOfATaskHasTheRingOfItsAgentWithBarsInTheTip() => Run(async (host, vm, _) =>
     {
-        AddTheme();
         List<string> asked = [];
         Func<CancellationToken, Task<IReadOnlyList<UsageLimit>>> Answer(string app) => _ =>
         {
@@ -282,7 +295,7 @@ public partial class CompanionOverlayTests
             foreach (var report in new[] { Report("a", "Claude Code"), Report("", "Antigravity"), Report("c", "") })
                 vm.History.Add(new ChatMessage(ChatMessage.ReportRole, "Task finished") { Task = report });
             vm.KeepRingsFresh(Now);
-            for (var until = DateTime.UtcNow.AddSeconds(5); vm.UsageAgents.Any(a => double.IsNaN(a.RingUsed)); await Task.Delay(20)) Assert.True(DateTime.UtcNow < until);
+            for (var until = DateTime.UtcNow.AddSeconds(5); vm.UsageAgents.Any(a => UsageLimits.ReportsUsage(a.App) && double.IsNaN(a.RingUsed)); await Task.Delay(20)) Assert.True(DateTime.UtcNow < until);
             // Codex runs the chat.
             Assert.Equal(["antigravity", "claude", "codex"], asked.Order());
 
@@ -311,7 +324,7 @@ public partial class CompanionOverlayTests
             Assert.Equal([30d, 80], tip.GetVisualDescendants().OfType<UsageMeter>().Where(m => m.IsBar).Select(m => m.Used));
             var words = tip.GetVisualDescendants().OfType<TextBlock>().Where(t => t.IsEffectivelyVisible).Select(t => t.Text ?? "").ToList();
             Assert.Contains("Claude Code", words);
-            Assert.Contains("This task", words);
+            Assert.DoesNotContain("This task", words);
             Assert.Contains("≥2.4M", words);
             Assert.Contains("$2.54", words);
             // Only the agent of the task.
@@ -382,7 +395,6 @@ public partial class CompanionOverlayTests
     [InlineData("zh")]
     public Task TheTipOfTheHeaderHasAllAgentsBelowEachOther(string language) => Run(async (host, vm, _) =>
     {
-        AddTheme();
         var now = DateTime.UtcNow;
         List<string> asked = [];
         Func<CancellationToken, Task<IReadOnlyList<UsageLimit>>> Answer(string app, params UsageLimit[] limits) => _ => { lock (asked) asked.Add(app); return Task.FromResult<IReadOnlyList<UsageLimit>>(limits); };
@@ -403,6 +415,7 @@ public partial class CompanionOverlayTests
             {
                 window.Width = width;
                 await Drawn();
+                await FirstReading(vm, window.FindControl<UsageRing>("ChatUsageRing")!);
                 var ring = window.FindControl<UsageRing>("ChatUsageRing")!.GetVisualDescendants().OfType<Border>().First(b => b.Classes.Contains("usage"));
                 window.MouseMove(ring.TranslatePoint(new Point(15, 15), window)!.Value);
                 var header = window.FindControl<UsageRing>("ChatUsageRing")!;
@@ -442,8 +455,7 @@ public partial class CompanionOverlayTests
     [InlineData("slow")] // The mouse needs longer than the popup lingers.
     public Task ThePopupOfTheHeaderStaysWhileTheMouseMovesIntoIt(string way) => Run(async (host, vm, _) =>
     {
-        AddTheme();
-        host.Limits = new(new[] { "codex", "claude", "antigravity" }.ToDictionary(a => a, _ => (Func<CancellationToken, Task<IReadOnlyList<UsageLimit>>>)(_ => Task.FromResult<IReadOnlyList<UsageLimit>>([]))));
+        host.Limits = new(new[] { "codex", "claude", "antigravity" }.ToDictionary(a => a, _ => (Func<CancellationToken, Task<IReadOnlyList<UsageLimit>>>)(_ => Task.FromResult<IReadOnlyList<UsageLimit>>([new("", 300, 70, DateTime.UtcNow.AddHours(2))]))));
         PixelPoint mouse = default;
         var window = new OverlayWindow(host, vm) { KeepPosition = true, CursorSource = () => (mouse.X, mouse.Y) };
         try
@@ -452,6 +464,7 @@ public partial class CompanionOverlayTests
             vm.IsExpanded = true;
             await Drawn();
             var header = window.FindControl<UsageRing>("ChatUsageRing")!;
+            await FirstReading(vm, header);
             var ring = header.GetVisualDescendants().OfType<Border>().First(b => b.Classes.Contains("usage"));
             void Move(PixelPoint to)
             {
@@ -508,11 +521,53 @@ public partial class CompanionOverlayTests
         finally { window.Close(); }
     });
 
+    private static string[] ShownAccounts(UsageRing header) => header.Body.GetVisualDescendants()
+        .OfType<TextBlock>().Where(t => t.DataContext is UsageAgent agent && t.Text == agent.Title)
+        .Select(t => ((UsageAgent)t.DataContext!).App).ToArray();
+
+    [Fact]
+    public async Task TheHeaderMovesOnlyTheSelectedAccountToTheTop()
+    {
+        var profile = Directory.CreateTempSubdirectory("skyreach-usage-");
+        try
+        {
+            File.WriteAllText(Path.Combine(profile.CreateSubdirectory(".codex-personal").FullName, "config.toml"), "");
+            using var accounts = CodexAccounts.UseForTest(profile.FullName, Path.Combine(profile.FullName, ".codex"));
+            await Run(async (host, vm, _) =>
+            {
+                host.Limits = new(vm.UsageAgents.ToDictionary(a => a.App,
+                    _ => (Func<CancellationToken, Task<IReadOnlyList<UsageLimit>>>)(_ => Task.FromResult<IReadOnlyList<UsageLimit>>([new("", 300, 70, DateTime.UtcNow.AddHours(2))]))));
+                var original = vm.UsageAgents.Select(a => a.App).ToArray();
+                var window = new OverlayWindow(host, vm) { KeepPosition = true };
+                try
+                {
+                    window.Show();
+                    await Drawn();
+                    var header = window.FindControl<UsageRing>("ChatUsageRing")!;
+                    vm.IsExpanded = true;
+                    await FirstReading(vm, header);
+                    header.Open();
+                    await Drawn();
+                    foreach (var app in new[] { "codex@personal", "antigravity", "codex" })
+                    {
+                        Assert.True(host.SwitchProvider(ChatProviders.All.Single(p => p.App == app)));
+                        await Drawn();
+                        Assert.True(header.IsOpen);
+                        Assert.Equal(app, header.Agent?.App);
+                        Assert.Equal(original.Where(a => a != app).Prepend(app), ShownAccounts(header));
+                        Assert.Equal(original, vm.UsageAgents.Select(a => a.App));
+                    }
+                }
+                finally { window.Close(); }
+            });
+        }
+        finally { profile.Delete(true); }
+    }
+
     [Fact]
     public Task AnotherAgentTakesOverFromThePopupOfTheHeader() => Run(async (host, vm, _) =>
     {
-        AddTheme();
-        host.Limits = new(new[] { "codex", "claude", "antigravity" }.ToDictionary(a => a, _ => (Func<CancellationToken, Task<IReadOnlyList<UsageLimit>>>)(_ => Task.FromResult<IReadOnlyList<UsageLimit>>([]))));
+        host.Limits = new(new[] { "codex", "claude", "antigravity" }.ToDictionary(a => a, _ => (Func<CancellationToken, Task<IReadOnlyList<UsageLimit>>>)(_ => Task.FromResult<IReadOnlyList<UsageLimit>>([new("", 300, 70, DateTime.UtcNow.AddHours(2))]))));
         var window = new OverlayWindow(host, vm) { KeepPosition = true };
         try
         {
@@ -520,6 +575,7 @@ public partial class CompanionOverlayTests
             vm.IsExpanded = true;
             await Drawn();
             var header = window.FindControl<UsageRing>("ChatUsageRing")!;
+            await FirstReading(vm, header);
             var ring = header.GetVisualDescendants().OfType<Border>().First(b => b.Classes.Contains("usage"));
             Button[] Buttons() => header.Body.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible).ToArray();
             string[] Offered() => Buttons().Select(b => ((UsageAgent)b.DataContext!).Name).ToArray();
@@ -542,8 +598,14 @@ public partial class CompanionOverlayTests
             Assert.True(window.KeepFullView());
             Assert.Null(ToolTip.GetTip(ring));
             await Drawn();
-            Assert.Equal(["Claude Code", "Antigravity"], Offered());
-            Assert.Equal(["Codex (main chat)", "Claude Code", "Antigravity"], Titles());
+            Assert.Equal(["Claude Code", "Antigravity", "DeepSeek Harness"], Offered());
+            Assert.Equal(["Codex (main chat)", "Claude Code", "Antigravity", "DeepSeek Harness"], Titles());
+            var dsh = vm.UsageAgents.Single(a => a.App == "dsh");
+            Assert.Equal("Use DeepSeek Harness for the main chat", dsh.TakeOverLabel);
+            await Until(() => dsh.Note == "Quota unknown");
+            Assert.Empty(dsh.Rows);
+            Assert.True(double.IsNaN(dsh.RingUsed));
+            Assert.DoesNotContain("%", dsh.RingTip);
             window.MouseMove(new Point(1, 1));
             Assert.True(header.IsOpen);
             // On its way into the popup, which is a window of its own on a real screen.
@@ -571,8 +633,9 @@ public partial class CompanionOverlayTests
             Assert.Equal(("claude", ""), (host.Provider.App, vm.TakeOverError));
             await Drawn();
             Assert.True(header.IsOpen);
-            Assert.Equal(["Codex", "Claude Code (main chat)", "Antigravity"], Titles());
-            Assert.Equal(["Codex", "Antigravity"], Offered());
+            Assert.Equal(["Codex", "Claude Code (main chat)", "Antigravity", "DeepSeek Harness"], Titles());
+            Assert.Equal(["claude", "codex", "antigravity", "dsh"], ShownAccounts(header));
+            Assert.Equal(["Codex", "Antigravity", "DeepSeek Harness"], Offered());
             AssertNightPalette();
             root.MouseMove(new Point(-50, -50));
             window.MouseMove(new Point(1, 1));
@@ -594,6 +657,9 @@ public partial class CompanionOverlayTests
             root.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
             Assert.False(header.IsOpen);
             Assert.True(ring.IsFocused);
+            vm.TakeOverCommand.Execute(dsh);
+            Assert.Same(dsh, vm.ChatUsage);
+            Assert.True(dsh.IsMain && vm.ShowChatUsage);
         }
         finally { window.Close(); }
 

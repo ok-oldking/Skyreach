@@ -41,6 +41,56 @@ public class SpeechSnapshotsTests
         }
     }
 
+    /// <summary>Moves only by hand, with one timer at a time.</summary>
+    private sealed class HandTime : TimeProvider
+    {
+        private readonly object _gate = new();
+        private TimeSpan _now;
+        private Timer? _timer;
+        private TaskCompletionSource<TimeSpan> _armed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        public override long GetTimestamp() { lock (_gate) return _now.Ticks; }
+
+        /// <summary>Waits until something is due, which has to be at this time.</summary>
+        public async Task NextAsync(TimeSpan due)
+        {
+            Task<TimeSpan> armed;
+            lock (_gate) armed = _armed.Task;
+            Assert.Equal(due, await armed.WaitAsync(TimeSpan.FromSeconds(30)));
+        }
+
+        public void Advance(TimeSpan by)
+        {
+            Timer? due;
+            lock (_gate)
+            {
+                _now += by;
+                due = _timer?.Due <= _now ? _timer : null;
+                if (due != null) (_timer, _armed) = (null, new(TaskCreationOptions.RunContinuationsAsynchronously));
+            }
+            due?.Fire();
+        }
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            lock (_gate)
+            {
+                _timer = new(this, () => callback(state), _now + dueTime);
+                _armed.TrySetResult(_timer.Due);
+                return _timer;
+            }
+        }
+
+        private sealed class Timer(HandTime owner, Action fire, TimeSpan due) : ITimer
+        {
+            public TimeSpan Due => due;
+            public void Fire() => fire();
+            public bool Change(TimeSpan dueTime, TimeSpan period) => throw new NotSupportedException();
+            public void Dispose() { lock (owner._gate) if (owner._timer == this) owner._timer = null; }
+            public ValueTask DisposeAsync() { Dispose(); return default; }
+        }
+    }
+
     private static string Text(Snapshot picture) => Encoding.UTF8.GetString(picture.Image);
     private static string Text(ToolResult result) => Encoding.UTF8.GetString(result.Image!);
 
@@ -106,25 +156,25 @@ public class SpeechSnapshotsTests
     public async Task SetsFollowEachSecondOfSpeechAndStopWhenItEnds()
     {
         var camera = new Camera();
-        var snapshots = new SpeechSnapshots(camera);
+        var time = new HandTime();
+        var snapshots = new SpeechSnapshots(camera) { Time = time };
         Assert.Equal(TimeSpan.FromSeconds(1), snapshots.Interval);
-        var start = camera.Clock.Elapsed;
         var utterance = snapshots.Begin();
-        while (camera.Sets.Count < 4) await Task.Delay(10);
-        // Pictures change while the user speaks.
-        camera.Version = 1;
-        while (camera.Sets.Count < 5) await Task.Delay(10);
-        snapshots.End(utterance);
-        var ended = camera.Clock.Elapsed;
-        await snapshots.Finished(utterance);
-        await Task.Delay(1500);
-
         // Taken at 0, 1, 2, 3 and 4 seconds after speech began, and none after it ended.
-        var times = camera.Sets.Select(s => (s.At - start).TotalSeconds).ToList();
-        Assert.Equal(5, times.Count);
-        // A timer can fire a moment early.
-        for (var i = 0; i < times.Count; i++) Assert.InRange(times[i], i - 0.02, i + 0.6);
-        Assert.All(camera.Sets, s => Assert.True(s.At <= ended));
+        for (var second = 1; second <= 5; second++)
+        {
+            // The set before is published once the next one is due.
+            await time.NextAsync(TimeSpan.FromSeconds(second));
+            Assert.Equal(second, camera.Sets.Count);
+            if (second == 5) break;
+            // Pictures change while the user speaks.
+            if (second == 4) camera.Version = 1;
+            time.Advance(TimeSpan.FromSeconds(1));
+        }
+        snapshots.End(utterance);
+        time.Advance(TimeSpan.FromSeconds(3));
+        await snapshots.Finished(utterance).WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Equal(5, camera.Sets.Count);
 
         var pictures = snapshots.Of(utterance);
         Assert.Equal([0, 1, 2, 3, 4], pictures.Where(p => p.View == "foreground").Select(p => (int)p.Offset.TotalSeconds));

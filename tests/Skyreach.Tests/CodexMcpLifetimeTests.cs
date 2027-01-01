@@ -112,7 +112,9 @@ public partial class CodexAppServerTests
     [InlineData("t1", "", false)]
     [InlineData("", "", false)]
     [InlineData("t1", "mine", false, true)]
-    public async Task OnlyProgressOnTheActiveTurnKeepsMainChatToolsBound(string threadId, string turnId, bool active, bool fixedLimit = false)
+    [InlineData("t1", "mine", true, false, true)]
+    public async Task OnlyProgressOnTheActiveTurnKeepsMainChatToolsBound(string threadId, string turnId, bool active,
+        bool fixedLimit = false, bool reachCap = false)
     {
         var server = new Server((method, data) => method switch
         {
@@ -124,11 +126,14 @@ public partial class CodexAppServerTests
             "thread/queue/start" => new { turn = new { id = "mine" } },
             _ => null
         });
-        var limit = TimeSpan.FromSeconds(1);
+        var clock = new HandClock(DateTimeOffset.UnixEpoch);
+        var limit = TimeSpan.FromMinutes(20);
         await using var chat = new CodexAppServerBackend(_ => Task.FromResult<ICodexAppServer>(server))
         {
-            EnablePresentation = true, RestoreChat = "t1", ReplyTimeout = limit, Patience = fixedLimit ? limit : null
+            EnablePresentation = true, RestoreChat = "t1", ReplyClock = clock, Patience = fixedLimit ? limit : null
         };
+        using var processed = new SemaphoreSlim(0);
+        chat.ContextCompacted += _ => processed.Release();
         var opened = new TaskCompletionSource<ChatSession>(TaskCreationOptions.RunContinuationsAsynchronously);
         var done = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         chat.SessionChanged += s => { if (s != null) opened.TrySetResult(s); };
@@ -136,7 +141,7 @@ public partial class CodexAppServerTests
         chat.Start();
         var session = await opened.Task.WaitAsync(Timeout);
         chat.RequestSend(new(session.Id, "Test", []));
-        await UntilAsync(() => chat.OwnsRunningTask);
+        await UntilAsync(() => chat.OwnsRunningTask && clock.WaitsFor(limit));
         var host = Assert.IsType<CodexMcpHost>(chat.OutputHost);
         var launch = new ProcessStartInfo();
         host.ConfigureProcess(launch);
@@ -144,15 +149,28 @@ public partial class CodexAppServerTests
         var key = launch.Environment[CodexMcpHost.TokenVariable];
         async Task<bool> CanSpeak() => (await CallTool(http, host, key, "speak")).Accepted;
         Assert.True(await CanSpeak());
-        for (var i = 0; i < 7 && !done.Task.IsCompleted; i++)
+        // The non-item marker runs on the same reader, after even an ignored notification.
+        var step = TimeSpan.FromMinutes(15);
+        var progress = reachCap ? (int)(TimeSpan.FromHours(12) / step) - 1 : 1;
+        for (var i = 0; i < progress; i++)
         {
-            await Task.Delay(200);
+            clock.Advance(step);
             if (threadId.Length > 0)
                 server.Notify("item/started", new { threadId, turnId, item = new { id = $"i{i}", type = "commandExecution" } });
+            server.Notify("thread/compacted", new { threadId = "t1", turnId = "mine" });
+            Assert.True(await processed.WaitAsync(Timeout));
+            Assert.Equal(active, clock.WaitsFor(limit));
         }
-        Assert.Equal(active, await CanSpeak());
-        if (active) chat.RequestStopReply();
-        Assert.Equal(active ? "Stopped" : CodexAppServerBackend.TimedOut, await done.Task.WaitAsync(Timeout));
+        clock.Advance((reachCap ? step : limit - step) - TimeSpan.FromTicks(1));
+        Assert.True(await CanSpeak());
+        clock.Advance(TimeSpan.FromTicks(1));
+        var stop = active && !reachCap;
+        if (stop)
+        {
+            Assert.True(await CanSpeak());
+            chat.RequestStopReply();
+        }
+        Assert.Equal(stop ? "Stopped" : CodexAppServerBackend.TimedOut, await done.Task.WaitAsync(Timeout));
         Assert.False(await CanSpeak());
     }
 

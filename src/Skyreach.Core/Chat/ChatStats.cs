@@ -66,7 +66,7 @@ public sealed class ChatLog
     /// <param name="Shown">With them, as the task list counts.</param>
     /// <param name="Start">Null while it waits for its turn.</param>
     /// <param name="Seen">When Skyreach last knew about it.</param>
-    internal sealed record Entry(string Id, string Chat, DateTime? Start, DateTime? End, DateTime Seen, TokenUse? Own, TokenUse? Shown);
+    internal sealed record Entry(string Id, string Chat, DateTime? Start, DateTime? End, DateTime Seen, TokenUse? Own, TokenUse? Shown, ApiUsage? FinalUsage = null);
     internal sealed record Saved(Dictionary<string, List<ActiveSpan>> Chats, List<Entry> Tasks);
 
     private readonly string _path;
@@ -112,7 +112,8 @@ public sealed class ChatLog
             var waits = task.Ended == null && task.Stage is AgentTaskStage.WaitsForTask or AgentTaskStage.Queued;
             if (task.Ended == null && !waits) _running.Add(task.Id);
             var start = known?.Start ?? (waits ? null : known == null ? task.Since : task.Ended is { } end && end < now ? end : now);
-            var entry = new Entry(task.Id, known is { Chat.Length: > 0 } ? known.Chat : chat, start, task.Ended, task.Ended ?? now, task.OwnTokens ?? known?.Own, task.Tokens ?? known?.Shown);
+            var entry = new Entry(task.Id, known is { Chat.Length: > 0 } ? known.Chat : chat, start, task.Ended, task.Ended ?? now, task.OwnTokens ?? known?.Own, task.Tokens ?? known?.Shown,
+                task.Ended == null ? null : task.Usage ?? known?.FinalUsage);
             if (entry == known) continue;
             _tasks[task.Id] = entry;
             _changed = true;
@@ -128,6 +129,7 @@ public sealed class ChatLog
         SavedFile.Write(_path, new Saved(_chats, _tasks.Values.ToList()));
     }
 
+    public ApiUsage? FinalUsageOf(string task) => _tasks.GetValueOrDefault(task)?.FinalUsage;
     public bool Knows(string task) => _tasks.ContainsKey(task);
     /// <summary>As the task list counts. Null when the agent did not tell.</summary>
     public TokenUse? TokensOf(string task) => _tasks.GetValueOrDefault(task)?.Shown;

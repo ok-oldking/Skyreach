@@ -36,6 +36,7 @@ public sealed partial class OverlayViewModel
 
     private void ShowReadAloud()
     {
+        RefreshDevices();
         OnPropertyChanged(nameof(ReadAloud));
         OnPropertyChanged(nameof(ReadAloudTip));
     }

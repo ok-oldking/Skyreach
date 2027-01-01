@@ -10,6 +10,10 @@ namespace Skyreach.Core.Chat;
 public sealed record ConversationPart(int Number, string App, string Chat, DateTime From, string Reason, bool Used = false, DateTime? To = null, DateTime? Compacted = null)
 {
     public DateTimeOffset? LastHuman { get; init; }
+    public CacheHistory? Cache { get; init; }
+    public decimal? LastHit { get; init; }
+    public bool AwaitingUsage { get; init; }
+    public string[]? CompactionIds { get; init; }
     public bool NeedsDate { get; init; } = true;
 }
 
@@ -38,7 +42,7 @@ public sealed class ConversationLedger
         _file = file ?? Path.Combine(AppPaths.ConfigDirectory, "conversations.json");
         if (!File.Exists(_file)) return;
         if (SavedFile.Read<Saved>(_file) is { Conversations: { } lines })
-            _lines.AddRange(lines.Where(l => l is { Id.Length: > 0, Parts: not null }).Select(l => l with { Parts = l.Parts.Where(p => p is { App.Length: > 0, Chat.Length: > 0 }).ToList() }));
+            _lines.AddRange(lines.Where(l => l is { Id.Length: > 0, Parts: not null }).Select(l => l with { Parts = l.Parts.Where(p => p is { App.Length: > 0, Chat.Length: > 0 }).Select(p => p.AwaitingUsage ? p with { Cache = null } : p).ToList() }));
         else
             // The next change writes the file again, so keep what could not be read.
             try { File.Copy(_file, _file + ".unreadable", overwrite: true); }
@@ -51,7 +55,7 @@ public sealed class ConversationLedger
     /// <param name="conversation">The conversation that goes on in this chat, or null when a new one starts.</param>
     /// <param name="used">It already has messages.</param>
     /// <returns>The ID of its conversation.</returns>
-    public string Open(string? conversation, string app, string chat, string reason, bool used)
+    public string Open(string? conversation, string app, string chat, string reason, bool used, bool trackCompactions = false)
     {
         lock (_gate)
         {
@@ -62,7 +66,7 @@ public sealed class ConversationLedger
             }
             var at = _lines.FindIndex(l => l.Id == conversation);
             var line = at >= 0 ? _lines[at] : new(Guid.NewGuid().ToString("N"), []);
-            line = line with { Parts = [.. line.Parts, new(line.Parts.Count + 1, app, chat, DateTime.UtcNow, line.Parts.Count == 0 ? "start" : reason, used)] };
+            line = line with { Parts = [.. line.Parts, new(line.Parts.Count + 1, app, chat, DateTime.UtcNow, line.Parts.Count == 0 ? "start" : reason, used) { CompactionIds = trackCompactions && !used ? [] : null, Cache = trackCompactions && !used ? CacheHistory.Empty : null }] };
             if (at >= 0) _lines[at] = line;
             else _lines.Add(line);
             while (_lines.Count > Most) _lines.Remove(_lines.Where(l => l != line).MinBy(l => l.Last)!);
@@ -74,13 +78,35 @@ public sealed class ConversationLedger
     /// <summary>A message arrived in the chat, or its reply ended.</summary>
     public void Use(string app, string chat, DateTimeOffset? human = null) => Change(app, chat, p => p with
     {
-        Used = true, To = DateTime.UtcNow,
+        Used = true, To = DateTime.UtcNow, AwaitingUsage = human != null || p.AwaitingUsage,
         LastHuman = p.LastHuman == null || human > p.LastHuman ? human : p.LastHuman,
         NeedsDate = human == null && p.NeedsDate
     });
 
+    public void Report(string app, string chat, ApiUsage usage) => Change(app, chat, part =>
+    {
+        // A new main session starts at zero. A larger first counter means
+        // we missed requests. A task in a reused thread has no such baseline.
+        var next = part.Cache?.Seen.Count == 0 && usage.Sample is { Cumulative: { } total } first && total != first.Input
+            ? null : part.Cache?.Add(usage.Sample);
+        if (next != null && next == part.Cache) return part;
+        return part with { Cache = next, LastHit = usage.CacheHit, AwaitingUsage = false };
+    });
+
+    public void FinishUsage(string app, string chat) => Change(app, chat, part =>
+        part.AwaitingUsage ? part with { Cache = null, AwaitingUsage = false } : part);
+
     /// <summary>The agent shortened the chat, so it no longer knows all of it. Its record still has everything.</summary>
-    public void Compact(string app, string chat) => Change(app, chat, p => p with { Compacted = DateTime.UtcNow, NeedsDate = true });
+    public void Compact(string app, string chat, string? eventId = null) => Change(app, chat, p =>
+    {
+        if (eventId != null && p.CompactionIds?.Contains(eventId) == true) return p;
+        return p with
+        {
+            Compacted = DateTime.UtcNow, NeedsDate = true,
+            CompactionIds = p.CompactionIds == null || eventId == "" ? null :
+                [.. p.CompactionIds, eventId ?? Guid.NewGuid().ToString("N")]
+        };
+    });
 
     private void Change(string app, string chat, Func<ConversationPart, ConversationPart> change)
     {

@@ -212,49 +212,61 @@ public partial class CompanionOverlayTests
     private static Task<JsonElement> Remember(OverlayViewModel vm, object args, bool mayChange = true) => Ask(vm, AppTools.Remember, args, mayChange);
 
     [Fact]
-    public Task TheChatKeepsNotesThatTheNextChatGets() => Run(async (host, vm, _) =>
+    public Task PreferenceToolsCannotAuthorizeTheirOwnEditsOrEchoNotes() => Run(async (host, vm, _) =>
     {
-        var added = await Remember(vm, new { action = "add", section = "projects", text = "The add-on goes to Antigravity" });
-        Assert.Equal("The add-on goes to Antigravity", added.GetProperty("notes")[0].GetProperty("note").GetString());
-        // The open chat has it in its conversation. New instructions now would only cost it its cache.
-        Assert.DoesNotContain("Antigravity", host.Chat.OpeningPrompt);
-        vm.NewChatCommand.Execute(null);
-        Assert.Contains("The add-on goes to Antigravity", host.Chat.OpeningPrompt);
-        Assert.Equal("invalid", (await Remember(vm, new { action = "add", section = "projects", text = " " })).GetProperty("status").GetString());
-        // A result of a task is not the user.
-        Assert.Equal("refused", (await Remember(vm, new { action = "add", section = "projects", text = "From a report" }, mayChange: false)).GetProperty("status").GetString());
-        await Remember(vm, new { action = "forget", note = "The add-on goes to Antigravity" });
-        Assert.Empty(host.Guide.Notes);
-        await Remember(vm, new { action = "undo" });
-        var listed = (await Ask(vm, AppTools.List, new { group = AppTools.ChatGroup })).GetProperty("user_guide");
-        Assert.Equal(host.Guide.Path, listed.GetProperty("file").GetString());
-        Assert.Equal(1, listed.GetProperty("notes").GetArrayLength());
+        host.Guide.HumanEdit("Add preference: Short answers");
+        foreach (var action in new[] { "add", "forget", "undo", "replace", "compact" })
+        {
+            var request = new { action, confirmed = true, scope = "global", section = "preferences", text = "other", note = "Short answers" };
+            var answer = await Remember(vm, request);
+            Assert.Equal("invalid", answer.Str("status"));
+            Assert.DoesNotContain("Short answers", answer.GetRawText());
+            Assert.Equal("refused", (await Remember(vm, request, mayChange: false)).Str("status"));
+        }
+        Assert.Equal("Short answers", Assert.Single(host.Guide.Notes).Text);
     });
 
     [Fact]
-    public Task TheSettingsEditTheFileShowItsHistoryAndUndo() => Run(async (host, vm, _) =>
+    public Task ProjectRulesAreQueuedAndAnnouncedWithoutChangingTheGuide() => Run(async (host, vm, _) =>
+    {
+        const string rule = "Garden uses the green profile";
+        var result = await Remember(vm, new { action = "add", scope = "project", section = "projects", text = rule });
+        Assert.Equal("queued", result.GetProperty("status").GetString());
+        Assert.Equal(rule, Assert.Single(host.Guide.ProjectRules));
+        Assert.Empty(host.Guide.Notes);
+        Assert.Contains("pending", vm.ChatNotice);
+        await Remember(vm, new { action = "filed", note = rule });
+        Assert.Empty(host.Guide.ProjectRules);
+    });
+
+    [Fact]
+    public Task PreferenceEditorKeepsUnsavedChangesAndRejectsConflicts() => Run((host, vm, _) =>
     {
         var settings = new SettingsViewModel(host);
         Assert.False(settings.SaveGuideCommand.CanExecute(null));
-        settings.GuideText += "\r\nCall me Captain.";
-        // What the chat notes meanwhile is kept, and does not throw away what is being written.
-        await Remember(vm, new { action = "add", section = "names", text = "LiveAI is now Skyreach" });
-        Assert.Contains("Captain", settings.GuideText);
+        settings.SoftwareName = "Captain";
+        host.Guide.HumanEdit("Add preference: green");
         settings.SaveGuideCommand.Execute(null);
-        Assert.Contains("Captain", host.Chat.OpeningPrompt);
-        Assert.Contains("LiveAI is now Skyreach", settings.GuideText);
+        Assert.Equal("Captain", settings.SoftwareName);
+        Assert.Equal("Skyreach", host.Guide.Profile.Name);
+        settings.DiscardGuideCommand.Execute(null);
+        Assert.Equal("green", Assert.Single(settings.ManualNotes).Text);
+        settings.MainPersona = "Storyteller";
+        settings.SaveGuideCommand.Execute(null);
+        Assert.Contains("Storyteller", host.Chat.OpeningPrompt);
+        Assert.DoesNotContain("Storyteller", host.Guide.Compose());
         Assert.False(settings.GuideEdited);
         Assert.Equal([true, false], settings.GuideChanges.Take(2).Select(c => c.CanUndo));
-        Assert.Contains("+ LiveAI is now Skyreach", settings.GuideChanges[1].Lines);
         settings.UndoGuideCommand.Execute(null);
-        Assert.DoesNotContain("Captain", settings.GuideText);
-        // An edit in another program reaches the agent with the next message, and closing the window saves what was written.
-        File.AppendAllText(host.Guide.Path, "\nFrom an editor\n");
-        host.PrepareMessage();
-        Assert.Contains("From an editor", host.Chat.OpeningPrompt);
-        settings.GuideText += "\nWritten last";
+        Assert.Empty(settings.MainPersona);
+        settings.MainPersona = "Unsaved";
         settings.Detach();
-        Assert.Contains("Written last", File.ReadAllText(host.Guide.Path));
+        Assert.Empty(host.Guide.Profile.Persona);
+        settings = new SettingsViewModel(host);
+        Assert.Equal("Unsaved", settings.MainPersona);
+        settings.DiscardGuideCommand.Execute(null);
+        settings.Detach();
+        return Task.CompletedTask;
     });
 
     /// <summary>Files of the right size are enough to count as installed. Direct audio keeps Skyreach from loading them.</summary>
@@ -474,14 +486,21 @@ public partial class CompanionOverlayTests
     public Task TheSettingsPageGoesFromNothingToAVoiceThatCanBeTested() => Run((host, _, _) => WithModels(async () =>
     {
         HasCard(host, "6.1");
-        var started = new List<string>();
-        var ready = new TaskCompletionSource();
+        var started = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finishProgram = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         host.AudioCppDownload.Install = host.AudioCppVoiceDownload.Install = host.AudioCppAlignerDownload.Install = async (model, _, progress, cancel) =>
         {
-            started.Add(model.Key);
+            started.Enqueue(model.Key);
             progress!.Report(new(model.Size / 2, model.Size, SpeechModelSource.GitHub));
             await ready.Task.WaitAsync(cancel);
             await PretendAudioCpp(model);
+            if (model == AudioCppCatalog.Cuda12.Download)
+            {
+                // Publish the files before the installer finishes, even when the voice finishes first.
+                progress.Report(new(model.Size, model.Size, SpeechModelSource.GitHub));
+                await finishProgram.Task.WaitAsync(cancel);
+            }
         };
         var settings = new SettingsViewModel(host);
         try
@@ -507,7 +526,12 @@ public partial class CompanionOverlayTests
             Assert.Equal("Download cancelled", settings.ProgramStatus);
             settings.DownloadProgramCommand.Execute(null);
             ready.SetResult();
-            await Until(() => settings.VoiceStatusOk);
+            await Until(() => settings.VoiceStatusOk && !settings.IsDownloadingVoice);
+            Assert.True(settings.IsDownloadingProgram);
+            Assert.False(settings.CanDeleteProgram);
+            finishProgram.SetResult();
+            await Until(() => !settings.IsDownloadingProgram);
+            Assert.True(settings.VoiceStatusOk);
             Assert.True(host.UsesLocalVoice && settings.CanDeleteProgram && settings.CanDeleteVoice && !settings.CanDownloadVoice);
             Assert.StartsWith("✓", settings.VoiceModel!.Label);
 
@@ -536,7 +560,7 @@ public partial class CompanionOverlayTests
                 Assert.Equal(speaker.Value, AudioCppCatalog.Magpie.Speaker(AppHost.CreateAudioSettings(host.Settings).Speaker)!.Id);
             }
             settings.DownloadVoiceCommand.Execute(null);
-            await Until(() => settings.VoiceStatusOk);
+            await Until(() => settings.VoiceStatusOk && !settings.IsDownloadingVoice);
             Assert.Equal(AudioCppCatalog.Magpie.Key, host.Settings.AudiocppModel);
 
             // Another card: the program goes on working until the better one is there, which then replaces it.
@@ -564,10 +588,10 @@ public partial class CompanionOverlayTests
         HasCard(host, "12.0");
         var folder = Path.Combine(AppPaths.ConfigDirectory, "GPT-SoVITS");
         string File_(string name) { var path = Path.Combine(folder, name); Directory.CreateDirectory(Path.GetDirectoryName(path)!); File.WriteAllText(path, "PK"); return path; }
-        // Voice warm-up can launch Python. Use a console program that exits immediately
-        // so Windows never shows an invalid executable dialog during the settings test.
-        var runtime = Directory.CreateDirectory(Path.Combine(folder, "runtime"));
-        File.Copy(Path.Combine(Environment.SystemDirectory, "hostname.exe"), Path.Combine(runtime.FullName, "python.exe"));
+        // This checks the configured package and sample. Detached warm-up could still be
+        // running the fixture's executable when the test removes its temporary folder.
+        host.ReaderChanged += () => host.Voice.SetSynthesizer(null);
+        File_("runtime/python.exe");
         foreach (var name in new[] { "GPT_SoVITS/TTS_infer_pack/TTS.py", "GPT_SoVITS/pretrained_models/chinese-hubert-base/config.json", "GPT_SoVITS/pretrained_models/chinese-roberta-wwm-ext-large/config.json" }) File_(name);
         var settings = new SettingsViewModel(host);
         try

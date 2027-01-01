@@ -79,7 +79,7 @@ public sealed class ClaudeTasksTests : IDisposable
 
     private AgentModels _catalog = Catalog();
 
-    private AgentTasks Tasks() => new(_ => Task.FromResult<ICodexAppServer>(new NoCodex()), _state, new AfternoonClock(), new ClaudeTasks(new ClaudeSessions(_config), () => "claude.exe",
+    private AgentTasks Tasks(TimeProvider? clock = null, AdminMcp? admin = null) => new(_ => Task.FromResult<ICodexAppServer>(new NoCodex()), _state, clock ?? new AfternoonClock(), new ClaudeTasks(new ClaudeSessions(_config), () => "claude.exe",
         async (info, request, _, sent, update, token) =>
         {
             lock (_runs) _runs.Add((info, request));
@@ -97,7 +97,7 @@ public sealed class ClaudeTasksTests : IDisposable
         })
         {
             ReadModels = (_, _) => Task.FromResult(_catalog)
-        });
+        }) { AdminMcp = admin ?? new() };
 
     [Theory]
     [InlineData("tier:economy", "medium", "claude-sonnet-5-6", "medium")]
@@ -135,7 +135,7 @@ public sealed class ClaudeTasksTests : IDisposable
         await using var tasks = Tasks();
         tasks.ChatApp = "claude";
         tasks.Choose("claude", new("tier:economy", "high"));
-        tasks.SetPermissions(new() { ["claude"] = new() { ["claude-sonnet-5-6"] = new(true, enabled) } });
+        tasks.AllowSideChats = enabled;
         var sent = await Call(tasks, "send_task", new { project = side ? "side" : _folder, app = "claude", message = "Go" });
         Assert.False(sent.Error, sent.Text);
         await Until(() => _runs.Count == 1);
@@ -144,6 +144,59 @@ public sealed class ClaudeTasksTests : IDisposable
         Assert.Equal(enabled && !side, info.Environment.ContainsKey(CodexMcpHost.TokenVariable));
         _answer.SetResult("Done.");
         await ReportAsync(tasks);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ScopedClaudeTaskUsesOnlyTheProcessGateway(bool side)
+    {
+        await using var tasks = Tasks();
+        tasks.Desktop = new AgentTasksTests.TestDesktop();
+        tasks.ChatApp = "claude";
+        tasks.Choose("claude", new("tier:economy", "high"));
+        var sent = await Call(tasks, AgentTools.Send, new { project = side ? "side" : _folder, app = "claude", message = "Inspect", pc = new { window = "42" } });
+        Assert.False(sent.Error, sent.Text);
+        await Until(() => _runs.Count == 1);
+        var info = _runs[0].Info;
+        Assert.Contains("--strict-mcp-config", info.ArgumentList);
+        var config = JsonSerializer.Deserialize<JsonElement>(info.ArgumentList[info.ArgumentList.IndexOf("--mcp-config") + 1]);
+        await TaskAccessTests.VerifyProviderAsync(config.Prop("mcpServers").Prop("skyreach").Str("url"), info.Environment[CodexMcpHost.TokenVariable]!);
+        _answer.SetResult("Done.");
+        await ReportAsync(tasks);
+    }
+
+    [Theory]
+    [InlineData("approve")]
+    [InlineData("deny")]
+    [InlineData("expire")]
+    [InlineData("controls off")]
+    [InlineData("stop")]
+    public async Task AClaudeTaskStartsItsServerAsAdministratorOnlyAfterTheUserApproves(string end)
+    {
+        var project = new AdminProject(_folder);
+        var clock = new HandClock(DateTimeOffset.UtcNow);
+        await using var tasks = Tasks(clock, project.Host(AdminProject.Starts + AdminProject.Says(), _ => true));
+        tasks.Desktop = new AgentTasksTests.TestDesktop();
+        tasks.ChatApp = "claude";
+        tasks.Choose("claude", new("tier:economy", "high"));
+        var sent = await Call(tasks, AgentTools.Send, new { project = _folder, app = "claude", message = "Test the game" });
+        Assert.False(sent.Error, sent.Text);
+        await Until(() => _runs.Count == 1);
+        var info = _runs[0].Info;
+        Assert.Contains(AdminMcp.Tool, info.ArgumentList[info.ArgumentList.IndexOf("--append-system-prompt") + 1]);
+        var url = JsonSerializer.Deserialize<JsonElement>(info.ArgumentList[info.ArgumentList.IndexOf("--mcp-config") + 1]).Prop("mcpServers").Prop("skyreach").Str("url");
+        using var http = new HttpClient(new HttpClientHandler { UseProxy = false });
+        http.DefaultRequestHeaders.Authorization = new("Bearer", info.Environment[CodexMcpHost.TokenVariable]);
+        await AdminMcpTests.VerifyAsync(end, tasks, project, call => TaskAccessTests.InvokeAsync(http, url, call), clock, async () =>
+        {
+            if (end == "stop") await Call(tasks, AgentTools.Stop, new { id = tasks.Snapshot().Single().Id });
+            else
+            {
+                _answer.SetResult("Done.");
+                await ReportAsync(tasks);
+            }
+        });
     }
 
     /// <summary>Nobody can approve anything in a task, whatever the chat's own mode is.</summary>
@@ -196,22 +249,75 @@ public sealed class ClaudeTasksTests : IDisposable
     }
 
     [Fact]
-    public async Task AResultTellsWhatWasNotAllowedAndHowToGoOn()
+    public async Task OrdinaryClaudeDenialsAreCountedOnceWithoutGuessingTheReason()
     {
-        var stream = new ClaudeStream(ChatId, () => { }, _ => { }, joins: true);
-        object denied = new { tool_name = "PowerShell", tool_use_id = "a" };
-        foreach (var refused in new[] { new[] { denied }, [denied, new { tool_name = "PowerShell", tool_use_id = "b" }] })
-            stream.Accept(JsonSerializer.SerializeToElement(new { type = "result", subtype = "success", session_id = ChatId, result = "Half", permission_denials = refused }));
-        Assert.Equal(["PowerShell", "PowerShell"], stream.Refused);
+        Write(Rejected("a")); // Earlier turn, even if an ID is reused.
         await using var tasks = Tasks();
         await Call(tasks, "send_task", new { chat = ChatId, message = "修复测试" });
         await Until(() => _runs.Count == 1);
-        _runs[0].Request.More!.Refused = stream.Refused;
+        var stream = new ClaudeStream(ChatId, () => { }, _ => { }, joins: true, input: _runs[0].Request.More);
+        Write(Rejected("b", session: ScriptId));
+        Write(Rejected("b", sidechain: true));
+        Write(Rejected("unrelated"));
+        object denied = new { tool_name = "PowerShell", tool_use_id = "a", tool_input = new { command = "private dangerousRemoval" } };
+        foreach (var refused in new[] { new[] { denied }, [denied, new { tool_name = "PowerShell", tool_use_id = "b" }] })
+            stream.Accept(JsonSerializer.SerializeToElement(new { type = "result", subtype = "success", session_id = ChatId, result = "Half", permission_denials = refused }));
         _answer.SetResult("Half.");
         var report = (await ReportAsync(tasks)).Text;
-        Assert.Contains("did not run 2 action(s)", report);
-        Assert.Contains("without approvals", report);
-        Assert.Equal("", ClaudeTasks.RefusedNote([]));
+        Assert.Contains("Claude Code refused and did not run 2 action(s)", report);
+        Assert.Contains("Skyreach received no approval request", report);
+        Assert.Contains("PowerShell ×2 (permission denied, specific reason unavailable)", report);
+        Assert.DoesNotContain("safety check", report);
+        Assert.DoesNotContain("private", report);
+    }
+
+    private static object Rejected(string id, string session = ChatId, bool sidechain = false) => new
+    {
+        type = "user", sessionId = session, isSidechain = sidechain, toolDenialKind = "permission-rule",
+        permissionDecision = new { decision = "reject", reasonCode = "safetyCheck", circuitBreaker = "dangerousRemoval" },
+        toolRefusal = new { advice = "private advice" },
+        message = new { content = new[] { new { type = "tool_result", tool_use_id = id, is_error = true, content = "private output" } } }
+    };
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ClaudeDeletionCheckIsReportedOnlyForTheMatchingDeniedCall(bool transcriptOnly)
+    {
+        await using var tasks = Tasks();
+        await Call(tasks, "send_task", new { chat = ChatId, message = "修复测试" });
+        await Until(() => _runs.Count == 1);
+        var stream = new ClaudeStream(ChatId, () => { }, _ => { }, joins: true, input: _runs[0].Request.More);
+        var row = Rejected("private-id");
+        if (transcriptOnly) Write(row);
+        else stream.Accept(JsonSerializer.SerializeToElement(row));
+        stream.Accept(JsonSerializer.SerializeToElement(new
+        {
+            type = "result", subtype = "success", session_id = ChatId, result = "Half",
+            permission_denials = new object[]
+            {
+                new { tool_name = "Bash", tool_use_id = "private-id", tool_input = new { command = "private command" } },
+                new { tool_name = "Bash", tool_use_id = "b", reason = "private reason" },
+                new { tool_name = "mcp__private", tool_use_id = "c" }
+            }
+        }));
+        _answer.SetResult("Half.");
+        var report = (await ReportAsync(tasks)).Text;
+        Assert.Contains("Claude Code refused and did not run 3 action(s)", report);
+        Assert.Contains("Skyreach received no approval request for these calls and did not review them", report);
+        Assert.Contains("Bash ×1 (safety check for potentially dangerous deletion)", report);
+        Assert.Contains("Bash ×1 (permission denied, specific reason unavailable)", report);
+        Assert.Contains("Other tool ×1", report);
+        Assert.DoesNotContain("private", report);
+        Assert.DoesNotContain("dangerousRemoval", report);
+    }
+
+    [Fact]
+    public void ADecisionAloneDoesNotEstablishThatClaudeSkippedAnAction()
+    {
+        var denials = new ClaudeDenials();
+        denials.ObserveDecision(JsonSerializer.SerializeToElement(Rejected("a")));
+        Assert.Empty(denials.Note(new ClaudeSessions(_config), ChatId, _file, 0));
     }
 
     [Fact]
@@ -256,7 +362,7 @@ public sealed class ClaudeTasksTests : IDisposable
         message = new { role = "user", content = "Another Claude session sent a message: " + _delivered[^1].Message }
     });
 
-    private static Task<ToolResult> Call(AgentTasks tasks, string tool, object args) => tasks.CallAsync(tool, JsonSerializer.SerializeToElement(args), true, default);
+    private static Task<ToolResult> Call(AgentTasks tasks, string tool, object args) => tasks.AskAsync(tool, JsonSerializer.SerializeToElement(args), true, default);
 
     private static async Task Until(Func<bool> condition)
     {
@@ -660,6 +766,34 @@ public sealed class ClaudeTasksTests : IDisposable
         Assert.Equal(new AgentTaskContent("Fix it", "Fixed it.", true, true) { Folder = _folder }, tasks.Read(id));
     }
 
+    [Fact]
+    public async Task DetailsShowTheStepsOfAnOpenChatThatWritesNoText()
+    {
+        Open("idle");
+        await using var tasks = Tasks();
+        var id = (await Call(tasks, "send_task", new { chat = ChatId, message = "Fix it" })).Text.Split(' ')[1];
+        await Until(() => _delivered.Count == 1);
+        void Tool(string call, string about, string at) => Write(new { type = "assistant", uuid = Guid.NewGuid().ToString(), sessionId = ChatId, timestamp = at,
+            message = new { role = "assistant", stop_reason = "tool_use", content = new[] { new { type = "tool_use", id = call, name = "Bash", input = new { command = "dotnet test", description = about } } } } });
+        Tool("old", "An earlier turn", "2026-01-01T11:00:00Z");
+        Open("busy");
+        Deliver();
+        Tool("a", "Run the tests", "2026-01-01T12:00:00Z");
+        await Until(() => tasks.Read(id)!.Steps.Count == 1);
+        var noon = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+        var content = tasks.Read(id)!;
+        Assert.Equal(("", false, false), (content.Text, content.Ended, content.IsResult));
+        Assert.Equal([new("a", "Run the tests", noon, null, true)], content.Steps);
+        Write(new { type = "user", uuid = Guid.NewGuid().ToString(), sessionId = ChatId, timestamp = "2026-01-01T12:00:07Z",
+            message = new { role = "user", content = new[] { new { type = "tool_result", tool_use_id = "a", content = "passed" } } } });
+        await Until(() => tasks.Read(id)!.Steps is [{ Runs: false }]);
+        Assert.Equal(noon.AddSeconds(7), tasks.Read(id)!.Steps[0].Ended);
+        Says("Fixed it.");
+        Open("idle");
+        await Until(() => tasks.Read(id)!.Ended);
+        Assert.Equal(new AgentTaskContent("Fix it", "Fixed it.", true, true) { Folder = _folder }, tasks.Read(id));
+    }
+
     [Theory]
     [InlineData("same")]
     [InlineData("later")]
@@ -733,9 +867,13 @@ public sealed class ClaudeTasksTests : IDisposable
         Assert.Equal("I'll look\n\nFound it", stream.Written);
         _runs[0].Request.More!.Written = stream.Written;
         Assert.Equal(new AgentTaskContent("Fix it", "I'll look\n\nFound it", false, false) { Folder = _folder }, tasks.Read(id));
+        _runs[0].Request.More!.Steps.Claude(JsonSerializer.SerializeToElement(new { type = "assistant", message = new { content = new[] { new { type = "tool_use", id = "a", name = "Read", input = new { file_path = "a.cs" } } } } }));
+        var content = tasks.Read(id)!;
+        Assert.Equal(("I'll look\n\nFound it", "Read: a.cs", true), (content.Text, content.Steps.Single().Text, content.Steps.Single().Runs));
         _answer.SetResult("Fixed it.");
         await Until(() => tasks.Read(id)!.Ended);
         Assert.Equal("Fixed it.", tasks.Read(id)!.Text);
+        Assert.Empty(tasks.Read(id)!.Steps);
     }
 
     [Theory]
@@ -805,7 +943,12 @@ public sealed class ClaudeTasksTests : IDisposable
         Assert.StartsWith("Keep the button\n\n[Skyreach task ", _delivered[1].Message);
         Assert.Equal(!arrives, steered.Error);
         if (!arrives) Assert.Contains(problem == ClaudeTasks.Unconfirmed ? "Do not send it again" : "Nothing was added", steered.Text);
-        if (arrives) Deliver();
+        if (arrives)
+        {
+            Deliver();
+            // Another loop than the one that ends the task sees that it was read.
+            await Until(() => tasks.Snapshot().Single().Changes.Single().State == Delivery.Active);
+        }
         Says("Fixed, and the button is still there.");
         Open("idle");
         var report = await ReportAsync(tasks);
@@ -990,7 +1133,7 @@ public sealed class ClaudeTasksTests : IDisposable
         {
             tasks.Start();
             Assert.Empty(tasks.Snapshot());
-            Assert.Contains($"\"id\":\"{first}\"", (await Call(tasks, "task_status", new { })).Text);
+            Assert.Contains($"\"id\":\"{first}\"", (await Call(tasks, "task_status", new { list = "ended" })).Text);
             Assert.Contains("not interrupted", (await Call(tasks, "send_task", new { chat = ChatId, message = "More", continues = first })).Text);
         }
 
@@ -1152,7 +1295,9 @@ public sealed class ClaudeTasksTests : IDisposable
         Says("I started them and wait.");
         // Claude goes on by itself when its background work reports back.
         Write(new { type = "user", uuid = "n", sessionId = ChatId, origin = new { kind = "task-notification" }, message = new { role = "user", content = "<task-notification>done</task-notification>" } });
-        await Task.Delay(100);
+        // The follower reads the transcript and clears the previous approval alert on its next poll.
+        await Until(() => tasks.Read(first.Str("id"))?.Text.Contains("I started them and wait.") == true
+            && tasks.Snapshot().Single().Stage == AgentTaskStage.Working);
         Assert.Null(tasks.NextReport());
         Says("12 passed.");
         Asks("Now deploy", "t2");

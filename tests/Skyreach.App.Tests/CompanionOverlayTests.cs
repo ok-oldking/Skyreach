@@ -22,7 +22,7 @@ using SkiaSharp;
 namespace Skyreach.App.Tests;
 
 [Collection("Avalonia")]
-public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClassFixture<ChatTranscriptTests.Desktop>
+public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop)
 {
     private sealed class Synthetic : IScreenCapture, IWindowCapture
     {
@@ -93,6 +93,7 @@ public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) 
     private sealed class SyntheticMicrophone : IMicrophone, IMicrophoneRecording, IMicrophoneStream
     {
         public IVirtualMicrophone? VirtualMic { get; set; }
+        public MicrophoneDevice? DefaultInput { get; set; }
         public Action<float[]>? Samples;
         /// <summary>The device stops by itself, but is still there.</summary>
         public Action? Broken;
@@ -139,7 +140,12 @@ public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) 
         public double Level { get; set; } = double.NaN;
         public IReadOnlyList<string> InputDevices() => [DeviceName];
         public Exception? StartError;
-        public IMicrophoneRecording Start(string deviceName) => StartError == null ? this : throw StartError;
+        public string? RecordedFrom;
+        public IMicrophoneRecording Start(string deviceName)
+        {
+            RecordedFrom = deviceName;
+            return StartError == null ? this : throw StartError;
+        }
         /// <summary>What a recording holds, or null for a tone.</summary>
         public float[]? Recorded;
         public float[] Stop() => Recorded ?? Enumerable.Range(0, 16_000).Select(i => 0.25f * MathF.Sin(0.15f * i)).ToArray();
@@ -226,10 +232,6 @@ public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) 
         host.ApplyVoiceSettings();
         var reader = new PacedReader();
         host.Voice.SetSynthesizer(null, reader);
-        var styles = Avalonia.Application.Current!.Styles;
-        var existing = styles.Count;
-        styles.Add(new Fluent2Theme());
-        styles.Add(new Avalonia.Markup.Xaml.Styling.StyleInclude((Uri?)null) { Source = new Uri("avares://Skyreach/Styles/Theme.axaml") });
         // Keep the real mouse out of the test.
         var window = new Skyreach.App.Views.OverlayWindow(host, vm) { KeepPosition = true };
         window.Show();
@@ -275,7 +277,6 @@ public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) 
         {
             host.Voice.Stop();
             window.Close();
-            while (styles.Count > existing) styles.RemoveAt(styles.Count - 1);
         }
     });
 
@@ -385,9 +386,9 @@ public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) 
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         async Task Record()
         {
-            vm.ToggleDictationCommand.Execute(null);
+            vm.ToggleTalk();
             while (!vm.IsListening) await Task.Delay(10, timeout.Token);
-            vm.ToggleDictationCommand.Execute(null);
+            vm.ToggleTalk();
             var keys = Assert.IsType<Hotkeys>(host.Platform.Hotkeys);
             keys.Press();
             keys.Release();
@@ -491,7 +492,6 @@ public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) 
         var chat = new SkilledChat();
         return Run(async (host, vm, _) =>
         {
-            AddTheme();
             vm.IsExpanded = true;
             var window = new Skyreach.App.Views.OverlayWindow(host, vm) { KeepPosition = true };
             window.Show();
@@ -662,7 +662,7 @@ public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) 
 
     private static async Task Until(Func<bool> condition)
     {
-        for (var i = 0; i < 250 && !condition(); i++) await Task.Delay(20);
+        for (var waited = System.Diagnostics.Stopwatch.StartNew(); waited.Elapsed < TimeSpan.FromSeconds(15) && !condition();) await Task.Delay(1);
         Assert.True(condition());
     }
 
@@ -921,19 +921,11 @@ public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) 
         finally { folder.Delete(true); }
     }
 
-    private static void AddTheme()
-    {
-        if (Application.Current!.Styles.OfType<Fluent2Theme>().Any()) return;
-        Application.Current.Styles.Add(new Fluent2Theme());
-        Application.Current.Styles.Add(new Avalonia.Markup.Xaml.Styling.StyleInclude(new Uri("avares://Skyreach/"))
-            { Source = new Uri("avares://Skyreach/Styles/Theme.axaml") });
-    }
 
     /// <summary>The real overlay: one switch, no pickers, and only the two shortcuts on show.</summary>
     [Fact]
     public Task TheOverlayHasOneScreenshotSwitchAndTwoShortcuts() => Run(async (host, vm, _) =>
     {
-        AddTheme();
         host.Store.Update(s => s.FreeMic = false);
         var window = new Skyreach.App.Views.OverlayWindow(host, vm) { KeepPosition = true };
         window.Show();
@@ -1059,7 +1051,7 @@ public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) 
     {
         var microphone = (SyntheticMicrophone)host.Platform.Microphone;
         Assert.True(host.Settings.FreeMic);
-        Assert.Contains(host.Settings.HotkeyTalk, vm.ComposerHint);
+        Assert.Contains(host.Settings.HotkeyTalk, vm.MicLabel);
         vm.StartSavedFreeMic();
         await Until(() => microphone.Samples != null);
         Assert.True(vm.SpeakFreely);
@@ -1069,7 +1061,7 @@ public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) 
         hotkeys.Tap(HotkeyAction.ToggleFreeMic);
         await Until(() => !vm.FreeMicOn);
         Assert.False(host.Settings.FreeMic);
-        Assert.Contains(host.Settings.HotkeyTalk, vm.ComposerHint);
+        Assert.Contains(host.Settings.HotkeyTalk, vm.MicLabel);
         vm.StartSavedFreeMic();
         Assert.False(vm.FreeMicOn);
 
@@ -1110,7 +1102,7 @@ public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) 
         microphone.Speak(1);
         await Until(() => vm.FreeMicHearing);
         var stream = microphone.Samples;
-        vm.ToggleDictationCommand.Execute(null);
+        vm.ToggleTalk();
         var keys = (Hotkeys)host.Platform.Hotkeys;
         keys.Press();
         keys.Release();

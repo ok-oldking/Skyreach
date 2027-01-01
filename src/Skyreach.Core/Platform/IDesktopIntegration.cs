@@ -32,6 +32,8 @@ public interface IDesktopIntegration
     IDisposable? HoldPicture(nint above, int x, int y, int width, int height, byte[] pixels);
     /// <summary>Returns once what was drawn and moved before is on the screen.</summary>
     void WaitForScreen();
+    /// <summary>The user turned off the animations of Windows, for example because they make them unwell.</summary>
+    bool ReducedMotion { get; }
 
     /// <summary>Whether this process can read keys of elevated apps (games run as admin).</summary>
     bool IsElevated { get; }

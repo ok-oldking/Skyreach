@@ -1,6 +1,9 @@
 # Skyreach 图标方案与全平台正式导出资源 (Icon Assets & Prototypes)
 
-**已选定正式图标方案**：**方案 01 — 经典 45° 斜向起飞客机**（`concept-01-diagonal-takeoff.svg` / `concept-01-diagonal-takeoff.png`）。
+> **当前桌面端图标：02A 折带 S（2026-12-30 选定）**，见 [final-02a](final-02a/README.md)。`src/Skyreach.App/Assets/` 里的 `skyreach.ico`、`skyreach.png` 和 `skyreach.icns` 均由它生成。
+> 下文是上一版飞机图标的记录，`export/` 里仍是飞机图标，仅作存档。
+
+**上一版图标方案**：**方案 01 — 经典 45° 斜向起飞客机**（`concept-01-diagonal-takeoff.svg` / `concept-01-diagonal-takeoff.png`）。
 
 已由 `concept-01-diagonal-takeoff.svg` 直接多倍超采样生成 **Windows、macOS、iOS、Android** 全套多分辨率生产图标，并写入桌面端正式资源目录 `src/Skyreach.App/Assets/` 与跨端导出目录 `docs/icon-prototype/export/`。
 
@@ -29,7 +32,7 @@
 
 | 编号 | 方案名称 | PNG 预览文件 | SVG 矢量源 | 状态 |
 |---|---|---|---|---|
-| **01** | **经典 45° 斜向起飞客机** | `concept-01-diagonal-takeoff.png` | `concept-01-diagonal-takeoff.svg` | **已选为正式图标** |
+| **01** | **经典 45° 斜向起飞客机** | `concept-01-diagonal-takeoff.png` | `concept-01-diagonal-takeoff.svg` | 上一版图标 |
 | 02 | 垂直冲天超音速三角翼喷气机 | `concept-02-supersonic-delta.png` | `concept-02-supersonic-delta.svg` | 候选归档 |
 | 03 | 破云飞弧陡升公务喷气机 | `concept-03-banking-climb.png` | `concept-03-banking-climb.svg` | 候选归档 |
 | 04 | 破晓地平线仰角起飞 | `concept-04-dawn-ascent.png` | `concept-04-dawn-ascent.svg` | 候选归档 |

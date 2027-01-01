@@ -1,5 +1,7 @@
+using System.Text.Json;
 using Skyreach.App.Services;
 using Skyreach.App.ViewModels;
+using Skyreach.Core;
 using Skyreach.Core.Chat;
 using Skyreach.Core.Chat.Antigravity;
 using Avalonia.Controls;
@@ -300,6 +302,33 @@ public partial class CompanionOverlayTests
     }
 
     [Fact]
+    public Task CorrectedHistorySurvivesRestartAndGoesOnceToTheShortenedChat()
+    {
+        var chat = new LongChat { ContextTokens = 200_000, IsConnecting = false };
+        return Run(async (_, vm, _) =>
+        {
+            var message = new ChatMessage("user", "AB store").Correct("App Store");
+            new SavedConversation("plain", "chat-a", [message]).Save();
+            var restored = SavedConversation.Read()!.Messages.Single();
+            Assert.Equal((message.Text, message.OriginalText), (restored.Text, restored.OriginalText));
+            await Opened(vm, chat, restored, new("assistant", "OK"));
+            Assert.Equal((message.Text, message.OriginalText), (vm.DisplayPrompt, vm.OriginalPrompt));
+            Say(vm, "More");
+            chat.Finish();
+            await Until(() => !vm.IsReplyPending);
+            vm.TickSession(DateTime.UtcNow.AddSeconds(40));
+            Assert.Equal(1, chat.Compactions);
+            Say(vm, "Next");
+            Assert.Contains("App Store", chat.Sent[^1].Handover);
+            Assert.DoesNotContain("AB store", chat.Sent[^1].Handover);
+            chat.Finish();
+            await Until(() => !vm.IsReplyPending);
+            Say(vm, "Again");
+            Assert.Null(chat.Sent[^1].Handover);
+        }, provider: Fake(chat));
+    }
+
+    [Fact]
     public Task ALongChatIsShortenedInAPauseAndNotTooOften()
     {
         var chat = new LongChat { ContextTokens = 200_000, IsConnecting = false };
@@ -454,6 +483,43 @@ public partial class CompanionOverlayTests
         }, provider: Fake(chat));
     }
 
+    /// <summary>What happens close together costs one reply, and the user gets a summary when they are back.</summary>
+    [Fact]
+    public Task ProblemsOfSeveralTasksWakeTheAgentOnceAndTheUserHearsOfThemWhenTheyAreBack()
+    {
+        var chat = new LongChat { IsConnecting = false };
+        return Run(async (host, vm, _) =>
+        {
+            await Opened(vm, chat, Talk);
+            var folder = Directory.CreateDirectory(Path.Combine(AppPaths.ConfigDirectory, "agents"));
+            File.WriteAllText(Path.Combine(folder.FullName, "agent-tasks.json"), JsonSerializer.Serialize(new[] { "t1", "t2" }.Select(id => new AgentTasks.Saved(id, "chat-" + id, "client-" + id, DateTime.UtcNow, false) { Summary = "Fix " + id })));
+            host.Agents = new AgentTasks(_ => throw new CodexAppServerException("No Codex here"), folder.FullName);
+            host.Agents.Start();
+            await Until(() => host.Agents.NextReport()?.Id is "updates:t1,t2" or "updates:t2,t1");
+            vm.IdleTime = () => TimeSpan.FromMinutes(5);
+            vm.DeliverReport();
+            // It waits a moment for more of them.
+            Assert.Empty(chat.Sent);
+            await Until(() => chat.Sent.Count > 0);
+            Assert.StartsWith("2 task updates: ", AgentReport.Visible(Assert.Single(chat.Sent).Text));
+            Assert.True(vm.PromptIsReport);
+            Assert.Null(chat.Sent[0].Handover);
+            chat.Finish();
+            await Until(() => !vm.IsReplyPending);
+            Assert.Null(host.Agents.NextReport());
+
+            vm.IdleTime = () => TimeSpan.Zero;
+            Say(vm, "I am back");
+            Assert.Contains("The user is back.", chat.Sent[^1].Handover);
+            Assert.Contains("Fix t1", chat.Sent[^1].Handover);
+            Assert.Contains("Fix t2", chat.Sent[^1].Handover);
+            chat.Finish();
+            await Until(() => !vm.IsReplyPending);
+            Say(vm, "And now?");
+            Assert.Null(chat.Sent[^1].Handover);
+        }, provider: Fake(chat));
+    }
+
     [Fact]
     public Task AResultThatNeedsMoreGoesToTheAgent()
     {
@@ -495,7 +561,6 @@ public partial class CompanionOverlayTests
         var chat = new PickingChat();
         return Run(async (host, vm, _) =>
         {
-            AddTheme();
             vm.IsExpanded = true;
             var window = new Skyreach.App.Views.OverlayWindow(host, vm) { KeepPosition = true };
             window.Show();

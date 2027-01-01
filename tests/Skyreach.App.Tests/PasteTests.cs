@@ -33,7 +33,6 @@ public partial class CompanionOverlayTests
         var chat = new SkilledChat();
         return Run(async (host, vm, _) =>
         {
-            AddTheme();
             vm.IsExpanded = true;
             var window = new OverlayWindow(host, vm) { KeepPosition = true };
             window.Show();
@@ -253,7 +252,7 @@ public partial class CompanionOverlayTests
 
         var card = window.GetVisualDescendants().OfType<TaskReportCard>().Single(c => c.IsEffectivelyVisible);
         Assert.Contains("done", card.Classes);
-        Assert.Equal(["Fix it", "Task finished · Codex · gpt-6-luna · High · website"], card.GetVisualDescendants().OfType<SelectableTextBlock>().Select(b => b.Text));
+        Assert.Equal(["Fix it", "website"], card.GetVisualDescendants().OfType<SelectableTextBlock>().Select(b => b.Text));
         // Hit tests use the last frame.
         static async Task Settle()
         {
@@ -263,6 +262,8 @@ public partial class CompanionOverlayTests
                 await Task.Delay(20);
             }
         }
+        // The ring is there once its limits are known.
+        vm.ShowMadeUpUsage([new("codex", [new("", 300, 40, DateTime.UtcNow.AddHours(2))], DateTime.UtcNow)]);
         card.BringIntoView();
         await Settle();
         // The icon is in the middle of the card.
@@ -296,6 +297,6 @@ public partial class CompanionOverlayTests
         vm.ShowTaskList([], Now);
         Assert.True(vm.HasOpenTask);
         vm.CloseTaskCommand.Execute(null);
-        Assert.Equal((false, false), (vm.HasOpenTask, vm.EndedOpen));
+        Assert.Equal((false, false), (vm.HasOpenTask, vm.IsCompletedTab));
     });
 }

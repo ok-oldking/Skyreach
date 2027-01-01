@@ -104,6 +104,7 @@ public sealed class LocalDictation
 
     public event Action<bool, string>? Started;            // success, message
     public event Action<DictationResult>? Finished;
+    internal const string Cancelled = "Dictation cancelled";
 
     public IReadOnlyList<string> InputDevices()
     {
@@ -157,7 +158,7 @@ public sealed class LocalDictation
             active = _active;
             _active = null;
         }
-        var cancelled = new DictationResult(true, "Dictation cancelled");
+        var cancelled = new DictationResult(true, Cancelled);
         if (active is not { } capture)
         {
             if (cancel) Finished?.Invoke(cancelled);

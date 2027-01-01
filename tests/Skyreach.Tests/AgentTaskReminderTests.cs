@@ -7,7 +7,7 @@ namespace Skyreach.Tests;
 /// <summary>Reminders that are settled somewhere else than in the chat they came from. None of these ever closed by itself up to v0.6.1.</summary>
 public sealed partial class AgentTasksTests
 {
-    private const string Silence = "Long texts end in silence. Decide whether to change the service.";
+    private const string Silence = "Playback failed. Long texts end in silence. Decide whether to change the service.";
 
     private void Save(params AgentTasks.Interrupted[] rows)
     {
@@ -30,8 +30,14 @@ public sealed partial class AgentTasksTests
     /// <summary>The list, the attention in task_status and what the conversation shows of the old report have to agree.</summary>
     private static async Task CheckAsync(AgentTasks tasks, AgentTasks.Interrupted prior, bool open)
     {
-        Assert.Equal(open, tasks.Snapshot().Any(t => t.Id == prior.Id && t.Stage == AgentTaskStage.Unresolved && t.Attention == prior.Attention && t.Waiting == prior.Waiting));
         var row = Row((await Call(tasks, "task_status", new { id = prior.Id })), prior.Id);
+        // A task that goes on with it has the card, and tells there what is still open.
+        if (row.Str("taken_over_by") is { Length: > 0 } card)
+        {
+            Assert.DoesNotContain(tasks.Snapshot(), t => t.Id == prior.Id);
+            Assert.Equal(open, tasks.Snapshot().Any(t => t.Id == card && t.Stage == AgentTaskStage.Unresolved && t.Attention.Contains(prior.Attention!)));
+        }
+        else Assert.Equal(open, tasks.Snapshot().Any(t => t.Id == prior.Id && t.Stage == AgentTaskStage.Unresolved && t.Attention == prior.Attention && t.Waiting == prior.Waiting));
         Assert.Equal(open ? prior.Attention : "", row.Str("attention"));
         Assert.Equal(open ? "" : prior.Attention, row.Prop("settled").Str("reminder"));
         var told = new TaskReport(prior.Id, "completed", "", "", "", "", "", "", false) { Attention = prior.Attention, Waiting = prior.Waiting };
@@ -51,7 +57,7 @@ public sealed partial class AgentTasksTests
         var time = DateTime.UtcNow;
         var test = Reminder("2bc4b792", null) with { Chat = NewId, OldChat = evidence == "unrelated chat" ? null : ChatId, Created = time.AddMinutes(-8), EndedAt = time.AddMinutes(-7), Done = false, ResumesAction = prior.Id, ResolvedBy = "9131989f" };
         var applied = Reminder("9131989f", null) with { Chat = NewId, Created = time.AddMinutes(-6), EndedAt = time.AddMinutes(-5), Done = evidence != "not done", Continues = test.Id };
-        var other = Reminder("6f18b668", "Not released yet.") with { Waiting = true };
+        var other = Reminder("6f18b668", "Release failed.") with { Waiting = true };
         Save(prior, test, applied, other);
         for (var start = 0; start < 2; start++)
         {
@@ -90,7 +96,7 @@ public sealed partial class AgentTasksTests
     /// <summary>Each of these names the reminder of another chat with its key. Only a clear result with its own evidence closes it.</summary>
     [Theory]
     [InlineData("ALL | xcodebuild -license check returned 0.", "done", false)]
-    [InlineData("REPLACED | The new build waits for the same review.", "attention", false)]
+    [InlineData("REPLACED | The new build waits for the same review.", "attention", true)]
     [InlineData("ALL", "done", true)]
     [InlineData("ALL | ", "done", true)]
     [InlineData("ALL | <evidence>", "done", true)]
@@ -100,7 +106,7 @@ public sealed partial class AgentTasksTests
     [InlineData("", "done", true)]
     public async Task AnotherChatSettlesAReminderOnlyWithItsKeyAndEvidence(string review, string footer, bool open)
     {
-        var prior = Reminder("02abc010", "Accept the Xcode license.");
+        var prior = Reminder("02abc010", "Build failed. Accept the Xcode license.");
         var alike = prior with { Id = "11112222" };
         var elsewhere = prior with { Id = "33334444", Folder = _state };
         var scheduled = prior with { Id = "55556666", Scheduled = new("s", "r") };
@@ -111,7 +117,7 @@ public sealed partial class AgentTasksTests
             tasks.Start();
             Assert.False((await Call(tasks, "send_task", new { project = _wow, app = "codex", message = "Build it", when = "now", summary = Asked, dispatch = "immediate" })).Error);
             await UntilAsync(() => codex.Sent == "Build it");
-            Assert.Contains("| attention | another chat, \"Side chats\": Accept the Xcode license.", codex.Whole);
+            Assert.Contains("| attention | another chat, \"Side chats\": Build failed. Accept the Xcode license.", codex.Whole);
             Assert.DoesNotContain("33334444/", codex.Whole);
             Assert.DoesNotContain("55556666/", codex.Whole);
             codex.Answer = "Built. The Xcode license is accepted." + (review.Length == 0 ? "" : $"\nSKYREACH-RESOLVED {KeyOf(codex, prior.Id)} | {review}") + (footer == "missing" ? "" : $"\nSKYREACH: {footer} | Built.");
@@ -120,7 +126,7 @@ public sealed partial class AgentTasksTests
             tasks.Reported(report.Id);
             await CheckAsync(tasks, prior, open);
             // It is no part of the other work, so neither its name nor its tokens go there.
-            Assert.Empty(tasks.Snapshot().Single(t => t.Id == report.Id).Continues);
+            Assert.Empty(Row(await Call(tasks, AgentTools.Status, new { id = report.Id }), report.Id).Str("continues"));
         }
         await using var again = Tasks(codex);
         again.Start();
@@ -135,7 +141,7 @@ public sealed partial class AgentTasksTests
     public async Task AReminderThatCameUpMeanwhileIsShownToTheChatWhichClosesItWithTheFinishedTask()
     {
         var connections = new System.Collections.Concurrent.ConcurrentQueue<Codex>();
-        const string license = "Accept the Xcode license.", evidence = "Task built the iOS app, which needs the license.";
+        const string license = "Build failed. Accept the Xcode license.", evidence = "Task built the iOS app, which needs the license.";
         string open, build;
         await using (var tasks = Many(connections))
         {
@@ -176,7 +182,7 @@ public sealed partial class AgentTasksTests
         }
         await using var again = Tasks(new Codex(_wow));
         again.Start();
-        Assert.Empty(again.Snapshot());
+        Assert.Equal(build, Assert.Single(again.Snapshot()).Id);
         var settled = Row((await Call(again, "task_status", new { id = open })), open).Prop("settled");
         Assert.Equal((license, build, evidence), (settled.Str("reminder"), settled.Str("by"), settled.Str("evidence")));
         Assert.Contains("Set up.", again.Read(open)!.Text);
@@ -185,8 +191,8 @@ public sealed partial class AgentTasksTests
     [Fact]
     public async Task OnTheUsersRequestTheChatClosesAReminderThatItCheckedItself()
     {
-        var prior = Reminder("58698227", "The builds run, then merge.") with { Waiting = true };
-        Save(prior, Reminder("8982e760", "Both uploads are missing."));
+        var prior = Reminder("58698227", "Merge failed.") with { Waiting = true };
+        Save(prior, Reminder("8982e760", "Both uploads failed."));
         await using (var tasks = Tasks(new Codex(_wow)))
         {
             tasks.Start();
@@ -203,12 +209,12 @@ public sealed partial class AgentTasksTests
     /// <summary>"Let me go on when the build has passed" was refused as new work, so nothing linked the two.</summary>
     [Theory]
     [InlineData("done | Released.", false)]
-    [InlineData("waiting | The release build runs.", false)]
-    [InlineData("attention | The release build was cancelled.", false)]
+    [InlineData("waiting | The release build failed.", false)]
+    [InlineData("attention | The release build was rejected.", false)]
     [InlineData("", true)]
     public async Task WorkCanGoOnAfterAnOutsideWait(string footer, bool open)
     {
-        var prior = Reminder("6f18b668", "The build runs. Then the release is left.") with { Waiting = true };
+        var prior = Reminder("6f18b668", "Release failed.") with { Waiting = true };
         Save(prior);
         var codex = new Codex(_wow);
         await using (var tasks = Tasks(codex))
@@ -283,14 +289,15 @@ public sealed partial class AgentTasksTests
         {
             tasks.Start();
             await tasks.CheckOutsideWaitsAsync();
-            if (settled) await UntilAsync(() => tasks.Snapshot().Count == 0);
-            else await Task.Delay(150);
-            Assert.Equal(settled ? [] : new[] { id }, tasks.Snapshot().Where(t => t.Waiting).Select(t => t.Id));
+            if (settled) await UntilAsync(() => tasks.Read(id)!.Text.Contains("GitHub:"));
+            Assert.Empty(tasks.Snapshot());
         }
         await using var again = Tasks(codex);
         again.Start();
-        Assert.Equal(settled ? 0 : 1, again.Snapshot().Count);
-        if (settled) Assert.Contains("/releases/tag/v0.6.1 | 4", Row((await Call(again, "task_status", new { id })), id).Prop("settled").Str("evidence"));
+        Assert.Empty(again.Snapshot());
+        var row = Row(await Call(again, "task_status", new { id }), id);
+        Assert.False(row.TryGetProperty("settled", out _));
+        Assert.Equal(settled, row.Items("audit").Any(h => h.Str("Kind") == "observed" && h.Str("Evidence").Contains("/releases/tag/v0.6.1 | 4")));
     }
 
     /// <summary>It is older than all that is kept of finished work. Forgotten, its report in the conversation would look unresolved again.</summary>
@@ -298,7 +305,7 @@ public sealed partial class AgentTasksTests
     public async Task ASettledReminderIsRememberedLongerThanOtherFinishedWork()
     {
         var old = DateTime.UtcNow.AddDays(-9);
-        var prior = Reminder("9df1822a", "In review.") with { Waiting = true, Created = old, EndedAt = old.AddMinutes(1) };
+        var prior = Reminder("9df1822a", "Review failed.") with { Waiting = true, Created = old, EndedAt = old.AddMinutes(1) };
         var later = Enumerable.Range(0, 25).Select(i => Reminder($"{i:d8}", null) with { Done = true, Created = DateTime.UtcNow.AddMinutes(i - 60), EndedAt = DateTime.UtcNow.AddMinutes(i - 59) });
         Save([prior, .. later]);
         await using (var tasks = Tasks(new Codex(_wow)))
@@ -311,7 +318,8 @@ public sealed partial class AgentTasksTests
             await using var tasks = Tasks(new Codex(_wow));
             tasks.Start();
             await CheckAsync(tasks, prior, false);
-            Assert.Empty(tasks.Snapshot());
+            Assert.Equal(10, tasks.Snapshot().Count);
+            Assert.All(tasks.Snapshot(), t => Assert.Equal(AgentTaskStage.Completed, t.Stage));
         }
     }
 
@@ -322,15 +330,15 @@ public sealed partial class AgentTasksTests
         int minute = -60;
         AgentTasks.Interrupted Next(string id, string? attention, string chat, bool waiting = true) =>
             Reminder(id, attention) with { Chat = chat, Waiting = waiting && attention != null, Summary = "Task " + id, Created = DateTime.UtcNow.AddMinutes(minute += 2), EndedAt = DateTime.UtcNow.AddMinutes(minute + 1) };
-        var first = Next("9df1822a", "In review.", "video");
+        var first = Next("9df1822a", "Review failed.", "video");
         var again = Next("78326c85", "Submitted again, in review.", "video");
         var merges = Next("58698227", "CI runs, then merge.", "manager");
         var manager = Next("f1698d14", "0.1.65 is being built.", "release");
         var six = Next("85d69f38", "v0.6.0 is being built.", "skyreach");
-        var negative = Next("6f18b668", "v0.1.66 is not released.", "catch-up");
+        var negative = Next("6f18b668", "v0.1.66 release failed.", "catch-up");
         var sixOne = Next("58ec89b2", "v0.6.1 is being published.", "skyreach-2");
-        var upload = Next("8982e760", "Both uploads are left.", "upload", waiting: false);
-        var license = Next("02abc010", "Accept the Xcode license.", "mac", waiting: false);
+        var upload = Next("8982e760", "Both uploads failed.", "upload", waiting: false);
+        var license = Next("02abc010", "Build failed. Accept the Xcode license.", "mac", waiting: false);
         var silence = Next("0cd3aaea", Silence, "mac", waiting: false);
         var built = Next("62829507", null, "ios") with { App = "antigravity", Done = true };
         var applied = Next("9131989f", null, "mac-2") with { Done = true };
@@ -349,8 +357,8 @@ public sealed partial class AgentTasksTests
         {
             await using var tasks = Tasks(new Codex(_wow));
             tasks.Start();
-            Assert.Equal([negative.Id, upload.Id], tasks.Snapshot().Select(t => t.Id).Order());
-            Assert.Equal([negative.Id, upload.Id], Parse(await Call(tasks, "task_status", new { })).Items("tasks").Where(t => t.TryGetProperty("attention", out _)).Select(t => t.Str("id")).Order());
+            Assert.Equal([negative.Id, upload.Id], tasks.Snapshot().Where(t => t.Stage == AgentTaskStage.Unresolved).Select(t => t.Id).Order());
+            Assert.Equal([negative.Id, upload.Id], Parse(await Call(tasks, "task_status", new { list = "follow_ups" })).Items("tasks").Select(t => t.Str("id")).Order());
             foreach (var row in rows.Where(r => r.Attention != null)) await CheckAsync(tasks, row, row == negative || row == upload);
             Assert.Equal(built.Id, Row((await Call(tasks, "task_status", new { id = license.Id })), license.Id).Prop("settled").Str("by"));
             // The result is kept in the history itself.

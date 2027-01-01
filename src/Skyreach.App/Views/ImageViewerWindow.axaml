@@ -78,6 +78,9 @@
         <Button x:Name="ActualSizeButton" Classes="icon" ToolTip.Tip="{l:Tr 'Actual size'}" AutomationProperties.Name="{l:Tr 'Actual size'}">
           <PathIcon Data="M0 0z M24 24z M5 7h2v10H5z M10 9h2v2h-2z M10 13h2v2h-2z M15 7h2v10h-2z" />
         </Button>
+        <Button x:Name="CopyButton" Classes="icon" ToolTip.Tip="{l:Tr 'Copy picture'}" AutomationProperties.Name="{l:Tr 'Copy picture'}">
+          <PathIcon x:Name="CopyIcon" Data="{StaticResource IconCopy}" />
+        </Button>
         <Border Width="1" Height="16" Margin="8,0" Background="{StaticResource PanelBorderBrush}" />
       </StackPanel>
       <Button x:Name="MinimizeButton" Grid.Column="2" Classes="caption" WindowDecorationProperties.ElementRole="MinimizeButton" AutomationProperties.Name="{l:Tr 'Minimize'}">

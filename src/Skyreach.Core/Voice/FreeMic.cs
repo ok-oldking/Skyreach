@@ -68,15 +68,18 @@ public sealed class SpeechTurns
 
     private static int Frames(double seconds) => (int)Math.Round(seconds / FrameSeconds);
 
-    private readonly List<float[]> _frames = [];
+    private readonly List<(float[] Audio, bool Speech)> _frames = [];
     private int _speech;
     private int _silence;
     private bool _possible;
     private bool _confirmed;
     private int _lead;
+    private int _compareFrom;
 
     /// <summary>An utterance has started and not ended yet.</summary>
     public bool Active => _possible;
+    internal int Samples => _frames.Count * FrameSize;
+    internal bool EnoughSpeech => _speech >= ShortestFrames;
 
     public void Reset()
     {
@@ -88,7 +91,16 @@ public sealed class SpeechTurns
     /// <summary>Add a frame. The audio of an utterance comes with the stage that ends it.</summary>
     public (SpeechStage Stage, float[]? Audio) Add(float[] frame, bool speech)
     {
-        _frames.Add(frame);
+        var stage = Advance(frame, speech);
+        if (stage is not (SpeechStage.Ended or SpeechStage.TooLong or SpeechStage.TooShort)) return (stage, null);
+        Last = Spoken();
+        return (stage, Take());
+    }
+
+    // FreeMic checks the final frames against playback before taking the audio.
+    internal SpeechStage Advance(float[] frame, bool speech)
+    {
+        _frames.Add((frame, speech));
         if (speech) { _speech++; _silence = 0; }
         else _silence++;
 
@@ -99,20 +111,20 @@ public sealed class SpeechTurns
             if (_speech >= PossibleFrames)
             {
                 _possible = true;
-                _lead = _frames.Count - _speech;
-                return (SpeechStage.Possible, null);
+                _compareFrom = _lead = _frames.Count - _speech;
+                return SpeechStage.Possible;
             }
             if (_frames.Count > LeadFrames + _speech) _frames.RemoveAt(0);
             return default;
         }
-        if (_speech < ShortestFrames && _silence >= NoiseEndFrames) return (SpeechStage.TooShort, Take());
-        if (_silence >= Frames(PauseAfter(_speech * FrameSeconds))) return (SpeechStage.Ended, Take());
+        if (!EnoughSpeech && _silence >= NoiseEndFrames) return SpeechStage.TooShort;
+        if (_silence >= Frames(PauseAfter(_speech * FrameSeconds))) return SpeechStage.Ended;
         // A user who is already quiet had finished, so nothing is missing.
-        if (_frames.Count >= LongestFrames) return (_silence >= Frames(ShortPause) ? SpeechStage.Ended : SpeechStage.TooLong, Take());
+        if (_frames.Count >= LongestFrames) return _silence >= Frames(ShortPause) ? SpeechStage.Ended : SpeechStage.TooLong;
         if (!_confirmed && _speech >= ConfirmedFrames)
         {
             _confirmed = true;
-            return (SpeechStage.Confirmed, null);
+            return SpeechStage.Confirmed;
         }
         return default;
     }
@@ -124,15 +136,43 @@ public sealed class SpeechTurns
     public (float[] Audio, int Silence) Spoken()
     {
         var until = _frames.Count - _silence;
-        var from = Math.Min(until, Math.Max(_lead, until - SpeakerEcho.Longest / FrameSize));
-        return (_frames[from..until].SelectMany(frame => frame).ToArray(), _silence * FrameSize);
+        var from = Math.Min(until, Math.Max(_compareFrom, until - SpeakerEcho.Longest / FrameSize));
+        return (_frames[from..until].SelectMany(frame => frame.Audio).ToArray(), _silence * FrameSize);
     }
 
-    private float[] Take()
+    // Keep sample positions aligned with playback. Exclude one extra frame at either
+    // edge for the match's 16 ms resolution, and don't count muted frames as speech.
+    internal bool MuteEcho(int from, int until)
     {
-        Last = Spoken();
+        var first = Math.Max(0, from / FrameSize - 1);
+        if (first <= _lead) first = 0;
+        var after = Math.Min(_frames.Count, (until + FrameSize - 1) / FrameSize + 1);
+        for (var i = first; i < after; i++)
+        {
+            Array.Clear(_frames[i].Audio);
+            _frames[i] = (_frames[i].Audio, false);
+        }
+        _speech = _frames.Skip(_lead).Count(frame => frame.Speech);
+        var continued = _frames.Skip(after).Any(frame => frame.Speech);
+        _compareFrom = after;
+        return continued;
+    }
+
+    /// <summary>Drop the beginning, so that at most this much is left.</summary>
+    internal void KeepLast(int samples)
+    {
+        var drop = _frames.Count - samples / FrameSize;
+        if (drop <= 0) return;
+        _frames.RemoveRange(0, drop);
+        (_lead, _compareFrom) = (Math.Max(0, _lead - drop), Math.Max(0, _compareFrom - drop));
+        _speech = _frames.Skip(_lead).Count(frame => frame.Speech);
+        _silence = Math.Min(_silence, _frames.Count);
+    }
+
+    internal float[] Take()
+    {
         var audio = new float[_frames.Count * FrameSize];
-        for (var i = 0; i < _frames.Count; i++) _frames[i].CopyTo(audio, i * FrameSize);
+        for (var i = 0; i < _frames.Count; i++) _frames[i].Audio.CopyTo(audio, i * FrameSize);
         Reset();
         return audio;
     }
@@ -188,16 +228,19 @@ internal sealed class MicrophoneDisconnectedException() : IOException(Text)
 /// <summary>
 /// Keeps the microphone open and turns speech into utterances. Every event carries the ID of its utterance and
 /// arrives on a worker thread, in order. An utterance ends with <see cref="Accepted"/> or <see cref="Rejected"/>.
+/// While the microphone only hears the speakers, what looks like speech stays without events. Its audio is kept, so nothing is
+/// missing once somebody talks, and it is checked at its end like any other utterance.
 /// When the device is disconnected, the same run waits for it and continues. Any other problem ends with <see cref="Failed"/>.
 /// </summary>
 public sealed class FreeMic : IDisposable
 {
-    /// <summary>Speaker sound reaches the microphone a little late and fades out slowly.</summary>
-    private static readonly TimeSpan EchoTail = TimeSpan.FromMilliseconds(500);
-
     /// <summary>This much speech that only came from the speakers shows that their sound is not removed.</summary>
     private const int EchoProof = 16_000 * 3 / 2;
     private const int EchoCheckEvery = 16_000 / 2;
+    /// <summary>What sounds like the speakers can go on for a whole reply. The check at the end reaches back 15 seconds.</summary>
+    private const int MostHeld = 16_000 * 10;
+    /// <summary>Someone quieter than the speakers is noticed after up to a second. The sound before that is not theirs.</summary>
+    private const int HeldLead = 16_000 * 3 / 2;
 
     private readonly IMicrophone _microphone;
     private readonly IAudioOutput _output;
@@ -229,8 +272,6 @@ public sealed class FreeMic : IDisposable
     public event Action<string>? Listening;               // device
     /// <summary>The device is gone. <see cref="Listening"/> follows once it is back and delivers sound.</summary>
     public event Action<string>? Disconnected;            // device
-    /// <summary>The speakers are playing and their sound cannot be removed, so listening waits.</summary>
-    public event Action<bool>? Paused;
     public event Action<int>? Possible;
     public event Action<int>? Confirmed;
     public event Action<int>? Ended;
@@ -244,12 +285,16 @@ public sealed class FreeMic : IDisposable
     /// <summary>The quietest sound that counts as speech, in dB. Read for every frame, so a change applies at once.</summary>
     public Func<int>? MinLevel { get; set; }
 
+    /// <summary>What a phone that is the microphone says about itself, for the log. Read on a worker thread.</summary>
+    internal Func<string?>? PhoneState { get; set; }
+
     /// <summary>How loud the microphone is right now, in dB, or NaN while it is not listening.</summary>
     public double Level { get => Volatile.Read(ref _level); private set => Volatile.Write(ref _level, value); }
     private double _level = double.NaN;
 
     /// <summary>Free mic has the microphone, or waits for it. <see cref="Level"/> is not known all this time.</summary>
     public bool IsRunning { get { lock (_gate) return _run != null; } }
+    public MicrophoneDevice? LastInput { get { lock (_gate) return _known?.Device; } }
 
     public void Start(FreeMicOptions options)
     {
@@ -288,7 +333,7 @@ public sealed class FreeMic : IDisposable
         var cancel = run.Token;
         // An event must not follow Stop.
         void Raise(Action action) { lock (_gate) if (!cancel.IsCancellationRequested) action(); }
-        var finished = Channel.CreateUnbounded<(int Id, float[] Audio, bool CutOff)>();
+        var finished = Channel.CreateUnbounded<Finished>();
         Task? finishing = null;
         try
         {
@@ -340,10 +385,10 @@ public sealed class FreeMic : IDisposable
                 {
                     // Half a minute at the usual 50 ms per block. A stalled detector must not use more and more memory.
                     var blocks = Channel.CreateBounded<float[]>(new BoundedChannelOptions(600) { SingleReader = true });
-                    var echo = new SpeakerEcho();
+                    var echo = options.Headphones ? null : new SpeakerEcho();
                     void Samples(float[] block)
                     {
-                        echo.Heard(block.Length);
+                        echo?.Heard(block.Length);
                         if (!blocks.Writer.TryWrite(block)) blocks.Writer.TryComplete(new IOException("The microphone audio could not be processed in time"));
                     }
                     void Lost(bool gone) => blocks.Writer.TryComplete(gone ? new MicrophoneDisconnectedException() : new IOException(MicrophoneDisconnectedException.Text));
@@ -355,11 +400,11 @@ public sealed class FreeMic : IDisposable
                     listening(now);
                     lock (_gate)
                         if (!cancel.IsCancellationRequested) (_known, _missing) = ((options.Device, now), false);
-                    var gated = !stream.CancelsEcho && !options.Headphones;
-                    using var monitor = !stream.MayCancelEcho || options.Headphones ? null : _output.Monitor(played => echo.Played(played));
-                    Log.Info($"Free mic listening device={now.Name} cancels_echo={stream.CancelsEcho} waits_for_speakers={gated} checks_echo={monitor != null} returned={again != null} voice_clarity={_microphone.VoiceClarity(now.Name).Status}");
+                    // Compare actual playback even when AEC has no aligned reference yet.
+                    using var monitor = echo == null ? null : _output.Monitor(played => echo.Played(played));
+                    Log.Info($"Free mic listening device={now.Name} cancels_echo={stream.CancelsEcho} checks_echo={monitor != null} returned={again != null} voice_clarity={_microphone.VoiceClarity(now.Name).Status}");
                     Raise(() => Listening?.Invoke(now.Name));
-                    await ListenAsync(blocks.Reader, finished.Writer, detector, options.Headphones ? null : echo, monitor, stream, Raise, cancel);
+                    await ListenAsync(blocks.Reader, finished.Writer, detector, monitor == null ? null : echo, stream, Raise, cancel);
                 }
                 finally { _open.Release(); }
             }
@@ -389,26 +434,56 @@ public sealed class FreeMic : IDisposable
         }
     }
 
-    private async Task ListenAsync(ChannelReader<float[]> blocks, ChannelWriter<(int, float[], bool)> finished, ISpeechDetector detector,
-        SpeakerEcho? echo, IOutputMonitor? monitor, IMicrophoneStream stream, Action<Action> raise, CancellationToken cancel)
+    /// <param name="Held">No event told about this utterance yet, because it sounded like the speakers.</param>
+    /// <param name="Where">For the log: whether something played during it, and the way of the sound.</param>
+    private sealed record Finished(int Id, float[] Audio, bool CutOff, bool Held, Func<SpeakerCheck>? Recheck, string Where);
+
+    private async Task ListenAsync(ChannelReader<float[]> blocks, ChannelWriter<Finished> finished, ISpeechDetector detector,
+        SpeakerEcho? echo, IMicrophoneStream stream, Action<Action> raise, CancellationToken cancel)
     {
         var turns = new SpeechTurns();
         var gate = new LevelGate();
         var id = 0;
-        var paused = false;
-        var lastSound = 0L;
+        var held = false;
+        var confirmed = false;
+        var heldAt = 0L;
         var frame = new float[SpeechTurns.FrameSize];
         var filled = 0;
         var position = 0L;
         var nextCheck = 0L;
-        // Windows can say that it removes the sound of the speakers without doing it.
-        var leaks = false;
-        var echoes = 0;
-        bool IsEcho((float[] Audio, int Silence) speech, long end) => echo != null && monitor != null && echo.Explains(speech.Audio, end - speech.Silence);
-        void Leaks()
+        bool CheckEcho(long end, bool duringSpeech, out bool continued)
         {
-            leaks = true;
-            Log.Warning("Free mic hears the speakers although Windows reports echo cancellation, so it waits while they play");
+            continued = false;
+            if (echo == null) return false;
+            var (audio, silence) = turns.Spoken();
+            if (duringSpeech && audio.Length < EchoProof) return false;
+            if (echo.Match(audio, end - silence) is not { } match) return false;
+            var offset = turns.Samples - silence - audio.Length;
+            continued = turns.MuteEcho(offset + match.Start, offset + match.End);
+            return true;
+        }
+        // Playback is unknown with headphones, and when the output cannot be heard. A closed stream has no route any more.
+        var route = "unknown";
+        string Where()
+        {
+            route = stream.Route ?? route;
+            var playback = echo == null ? "unknown" : echo.PlayedSince(position - turns.Samples) ? "on" : "off";
+            return $"playback={playback} route={route}{(PhoneState?.Invoke() is { } phone ? " " + phone : "")}";
+        }
+        void RejectTurn(string reason, string shown = "speaker audio")
+        {
+            LogDrop(id, turns.Samples, reason, Where());
+            turns.Reset();
+            if (!held) raise(() => Rejected?.Invoke(id, shown));
+        }
+        void FinishTurn(bool cutOff = false)
+        {
+            var where = Where();
+            Log.Debug($"Free mic turn end id={id} held={held} confirmed={confirmed} cut_off={cutOff} {stream.EchoDiagnostics ?? "aec=unknown"}");
+            var audio = turns.Take();
+            if (!held) raise(() => Ended?.Invoke(id));
+            // The virtual microphone delivers its audio a little later than it was processed.
+            finished.TryWrite(new(id, audio, cutOff, held, echo == null ? null : stream.Recheck(audio.Length / 16_000.0 + 0.3), where));
         }
         try
         {
@@ -416,23 +491,6 @@ public sealed class FreeMic : IDisposable
             {
                 var start = position;
                 position += block.Length;
-                // Without headphones the sound of the speakers has to be removed, and this must be checked.
-                var blind = echo != null && (!stream.CancelsEcho || leaks || monitor is not { Ready: true });
-                if (blind || paused)
-                {
-                    if (_output.IsAudible) lastSound = Stopwatch.GetTimestamp();
-                    var wait = blind && lastSound != 0 && Stopwatch.GetElapsedTime(lastSound) < EchoTail;
-                    if (wait != paused)
-                    {
-                        paused = wait;
-                        if (wait && turns.Active) raise(() => Rejected?.Invoke(id, "speaker audio"));
-                        turns.Reset();
-                        detector.Reset();
-                        filled = 0;
-                        raise(() => { Level = double.NaN; Paused?.Invoke(wait); });
-                    }
-                    if (paused) continue;
-                }
                 for (var offset = 0; offset < block.Length;)
                 {
                     var count = Math.Min(block.Length - offset, frame.Length - filled);
@@ -444,43 +502,58 @@ public sealed class FreeMic : IDisposable
                     raise(() => Level = gate.Level);
                     // The detector follows the sound over time, so it has to hear quiet frames too.
                     var speech = detector.IsSpeech(frame) && gate.Passes(MinLevel?.Invoke() ?? LevelGate.Off, turns.Active);
-                    var (stage, audio) = turns.Add(frame, speech);
+                    var stage = turns.Advance(frame, speech);
                     frame = new float[SpeechTurns.FrameSize];
                     filled = 0;
                     var now = start + offset;
-                    if (stage is SpeechStage.Ended or SpeechStage.TooLong && IsEcho(turns.Last, now))
+                    if (stage == SpeechStage.Possible) (held, confirmed) = (false, false);
+                    else if (stage == SpeechStage.Confirmed) confirmed = true;
+                    // Somebody talks over it, or the speakers are silent and the words go on.
+                    if (held && speech && turns.Active && !stream.SpeakersOnly)
                     {
-                        Log.Info($"Free mic utterance {id} seconds={audio!.Length / 16_000.0:F1} ignored: speaker audio");
-                        raise(() => Rejected?.Invoke(id, "speaker audio"));
-                        // Once can be the moment that echo cancellation needs to adapt.
-                        if (++echoes < 2) continue;
-                        Leaks();
-                        break;
+                        held = false;
+                        turns.KeepLast(HeldLead);
+                        Log.Info($"Free mic possible id={id} held_ms={(now - heldAt) / 16} playback_paused={_output.Paused} {Where()} {stream.EchoDiagnostics ?? "aec=unknown"}");
+                        raise(() => Possible?.Invoke(id));
+                        if (confirmed && stage != SpeechStage.Confirmed) raise(() => Confirmed?.Invoke(id));
+                    }
+                    if (held) turns.KeepLast(MostHeld);
+                    if (stage is (SpeechStage.Ended or SpeechStage.TooLong) &&
+                        CheckEcho(now, false, out _) && !turns.EnoughSpeech)
+                    {
+                        RejectTurn("speaker audio (end of speech)");
+                        continue;
                     }
                     if (stage == SpeechStage.Possible) nextCheck = now + EchoProof;
-                    else if (turns.Active && now >= nextCheck)
+                    else if (stage is (SpeechStage.None or SpeechStage.Confirmed) && turns.Active && now >= nextCheck)
                     {
                         nextCheck = now + EchoCheckEvery;
-                        if (turns.Spoken() is var spoken && spoken.Audio.Length >= EchoProof && IsEcho(spoken, now))
+                        if (CheckEcho(now, true, out var continued) && !continued)
                         {
-                            Leaks();
-                            raise(() => Rejected?.Invoke(id, "speaker audio"));
-                            turns.Reset();
-                            break;
+                            if (turns.EnoughSpeech) FinishTurn();
+                            else RejectTurn("speaker audio (during speech)");
+                            continue;
                         }
                     }
                     switch (stage)
                     {
                         case SpeechStage.Possible:
                             id = Interlocked.Increment(ref _lastId);
+                            // Before anything shows a recording or pauses a reply.
+                            if (held = echo != null && stream.SpeakersOnly)
+                            {
+                                heldAt = now;
+                                Log.Info($"Free mic held id={id} sounds like the speakers {Where()} {stream.EchoDiagnostics ?? "aec=unknown"}");
+                                break;
+                            }
+                            Log.Info($"Free mic possible id={id} playback_paused={_output.Paused} {Where()} {stream.EchoDiagnostics ?? "aec=unknown"}");
                             raise(() => Possible?.Invoke(id));
                             break;
-                        case SpeechStage.Confirmed: raise(() => Confirmed?.Invoke(id)); break;
-                        case SpeechStage.TooShort: raise(() => Rejected?.Invoke(id, "")); break;
+                        case SpeechStage.Confirmed: if (!held) raise(() => Confirmed?.Invoke(id)); break;
+                        case SpeechStage.TooShort: RejectTurn("too little speech", ""); break;
                         case SpeechStage.TooLong:
                         case SpeechStage.Ended:
-                            raise(() => Ended?.Invoke(id));
-                            finished.TryWrite((id, audio!, stage == SpeechStage.TooLong));
+                            FinishTurn(stage == SpeechStage.TooLong);
                             break;
                     }
                 }
@@ -489,19 +562,36 @@ public sealed class FreeMic : IDisposable
         catch (MicrophoneDisconnectedException)
         {
             // The rest of the sentence is missing.
-            if (turns.Active) raise(() => Rejected?.Invoke(id, ""));
-            if (paused) raise(() => Paused?.Invoke(false));
+            if (turns.Active) RejectTurn("microphone disconnected", "");
             throw;
+        }
+        finally
+        {
+            if (turns.Active) LogDrop(id, turns.Samples, cancel.IsCancellationRequested ? "stopped" : "capture failed", Where());
         }
     }
 
-    private async Task FinishAsync(ChannelReader<(int Id, float[] Audio, bool CutOff)> finished, FreeMicOptions options, Action<Action> raise, CancellationToken cancel)
+    private static void LogDrop(int id, int samples, string reason, string where) =>
+        Log.Info($"Free mic utterance {id} seconds={samples / 16_000.0:F1} {where} ignored: {reason}");
+
+    private async Task FinishAsync(ChannelReader<Finished> finished, FreeMicOptions options, Action<Action> raise, CancellationToken cancel)
     {
-        await foreach (var (id, audio, cutOff) in finished.ReadAllAsync(CancellationToken.None))
+        await foreach (var (id, audio, cutOff, held, recheck, where) in finished.ReadAllAsync(CancellationToken.None))
         {
-            if (cancel.IsCancellationRequested) return;
+            if (cancel.IsCancellationRequested)
+            {
+                LogDrop(id, audio.Length, "stopped before recognition", where);
+                continue;
+            }
             try
             {
+                SpeakerCheck? check = null;
+                if (recheck != null && !StillSpeech(id, recheck, out check))
+                {
+                    LogDrop(id, audio.Length, "speaker audio (second pass)", where);
+                    if (!held) raise(() => Rejected?.Invoke(id, "speaker audio"));
+                    continue;
+                }
                 var started = Stopwatch.GetTimestamp();
                 string? text = null;
                 var failed = false;
@@ -514,19 +604,111 @@ public sealed class FreeMic : IDisposable
                 }
                 var own = failed && !string.IsNullOrWhiteSpace(OwnSpeech?.Invoke());
                 var reason = text == null ? null : Reject(text, OwnSpeech?.Invoke() ?? "", required: options.Model != null);
+                // The PC played something during these words.
+                var echo = reason != null || text == null || recheck == null ? null :
+                    Normalize(text).Length == 0 ? "speaker audio (no words)" :
+                    check != null && RepeatsSpeakers(id, (options.Model ?? options.CheckModel)!, text, check) ? "speaker audio (same words)" : null;
+                if (echo != null)
+                {
+                    LogDrop(id, audio.Length, echo, where);
+                    if (!held) raise(() => Rejected?.Invoke(id, "speaker audio"));
+                    continue;
+                }
                 var opus = reason == null && options.Model == null ? VoiceMessage.Encode(audio) : null;
-                if (reason == null && options.Model == null && opus == null) reason = "";
-                Log.Info($"Free mic utterance {id} seconds={audio.Length / 16_000.0:F1} characters={text?.Length} " +
-                         $"{(reason == null ? own ? "kept as a draft" : "accepted" : "ignored: " + reason)} latency_ms={Stopwatch.GetElapsedTime(started).TotalMilliseconds:F0}");
-                if (reason != null) raise(() => Rejected?.Invoke(id, reason));
-                else raise(() => Accepted?.Invoke(new Utterance(id, options.Model != null ? text! : "", opus, cutOff, own, options.Model == null ? text : null)));
+                if (reason != null || options.Model == null && opus == null)
+                {
+                    LogDrop(id, audio.Length, reason switch
+                    {
+                        null => "audio encoding failed",
+                        "" => "empty, short or filler transcript",
+                        _ => reason
+                    }, where);
+                    if (!held) raise(() => Rejected?.Invoke(id, reason ?? ""));
+                    continue;
+                }
+                var delivered = false;
+                raise(() =>
+                {
+                    delivered = true;
+                    if (held)
+                    {
+                        Possible?.Invoke(id);
+                        Ended?.Invoke(id);
+                    }
+                    Log.Info($"Free mic utterance {id} seconds={audio.Length / 16_000.0:F1} characters={text?.Length} " +
+                             $"{(own ? "kept as a draft" : "accepted")} latency_ms={Stopwatch.GetElapsedTime(started).TotalMilliseconds:F0} {where}");
+                    Accepted?.Invoke(new Utterance(id, options.Model != null ? text! : "", opus, cutOff, own, options.Model == null ? text : null));
+                });
+                if (!delivered) LogDrop(id, audio.Length, "stopped during recognition", where);
             }
             catch (Exception error)
             {
-                Log.Error($"Free mic could not process utterance {id} seconds={audio.Length / 16_000.0:F1}", error);
-                raise(() => Rejected?.Invoke(id, "speech recognition failed"));
+                Log.Error($"Free mic utterance {id} seconds={audio.Length / 16_000.0:F1} ignored: speech recognition failed ({error.GetType().Name})");
+                if (!held) raise(() => Rejected?.Invoke(id, "speech recognition failed"));
             }
         }
+    }
+
+    /// <summary>
+    /// The echo filter needs some seconds to learn a room and lets speech from the speakers through until then. A person is
+    /// still there when the same audio passes a filter that has learned it. The same measure of speech as for a turn applies.
+    /// </summary>
+    private bool StillSpeech(int id, Func<SpeakerCheck> recheck, out SpeakerCheck? check)
+    {
+        check = null;
+        try
+        {
+            var started = Stopwatch.GetTimestamp();
+            check = recheck();
+            var audio = check.Voice;
+            using var detector = _createDetector();
+            var speech = HasSpeech(audio, detector, MinLevel?.Invoke() ?? LevelGate.Off);
+            Log.Info($"Free mic second pass id={id} speech={speech} latency_ms={Stopwatch.GetElapsedTime(started).TotalMilliseconds:F0}");
+            return speech;
+        }
+        // Better an echo too many than something the user said too few.
+        catch (Exception error)
+        {
+            Log.Warning($"Free mic could not check utterance {id} for echo ({error.GetType().Name}: {error.Message})");
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Some echo stays after the second pass, for example when the phone changes its level all the time. It can be told by its
+    /// words: they are the ones that the PC played. What a person says over it is in the cleaned audio and has other words.
+    /// </summary>
+    private bool RepeatsSpeakers(int id, string model, string text, SpeakerCheck check)
+    {
+        try
+        {
+            var started = Stopwatch.GetTimestamp();
+            var words = Normalize(_transcribe(model, check.Voice));
+            if (words.Length == 0) words = Normalize(text);
+            var played = Normalize(_transcribe(model, check.Played));
+            var same = IsOwnSpeech(words, played);
+            Log.Info($"Free mic speaker words id={id} heard={words.Length} played={played.Length} same={same} latency_ms={Stopwatch.GetElapsedTime(started).TotalMilliseconds:F0}");
+            return same;
+        }
+        catch (Exception error)
+        {
+            Log.Warning($"Free mic could not compare utterance {id} with the speakers ({error.GetType().Name})");
+            return false;
+        }
+    }
+
+    internal static bool HasSpeech(float[] audio, ISpeechDetector detector, int minLevel)
+    {
+        var turns = new SpeechTurns();
+        var gate = new LevelGate();
+        for (var i = 0; i + SpeechTurns.FrameSize <= audio.Length; i += SpeechTurns.FrameSize)
+        {
+            var frame = audio[i..(i + SpeechTurns.FrameSize)];
+            gate.Add(frame);
+            if (turns.Advance(frame, detector.IsSpeech(frame) && gate.Passes(minLevel, turns.Active)) == SpeechStage.TooShort) turns.Reset();
+            else if (turns.Active && turns.EnoughSpeech) return true;
+        }
+        return false;
     }
 
     private static readonly HashSet<string> Fillers = new(StringComparer.Ordinal)
@@ -546,10 +728,10 @@ public sealed class FreeMic : IDisposable
         return IsOwnSpeech(words, Normalize(ownSpeech)) ? "Skyreach's own voice" : null;
     }
 
-    private static string Normalize(string text) => string.Concat(text.Where(char.IsLetterOrDigit)).ToLowerInvariant();
+    internal static string Normalize(string text) => string.Concat(text.Where(char.IsLetterOrDigit)).ToLowerInvariant();
 
-    /// <summary>Most of the words were just spoken by Skyreach, in the same order. Short answers often repeat its words.</summary>
-    private static bool IsOwnSpeech(string words, string own)
+    /// <summary>Most of the words were just spoken by Skyreach or another app, in the same order. Short answers often repeat its words.</summary>
+    internal static bool IsOwnSpeech(string words, string own)
     {
         var shortest = words.Any(c => c >= 0x2E80) ? 6 : 16;
         if (words.Length < shortest || own.Length < shortest) return false;

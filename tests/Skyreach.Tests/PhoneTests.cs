@@ -13,6 +13,7 @@ using DataChannelDotnet.Bindings;
 using DataChannelDotnet.Data;
 using DataChannelDotnet.Impl;
 using Skyreach.Core.Phone;
+using Skyreach.Core.Voice;
 
 namespace Skyreach.Tests;
 
@@ -422,6 +423,9 @@ public class PhoneTests : IDisposable
         public void ClearTasks(IReadOnlyList<string> ids) { }
         public string? Select(string agent, string model, string? effort) => null;
         public IPhoneSpeech CreateSpeech(string device) => this;
+        public string AudioEpoch => "route";
+        public JsonObject? Scenes { get; private set; }
+        public string? SceneAction(JsonObject action) { Scenes = action.DeepClone().AsObject(); return null; }
         public JsonObject? AudioChoices { get; private set; }
         public void NegotiateAudio(JsonObject? edits) => AudioChoices = edits;
         public string? ApplyAudio(JsonObject edits) { AudioChoices = edits; return null; }
@@ -444,6 +448,8 @@ public class PhoneTests : IDisposable
         public string? Start(string turn) => null;
         public string? Stop(string turn, bool commit) => null;
         public void StopReading() { }
+        public readonly List<string> States = [];
+        public void ReportState(PhoneState state) => States.Add(state.Full);
         public JsonObject Voice => new() { ["state"] = "idle" };
         public JsonObject Speech => [];
         public event Action? Changed { add { } remove { } }
@@ -456,7 +462,7 @@ public class PhoneTests : IDisposable
         public bool Closed;
         public void Send(string frame) => Got.Add((JsonObject)JsonNode.Parse(frame)!);
         public void SendAudio(ReadOnlySpan<byte> opus, uint timestamp, bool first) { }
-        public event Action<float[]>? Audio { add { } remove { } }
+        public event Action<DecodedAudio>? Audio { add { } remove { } }
         public event Action<string>? Received;
         event Action? IPhonePeer.Closed { add { } remove { } }
         public void Say(string type, string id, JsonObject? data = null) => Received?.Invoke(new JsonObject { ["v"] = 1, ["id"] = id, ["type"] = type, ["at"] = "2026-12-27T03:00:00.000Z", ["data"] = data }.ToJsonString());
@@ -473,6 +479,27 @@ public class PhoneTests : IDisposable
         session.Attach(peer);
         peer.Say("hello", "h", new() { ["deviceId"] = device ?? Phone.Id, ["stream"] = stream, ["lastSeq"] = last });
         return peer;
+    }
+
+    [Fact]
+    public void ThePhoneStateIsPassedOnAndChangesNothing()
+    {
+        var desk = new Desk { CanFreeMic = true };
+        using var session = new PhoneSession(Phone.Id, "PC", desk, action => action(), () => _now);
+        var peer = Connect(session);
+        peer.Say("options.set", "on", new() { ["freeMic"] = true });
+        // Without "audioEpoch", also right after the audio has moved.
+        peer.Say("options.set", "p1", new() { ["phoneState"] = new JsonObject { ["foreground"] = false, ["power"] = true, ["mic"] = "held" } });
+        Assert.Equal("p1", (string)peer.Last("ack")["replyTo"]!);
+        Assert.Equal(["app=background power=on mic=held hold=unlimited"], desk.States);
+        Assert.True(desk.FreeMicOn);
+        // Not an object, and a phone that sends none: as before.
+        peer.Say("options.set", "p2", new() { ["phoneState"] = "held" });
+        peer.Say("options.set", "p3", new() { ["freeMic"] = false });
+        Assert.Equal("p3", (string)peer.Last("ack")["replyTo"]!);
+        Assert.Single(desk.States);
+        Assert.False(desk.FreeMicOn || peer.Closed);
+        Assert.DoesNotContain("error", peer.Types);
     }
 
     [Fact]
@@ -497,11 +524,28 @@ public class PhoneTests : IDisposable
         var current = HelloFrom(Phone.Id);
         Assert.Contains("audioChoices", current.Last("welcome")["data"]!["capabilities"]!.ToJsonString());
         Assert.Equal(1, (int)current.Last("snapshot")["data"]!["options"]!["audioChoices"]!["seen"]!);
+        current.Say("options.set", "stale", new() { ["audioEpoch"] = "old", ["scene"] = new JsonObject { ["target"] = "pc" } });
+        Assert.Null(desk.Scenes);
+        current.Say("options.set", "pick", new() { ["audioEpoch"] = "route", ["scene"] = new JsonObject { ["target"] = "hybrid" } });
+        Assert.Equal("hybrid", (string?)current.Last("options.changed")["data"]!["scenes"]!["target"]);
         current.Say("options.set", "edit", new() { ["audioChoices"] = new JsonObject { ["seen"] = 2 } });
         Assert.Equal(2, (int)current.Last("options.changed")["data"]!["audioChoices"]!["seen"]!);
         session.Detach(null);
         current.Say("options.set", "old", new() { ["audioChoices"] = new JsonObject { ["seen"] = 3 } });
         Assert.Equal(2, (int)desk.AudioChoices!["seen"]!);
+    }
+
+    [Fact]
+    public void CorrectedUserMessageIsSentAgainWithTheSameId()
+    {
+        var user = new PhoneMessage("v", "AB store", "complete", new() { ["role"] = "user" });
+        var desk = new Desk { Messages = [user, Message("2", "OK")] };
+        using var session = new PhoneSession(Phone.Id, "PC", desk, action => action(), () => _now);
+        var peer = Connect(session);
+        desk.Messages[0] = user with { Text = "App Store" };
+        session.Tick();
+        var update = peer.Last("message.added")["data"]!["message"]!;
+        Assert.Equal(("v", "App Store"), ((string)update["id"]!, (string)update["text"]!));
     }
 
     [Fact]
@@ -659,17 +703,24 @@ public class PhoneTests : IDisposable
     }
 
     [Fact]
-    public void PhoneEchoCancellationRequiresConfirmationForEachTrack()
+    public void PhoneEchoCancellationRequiresAReferenceForEachTrack()
     {
-        var phone = new PhoneMicrophone();
+        var phone = new PhoneMicrophone(deliver => new Voice(deliver));
         using var listener = phone.Listen("", _ => { }, _ => { });
-        Assert.True(listener.MayCancelEcho);
         Assert.False(listener.CancelsEcho);
-        phone.ProcessingActive = true;
+        phone.Feed(new(1, 0, 0, [0.2f]));
         Assert.True(listener.CancelsEcho);
         phone.Forget();
         using var next = phone.Listen("", _ => { }, _ => { });
         Assert.False(next.CancelsEcho);
+    }
+
+    private sealed class Voice(Action<float[]> deliver) : IPhoneVoice
+    {
+        public bool CancelsEcho { get; private set; }
+        public void Add(DecodedAudio block) { CancelsEcho = true; deliver(block.Samples); }
+        public void Finish() { }
+        public void Dispose() { }
     }
 
     [Fact]
@@ -679,10 +730,10 @@ public class PhoneTests : IDisposable
         using var empty = microphone.Start("");
         Assert.Empty(empty.Stop());
         using var quiet = microphone.Start("");
-        microphone.Feed(new float[320]);
+        microphone.Feed(new(1, 0, 0, new float[320]));
         Assert.Null(Skyreach.Core.Voice.VoiceMessage.Encode(quiet.Stop()));
         using var speech = microphone.Start("");
-        microphone.Feed(Enumerable.Repeat(0.1f, 3200).ToArray());
+        microphone.Feed(new(1, 960, 0, Enumerable.Repeat(0.1f, 3200).ToArray()));
         Assert.NotNull(Skyreach.Core.Voice.VoiceMessage.Encode(speech.Stop()));
     }
 
@@ -729,7 +780,7 @@ public class PhoneTests : IDisposable
         {
             p.Opened += () => opened.TrySetResult();
             p.Received += message => text.TrySetResult(message);
-            p.Audio += samples => { loudest = Math.Max(loudest, samples.Max()); if (loudest > 0.2f) heard.TrySetResult(); };
+            p.Audio += block => { loudest = Math.Max(loudest, block.Samples.Max()); if (loudest > 0.2f) heard.TrySetResult(); };
         });
         using (peer)
         {

@@ -1,4 +1,5 @@
 using System.Threading.Channels;
+using Skyreach.Core.Diagnostics;
 using Skyreach.Core.Platform;
 using Skyreach.Core.Phone;
 using Skyreach.Core.Voice;
@@ -21,7 +22,7 @@ public class FreeMicTests
         await ready.Task.WaitAsync(TimeSpan.FromSeconds(5));
         void Feed(int blocks, float value)
         {
-            for (var i = 0; i < blocks; i++) phone.Feed(Enumerable.Repeat(value, SpeechTurns.FrameSize).ToArray());
+            for (var i = 0; i < blocks; i++) phone.Feed(new(1, 0, 0, Enumerable.Repeat(value, SpeechTurns.FrameSize).ToArray()));
         }
         Feed(90, 0);
         for (var i = 0; i < 2; i++) { Feed(30, 0.25f); Feed(105, 0); }
@@ -42,20 +43,23 @@ public class FreeMicTests
         public Action Lost = null!;
         public volatile bool Absent;
         public volatile bool Disposed;
-        public volatile bool Audible;
+        public bool NoMonitor;
+        private volatile bool _speakersOnly;
+        public bool SpeakersOnly { get => _speakersOnly; set => _speakersOnly = value; }
+        public Func<double, Func<SpeakerCheck>?> Again = _ => null;
+        public Func<SpeakerCheck>? Recheck(double seconds) => Again(seconds);
         private const string DeviceName = "Synthetic";
         MicrophoneDevice IMicrophoneStream.Device => new("id", DeviceName);
         public bool CancelsEcho { get; set; } = true;
-        public bool IsAudible => Audible;
+        public string? Route => "test";
         public Action<float[]>? Played;
-        public volatile bool MonitorReady = true;
-        private sealed class Follower(Device device) : IOutputMonitor
+        private sealed class Follower(Device device) : IDisposable
         {
-            public bool Ready => device.MonitorReady;
             public void Dispose() => device.Played = null;
         }
-        public IOutputMonitor? Monitor(Action<float[]> played)
+        public IDisposable? Monitor(Action<float[]> played)
         {
+            if (NoMonitor) return null;
             Played = played;
             return new Follower(this);
         }
@@ -71,7 +75,19 @@ public class FreeMicTests
             Samples.SetResult(samples);
             return this;
         }
-        public bool IsSpeech(float[] frame) => frame.Max() > 0.1f;
+        private Action? _onFrame;
+        public Task AfterSamples(int samples)
+        {
+            var frames = samples / SpeechTurns.FrameSize;
+            var heard = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            _onFrame = () => { if (--frames == 0) heard.TrySetResult(); };
+            return heard.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        public bool IsSpeech(float[] frame)
+        {
+            _onFrame?.Invoke();
+            return frame.Max() > 0.1f;
+        }
         public void Reset() { }
         public void Dispose() => Disposed = true;
     }
@@ -95,6 +111,8 @@ public class FreeMicTests
         public readonly Device Device;
         public readonly FreeMic Mic;
         public string Transcript = "Where is the exit?";
+        public float[]? Recognized;
+        public Func<float[], string?>? Other;
         public Exception? Failure;
         private readonly Channel<string> _events = Channel.CreateUnbounded<string>();
         public Utterance? Last;
@@ -103,21 +121,28 @@ public class FreeMicTests
         public Session(Device device)
         {
             Device = device;
-            Mic = new FreeMic(device, device, (_, _) => Failure == null ? Transcript : throw Failure, () => device);
+            Mic = new FreeMic(device, device, (_, audio) =>
+            {
+                if (Other?.Invoke(audio) is { } other) return other;
+                Recognized = audio;
+                return Failure == null ? Transcript : throw Failure;
+            }, () => device);
             void Add(string text) => _events.Writer.TryWrite(text);
             Mic.Possible += id => Add($"possible {id}");
             Mic.Confirmed += id => Add($"confirmed {id}");
             Mic.Ended += id => Add($"ended {id}");
             Mic.Accepted += said => { Last = said; Add($"accepted {said.Id}{(said.CutOff ? " cut" : "")}{(said.Unchecked ? " unchecked" : "")}"); };
             Mic.Rejected += (id, reason) => Add($"rejected {id} {reason}".Trim());
-            Mic.Paused += paused => Add(paused ? "paused" : "resumed");
             Mic.Failed += message => Add("failed " + message);
         }
 
         public async Task StartAsync(string? model = null, string? check = null, bool headphones = false)
         {
+            var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            Mic.Listening += _ => ready.TrySetResult();
             Mic.Start(new FreeMicOptions("", model, check, headphones));
             _send = await Device.Samples.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await ready.Task.WaitAsync(TimeSpan.FromSeconds(5));
         }
 
         // In uneven blocks, as a device delivers them.
@@ -140,8 +165,9 @@ public class FreeMicTests
 
         public async Task ExpectAsync(params string[] expected)
         {
+            // A minute of sound takes five seconds on an idle computer. This only ends a test that hangs.
             foreach (var text in expected)
-                Assert.Equal(text, await _events.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)));
+                Assert.Equal(text, await _events.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(30)));
         }
 
         public void ExpectNothing() => Assert.False(_events.Reader.TryRead(out var text), text);
@@ -259,45 +285,131 @@ public class FreeMicTests
         }
     }
 
-    [Fact]
-    public async Task LosingTheReferenceImmediatelyRestoresTheSpeakerGate()
+    [Theory]
+    [InlineData(true, 0.2)]
+    [InlineData(true, 1.0)]
+    [InlineData(false, 1.0)]
+    [InlineData(false, 21.0)]
+    public async Task WindowsNotificationKeepsOneCompleteUtteranceAcrossReferenceLoss(bool noMonitor, double before)
     {
-        using var test = new Session(new Device { Audible = true });
-        await test.StartAsync();
-        test.Play(1, true);
-        await test.ExpectAsync("possible 1", "confirmed 1");
+        using var test = new Session(new Device { NoMonitor = noMonitor, CancelsEcho = !noMonitor });
+        await test.StartAsync(model: "m");
+        var prefix = Voice(1, before);
+        var notification = Voice(4, 0.6);
+        var during = Voice(2, 0.6).Zip(notification, (speech, sound) => speech + 0.05f * sound).ToArray();
+        var after = Voice(3, 1);
+        var heard = test.Device.AfterSamples(prefix.Length);
+        test.PlayOver([], prefix);
+        await heard;
+        await test.ExpectAsync("possible 1");
+        if (before >= 1) await test.ExpectAsync("confirmed 1");
+
+        // A notification overlaps distinct speech. The playback reference can drop
+        // out and return halfway through, including in the middle of a VAD frame.
         test.Device.CancelsEcho = false;
-        test.Play(0.1, true);
-        await test.ExpectAsync("rejected 1 speaker audio", "paused");
-        test.Device.CancelsEcho = true;
-        test.Play(1, true);
-        await test.ExpectAsync("resumed", "possible 2", "confirmed 2");
+        heard = test.Device.AfterSamples(during.Length / 2);
+        test.PlayOver([], during[..(during.Length / 2)]);
+        await heard;
+        test.Device.CancelsEcho = !noMonitor;
+        test.PlayOver(noMonitor ? [] : notification[(notification.Length / 2)..], during[(during.Length / 2)..]);
+        test.PlayOver([], after);
+        test.Play(3.2, false);
+
+        if (before < 1) await test.ExpectAsync("confirmed 1");
+        await test.ExpectAsync("ended 1", "accepted 1");
+        float[] expected = [.. prefix, .. during, .. after];
+        Assert.Equal(expected, test.Recognized![..expected.Length]);
+        test.ExpectNothing();
     }
 
     [Fact]
-    public async Task WaitsForTheSpeakersOnlyWhenTheirSoundCannotBeRemoved()
+    public async Task ABriefSoundFromTheSpeakersIsNeverShown()
     {
-        using var test = new Session(new Device { CancelsEcho = false });
-        await test.StartAsync();
-        test.Play(1, true);
-        await test.ExpectAsync("possible 1", "confirmed 1");
-        test.Device.Audible = true;
-        test.Play(1, true);
-        await test.ExpectAsync("rejected 1 speaker audio", "paused");
-        test.Device.Audible = false;
+        var device = new Device { SpeakersOnly = true };
+        using var test = new Session(device);
+        await test.StartAsync(model: "m");
         test.Play(0.2, true);
-        await Task.Delay(700);
+        var heard = device.AfterSamples(3 * 16_000);
+        test.Play(3.2, false);
+        await heard;
         test.ExpectNothing();
+        // Without playback to compare, the next sound counts at once.
+        device.SpeakersOnly = false;
         test.Play(1, true);
-        await test.ExpectAsync("resumed", "possible 2", "confirmed 2");
+        test.Play(2.2, false);
+        await test.ExpectAsync("possible 2", "confirmed 2", "ended 2", "accepted 2");
+    }
 
-        foreach (var (cancels, headphones) in new[] { (true, false), (false, true) })
-        {
-            using var free = new Session(new Device { CancelsEcho = cancels, Audible = true });
-            await free.StartAsync(headphones: headphones);
-            free.Play(1, true);
-            await free.ExpectAsync("possible 1", "confirmed 1");
-        }
+    [Fact]
+    public async Task WordsOverTheSpeakersAreShownAtOnceWithTheirFirstSyllable()
+    {
+        var device = new Device { SpeakersOnly = true };
+        using var test = new Session(device);
+        await test.StartAsync(model: "m");
+        // Echo for a while, then somebody talks over it.
+        var heard = device.AfterSamples(6 * 16_000 - 512);
+        test.Play(6, true, 0.2f);
+        await heard;
+        test.ExpectNothing();
+        device.SpeakersOnly = false;
+        var person = Voice(2, 1);
+        test.PlayOver([], person);
+        await test.ExpectAsync("possible 1", "confirmed 1");
+        test.Play(2.2, false);
+        await test.ExpectAsync("ended 1", "accepted 1");
+        var at = test.Recognized.AsSpan().IndexOf(person);
+        // The long echo before it is gone.
+        Assert.InRange(at, 1, 16_000 * 3 / 2);
+        test.ExpectNothing();
+    }
+
+    [Theory]
+    [InlineData("Where is the exit?", true)]
+    [InlineData("Um...", false)]
+    public async Task QuietWordsUnderTheSpeakersAreCheckedAtTheirEnd(string transcript, bool sent)
+    {
+        var device = new Device { SpeakersOnly = true };
+        var turns = 0;
+        using var test = new Session(device) { Other = _ => turns++ == 0 ? transcript : "Where is the exit?" };
+        await test.StartAsync(model: "m");
+        var heard = device.AfterSamples(51_200);
+        test.Play(1, true);
+        test.Play(2.2, false);
+        await heard;
+        if (sent) await test.ExpectAsync("possible 1", "ended 1", "accepted 1");
+        // Turns are checked in order, so the first one is done by now.
+        device.SpeakersOnly = false;
+        test.Play(1, true);
+        test.Play(2.2, false);
+        await test.ExpectAsync("possible 2", "confirmed 2", "ended 2", "accepted 2");
+        test.ExpectNothing();
+    }
+
+    [Fact]
+    public async Task AnEchoOfAWholeReplyStaysShortEnoughForTheCheckAtItsEnd()
+    {
+        var asked = new List<double>();
+        var device = new Device { SpeakersOnly = true, Again = seconds => { asked.Add(seconds); return () => new(new float[16_000], []); } };
+        using var test = new Session(device);
+        await test.StartAsync(model: "m");
+        var heard = device.AfterSamples(33 * 16_000);
+        test.Play(30, true);
+        test.Play(4, false);
+        await heard;
+        Assert.InRange(Assert.Single(asked), 9, 14.9);
+        Assert.Null(test.Recognized);
+        test.ExpectNothing();
+    }
+
+    [Fact]
+    public async Task HeadphonesSkipSpeakerComparison()
+    {
+        using var test = new Session(new Device { SpeakersOnly = true });
+        await test.StartAsync(model: "m", headphones: true);
+        Assert.Null(test.Device.Played);
+        test.Play(1, true);
+        test.Play(2.2, false);
+        await test.ExpectAsync("possible 1", "confirmed 1", "ended 1", "accepted 1");
     }
 
     /// <summary>Tones that each get louder and quieter in their own way, as in speech.</summary>
@@ -327,30 +439,182 @@ public class FreeMicTests
     }
 
     [Fact]
-    public async Task SpeakerSoundThatWindowsDoesNotRemoveIsNeverSent()
+    public async Task AnOngoingSpeakerEchoCannotEraseOrJoinAnEarlierQuestion()
     {
         using var test = new Session(new Device());
-        await test.StartAsync();
-        test.Play(1, false);
+        await test.StartAsync(model: "m");
+        var person = Voice(2, 0.6);
         var video = Voice(1, 3);
-        test.Device.Audible = true;
-        test.PlayOver(video, Echo(video));
-        // Found out during the sentence, and from then on it waits for the speakers.
-        await test.ExpectAsync("possible 1", "confirmed 1", "rejected 1 speaker audio", "paused");
-        test.Play(1, true);
-        test.Device.Audible = false;
-        await Task.Delay(700);
-        test.Play(1, true);
+        float[] speakers = [.. new float[person.Length], .. video];
+        float[] microphone = [.. person, .. Echo(video)];
+        const int split = 17 * 1600;
+        test.PlayOver(speakers[..split], microphone[..split]);
+        await test.ExpectAsync("possible 1", "confirmed 1", "ended 1", "accepted 1");
+        Assert.Equal(person[..8000], test.Recognized![..8000]);
+        Assert.All(test.Recognized![12000..], sample => Assert.Equal(0f, sample));
+
+        test.PlayOver(speakers[split..], microphone[split..]);
         test.Play(2.2, false);
-        await test.ExpectAsync("resumed", "possible 2", "confirmed 2", "ended 2", "accepted 2");
+        await test.ExpectAsync("possible 2", "confirmed 2", "rejected 2 speaker audio",
+            "possible 3", "confirmed 3", "rejected 3 speaker audio");
         test.ExpectNothing();
     }
 
     [Fact]
-    public async Task AShortEchoIsDroppedAndASecondOneProvesIt()
+    public async Task ShortEchoAndImmediateSpeechAreSeparatedAtTheEndOfATurn()
     {
         using var test = new Session(new Device());
-        await test.StartAsync();
+        await test.StartAsync(model: "m");
+        var alert = Voice(1, 0.65);
+        var person = Voice(2, 0.6);
+        var heard = Echo(alert);
+        test.PlayOver(alert, [.. heard, .. person]);
+        test.Play(2.2, false);
+        await test.ExpectAsync("possible 1", "confirmed 1", "ended 1", "accepted 1");
+        Assert.All(test.Recognized![3000..9000], sample => Assert.Equal(0f, sample));
+        Assert.Equal(person[2000..], test.Recognized![(heard.Length + 2000)..(heard.Length + person.Length)]);
+    }
+
+    [Fact]
+    public async Task ARealEchoIsRejectedAndEveryDropHasADurationAndReason()
+    {
+        using var test = new Session(new Device());
+        test.Mic.PhoneState = () => "app=background power=on mic=open";
+        await test.StartAsync(model: "m");
+        var lines = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        void Record(LogLevel level, string line) => lines.Enqueue(line);
+        Log.Written += Record;
+        try
+        {
+            var video = Voice(1, 1);
+            test.PlayOver(video, Echo(video));
+            test.Play(2.2, false);
+            await test.ExpectAsync("possible 1", "confirmed 1", "rejected 1 speaker audio");
+            Assert.Null(test.Recognized);
+            test.Play(0.2, true);
+            test.Play(2.2, false);
+            await test.ExpectAsync("possible 2", "rejected 2");
+            test.Transcript = "Um...";
+            test.Play(1, true);
+            test.Play(2.2, false);
+            await test.ExpectAsync("possible 3", "confirmed 3", "ended 3", "rejected 3");
+            Assert.Contains(lines, line => line.StartsWith("Free mic utterance 1 seconds=") && line.Contains("ignored: speaker audio (end of speech)"));
+            Assert.Contains(lines, line => line.StartsWith("Free mic utterance 2 seconds=") && line.Contains("ignored: too little speech"));
+            Assert.Contains(lines, line => line.StartsWith("Free mic utterance 3 seconds=") && line.Contains("ignored: empty, short or filler transcript"));
+            // Each decision tells whether the PC was playing, and what the phone was doing.
+            const string where = "route=test app=background power=on mic=open";
+            Assert.Contains(lines, line => line.StartsWith("Free mic possible id=1 ") && line.Contains($"playback=on {where}"));
+            Assert.Contains(lines, line => line.StartsWith("Free mic utterance 1 ") && line.Contains($"playback=on {where} ignored"));
+            Assert.Contains(lines, line => line.StartsWith("Free mic utterance 3 ") && line.Contains($"playback=off {where} ignored"));
+            Assert.DoesNotContain(lines, line => line.Contains(test.Transcript));
+            test.Transcript = "Open the synthetic page";
+            test.Play(1, true);
+            test.Play(2.2, false);
+            await test.ExpectAsync("possible 4", "confirmed 4", "ended 4", "accepted 4");
+            Assert.Contains(lines, line => line.StartsWith("Free mic utterance 4 ") && line.Contains(" accepted ") && line.EndsWith($"playback=off {where}"));
+            Assert.DoesNotContain(lines, line => line.Contains(test.Transcript));
+        }
+        finally { Log.Written -= Record; }
+    }
+
+    [Theory]
+    // The levels say that somebody speaks each time. Only the words tell the video from the user.
+    [InlineData("two thousand so what", "so what should we do", "so what should we do", true, "rejected 1 speaker audio")]
+    [InlineData("", "", "so what should we do", true, "rejected 1 speaker audio")]
+    [InlineData("so what should we do", "", "last year so what should we do", true, "rejected 1 speaker audio")]
+    [InlineData("so what open this file", "please open this file", "so what should we do", true, "accepted 1")]
+    [InlineData("please open this file", "please open this file", "", true, "accepted 1")]
+    [InlineData("yes", "yes", "so what should we do yes", true, "accepted 1")]
+    // Another language while the PC is silent.
+    [InlineData("", "", "", false, "accepted 1")]
+    [InlineData("so what should we do", null, "so what should we do", true, "accepted 1")]
+    public async Task WordsThatThePcPlaysAreNotTheUsers(string first, string? cleaned, string video, bool plays, string expected)
+    {
+        float[] voice = [.. new float[16_000], .. Voice(2, 0.4), .. new float[16_000]], played = [0.5f];
+        using var test = new Session(new Device { Again = _ => plays ? () => new(voice, played) : null })
+        {
+            Transcript = first,
+            Other = audio => audio == played ? video : audio != voice ? null : cleaned ?? throw new InvalidOperationException("test"),
+        };
+        await test.StartAsync(check: "m");
+        test.Play(1, true);
+        test.Play(2.2, false);
+        await test.ExpectAsync("possible 1", "confirmed 1", "ended 1", expected);
+        test.ExpectNothing();
+    }
+
+    [Theory]
+    [InlineData("echo", "rejected 1 speaker audio")]
+    [InlineData("person", "accepted 1")]
+    [InlineData("error", "accepted 1")]
+    [InlineData("silent speakers", "accepted 1")]
+    public async Task ATurnIsOnlyDroppedWhenASecondPassLeavesNoSpeech(string left, string expected)
+    {
+        var asked = 0.0;
+        using var test = new Session(new Device
+        {
+            Again = seconds =>
+            {
+                asked = seconds;
+                return left switch
+                {
+                    "echo" => () => new(new float[(int)(seconds * 16_000)], []),
+                    "person" => () => new([.. new float[16_000], .. Voice(2, 0.4), .. new float[16_000]], []),
+                    "error" => () => throw new InvalidOperationException("test"),
+                    _ => null,
+                };
+            }
+        });
+        await test.StartAsync(model: "m");
+        test.Play(1, true);
+        test.Play(2.2, false);
+        await test.ExpectAsync("possible 1", "confirmed 1", "ended 1", expected);
+        Assert.Equal(expected.StartsWith("rejected"), test.Recognized == null);
+        Assert.InRange(asked, 3.2, 3.6);
+        test.ExpectNothing();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OngoingPlaybackEchoIsRejectedEvenWithoutActiveAec(bool cancelsEcho)
+    {
+        using var test = new Session(new Device { CancelsEcho = cancelsEcho });
+        await test.StartAsync(model: "m");
+        var video = Voice(1, 3);
+        test.PlayOver(video, Echo(video));
+        await test.ExpectAsync("possible 1", "confirmed 1", "rejected 1 speaker audio");
+        test.Play(2.2, false);
+        await test.ExpectAsync("possible 2", "confirmed 2", "rejected 2 speaker audio");
+        Assert.Null(test.Recognized);
+        test.ExpectNothing();
+    }
+
+    [Fact]
+    public async Task SpeechInTheSameBlockAsAProvenEchoIsNotDiscarded()
+    {
+        using var test = new Session(new Device());
+        await test.StartAsync(model: "m");
+        var video = Voice(1, 1.65);
+        var reflected = Echo(video);
+        var person = Voice(2, 1);
+        // Cross the mid-speech echo check inside the block that also carries the user's words.
+        const int split = 17 * 1600;
+        test.PlayOver(video, reflected[..split]);
+        await test.ExpectAsync("possible 1", "confirmed 1");
+        var send = await test.Device.Samples.Task;
+        send([.. reflected[split..], .. person]);
+        test.Play(2.2, false);
+        await test.ExpectAsync("rejected 1 speaker audio", "possible 2", "confirmed 2", "ended 2", "accepted 2");
+        Assert.True(test.Recognized.AsSpan().IndexOf(person) >= 0);
+        test.ExpectNothing();
+    }
+
+    [Fact]
+    public async Task RepeatedEchoDoesNotBlockSpeechOverUnrelatedPlayback()
+    {
+        using var test = new Session(new Device());
+        await test.StartAsync(model: "m");
         test.Play(1, false);
         for (var id = 1; id <= 2; id++)
         {
@@ -359,9 +623,11 @@ public class FreeMicTests
             test.Play(2.2, false);
             await test.ExpectAsync($"possible {id}", $"confirmed {id}", $"rejected {id} speaker audio");
         }
-        test.Device.Audible = true;
-        test.Play(1, true);
-        await test.ExpectAsync("paused");
+        var person = Voice(3, 1);
+        test.PlayOver(Voice(4, 1), person);
+        test.Play(2.2, false);
+        await test.ExpectAsync("possible 3", "confirmed 3", "ended 3", "accepted 3");
+        Assert.True(test.Recognized.AsSpan().IndexOf(person) >= 0);
         test.ExpectNothing();
     }
 
@@ -370,7 +636,7 @@ public class FreeMicTests
     [InlineData(6)]
     public async Task APersonIsHeardWhileTheSpeakersPlaySomethingElse(double seconds)
     {
-        using var test = new Session(new Device { Audible = true });
+        using var test = new Session(new Device());
         await test.StartAsync();
         test.Play(1, false);
         var video = Voice(1, seconds);
@@ -380,19 +646,6 @@ public class FreeMicTests
         test.Play(3.2, false);
         await test.ExpectAsync("possible 1", "confirmed 1", "ended 1", "accepted 1");
         test.ExpectNothing();
-    }
-
-    [Fact]
-    public async Task ItWaitsForTheSpeakersWhileTheirSoundCannotBeCompared()
-    {
-        using var test = new Session(new Device { Audible = true, MonitorReady = false });
-        await test.StartAsync();
-        test.Play(1, true);
-        await test.ExpectAsync("paused");
-        // Other sound may go on: it can be compared again.
-        test.Device.MonitorReady = true;
-        test.Play(1, true);
-        await test.ExpectAsync("resumed", "possible 1", "confirmed 1");
     }
 
     [Fact]

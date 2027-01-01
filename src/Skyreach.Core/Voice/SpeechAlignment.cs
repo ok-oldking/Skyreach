@@ -8,11 +8,11 @@ internal static class SpeechAlignment
 {
     private static readonly TimeSpan Limit = TimeSpan.FromSeconds(30);
 
-    public static async Task<IReadOnlyList<SpokenWord>> AlignAsync(Func<HttpContent, CancellationToken, Task<HttpResponseMessage>> post, string model, string text, float[] audio, int rate, CancellationToken ct)
+    public static async Task<IReadOnlyList<SpokenWord>> AlignAsync(Func<HttpContent, CancellationToken, Task<HttpResponseMessage>> post, string model, string text, float[] audio, int rate, CancellationToken ct, string? language = null)
     {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
         limit.CancelAfter(Limit);
-        text = SpeechText.PrepareForTts(text);
+        text = SpeechText.PrepareForTts(text, language);
         var file = new ByteArrayContent(Wav.Encode(audio, rate));
         file.Headers.ContentType = new("audio/wav");
         using var form = new MultipartFormDataContent { { new StringContent(model), "model" }, { new StringContent(Language(text)), "language" }, { new StringContent(text), "text" }, { file, "file", "speech.wav" } };

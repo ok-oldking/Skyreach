@@ -1,5 +1,6 @@
 using System.Collections.Specialized;
 using System.Text.Json.Nodes;
+using Avalonia.Threading;
 using CommunityToolkit.Mvvm.Input;
 using Skyreach.App.Services;
 using Skyreach.Core.Chat;
@@ -28,7 +29,7 @@ public sealed partial class OverlayViewModel
     public bool HasPhoneAudioControl => _connectedPhones.Count != 0;
     public VirtualMicPanel MicPanel => _host.MicPanel;
     internal PhoneSpeech? AudioOwner => _phoneAudio;
-    internal bool HasPendingCapture => IsDictating || FreeMicHearing || _freeTurns.Count > 0;
+    internal bool HasPendingCapture => !UserIsQuiet;
     internal void ResumeFreeMic()
     {
         if (!MissingSpeechModel && !FreeMicOn) StartFreeMic();
@@ -40,43 +41,69 @@ public sealed partial class OverlayViewModel
         BeginRelease(phone);
     }
 
-    internal void RestoreBeforeMic(PhoneSpeech? previous, bool free)
+    internal void RestoreBeforeMic(PhoneSpeech previous, bool free) => ChangeRoute(() =>
     {
-        if (previous != null && _connectedPhones.Contains(previous))
-        {
-            RouteAudio(previous);
-            if (free) previous.SetFreeMic(true);
-        }
-        else if (free && PcAudio) ResumeFreeMic();
-    }
+        if (!_connectedPhones.Contains(previous)) return;
+        RouteAudio(previous);
+        if (free) previous.SetFreeMic(true);
+    });
 
-    public bool CanSwitchAudio => !MicPanel.BlocksSwitch && !_releasing && ShownPhone is { SupportsRelease: true };
+    public bool CanSwitchAudio => !_releasing && ShownPhone is { SupportsRelease: true };
     private PhoneSpeech? _nextPhone;
-    internal PhoneSpeech? ShownPhone => _phoneAudio ?? _connectedPhones.FirstOrDefault();
+    internal PhoneSpeech? ShownPhone => _phoneAudio ?? MicPanel.SourcePhone ?? _connectedPhones.FirstOrDefault();
     internal IReadOnlyList<PhoneSpeech> ConnectedPhones => _connectedPhones;
-    private bool _lastAndroid;
-    public bool AndroidPhone => ShownPhone?.IsAndroid ?? _lastAndroid;
-    public Controls.PhoneIndicator PhoneIndicator => new(AndroidPhone, !HasPhoneAudioControl, PcAudio, SwitchingAudio);
     public bool SwitchingAudio => _releasing;
-    public string AudioStatus => _releasing ? T("Switching…") : PcAudio ? T("Computer audio") : T("Phone audio");
-    private string PhoneStatus => ShownPhone is { } phone
-        ? T("Connected to {0} · {1}", phone.DeviceName, AudioStatus)
-        : T("Phone disconnected · Computer audio");
-    public bool CanUseMic => !MicPanel.Pending || IsDictating;
-    public string DictateTip => CanUseMic ? T("Dictate (click again to stop)") : MicPanel.Status;
-    public string PhoneAudioTip => !HasPhoneAudioControl ? PhoneStatus :
-        _releasing ? T("Switching from phone to computer audio…") :
-        MicPanel.BlocksSwitch ? PhoneStatus + "\n" + T("Stop the virtual microphone before switching phone audio") :
-        !CanSwitchAudio ? PhoneStatus + "\n" + T("Update Skyreach Client on the phone.") : PhoneStatus + "\n" +
-        (PcAudio ? T("Switch microphone and speaker to phone") : T("Switch microphone and speaker to computer"));
-    public string PetTip => PhoneStatus + "\n" +
-        T("Right-click to choose the microphone and speaker") + "\n" + T("Scroll to resize the pet");
+    public string PlaybackLabel => _releasing ? T("Switching…") : MicPanel.Requested && ReadingOnPhone ? T("iPhone playback") :
+        PcAudio || PhoneOnPc ? T("PC playback") : T("Phone mic + audio");
+    public string AudioStatus => _releasing ? T("Switching…") : !PcAudio ? PhoneOnPc ? T("{0} → PC", _phoneAudio?.Kind ?? T("Phone")) : T("Phone audio") :
+        MicPanel.Requested ? MicPanel.InputLabel + " · " + PlaybackLabel : T("Computer audio");
+    public bool CanUseMic => !MicPanel.Waiting || IsDictating;
     internal bool RecordingNow => IsDictating || _phoneAudio?.Recording == true;
 
-    internal void SelectAudio(PhoneSpeech? target)
+    private int _routeChanges;
+    /// <summary>The route is between two states that no phone may act on.</summary>
+    internal bool RouteChanging => _routeChanges > 0;
+
+    /// <summary>
+    /// A phone only learns of the result. It closes its microphone as soon as the PC seems to have the audio, and iOS does not let it open
+    /// the microphone again in the background.
+    /// </summary>
+    internal T ChangeRoute<T>(Func<T> change)
     {
-        if (MicPanel.BlocksSwitch || _releasing || target == _phoneAudio || target is { SupportsRelease: false } ||
+        _routeChanges++;
+        try { return change(); }
+        finally
+        {
+            if (--_routeChanges == 0)
+                foreach (var phone in _connectedPhones.ToArray()) phone.NotifyAudio();
+        }
+    }
+
+    internal void ChangeRoute(Action change) => ChangeRoute(() => { change(); return true; });
+
+    internal void SelectAudio(PhoneSpeech? target) => ChangeRoute(() => MoveAudio(target));
+
+    private void MoveAudio(PhoneSpeech? target)
+    {
+        if (_releasing) return;
+        if (target == _phoneAudio)
+        {
+            // The phone keeps its audio, but no longer waits to become a virtual microphone.
+            if (target != null && (MicPanel.Requested || MicPanel.Active))
+            {
+                LeaveVirtual(target);
+                ShowAudio();
+            }
+            return;
+        }
+        if (target is { SupportsRelease: false } ||
             target != null && !_connectedPhones.Contains(target)) return;
+        if (MicPanel.Busy && !RecordingNow)
+        {
+            ShowError("Waiting for the current recording to finish…");
+            return;
+        }
+        if (MicPanel.Requested || MicPanel.Active) LeaveVirtual(target);
         if (_phoneAudio == null)
         {
             if (target != null) ChooseAudio(target, "phone");
@@ -87,7 +114,22 @@ public sealed partial class OverlayViewModel
         ChooseAudio(_phoneAudio, "pc");
     }
 
-    internal string Owner(PhoneSpeech phone) => _phoneAudio == null ? "pc" :
+    private void LeaveVirtual(PhoneSpeech? target)
+    {
+        _host.Store.Update(s =>
+        {
+            s.AudioChoices.SuspendVirtual();
+            s.AudioChoices.Owner = target == null ? "pc" : "phone";
+            s.AudioChoices.Device = (target ?? _phoneAudio)?.Device;
+        });
+        MicPanel.ClearVirtual();
+    }
+
+    /// <summary>The phone is already releasing its audio. Leave it on the PC afterwards.</summary>
+    internal void ReleaseToPc() => _nextPhone = null;
+
+    // As the virtual microphone it only plays. The PC still has the audio and reads through it.
+    internal string Owner(PhoneSpeech phone) => _phoneAudio == null ? MicPanel.Speaker == phone ? "phone" : "pc" :
         _phoneAudio != phone ? "other" : _releasing ? "releasing" : "phone";
 
     internal void PhonePresence(PhoneSpeech phone, bool connected)
@@ -96,20 +138,38 @@ public sealed partial class OverlayViewModel
         if (connected)
         {
             _connectedPhones.Add(phone);
+            PollDevices();
             var saved = Settings.AudioChoices;
-            if (phone.SyncChoices && phone.Selected) ApplySavedAudio(phone);
+            if (phone.SyncChoices && phone.Selected) ApplySavedAudio(phone, reconnecting: true);
             else if (_connectedPhones.Count == 1 && !phone.ChosePc && !MicPanel.Active &&
-                     saved.Virtual != true && (saved.Owner == null || !phone.SyncChoices && saved.Device == null)) RouteAudio(phone);
+                     saved.Virtual != true && (saved.Owner == null || !phone.SyncChoices && saved.Device == null && saved.Virtual == null)) RouteWhenQuiet(phone);
             else ShowAudio();
         }
         else
         {
-            _lastAndroid = phone.IsAndroid;
             _connectedPhones.Remove(phone);
             if (_nextPhone == phone) _nextPhone = null;
             if (_phoneAudio == phone) RouteAudio(_nextPhone);
             else ShowAudio();
         }
+    }
+
+    // A hello can arrive halfway through dictation. Only this live connection may
+    // take priority afterwards, and a newer manual route supersedes its claim.
+    private void RouteWhenQuiet(PhoneSpeech phone)
+    {
+        if (!HasPendingCapture) { RouteAudio(phone); return; }
+        ShowAudio();
+        var peer = phone.Connection;
+        var epoch = AudioEpoch;
+        DispatcherTimer.Run(() =>
+        {
+            if (_host.IsClosing || phone.Connection != peer || AudioEpoch != epoch ||
+                MicPanel.Active || MicPanel.Requested || Settings.AudioChoices is { Owner: "pc", Virtual: false }) return false;
+            if (HasPendingCapture) return true;
+            RouteAudio(phone);
+            return false;
+        }, TimeSpan.FromMilliseconds(150));
     }
 
     internal string? ChooseAudio(PhoneSpeech phone, string action)
@@ -123,12 +183,10 @@ public sealed partial class OverlayViewModel
         if (action.StartsWith("mic.", StringComparison.Ordinal)) return MicPanel.Control(phone, action);
         if (action == "released" && _releasing && _phoneAudio == phone)
         {
-            RouteAudio(_nextPhone);
-            MicPanel.Advance();
-            if (_phoneAudio == null && phone.SyncChoices && phone.Selected) ApplySavedAudio(phone);
+            FinishRelease(phone);
             return null;
         }
-        if (MicPanel.BlocksSwitch || _releasing) return "busy";
+        if (MicPanel.Active || _releasing) return "busy";
         if (action == "phone" && _phoneAudio == null)
         {
             SaveRoute(phone, "phone");
@@ -149,10 +207,31 @@ public sealed partial class OverlayViewModel
         AudioEpoch = Guid.NewGuid().ToString("N");
         phone.EnableAudio(false);
         ShowAudio();
+        var epoch = AudioEpoch;
+        DispatcherTimer.RunOnce(() =>
+        {
+            if (_host.IsClosing || !_releasing || _phoneAudio != phone || AudioEpoch != epoch) return;
+            Log.Warning("The phone did not confirm that it released the audio. The switch goes on without it.");
+            FinishRelease(phone);
+        }, ReleaseLimit);
     }
 
-    private void RouteAudio(PhoneSpeech? next)
+    /// <summary>A phone that never answers must not block the microphone mode and every device for good.</summary>
+    internal TimeSpan ReleaseLimit = TimeSpan.FromSeconds(10);
+
+    private void FinishRelease(PhoneSpeech phone)
     {
+        RouteAudio(_nextPhone);
+        MicPanel.Advance();
+        if (_phoneAudio == null && phone.SyncChoices && phone.Selected) ApplySavedAudio(phone);
+    }
+
+    private void RouteAudio(PhoneSpeech? next) => ChangeRoute(() => TakeRoute(next));
+
+    private void TakeRoute(PhoneSpeech? next)
+    {
+        _holding = false;
+        _remoteTalk = null;
         _releasing = false;
         _nextPhone = null;
         if (next != null) next.ChosePc = false;
@@ -167,8 +246,8 @@ public sealed partial class OverlayViewModel
             CancelTalking();
             if (Dictation == DictationPhase.Finishing) CancelDictation("");
         }
-        _host.SetPcAudio(next == null);
-        _host.Platform.Hotkeys.SetTalkBlocked(next != null);
+        _host.SetAudioOwner(next);
+        _host.Platform.Hotkeys.SetTalkBlocked(FreeMicOn);
         next?.EnableAudio(true);
         if (next is { SyncChoices: true, Selected: true } && Settings.AudioChoices is { Owner: "phone", Free: true, Virtual: not true, FreeOnVirtual: false })
             next.SetFreeMic(true);
@@ -177,21 +256,19 @@ public sealed partial class OverlayViewModel
 
     private void ShowAudio()
     {
+        MicPanel.RouteReading();
+        RefreshScene();
         MicPanel.Refresh();
         OnPropertyChanged(nameof(PcAudio));
         OnPropertyChanged(nameof(ReadAloudTip));
         OnPropertyChanged(nameof(FreeMicTip));
         OnPropertyChanged(nameof(FreeMicSelected));
         OnPropertyChanged(nameof(CanUseMic));
-        OnPropertyChanged(nameof(DictateTip));
         OnPropertyChanged(nameof(ComposerHint));
         OnPropertyChanged(nameof(HasPhoneAudioControl));
         OnPropertyChanged(nameof(CanSwitchAudio));
-        OnPropertyChanged(nameof(PhoneIndicator));
-        OnPropertyChanged(nameof(AndroidPhone));
         OnPropertyChanged(nameof(SwitchingAudio));
-        OnPropertyChanged(nameof(PetTip));
-        OnPropertyChanged(nameof(PhoneAudioTip));
+        OnPropertyChanged(nameof(PlaybackLabel));
         OnPropertyChanged(nameof(AudioStatus));
         foreach (var phone in _connectedPhones) phone.NotifyAudio();
     }
@@ -217,7 +294,8 @@ public sealed partial class OverlayViewModel
     }
 
     /// <summary>Like a message from the box or from speech here. Returns an error code of the phone protocol, or null.</summary>
-    internal string? SendFromPhone(PhoneOrigin origin, string text, byte[]? audio = null, string? heard = null, bool freeMic = false)
+    internal string? SendFromPhone(PhoneOrigin origin, string text, byte[]? audio = null, string? heard = null, bool freeMic = false,
+        string? transcript = null)
     {
         text = text.Trim();
         if (InSetup) return "unavailable";
@@ -232,8 +310,9 @@ public sealed partial class OverlayViewModel
         Log.Info($"Send requested by a phone tab={tab.Id} characters={text.Length}");
         var request = new ChatRequest(tab.Id, text, [], audio, freeMic)
         {
-            Origin = origin, Heard = heard, Stamp = Submission(text, origin.Input == "voice" || audio != null, freeMic)
+            Origin = origin, Heard = heard, Transcript = transcript, Stamp = Submission(text, origin.Input == "voice" || audio != null, freeMic)
         };
+        if (HandleGuideEdit(request)) return null;
         if (!IsReplyPending) StartReply(request);
         else if (origin.Input == "voice") _ = SteerAsync(request);
         else
@@ -306,7 +385,11 @@ public sealed partial class OverlayViewModel
             using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(40));
             try { _models[app] = await Task.Run(() => _host.Agents.ModelsAsync(app, false, limit.Token), limit.Token); }
             // An agent that is not installed has none.
-            catch (Exception error) { Log.Debug($"The models of {app} could not be read for a phone ({error.GetType().Name})"); }
+            catch (Exception error)
+            {
+                if (app == ChatProviders.DeepSeekHarness.App) _models.Remove(app);
+                Log.Debug($"The models of {app} could not be read for a phone ({error.GetType().Name})");
+            }
         }
 
         // ---- Messages
@@ -323,16 +406,16 @@ public sealed partial class OverlayViewModel
                 if (origin.ClientId != null) json["clientId"] = origin.ClientId;
             }
             if (message.Task is { } task) json["report"] = Report(_host.Agents.ReviewedReport(task));
-            var text = message.Text.Length == 0 && message.Attachments.Count > 0 ? Attachment.Names(message.Attachments) : message.Text;
+            var text = message.Text.Length == 0 && message.Attachments.Count > 0 ? Attachment.Names(message.Attachments) : message.IsReply && !message.IsApproval ? Core.Localization.ProductName.Assistant(message.Text) : message.Text;
             return new(Id(index), text.Length > MostCharacters ? text[..MostCharacters] + "…" : text, status, json);
         }
 
         private static JsonObject Report(TaskReport report) => new()
         {
             ["id"] = report.Id, ["title"] = report.Title,
-            ["stage"] = report.IsHere ? "working" : report.IsPrompt ? "needsUser" : report.IsUnresolved ? "unresolved" : report.IsDone ? "completed" : report.IsStopped ? "stopped" : report.IsUnverified ? "unverified" : "failed",
+            ["stage"] = report.IsHere ? "working" : report.IsPrompt ? "needsUser" : report.IsUnresolved ? "unresolved" : report.IsDone ? "completed" : report.IsStopped ? "stopped" : report.IsIncomplete || report.IsUnverified ? "unverified" : "failed",
             ["agent"] = report.App, ["project"] = report.Project, ["owner"] = report.Work?.Owner, ["disposition"] = report.Disposition, ["reviewedBy"] = report.ReviewedBy,
-            ["detail"] = report.Problem.Length > 0 ? UserErrors.Explain(report.Problem, report.App) : report.Attention ?? ""
+            ["detail"] = report.Problem.Length > 0 ? UserErrors.Explain(report.Problem, report.App) : report.Disposition == "archived" ? ReviewedLabel(report) : report.VisibleAttention ?? ""
         };
 
         /// <summary>The conversation from an index on, with the question and the reply that are not part of the history yet.</summary>
@@ -345,7 +428,7 @@ public sealed partial class OverlayViewModel
             if (_vm.HasPrompt)
                 list.Add(Message(count++, new ChatMessage(_vm.PromptIsReport ? ChatMessage.ReportRole : "user", _vm.DisplayPrompt) { Attachments = _vm.PromptAttachments, Task = _vm.PromptTask }));
             if (_vm.ReplyText.Length > 0)
-                list.Add(Message(count, new ChatMessage("assistant", _vm.ReplyText), _vm.IsReplyPending ? "streaming" : _vm._continueStopped ? "stopped" : _vm.CanContinue ? "interrupted" : "complete"));
+                list.Add(Message(count, new ChatMessage("assistant", _vm.ReplyText) { IsApproval = _vm.IsApprovalReply }, _vm.IsReplyPending ? "streaming" : _vm._continueStopped ? "stopped" : _vm.CanContinue ? "interrupted" : "complete"));
             return list;
         }
 
@@ -409,6 +492,7 @@ public sealed partial class OverlayViewModel
         internal static string StageOf(AgentTaskView task) => task.Stage switch
         {
             AgentTaskStage.Unconfirmed => task.Ended == null ? "needsUser" : "unverified",
+            AgentTaskStage.Unfinished => "unverified",
             AgentTaskStage.NoLongerFollowed => "stopped",
             var stage => char.ToLowerInvariant(stage.ToString()[0]) + stage.ToString()[1..]
         };
@@ -420,7 +504,7 @@ public sealed partial class OverlayViewModel
             if ((_vm.ReadTask ?? _host.Agents.Read)(id) is { } content) return Detail(content.Request, content.Text, content.IsResult);
             // Skyreach may no longer have it, but the report in the conversation says it all.
             var report = _vm.History.Select(m => m.Task).Append(_vm.PromptTask).LastOrDefault(t => t?.Id == id);
-            return report == null ? null : Detail(report.Request, report.Result, (report.IsDone || report.IsUnresolved) && report.Result.Length > 0);
+            return report == null ? null : Detail(report.Request, report.Result, (report.IsDone || report.IsIncomplete || report.IsUnresolved) && report.Result.Length > 0);
         }
 
         public string? TaskAction(string id, string action)
@@ -462,14 +546,15 @@ public sealed partial class OverlayViewModel
                 {
                     if (models.All(m => (string?)m!["id"] != id)) models.Add(new JsonObject { ["id"] = id, ["name"] = name, ["efforts"] = new JsonArray(efforts.Select(e => (JsonNode)JsonValue.Create(e)).ToArray()) });
                 }
-                Add("", T("Default"), list?.AnyEfforts ?? []);
+                var dsh = provider == ChatProviders.DeepSeekHarness;
+                if (!dsh || list?.DefaultAvailable == true) Add("", T("Default"), list?.AnyEfforts ?? []);
                 if (list != null)
                 {
                     foreach (var tier in AgentModels.TierNames)
                         if (list.Tiers.TryGetValue(tier, out var model)) Add(AgentModels.OfTier(tier), AgentModelPicker.Title(new ModelOption(AgentModels.OfTier(tier), model.Name)), model.Efforts);
                     foreach (var model in list.Models) Add(model.Id, model.Name, model.Efforts);
                 }
-                if (choice.Model.Length > 0) Add(choice.Model, AgentModels.Tier(choice.Model) is { } chosenTier ? AgentModelPicker.TierName(chosenTier) : choice.Model, choice.Effort.Length > 0 ? [choice.Effort] : []);
+                if (!dsh && choice.Model.Length > 0) Add(choice.Model, AgentModels.Tier(choice.Model) is { } chosenTier ? AgentModelPicker.TierName(chosenTier) : choice.Model, choice.Effort.Length > 0 ? [choice.Effort] : []);
                 var now = DateTime.UtcNow;
                 var limits = (_vm.UsageOf(provider.App)?.Limits?.Limits ?? []).Where(l => l.Resets == null || l.Resets > now).Select(l =>
                 {

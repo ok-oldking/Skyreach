@@ -9,7 +9,10 @@ public interface IMicrophone
     /// <summary>Null when the system has no way for it.</summary>
     IVirtualMicrophone? VirtualMic => null;
 
-    /// <summary>Start recording from the named device, or the default one when the name is empty or not found.</summary>
+    /// <summary>The current default input, if the platform reports changes to it.</summary>
+    MicrophoneDevice? DefaultInput => null;
+
+    /// <summary>Record from the named device. Only an empty name selects the default.</summary>
     IMicrophoneRecording Start(string deviceName);
 
     /// <summary>
@@ -55,6 +58,11 @@ public sealed record VoiceClarityInfo(VoiceClarityStatus Status, MicrophoneDevic
 /// <param name="Id">The system's ID of the device. It can change when a device is plugged in elsewhere; the name then finds it.</param>
 public sealed record MicrophoneDevice(string Id, string Name);
 
+/// <summary>The same seconds, both as 16 kHz mono.</summary>
+/// <param name="Voice">The microphone without the sound of the speakers.</param>
+/// <param name="Played">What the speakers played.</param>
+public sealed record SpeakerCheck(float[] Voice, float[] Played);
+
 public interface IMicrophoneStream : IDisposable
 {
     /// <summary>The device actually listening.</summary>
@@ -63,8 +71,23 @@ public interface IMicrophoneStream : IDisposable
     /// <summary>The system says that it removes the sound of the speakers from this stream. Some devices report this and remove nothing.</summary>
     bool CancelsEcho { get; }
 
-    /// <summary>A software filter may acquire or lose its first aligned playback packet after opening.</summary>
-    bool MayCancelEcho => CancelsEcho;
+    /// <summary>For the log, which way the sound takes: "pc", "virtual", "phone-pc" (phone microphone, PC speakers) or "phone-phone". Null when not known.</summary>
+    string? Route => null;
+
+    /// <summary>Recent capture processing statistics only, without speech or samples.</summary>
+    string? EchoDiagnostics => null;
+
+    /// <summary>
+    /// The last moments were no louder than the speakers alone usually are in this microphone. False when somebody talks and
+    /// when it is not known, such as while nothing plays or without the sound of the speakers to compare. Costs nothing.
+    /// </summary>
+    bool SpeakersOnly => false;
+
+    /// <summary>
+    /// The last seconds once more, with the sound of the speakers removed by a filter that has heard all of them before. It
+    /// takes a moment, so it runs later. Null when the speakers were silent, or it is too long ago.
+    /// </summary>
+    Func<SpeakerCheck>? Recheck(double seconds) => null;
 }
 
 public interface IMicrophoneRecording : IDisposable

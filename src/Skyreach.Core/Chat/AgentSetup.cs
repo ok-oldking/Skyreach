@@ -34,11 +34,30 @@ public sealed record AgentSetup(string Program, string SignIn, string Guide, Fun
         return ByExitCode(await Ask(exe, token, "login", "status"));
     }, token));
 
-    public static AgentSetup ClaudeCode { get; } = new("Claude Code CLI", "claude auth login", "https://code.claude.com/docs/en/setup", token => Try(async () =>
-        ClaudeCli.Find() is { } exe ? ByLoggedIn(await Ask(exe, token, "auth", "status", "--json")) : AgentReadiness.Missing, token));
+    public static AgentSetup ClaudeCode { get; } = ClaudeOf(null);
+
+    public static AgentSetup ClaudeOf(ClaudeAccount? account) => account is null or { IsDefault: true }
+        ? new("Claude Code CLI", "claude auth login", "https://code.claude.com/docs/en/setup", token => Try(async () =>
+            ClaudeCli.Find() is { } exe ? ByLoggedIn(await Ask(exe, token, "auth", "status", "--json")) : AgentReadiness.Missing, token))
+        : new("Claude Code CLI", account.SignInCommand, "https://code.claude.com/docs/en/setup", token => Try(async () =>
+        {
+            if (ClaudeCli.Find() is not { } exe) return AgentReadiness.Missing;
+            if (!ClaudeAccounts.Exists(account)) return AgentReadiness.SignedOut;
+            var command = ClaudeCli.Hidden(exe, Path.GetTempPath(), account);
+            foreach (var argument in (string[])["auth", "status", "--json"]) command.ArgumentList.Add(argument);
+            return ByLoggedIn(await CliProcess.RunAsync(command, Limit, token));
+        }, token));
 
     public static AgentSetup Antigravity { get; } = new("Antigravity CLI (agy)", "agy login", "https://antigravity.google/docs/getting-started", token => Try(async () =>
         AntigravityCli.Find() is { } exe ? ByExitCode(await Ask(exe, token, "login", "--status")) : AgentReadiness.Missing, token));
+
+    public static AgentSetup DeepSeekHarness { get; } = new("DeepSeek Harness", "DeepSeek Harness", "https://www.deepseek.com/", token => Try(async () =>
+    {
+        if (Dsh.DshCli.Find() is not { } exe) return AgentReadiness.Missing;
+        // The CLI has no login status command. Do not start a conversation to check credentials.
+        var help = await CliProcess.RunAsync(Dsh.DshCli.Command(exe, Path.GetTempPath(), true, false, help: true), Limit, token);
+        return help switch { null => AgentReadiness.Unusable, (0, _) => AgentReadiness.Unknown, _ => AgentReadiness.TooOld };
+    }, token));
 
     private static Task<(int Code, string Output)?> Ask(string exe, CancellationToken token, params string[] arguments) =>
         CliProcess.RunAsync(CliProcess.Command(exe, Path.GetTempPath(), arguments), Limit, token);

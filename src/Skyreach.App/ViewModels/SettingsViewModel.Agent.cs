@@ -5,22 +5,6 @@ using static Skyreach.Core.Localization.Localizer;
 
 namespace Skyreach.App.ViewModels;
 
-public sealed class SidePermissionRow(string name, SidePermission initial, Action<SidePermission> save) : ObservableObject
-{
-    private SidePermission _value = initial;
-    public string Name => name;
-    public bool Main
-    {
-        get => _value.Main;
-        set { if (SetProperty(ref _value, _value with { Main = value })) save(_value); }
-    }
-    public bool Projects
-    {
-        get => _value.Projects;
-        set { if (SetProperty(ref _value, _value with { Projects = value })) save(_value); }
-    }
-}
-
 /// <summary>One agent with its model. One of them runs the main chat.</summary>
 public sealed partial class AgentCard(ChatProvider provider, AgentModelPicker picker, AgentModelPicker side) : ObservableObject
 {
@@ -44,6 +28,14 @@ public sealed partial class AgentCard(ChatProvider provider, AgentModelPicker pi
 /// <summary>The agents, which of them runs Skyreach's main chat, and what the pages show for it.</summary>
 public sealed partial class SettingsViewModel
 {
+    [ObservableProperty] private bool _allowSideChats;
+    partial void OnAllowSideChatsChanged(bool value)
+    {
+        if (_loading) return;
+        Save(s => s.AllowSideChats = value);
+        _host.ApplySideModels();
+    }
+
     public IReadOnlyList<AgentCard> Agents { get; }
     private IEnumerable<AgentModelPicker> Pickers => Agents.SelectMany(a => new[] { a.Picker, a.SideModel });
 
@@ -57,9 +49,15 @@ public sealed partial class SettingsViewModel
     public bool TranscribesHere => !_host.UsesDirectAudio;
     public bool HasCodexVoice => _host.Chat is ICodexVoiceChat;
 
-    public string ConnectionHelp => _host.Provider == ChatProviders.Antigravity
+    public string ConnectionHelp => _host.Provider == ChatProviders.DeepSeekHarness
+        ? T("Skyreach uses the official DeepSeek Harness CLI (dsh acp). Sign in to DeepSeek Harness, choose an authorized model, then reconnect. Voice uses local transcription.")
+        : _host.Provider == ChatProviders.Antigravity
         ? T("Skyreach works through the Antigravity command line program (agy). Install or update it and sign in with “agy login”, then reconnect.")
-        : _host.Provider == ChatProviders.ClaudeCode ? T("Skyreach works through the Claude Code command line. Install or update it and sign in with “claude auth login”, then reconnect.")
+        : ClaudeAccounts.IsClaude(_host.Provider.App)
+            ? (_host.Provider.AccountId.Length > 0
+                ? T("Skyreach works through the Claude Code command line with .claude-{0}. Install or update it and sign in with “{1}”, then reconnect.",
+                    _host.Provider.AccountId, ClaudeAccounts.Unconfigured(_host.Provider.AccountId).SignInCommand)
+                : T("Skyreach works through the Claude Code command line. Install or update it and sign in with “claude auth login”, then reconnect."))
         : T("Skyreach works through the Codex CLI, your own or the one in Codex Desktop, whichever is newer. Install or update one of them and sign in, then reconnect.");
 
     public double LeastCompactAt => ChatLength.Least / 1000d;

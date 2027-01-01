@@ -19,6 +19,8 @@ public sealed class PetSprite : Control
     public static readonly StyledProperty<string> StateProperty = AvaloniaProperty.Register<PetSprite, string>(nameof(State), "idle");
     public static readonly StyledProperty<string> IdleModeProperty = AvaloniaProperty.Register<PetSprite, string>(nameof(IdleMode), "always");
     public static readonly StyledProperty<int> IdleSecondsProperty = AvaloniaProperty.Register<PetSprite, int>(nameof(IdleSeconds), 10);
+    public static readonly DirectProperty<PetSprite, string> CurrentAnimationProperty =
+        AvaloniaProperty.RegisterDirect<PetSprite, string>(nameof(CurrentAnimation), pet => pet.CurrentAnimation);
 
     private readonly DispatcherTimer _timer;
     private PetInfo? _pet;
@@ -31,6 +33,8 @@ public sealed class PetSprite : Control
     private (int X, int Y) _lastPointer;
     private DateTime _lastPointerMove = DateTime.MinValue;
     private int? _look;
+    private (int Direction, DateTime Started)? _returning;
+    private const double ReturnMilliseconds = 165;
     private int _previewRow;
     // The last two rows are a clockwise sweep of the v2 gaze poses, not timed actions.
     private static readonly int[][] PreviewDurations =
@@ -39,7 +43,15 @@ public sealed class PetSprite : Control
         .. Enumerable.Repeat(Enumerable.Repeat(120, 8).ToArray(), 2)
     ];
 
+    private static readonly string[] AnimationRows = [.. PetAnimations.All.OrderBy(action => action.Value.Row).Select(action => action.Key)];
+
     public bool PreviewActions { get; set; }
+
+    /// <summary>The time that the animation follows. Tests let it run faster.</summary>
+    internal Func<DateTime> Clock { get; set; } = () => DateTime.UtcNow;
+
+    /// <summary>The animation of the frame shown: a name in <see cref="PetAnimations.All"/>, "gaze", or empty without a pet.</summary>
+    public string CurrentAnimation { get; private set => SetAndRaise(CurrentAnimationProperty, ref field, value); } = "";
 
     public PetSprite()
     {
@@ -75,11 +87,12 @@ public sealed class PetSprite : Control
         base.OnPropertyChanged(change);
         if (change.Property == PetPathProperty && this.IsAttachedToVisualTree()) Load();
         else if (change.Property == StateProperty && DragAnimation is null) Animate(State);
-        else if (change.Property == IdleModeProperty || change.Property == IdleSecondsProperty) _idleStarted = DateTime.UtcNow;
+        else if (change.Property == IdleModeProperty || change.Property == IdleSecondsProperty) _idleStarted = Clock();
     }
 
     private void Load()
     {
+        _returning = null;
         _previewRow = 0;
         _frame = 0;
         _elapsed = 0;
@@ -91,7 +104,7 @@ public sealed class PetSprite : Control
             _pet = null;
         }
         var pet = PetCatalog.LoadSelected(PetPath);
-        if (pet is null) { _pet = null; _sheet = null; InvalidateVisual(); return; }
+        if (pet is null) { _pet = null; _sheet = null; Refresh(); return; }
         try
         {
             var sheet = new Bitmap(pet.SpritesheetPath);
@@ -102,27 +115,28 @@ public sealed class PetSprite : Control
         {
             Log.Warning($"Could not load pet {pet.SpritesheetPath}: {error.Message}");
         }
-        _lastTick = DateTime.UtcNow;
-        InvalidateVisual();
+        _lastTick = Clock();
+        Refresh();
     }
 
     private void Animate(string animation)
     {
+        _returning = null;
         if (!PetAnimations.All.ContainsKey(animation)) animation = "idle";
         if (animation != _animation)
         {
             _animation = animation;
             _frame = 0;
             _elapsed = 0;
-            if (animation == "idle") _idleStarted = DateTime.UtcNow;
+            if (animation == "idle") _idleStarted = Clock();
         }
         _look = null;
-        InvalidateVisual();
+        Refresh();
     }
 
     private void Tick()
     {
-        var now = DateTime.UtcNow;
+        var now = Clock();
         var delta = (now - _lastTick).TotalMilliseconds;
         _lastTick = now;
         if (_pet is null || !IsEffectivelyVisible) return;
@@ -139,7 +153,7 @@ public sealed class PetSprite : Control
                     _previewRow = (_previewRow + 1) % _pet.Rows;
                 }
             }
-            InvalidateVisual();
+            Refresh();
             return;
         }
         _elapsed += delta;
@@ -155,8 +169,21 @@ public sealed class PetSprite : Control
             _frame = 0;
             _elapsed = 0;
         }
+        var previous = _look;
         UpdateLook(now);
-        InvalidateVisual();
+        if (_look is not null)
+            _returning = null;
+        else if (previous is { } direction &&
+            string.Equals(_pet.Directory, PetCatalog.DefaultPetDirectory, StringComparison.OrdinalIgnoreCase))
+        {
+            // Settle into the first open-eyed idle pose before breathing resumes.
+            _returning = (direction, now);
+            _frame = 0;
+            _elapsed = 0;
+        }
+        else if (_returning is { } turn && (now - turn.Started).TotalMilliseconds >= ReturnMilliseconds)
+            _returning = null;
+        Refresh();
     }
 
     private void UpdateLook(DateTime now)
@@ -172,6 +199,13 @@ public sealed class PetSprite : Control
         if (distance <= 0 || distance >= screenHeight / 2.0) return;
         var angle = (Math.Atan2(dx, -dy) * 180 / Math.PI + 360) % 360;
         _look = (int)(angle / 22.5 + 0.5) % 16;
+    }
+
+    private void Refresh()
+    {
+        var row = CurrentFrame.Row;
+        CurrentAnimation = _pet is null ? "" : row < AnimationRows.Length ? AnimationRows[row] : "gaze";
+        InvalidateVisual();
     }
 
     internal (int Row, int Column) CurrentFrame => PreviewActions ? (_previewRow, _frame)
@@ -193,6 +227,30 @@ public sealed class PetSprite : Control
         var size = new Size(PetInfo.FrameWidth * scale, PetInfo.FrameHeight * scale);
         var target = new Rect((Bounds.Width - size.Width) / 2, Bounds.Height - size.Height, size.Width, size.Height);
         using (context.PushRenderOptions(new RenderOptions { BitmapInterpolationMode = BitmapInterpolationMode.HighQuality }))
-            context.DrawImage(_sheet, source, target);
+        {
+            if (_returning is not { } turn)
+            {
+                context.DrawImage(_sheet, source, target);
+                return;
+            }
+
+            // Only the bundled Navigator has this neck position and baked gaze angles.
+            // The eyes recenter first. Ease the head back while keeping the suit still.
+            var t = Math.Clamp((_lastTick - turn.Started).TotalMilliseconds / ReturnMilliseconds, 0, 1);
+            var remaining = (1 - t) * (1 - t);
+            var angle = turn.Direction * Math.PI / 8;
+            var tilt = Math.Sin(angle) * 4.4 * Math.PI / 180 * remaining;
+            var lift = -Math.Cos(angle) * 1.75 * scale * remaining;
+            var neck = new Vector(target.Center.X, target.Y + 94 * scale);
+            var transform = Matrix.CreateTranslation(-neck) * Matrix.CreateRotation(tilt)
+                * Matrix.CreateTranslation(neck.X, neck.Y + lift);
+            var dpi = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1;
+            var split = Math.Round((target.Y + 97 * scale) * dpi) / dpi;
+            using (context.PushClip(new Rect(0, 0, Bounds.Width, split)))
+            using (context.PushTransform(transform))
+                context.DrawImage(_sheet, source, target);
+            using (context.PushClip(new Rect(0, split, Bounds.Width, Bounds.Height - split)))
+                context.DrawImage(_sheet, source, target);
+        }
     }
 }

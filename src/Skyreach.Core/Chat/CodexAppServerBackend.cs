@@ -12,8 +12,8 @@ namespace Skyreach.Core.Chat;
 /// Messages go into the chat's queue, so an app that has the chat open runs them and
 /// shows them live. When no app picks a message up, Skyreach runs it in its own app server.
 /// </summary>
-public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat, ISteeringChat, IRecoveringChat, IAudioChat, IEarlySpeechChat, IInterimReplyChat, ITranscriptChat,
-    ICodexVoiceChat, IToolChat, IProactiveChat, IReviewingChat, ICompactingChat, IAgentRelay, IContextCompactionSource
+public sealed class CodexAppServerBackend : ILocalChatBackend, IVoiceCorrections, IModelChoiceChat, ISteeringChat, IRecoveringChat, IAudioChat, IEarlySpeechChat, IInterimReplyChat, ITranscriptChat,
+    ICodexVoiceChat, IToolChat, IProactiveChat, ICompactingChat, IAgentRelay, IContextCompactionSource, IApiUsageSource
 {
     public const string Id = "codex-app";
     public string ProviderId => Id;
@@ -23,7 +23,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
     // An app that has the chat open gets first pickup. An active writer still prevents a local resume after this window.
     internal static TimeSpan PickupWait = TimeSpan.FromSeconds(2);
     internal static TimeSpan PollInterval = TimeSpan.FromMilliseconds(350);
-    internal TimeSpan ReplyTimeout { get; init; } = TimeSpan.FromMinutes(20);
+    internal static readonly TimeSpan ReplyTimeout = TimeSpan.FromMinutes(20);
+    internal TimeProvider ReplyClock { get; init; } = TimeProvider.System;
     internal static TimeSpan QuietWait = TimeSpan.FromSeconds(30);
 
     private readonly Func<CancellationToken, Task<ICodexAppServer>> _connect;
@@ -54,6 +55,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
 
     internal CodexMcpHost? TaskTools { get; init; }
     internal Action<CodexCommandReview>? ReviewCommand { get; init; }
+    internal Func<TemporaryBuilds?>? TrackBuilds { get; init; }
     private long _mainInputs;
 
     internal CommandReviewer? MainReviewer()
@@ -86,13 +88,14 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
     /// </summary>
     public event Action<string, bool>? SpeechLineReady;
     /// <summary>A message joined the task. The speech events after this belong to a new answer.</summary>
-    public event Action? AnswerRestarted;
+    public event Action<ChatRequest>? AnswerRestarted;
     /// <summary>False when <see cref="LocalVoiceUpdated"/> already includes the messages from before the answer.</summary>
     public bool SeparatesEarlyMessages => _presentation != null;
     public bool ShowsEarlyMessage => _presentation?.IsPreview == true;
     public event Action<ChatMessage>? InterimReply;
     public event Action<string, string>? VoicePromptUpdated;
     public bool EnablePresentation { get; init; }
+    public event Action<string, string>? VoiceCorrected;
     public event Action<string>? Notice;
     internal event Action<string>? TaskAnswer;
     public event Action<string>? Progress;
@@ -104,7 +107,6 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
     public Func<string>? ProactiveState { get; set; }
     public Func<string, string?>? WatchProblem { get; set; }
     public IWindowObserver CreateObserver(string folder) => new CodexObserver(folder);
-    public IPrivateModel CreatePrivateModel(string folder) => new CodexObserver(folder);
     /// <summary>Tasks run in chats of the user, which keep Codex's own memory.</summary>
     private IReadOnlyDictionary<string, bool> Memory => _current != null ? CodexProjects.MainChatConfig : CodexProjects.MemoryConfig;
 
@@ -205,8 +207,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
     {
         var config = tools.Config(projectTask: TaskTools != null);
         if (TaskTools == null) config[LimitKey] = ChatLength.CodexLimit(CompactAt);
-        if (tools.Desktop != null)
-            DesktopTools.TurnOffOthers(config, (await CallAsync("config/read", new { }, token)).Prop("config"));
+        if (tools.Desktop != null || tools.RequestAccess != null)
+            DesktopTools.TurnOffOthers(config, (await CallAsync("config/read", new { }, token)).Prop("config"), task: TaskTools != null);
         return config;
     }
 
@@ -389,8 +391,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
 
     private volatile bool _taskSteered;
 
-    private string NoTaskTools => TaskTools?.Lookup != null && TaskTools.Desktop == null
-        ? "Codex did not discover the private lookup tool. Disable project lookups for this model or use a fresh chat." : "Codex did not discover Skyreach's PC tools. Use a fresh project chat with PC control enabled.";
+    private string NoTaskTools => TaskTools is { Lookup: not null, RequiresDesktop: false }
+        ? "Codex did not discover the private lookup tool. Use a fresh chat or disable side chats in Settings." : "Codex did not discover Skyreach's PC tools. Use a fresh project chat with PC control enabled.";
 
     private async Task ConfigureTaskAsync(Dictionary<string, object> parameters, CancellationToken token)
     {
@@ -398,8 +400,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         var config = await ConfigAsync(TaskTools, token);
         if (Run is { Effort.Length: > 0 } level) config[EffortKey] = level.Effort;
         parameters["config"] = config;
-        parameters["developerInstructions"] = TaskTools.Instructions(
-            TaskTools.Desktop == null ? null : "Use the pc group only for the requested local verification. If unavailable, report it and never substitute scripted input.");
+        parameters["developerInstructions"] = TaskTools.Instructions(null);
     }
 
     // Acquire the writer before queue/add. Another app cannot supply this task's private gateway.
@@ -431,7 +432,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
     {
         var turn = await RunTurnAsync(threadId, message, [], token, clientId: clientId, now: now);
         if (token.IsCancellationRequested || turn.Error == TimedOut) _server?.EndAll();
-        return await WithTokensAsync(threadId, new(turn.Sent, turn.Error ?? CodexThreads.Unanswered(turn.Answer), turn.Answer, Unsure: turn.Unsure), token);
+        var error = turn.Failure is { Temporary: true } failure ? failure.Message : turn.Error ?? CodexThreads.Unanswered(turn.Answer);
+        return await WithTokensAsync(threadId, new(turn.Sent, error, turn.Answer, Unsure: turn.Unsure, Failure: turn.Failure), token);
     }
 
     /// <summary>Tells whether an app has the chat open. Null if that is unknown. Without it, every unfinished turn counts as running.</summary>
@@ -611,6 +613,9 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
     // The length of the chat
 
     private readonly CompactionRun _compaction;
+    public event Action<string, ApiUsage, string?>? UsageReported;
+    private volatile ApiUsageTracker? _usage;
+    ApiUsage? IAgentRelay.Usage => _usage?.Latest;
     public event Action<string>? ContextCompacted;
     private volatile int _context;
     private volatile string _measured = "";
@@ -890,9 +895,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         if (found.Queued.ValueKind == JsonValueKind.Object)
         {
             var input = found.Queued.Items("input").ToList();
-            text = CodexThreads.UserWords(input);
+            (question, text) = CodexThreads.Question(input);
             spoken = input.Any(i => i.Str("type") is "audio" or "localAudio");
-            question = spoken ? AgentReport.Message(text).Spoken() : AgentReport.Message(text);
         }
         Report(RecoveredReply.Following, question);
         TurnResult result;
@@ -961,7 +965,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         var label = $"Codex · {project.Name}";
         ConnectionChanged?.Invoke(true);
         StatusChanged?.Invoke(label);
-        SessionChanged?.Invoke(new ChatSession(session, Id, history, label, conversation.Title, project));
+        SessionChanged?.Invoke(new ChatSession(session, Id, history, label, conversation.Title, project) { IsNew = conversation.Fresh || conversation.ThreadId == null });
         ShowModel(session);
     }
 
@@ -1034,8 +1038,6 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
     // Models
 
     // Null when the user never chose. Otherwise the settings keep it, and it applies to every chat that Skyreach runs.
-    public string InitiatingModel => _sending == null && _runsOn is { } actual && actual.Thread == _current?.ThreadId
-        ? actual.Model : _model;
     private volatile ModelChoice? _choice;
     /// <summary>The choice for the message that is being sent, with the list that it was checked with. Only the worker uses it.</summary>
     private sealed record Sending(ModelChoice Choice, AgentModels Models);
@@ -1225,7 +1227,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
 
     // Codex reads attachments when it takes the message, which can be long after the call returns.
     private readonly List<CodexAttachments> _steerFiles = [];
-    private readonly ConcurrentQueue<ChatRequest> _steered = new();
+    private readonly ConcurrentQueue<(ChatRequest Request, bool RawAudio)> _steered = new();
     private const string SteeredEvent = "skyreach/steered";
     internal static TimeSpan SteerWait = TimeSpan.FromSeconds(3);
     internal const string HeardKey = "skyreach_heard", SnapshotsKey = "skyreach_snapshots";
@@ -1259,7 +1261,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
             }
             if (request.SessionId != _sessionId || request.OggOpus != null && !await SupportsAudioAsync(_model, _shutdown.Token)) return false;
             var recording = await RecordingNoteAsync(request, _shutdown.Token);
-            var input = await files.InputAsync(RecordingNote.Add(request.AgentMessage, recording), request.Pictures, request.OggOpus, _shutdown.Token);
+            var input = await files.InputAsync(HandoverNote.Add(RecordingNote.Add(request.AgentMessage, recording), request.Handover), request.Pictures, request.OggOpus, _shutdown.Token);
             lock (_gate)
             {
                 if (_turn != turn) return false;
@@ -1297,7 +1299,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
             }
             if (!request.FreeMic) _onlyFreeMic = false;
             // Handled in order with the output, so text from before does not appear as the new answer.
-            _steered.Enqueue(request);
+            _steered.Enqueue((request, request.OggOpus != null && !RecordingNote.HasWords(recording)));
             _events.Writer.TryWrite((SteeredEvent, JsonSerializer.SerializeToElement(new { threadId = own.ThreadId, turnId = own.TurnId }), null));
             Log.Info("Added a message to the running Codex task");
             return true;
@@ -1315,7 +1317,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
     /// </summary>
     private async Task<string?> RecordingNoteAsync(ChatRequest request, CancellationToken token)
     {
-        if (request.OggOpus is not { } recording || Account is null or { Provider: "" or "openai" }) return null;
+        if (request.OggOpus is not { } recording) return null;
+        if (Account is null or { Provider: "" or "openai" }) return RecordingNote.Known(request);
         var words = request.Transcript;
         if (string.IsNullOrWhiteSpace(words) && Transcribe is { } transcribe)
         {
@@ -1495,7 +1498,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
 
     // Read Aloud uses the last answer, while the overlay can also show progress.
     // Lost: Skyreach did not see the end, so the turn may still run. Unsure: Codex may have the message.
-    private sealed record TurnResult(bool Sent, string? Error, string Answer = "", bool Lost = false, bool Unsure = false);
+    private sealed record TurnResult(bool Sent, string? Error, string Answer = "", bool Lost = false, bool Unsure = false, TurnFailure? Failure = null);
 
     /// <summary>Queues a message and follows its reply, in the app that has the chat open or in Skyreach's own app server.</summary>
     private async Task<TurnResult> RunTurnAsync(string threadId, string text, IReadOnlyList<byte[]> pictures,
@@ -1553,7 +1556,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         }
         Delivered?.Invoke(Delivery.Queued);
         SendFinished?.Invoke(true, text, "");
-        ExpectReply(text, oggOpus != null);
+        ExpectReply(text, oggOpus != null && !RecordingNote.HasWords(recording));
         ResponseChanged?.Invoke("Waiting for the reply…", "");
         return await WaitForTurnAsync(threadId, text, oggOpus != null, clientId, submission, before, token);
     }
@@ -1724,7 +1727,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
     }
 
     /// <summary>Start with an empty answer to a new message.</summary>
-    private void ExpectReply(string text, bool spoken)
+    private void ExpectReply(string text, bool rawAudio)
     {
         text = AttachmentNote.Split(text).Text;
         _canSpeakEarly = true;
@@ -1733,14 +1736,15 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         {
             var session = _sessionId;
             _presentation = new CodexPresentation(Display, LocalVoiceUpdated, value => Progress?.Invoke(value),
-                value => Notice?.Invoke(value), !spoken || session == null ? null
+                value => Notice?.Invoke(value), !rawAudio || session == null ? null
                     : transcript => VoicePromptUpdated?.Invoke(session, ChatRequest.VoicePrompt(text, transcript)),
                 line => { _canSpeakEarly = false; SpeechLineReady?.Invoke(line, true); },
                 (tool, value) => ProactiveRequested?.Invoke(tool, value), () =>
                 {
                     _ignoredSpeech = true;
                     UtteranceIgnored?.Invoke();
-                }, _scope, message => InterimReply?.Invoke(message));
+                }, _scope, message => InterimReply?.Invoke(message),
+                (id, words) => VoiceCorrected?.Invoke(id, words));
         }
         else _reply = new CodexReply(LocalVoiceUpdated);
     }
@@ -1859,6 +1863,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         _following = false;
         var tokens = new CodexTokens();
         if (_runsOn is { } runs && runs.Thread == threadId) tokens.Cost.Set(runs.Model, runs.Tier);
+        var usage = _usage = new ApiUsageTracker(complete: _tokens == null && turnId.Length > 0);
         _tokens = tokens;
         Delivered?.Invoke(Delivery.Active);
         if (_open is { RanHere: false } open && open.Thread == threadId) SetOpen(open with { RanHere = true });
@@ -1872,11 +1877,14 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         var finals = new HashSet<string>();
         var previews = new Dictionary<string, string>();
         var order = new List<string>();
-        // Main chat can keep working past the idle timeout, up to the same hard limit as a task.
-        // A dispatched task keeps its own fixed deadline.
-        using var deadline = _current != null && Patience == null ? new CancellationTokenSource(AgentTasks.Patience) : null;
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token, deadline?.Token ?? default);
-        timeout.CancelAfter(ReplyLimit);
+        using var builds = TrackBuilds?.Invoke();
+        var working = new HashSet<string>();
+        var delegated = false;
+        var begun = false;
+        // Only main chat can renew its idle timer. A dispatched task keeps its fixed limit.
+        using var deadline = _current != null && Patience == null ? new CancellationTokenSource(AgentTasks.Patience, ReplyClock) : null;
+        using var idle = new CancellationTokenSource(ReplyLimit, ReplyClock);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token, idle.Token, deadline?.Token ?? default);
         try
         {
             await foreach (var (method, data, review) in _events.Reader.ReadAllAsync(timeout.Token))
@@ -1885,7 +1893,10 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
                 if (review != null)
                 {
                     if (review.Thread == threadId && review.Turn == turnId && ReviewCommand != null && !timeout.IsCancellationRequested)
+                    {
+                        if (!delegated && working.All(id => id == review.Data.Str("itemId"))) review.Builds = builds;
                         ReviewCommand(review);
+                    }
                     else review.Decide(false);
                     continue;
                 }
@@ -1893,16 +1904,32 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
                 var eventTurn = data.Str("turnId", data.Prop("turn").Str("id"));
                 if (turnId.Length > 0 && eventTurn.Length > 0 && eventTurn != turnId) continue;
                 _steps.Seen();
+                if (method is "item/started" or "item/completed" && data.Prop("item") is var any && any.Str("type") is not ("" or "userMessage"))
+                {
+                    begun = true;
+                    if (eventTurn == turnId) builds?.Observe(any, method == "item/completed");
+                    // A completed delegation call does not establish that the agent it started has stopped.
+                    delegated |= any.Str("type") is "collabAgentToolCall" or "subAgentActivity";
+                    if (method == "item/completed" && any.Str("status") != "inProgress") working.Remove(any.Str("id"));
+                    else if (CodexThreads.IsWork(any)) working.Add(any.Str("id"));
+                }
                 if (data.Str("itemId", data.Prop("item").Str("id")) is { Length: > 0 } itemId)
                 {
-                    if (earlier.Contains(itemId)) continue;
+                    if (earlier.Contains(itemId))
+                    {
+                        // A correction names its own bubble even if another message has since joined.
+                        var previous = data.Prop("item");
+                        if (method == "item/completed" && CodexPresentation.IsCorrection(previous.Str("tool"), previous.Prop("arguments")))
+                            _presentation?.Receive(previous);
+                        continue;
+                    }
                     started.Add(itemId);
                     if (deadline != null && turnId.Length > 0 && eventTurn == turnId && method.StartsWith("item/", StringComparison.Ordinal))
-                        timeout.CancelAfter(ReplyTimeout);
+                        idle.CancelAfter(ReplyTimeout);
                 }
                 if (method is "item/started" or "item/completed")
                 {
-                    NoteWork(data.Prop("item"));
+                    NoteWork(data.Prop("item"), data, method == "item/completed", DateTime.UtcNow);
                     NoteOrder(data.Prop("item"));
                     tokens.Item(data.Prop("item"));
                 }
@@ -1911,6 +1938,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
                     // Opening a chat can repeat the count of its last turn, before this one has an ID.
                     case "thread/tokenUsage/updated" when turnId.Length > 0 && eventTurn == turnId:
                         tokens.Report(data.Prop("tokenUsage"));
+                        var reading = usage.Codex(data.Prop("tokenUsage"), turnId);
+                        UsageReported?.Invoke(threadId, reading, null);
                         break;
                     case "thread/settings/updated" when data.Prop("threadSettings") is var settings:
                         tokens.Cost.Set(settings.Str("model"), settings.Str("serviceTier"));
@@ -1925,9 +1954,9 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
                     case SteeredEvent when _steered.TryDequeue(out var steered):
                         earlier.UnionWith(started);
                         order.Clear();
-                        AnswerRestarted?.Invoke();
-                        _scope.Join(steered.FreeMic);
-                        ExpectReply(steered.Text, steered.OggOpus != null);
+                        AnswerRestarted?.Invoke(steered.Request);
+                        _scope.Join(steered.Request.FreeMic);
+                        ExpectReply(steered.Request.Text, steered.RawAudio);
                         break;
                     case "item/started" when data.Prop("item").Str("phase") == "commentary":
                         commentary.Add(data.Prop("item").Str("id"));
@@ -1937,6 +1966,9 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
                         break;
                     case "item/completed" when data.Prop("item").Str("type") == "contextCompaction":
                     case "thread/compacted":
+                        var compactId = data.Prop("item").Str("id");
+                        var key = eventTurn == turnId && eventTurn.Length > 0 && compactId.Length > 0 ? eventTurn + "/" + compactId : "";
+                        if (usage.Compact(key) is { } compacted) UsageReported?.Invoke(threadId, compacted, key);
                         ContextCompacted?.Invoke(threadId);
                         break;
                     case "item/agentMessage/delta":
@@ -1974,13 +2006,18 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
                         replies[done.Str("id")] = done.Str("text");
                         Publish(string.Join("\n\n", order.Select(id => replies[id])));
                         break;
+                    case "error" when data.Bool("willRetry"):
+                        _steps.CodexRetries(data.Prop("error"));
+                        break;
                     case "turn/completed":
                         _ownTurn = null;
+                        _steps.Finish();
+                        var failure = CodexThreads.Failure(data.Prop("turn"), working.Count == 0 && !delegated, !begun && replies.Count == 0);
                         // An answer that was ready before a message was added is a response of its own.
                         if (_taskSteered && order.Where(finals.Contains).ToList() is { Count: > 1 } several)
-                            return new TurnResult(true, CodexThreads.TurnError(data.Prop("turn")), string.Join("\n\n", several.Select(id => replies[id])));
+                            return new TurnResult(true, CodexThreads.TurnError(data.Prop("turn")), string.Join("\n\n", several.Select(id => replies[id])), Failure: failure);
                         var answer = order.LastOrDefault(id => !commentary.Contains(id) && !string.IsNullOrWhiteSpace(replies[id]));
-                        return new TurnResult(true, CodexThreads.TurnError(data.Prop("turn")), answer == null ? "" : replies[answer]);
+                        return new TurnResult(true, CodexThreads.TurnError(data.Prop("turn")), answer == null ? "" : replies[answer], Failure: failure);
                 }
             }
         }
@@ -1993,6 +2030,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         return new TurnResult(true, Unavailable, Lost: true);
     }
 
+    private bool _readItems;
     private sealed record OwnTurn(string ThreadId, string TurnId);
     private volatile OwnTurn? _ownTurn;
     private CodexReply? _reply;
@@ -2001,6 +2039,11 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
     private async Task<string> AppendRepliesAsync(string threadId, string turnId, string lastItem,
         Dictionary<string, JsonElement> replies, CancellationToken token)
     {
+        // What was there before Skyreach looked happened at an unknown time, unless Codex tells it.
+        DateTime? seen = _readItems ? DateTime.UtcNow : null;
+        _readItems = true;
+        // One that still runs is read again, because only then its end shows.
+        var unfinished = false;
         object? cursor = lastItem.Length == 0 ? null : new { type = "item", itemId = lastItem };
         do
         {
@@ -2008,11 +2051,13 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
             foreach (var entry in page.Items("data"))
             {
                 var item = entry.Prop("item");
-                lastItem = item.Str("id");
-                NoteWork(item);
+                var id = item.Str("id");
+                unfinished |= item.Str("status") == "inProgress";
+                if (!unfinished) lastItem = id;
+                NoteWork(item, entry, seen: seen);
                 NoteOrder(item);
                 _presentation?.Receive(item);
-                if (item.Str("type") == "agentMessage") replies[lastItem] = item;
+                if (item.Str("type") == "agentMessage") replies[id] = item;
             }
             cursor = page.Str("nextCursor") is { Length: > 0 } next ? next : null;
         } while (cursor != null);
@@ -2034,6 +2079,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         await TellKeptModelAsync(threadId, token);
         _followedTurn = turnId;
         _following = true;
+        _readItems = false;
         Delivered?.Invoke(Delivery.Active);
         while (true)
         {
@@ -2066,7 +2112,11 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
                 foreach (var item in turn.Items("items"))
                 {
                     NoteOrder(item);
-                    if (_presentation == null) continue;
+                    if (_presentation == null)
+                    {
+                        _steps.Codex(item);
+                        continue;
+                    }
                     NoteWork(item);
                     _presentation.Receive(item);
                 }
@@ -2100,7 +2150,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
                 return new TurnResult(true, AgentTasks.AppClosed, CodexThreads.ReplyParts(messages, includeProgress: false).LastOrDefault() ?? "");
             }
             if (_quiet is { } quiet)
-                await quiet.LookAsync($"{turnId}/{(useItems ? lastItem : turn.Items("items").Count())}", () => QuietReasonAsync(threadId, token));
+                await quiet.LookAsync($"{turnId}/{(useItems ? $"{lastItem}/{_steps.Now?.Progress.Ticks}" : turn.Items("items").Count())}", () => QuietReasonAsync(threadId, token));
             if (DateTime.UtcNow >= deadline) return new TurnResult(true, TimedOut, Lost: true);
             await Task.Delay(useItems ? PollInterval : PollInterval * 2, token);
             var recent = await ReadTurnsAsync(threadId, token, useItems ? "notLoaded" : "full", throughId: turnId);
@@ -2110,10 +2160,11 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
 
     private readonly AgentSteps _steps = new();
     AgentStep? IAgentRelay.Step => _steps.Now;
+    IReadOnlyList<AgentTaskStep> IAgentRelay.Steps => _steps.Latest;
 
-    private void NoteWork(JsonElement item)
+    private void NoteWork(JsonElement item, JsonElement times = default, bool? done = null, DateTime? seen = null)
     {
-        _steps.Codex(item);
+        _steps.Codex(item, times, done, seen);
         if (CodexThreads.IsWork(item)) _scope.Work(item.Str("id"));
     }
 
@@ -2213,7 +2264,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
 
 /// <summary>How a message to another chat ended. <paramref name="Message"/> is only filled in after a restart.</summary>
 /// <param name="Unsure">Nobody knows whether the message arrived, so it must not be sent again without a look.</param>
-internal sealed record RelayResult(bool Sent, string? Error, string Answer, string Message = "", bool Unsure = false);
+/// <param name="Failure">What the provider's error tells for certain. Only for a turn that Skyreach ran itself.</param>
+internal sealed record RelayResult(bool Sent, string? Error, string Answer, string Message = "", bool Unsure = false, TurnFailure? Failure = null);
 
 /// <summary>Reads app-server thread JSON.</summary>
 internal static class CodexThreads
@@ -2238,24 +2290,14 @@ internal static class CodexThreads
         {
             var items = turn.Items("items").ToList();
             var ignored = Ignored(items);
+            var edits = CodexPresentation.Transcripts(items).Select(CodexPresentation.Addressed).OfType<(string Id, string Words)>().ToList();
             if (ignored.Count > 0 && ignored.Count == items.Count(i => i.Str("type") == "userMessage")) continue;
             for (var i = 0; i < items.Count; i++)
             {
                 var item = items[i];
                 if (item.Str("type") != "userMessage" || ignored.Contains(i)) continue;
-                var message = AgentReport.Message(UserText(item));
-                var text = message.Text;
-                if (HasAudio(item))
-                {
-                    // Each message added to a running task has its own transcript.
-                    var transcript = CodexPresentation.SavedTranscript(items.Skip(i + 1).TakeWhile(x => x.Str("type") != "userMessage"));
-                    var audio = item.Items("content").FirstOrDefault(c => c.Str("type") == "audio");
-                    messages.Add(message.Spoken(transcript) with
-                    {
-                        PendingCaption = transcript == null ? VoiceCaption.FromHistory(audio.Str("url"), text) : null
-                    });
-                }
-                else if (text.Length > 0 || message.Attachments.Count > 0) messages.Add(message);
+                var message = Question(item.Items("content"), edits, items.Skip(i + 1).TakeWhile(x => x.Str("type") != "userMessage")).Message;
+                if (message.Text.Length > 0 || message.Attachments.Count > 0) messages.Add(message);
             }
             var reply = CodexPresentation.SavedDisplay(turn) ?? ReplyText(turn);
             // An answer that was cut off before its text was written may already have been heard.
@@ -2312,9 +2354,34 @@ internal static class CodexThreads
 
     public static string UserText(JsonElement item) => UserWords(item.Items("content"));
 
-    internal static string UserWords(IEnumerable<JsonElement> content) =>
-        MessageStamp.Remove(RecordingNote.Remove(HandoverNote.Remove(string.Join("\n",
-            content.Where(c => c.Str("type") == "text").Select(c => c.Str("text"))).Trim())));
+    internal static string UserWords(IEnumerable<JsonElement> content) => Input(content).Text;
+
+    private static (string Text, string? Id, bool Spoken, string? Original) Input(IEnumerable<JsonElement> content)
+    {
+        var raw = HandoverNote.Remove(string.Join("\n", content.Where(c => c.Str("type") == "text").Select(c => c.Str("text"))).Trim());
+        var id = MessageStamp.ReadVoiceId(raw);
+        var audio = content.Any(c => c.Str("type") is "audio" or "localAudio");
+        // A relay may retain the recognition but drop the audio. A typed example of a note is user text.
+        var original = audio || id != null ? RecordingNote.Original(raw) : null;
+        var spoken = audio || original != null;
+        return (MessageStamp.Remove(spoken ? RecordingNote.Remove(raw) : raw), id, spoken, original);
+    }
+
+    internal static (ChatMessage Message, string Text) Question(IEnumerable<JsonElement> content,
+        IReadOnlyList<(string Id, string Words)>? edits = null, IEnumerable<JsonElement>? following = null)
+    {
+        var (text, id, spoken, original) = Input(content);
+        var message = AgentReport.Message(text);
+        var edit = id == null ? null : edits?.FirstOrDefault(e => e.Id == id && e.Words != (spoken ? original : message.Text)).Words;
+        if (!spoken) return (message.Correct(edit), text);
+        // Unaddressed tool output is only a first transcript for audio without recognized words.
+        var transcript = edit ?? original ?? CodexPresentation.SavedTranscript(following ?? []);
+        var audio = content.FirstOrDefault(c => c.Str("type") == "audio");
+        return (message.Spoken(transcript, original) with
+        {
+            PendingCaption = transcript == null ? VoiceCaption.FromHistory(audio.Str("url"), message.Text) : null
+        }, text);
+    }
 
     /// <summary>All of the turn's messages to the user, including progress notes.</summary>
     public static string ReplyText(JsonElement turn, bool includeProgress = true) =>
@@ -2392,4 +2459,29 @@ internal static class CodexThreads
         "interrupted" => "Stopped",
         _ => turn.Prop("error").Str("message", "Codex could not finish the reply.")
     };
+
+    /// <summary>The kind that Codex gives an error, with the HTTP status when it names one.</summary>
+    public static (string Kind, int? Status) ErrorKind(JsonElement error)
+    {
+        var info = error.Prop("codexErrorInfo");
+        if (info.ValueKind == JsonValueKind.String) return (info.GetString()!, null);
+        if (info.ValueKind != JsonValueKind.Object || info.EnumerateObject().FirstOrDefault() is not { Value.ValueKind: JsonValueKind.Object } only) return ("", null);
+        return (only.Name, only.Value.Num("httpStatusCode") is { } status ? (int)status : null);
+    }
+
+    /// <summary>Codex has made its own retries when it ends a turn with one of these. Everything that it does not classify stays an ordinary error.</summary>
+    public static TurnFailure? Failure(JsonElement turn, bool settled, bool untouched)
+    {
+        if (turn.Str("status") != "failed") return null;
+        if (turn.Items("items").Any(item => item.Str("status") == "inProgress" || item.Str("type") is "collabAgentToolCall" or "subAgentActivity"))
+            settled = false;
+        var error = turn.Prop("error");
+        var (kind, status) = ErrorKind(error);
+        var message = error.Str("message");
+        var temporary = !Localization.UserErrors.IsLimit(message) && !message.Contains("blocked by policy", StringComparison.OrdinalIgnoreCase)
+            && (status == null || TurnFailure.IsTemporary(status.Value))
+            && (kind is "serverOverloaded" or "internalServerError" or "httpConnectionFailed" or "responseStreamConnectionFailed" or "responseStreamDisconnected"
+                || kind == "responseTooManyFailedAttempts" && status != null);
+        return new(temporary, TurnFailure.Describe(kind, status), settled, untouched);
+    }
 }

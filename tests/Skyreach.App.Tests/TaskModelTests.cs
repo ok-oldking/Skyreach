@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using Avalonia.VisualTree;
 using Skyreach.App.ViewModels;
 using Skyreach.Core.Chat;
 
@@ -17,14 +18,58 @@ public partial class CompanionOverlayTests
     }
 
     [Fact]
+    public Task DshSettingsAndDraftRefreshOnlyAuthorizedModelsWithoutChangingASavedChoice() => Run(async (host, _, _) =>
+    {
+        var root = Skyreach.Core.AppPaths.ConfigDirectory;
+        var dsh = new UiFakeOther(root, "dsh");
+        var models = new AgentModels([Model_("a", "Alpha", "low", "max"), Model_("b", "Beta")],
+            new Dictionary<string, AgentModel>(), []) { DefaultAvailable = false };
+        dsh.Catalog = models;
+        await host.Agents.DisposeAsync();
+        host.Agents = new AgentTasks(_ => throw new CodexAppServerException("No Codex"), root, dsh);
+        var settings = new SettingsViewModel(host);
+        try
+        {
+            host.ChooseModel(ChatProviders.DeepSeekHarness, new("a", "max"));
+            var card = settings.Agents.Single(a => a.Provider == ChatProviders.DeepSeekHarness);
+            var draft = new AgentModelPicker("dsh", dsh.Name, host.Agents, () => host.Agents.Choice("dsh"),
+                _ => throw new InvalidOperationException("Refresh changed a draft"), draft: true);
+            foreach (var picker in new[] { card.Picker, card.SideModel, draft })
+            {
+                dsh.Catalog = models;
+                await picker.RefreshAsync();
+                Assert.Equal(["Alpha", "Beta"], picker.Models.Select(m => m.Label));
+                Assert.Equal(["", "low", "max"], picker.Efforts.Select(m => m.Value));
+                dsh.Catalog = models with { Models = [models.Models[1]] };
+                await picker.RefreshAsync();
+                Assert.True(picker.Failed);
+                Assert.Null(picker.Model);
+                Assert.Equal("Beta", Assert.Single(picker.Models).Label);
+                dsh.Catalog = null;
+                await picker.RefreshAsync();
+                Assert.Empty(picker.Models);
+                // The picker above the one for side chats tells it for both.
+                if (picker == card.SideModel) Assert.Equal("", picker.Status);
+                else Assert.Contains("Sign in", picker.Status);
+                dsh.Catalog = models;
+                await picker.RefreshAsync();
+                Assert.Equal(("a", "max"), (picker.Model!.Value, picker.Effort!.Value));
+                Assert.False(picker.Failed);
+            }
+            Assert.Equal(("a", "max"), (host.Settings.DshModel, host.Settings.DshEffort));
+        }
+        finally { settings.Detach(); }
+    });
+
+    [Fact]
     public Task AnAgentHasOneModelForTheMenuTheSettingsAndItsTasks() => Run(async (host, vm, _) =>
     {
         Assert.Null(host.Settings.CodexModel);
         var settings = new SettingsViewModel(host);
         try
         {
-            Assert.Equal(["Codex", "Claude Code", "Antigravity"], settings.Agents.Select(a => a.Name));
-            Assert.Equal([true, false, false], settings.Agents.Select(a => a.IsMain));
+            Assert.Equal(["Codex", "Claude Code", "Antigravity", "DeepSeek Harness"], settings.Agents.Select(a => a.Name));
+            Assert.Equal([true, false, false, false], settings.Agents.Select(a => a.IsMain));
             var codex = settings.Agents[0].Picker;
             // Looking at the settings is no choice.
             codex.Show();
@@ -60,7 +105,6 @@ public partial class CompanionOverlayTests
     [Fact]
     public Task WorkInOtherChatsThatWasTurnedOffStaysOffUntilTheUserTurnsItOn() => Run(async (host, _, _) =>
     {
-        AddTheme();
         host.Store.Update(s => s.AgentTasks = false);
         var settings = new SettingsViewModel(host);
         var window = new Skyreach.App.Views.SettingsWindow(settings);
@@ -101,6 +145,49 @@ public partial class CompanionOverlayTests
     }
 
     [Fact]
+    public Task OneSwitchControlsAllSidePickersAndKeepsTheirChoices() => Run(async (host, vm, _) =>
+    {
+        var choice = new ModelChoice("tier:balanced", "high");
+        host.Store.Update(s =>
+        {
+            s.AllowSideChats = false;
+            s.SideChatModels["codex"] = choice;
+        });
+        host.ApplySideModels();
+        var settings = new SettingsViewModel(host);
+        var window = new Skyreach.App.Views.SettingsWindow(settings);
+        try
+        {
+            window.Show();
+            var toggle = window.FindControl<ToggleSwitch>("AllowSideChatsSwitch")!;
+            var list = window.FindControl<ItemsControl>("AgentList")!;
+            ComboBox[] Boxes(AgentModelPicker picker) => list.GetVisualDescendants().OfType<ComboBox>()
+                .Where(box => box.DataContext == picker).ToArray();
+            await UntilAsync(() => settings.Agents.All(a => Boxes(a.SideModel).Length == 2));
+            Assert.False(toggle.IsChecked);
+            foreach (var enabled in new[] { false, true, false, true })
+            {
+                toggle.IsChecked = enabled;
+                await UntilAsync(() => host.Agents.AllowSideChats == enabled && settings.Agents.All(a => Boxes(a.SideModel)[0].IsEffectivelyEnabled == enabled));
+                Assert.Equal(enabled, host.Settings.AllowSideChats);
+                foreach (var agent in settings.Agents)
+                {
+                    Assert.True(Boxes(agent.Picker)[0].IsEffectivelyEnabled);
+                    Assert.Equal(enabled && agent.SideModel.HasEfforts, Boxes(agent.SideModel)[1].IsEffectivelyEnabled);
+                }
+                if (!enabled) await Set(vm, "codex_side_chat_model", "tier:economy");
+                Assert.Equal(choice, host.Settings.SideChatChoice("codex"));
+                Assert.Equal(choice, host.Agents.SideChoice("codex"));
+            }
+        }
+        finally
+        {
+            window.Close();
+            settings.Detach();
+        }
+    });
+
+    [Fact]
     public Task SideChatPickerAndToolsUseOnlyTheirOwnAgent() => Run(async (host, vm, _) =>
     {
         var models = ClaudeModels(Model_("claude-opus-5-6", "Opus 5.6", "low", "high"));
@@ -112,13 +199,6 @@ public partial class CompanionOverlayTests
         {
             var picker = settings.Agents.Single(a => a.Provider.App == "claude").SideModel;
             await picker.LoadAsync();
-            var permission = picker.Permissions.Single(p => p.Name == "Opus 5.6");
-            Assert.True(permission.Main);
-            Assert.False(permission.Projects);
-            permission.Main = false;
-            permission.Projects = true;
-            Assert.Equal(new SidePermission(false, true), host.Settings.SidePermissions["claude"]["claude-opus-5-6"]);
-            Assert.False(host.Settings.SidePermissions.ContainsKey("codex"));
             Assert.Equal("medium", picker.Effort!.Value);
             picker.Model = picker.Models.Single(m => m.Value == "tier:balanced");
             await UntilAsync(() => picker.Efforts.Count == 2);

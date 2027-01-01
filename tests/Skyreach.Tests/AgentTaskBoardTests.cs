@@ -9,6 +9,68 @@ public sealed partial class AgentTasksTests
     private const string Asked = "修复登录页报错";
 
     [Fact]
+    public async Task ACompletedInvestigationSurvivesReminderPressureRestartAndExplicitClearing()
+    {
+        Directory.CreateDirectory(_state);
+        var now = DateTime.UtcNow;
+        const string title = "排查语音卡顿原因和可行的优化方案", id = "75052ba2";
+        var investigation = new AgentTasks.Interrupted(id, "claude", "investigation", now.AddMinutes(-50), now.AddMinutes(-45),
+            "completed", "", title, "", _wow, "Investigate only", "Investigation results", null, Done: true, Read: true);
+        var reminders = Enumerable.Range(1, 85).Select(i => ActionRow($"{i:d8}", 1, "Check " + i) with
+        {
+            Created = now.AddMinutes(-30), EndedAt = now.AddMinutes(-20)
+        });
+        Save([investigation, .. reminders]);
+        await using (var tasks = Tasks(new Codex(_wow)))
+        {
+            tasks.Start();
+            var draft = await Call(tasks, "send_task", new { chat = ChatId, message = "Another task", when = "now", summary = Asked, dispatch = "confirm" });
+            Assert.False(draft.Error, draft.Text);
+            Assert.Equal(title, Assert.Single(tasks.Snapshot(), t => t.Stage == AgentTaskStage.Completed).Summary);
+            Assert.Contains("Investigation results", (await Call(tasks, "task_status", new { id })).Text);
+        }
+        await using (var tasks = Tasks(new Codex(_wow)))
+        {
+            tasks.Start();
+            Assert.Equal("Investigation results", tasks.Read(id)!.Text);
+            Assert.Equal(id, Assert.Single(Parse(await Call(tasks, "task_status", new { search = title })).Items("tasks")).Str("id"));
+            Assert.Equal(id, Assert.Single(tasks.Snapshot(), t => t.Stage == AgentTaskStage.Completed).Id);
+            tasks.Dismiss(id);
+        }
+        await using var again = Tasks(new Codex(_wow));
+        again.Start();
+        Assert.DoesNotContain(again.Snapshot(), t => t.Id == id);
+        Assert.Equal(85, again.Snapshot().Count(t => t.Stage == AgentTaskStage.Unresolved));
+    }
+
+    [Fact]
+    public async Task BoardHistoryLimitDoesNotHideDraftsDecisionsOrOpenChecks()
+    {
+        var now = DateTime.UtcNow;
+        AgentTasks.Saved Record(string id, int minutes, string ended = "completed", Delivery delivery = Delivery.Active, string? open = null) =>
+            new(id, "chat-" + id, "", now.AddHours(-1), false, Summary: id, Folder: _wow, Message: "Request " + id,
+                Outcome: new(ended, now.AddMinutes(-minutes), delivery, null, "Result " + id, open, false, open == null, null, null));
+        var records = Enumerable.Range(1, 12).Select(i => Record("done" + i, i)).ToList();
+        records.Add(Record("failed", 24, "failed"));
+        records.Add(Record("unsure", 23, "failed", Delivery.Unconfirmed));
+        records.Add(Record("open", 0, open: "Platform failed"));
+        records.Add(new("draft", "", "", now, false, Summary: "Draft", Folder: _wow, Message: "Read this", IsDraft: true));
+        SavedFile.Write(Path.Combine(_state, "agent-tasks.json"), records);
+        await using var tasks = Tasks(new Codex(_wow));
+        tasks.Start();
+        var board = tasks.Snapshot();
+        Assert.Equal(14, board.Count);
+        Assert.Equal(10, board.Count(row => row.Stage == AgentTaskStage.Completed));
+        Assert.Contains(board, row => row.Id == "done10");
+        Assert.Equal(AgentTaskStage.Failed, board.Single(row => row.Id == "failed").Stage);
+        Assert.Equal(AgentTaskStage.Unconfirmed, board.Single(row => row.Id == "unsure").Stage);
+        Assert.Equal(AgentTaskStage.Unresolved, board.Single(row => row.Id == "open").Stage);
+        Assert.True(board.Single(row => row.Id == "draft") is { Stage: AgentTaskStage.Draft, CanSend: true, CanStop: true });
+        Assert.Equal("Read this", tasks.Read("draft")!.Request);
+        Assert.Equal("Request done12", tasks.Read("done12")!.Request);
+    }
+
+    [Fact]
     public async Task TheUserSeesTheRequestAndNotTheTitleOfTheChat()
     {
         var codex = new Codex(_wow);
@@ -267,11 +329,11 @@ public sealed partial class AgentTasksTests
 
     // What is still open after a task
 
-    private const string Open = "Tests pass, but the push was denied.", Runs = "The release build still runs. Check the page in an hour.";
+    private const string Open = "Tests pass, but the push was denied.", Runs = "The release build failed. Check the page in an hour.";
 
     [Theory]
     [InlineData("Tests pass.\nSKYREACH: attention | " + Open, Open, false)]
-    [InlineData("Tests pass.\nSKYREACH: attention |", "", false)]
+    [InlineData("Tests pass.\nSKYREACH: attention | Build failed", "Build failed", false)]
     [InlineData("Tests pass.\nSKYREACH: waiting | " + Runs, Runs, true)]
     public async Task WhatIsStillOpenStaysAlsoAfterARestartUntilTheUserTakesItAway(string answer, string open, bool waiting)
     {
@@ -325,7 +387,7 @@ public sealed partial class AgentTasksTests
         Directory.CreateDirectory(_state);
         var now = DateTime.UtcNow;
         var prior = new AgentTasks.Interrupted("abc12345", AgentTasks.Codex, ChatId, now.AddMinutes(-2), now.AddMinutes(-1),
-            "completed", "", Asked, "", _wow, "Submit", "Blocked", null, Attention: "Please log in.");
+            "completed", "", Asked, "", _wow, "Submit", "Blocked", null, Attention: "Login failed.");
         File.WriteAllText(Path.Combine(_state, "interrupted-tasks.json"), System.Text.Json.JsonSerializer.Serialize(new[] { prior }));
         await using (var tasks = Tasks(codex))
         {
@@ -334,7 +396,9 @@ public sealed partial class AgentTasksTests
             Assert.Contains("continues " + prior.Id, steer.Text);
             var sent = await Call(tasks, "send_task", new { chat = ChatId, message = "Resume", when = "now", summary = Asked, continues = link ? prior.Id : "" });
             Assert.False(sent.Error, sent.Text);
-            Assert.Contains(tasks.Snapshot(), t => t.Id == prior.Id && t.Attention == prior.Attention);
+            // The continuation has the card from its start on, and still tells what is open.
+            if (link) Assert.Contains(prior.Attention!, Assert.Single(tasks.Snapshot(), t => t.Id == Id(sent)).StillOpen);
+            Assert.Equal(!link, tasks.Snapshot().Any(t => t.Id == prior.Id && t.Attention == prior.Attention));
             codex.Status = "completed";
             tasks.Reported((await ReportAsync(tasks)).Id);
             Assert.Equal(!resolved, tasks.Snapshot().Any(t => t.Stage == AgentTaskStage.Unresolved && !t.Waiting));
@@ -343,14 +407,14 @@ public sealed partial class AgentTasksTests
         await using var again = Tasks(codex);
         again.Start();
         Assert.Equal(!resolved, again.Snapshot().Any(t => t.Stage == AgentTaskStage.Unresolved && !t.Waiting));
-        if (answer.Contains("waiting")) Assert.Contains(again.Snapshot(), t => t.Waiting);
+        if (answer.Contains("waiting")) Assert.DoesNotContain(again.Snapshot(), t => t.Waiting || t.Work!.Criteria.Any(c => c.Owner == "external"));
     }
 
     private AgentTasks.Interrupted ActionRow(string id, int minute, string? action)
     {
         var time = DateTime.UtcNow.AddMinutes(minute - 20);
         return new(id, AgentTasks.Codex, ChatId, time, time.AddMinutes(1),
-            "completed", "", Asked, "", _wow, "", "", null, Attention: action);
+            "completed", "", Asked, "", _wow, "", "", null, Attention: action == null ? null : "Failed: " + action);
     }
 
     [Fact]
@@ -360,7 +424,7 @@ public sealed partial class AgentTasksTests
         var prior = ActionRow("31fb655f", 0, "Fix tests.");
         File.WriteAllText(Path.Combine(_state, "interrupted-tasks.json"), System.Text.Json.JsonSerializer.Serialize(new[] { prior }));
         var history = new List<string> { prior.Id };
-        foreach (var footer in new[] { "attention | One failure.", "attention | Check again.", "done | All pass." })
+        foreach (var footer in new[] { "attention | One failure.", "attention | Failed again.", "done | All pass." })
         {
             var outcome = footer.StartsWith("attention") ? "REPLACED" : "ALL";
             var codex = new Codex(_wow) { Replies = whole =>
@@ -379,7 +443,7 @@ public sealed partial class AgentTasksTests
         }
         await using var again = Tasks(new Codex(_wow));
         again.Start();
-        Assert.Empty(again.Snapshot());
+        Assert.Equal(history[0], Assert.Single(again.Snapshot()).Id);
         Assert.Equal(3, again.Read(history[0])!.Earlier.Count);
     }
 
@@ -405,10 +469,11 @@ public sealed partial class AgentTasksTests
             await using var tasks = Tasks(new Codex(_wow));
             tasks.Start();
             var shown = tasks.Snapshot();
-            Assert.Equal(3, shown.Count);
+            Assert.Equal(3, shown.Count(t => t.Stage == AgentTaskStage.Unresolved));
+            Assert.Equal("eca46f9f", Assert.Single(shown, t => t.Stage == AgentTaskStage.Completed).Id);
             Assert.Contains(shown, t => t.Id == "license1");
             Assert.Contains(shown, t => t.Id == "outside1" && t.Waiting);
-            Assert.Contains(shown, t => t.Id == "1bb01de0" && t.Continues.SequenceEqual(["31872edd"]));
+            Assert.Contains(shown, t => t is { Id: "b2bb8e60", Stage: AgentTaskStage.Unresolved } && t.Attention.Contains("Check preview"));
             Assert.Equal(4, tasks.Read("eca46f9f")!.Earlier.Count);
             File.Delete(path);
         }
@@ -431,7 +496,7 @@ public sealed partial class AgentTasksTests
             id = Id(await Call(tasks, "send_task", new { chat = ChatId, message = "Preview", when = "now", summary = Asked, continues = linked ? prior.Id : "" }));
             codex.Status = "completed";
             tasks.Reported((await ReportAsync(tasks)).Id);
-            Assert.Contains(tasks.Snapshot(), t => t.Id == prior.Id);
+            Assert.Contains(tasks.Snapshot(), t => t.Id == (linked ? id : prior.Id) && t.Attention.Contains("Review preview"));
         }
         var row = System.Text.Json.JsonSerializer.Deserialize<AgentTasks.Interrupted[]>(File.ReadAllText(path))!.Single(i => i.Id == id);
         Assert.Equal(done, row.Done);
@@ -446,11 +511,11 @@ public sealed partial class AgentTasksTests
         again.Start();
         if (done)
         {
-            Assert.Empty(again.Snapshot());
+            Assert.Equal(id, Assert.Single(again.Snapshot()).Id);
             Assert.Single(again.Read(id)!.Earlier);
             return;
         }
-        Assert.Equal(prior.Id, again.Snapshot().Single().Id);
+        Assert.Equal((id, AgentTaskStage.Unresolved), (again.Snapshot().Single().Id, again.Snapshot().Single().Stage));
         var sent = await Call(again, "send_task", new { chat = ChatId, message = "Verify", when = "now", summary = Asked, continues = id });
         Assert.False(sent.Error, sent.Text);
         retry.Status = "completed";
@@ -476,7 +541,8 @@ public sealed partial class AgentTasksTests
         }));
         await using var tasks = Tasks(new Codex(_wow));
         tasks.Start();
-        Assert.Equal(["first", "second"], tasks.Snapshot().Select(t => t.Id).Order());
+        // One clear link moves the card, but what is open stays open there.
+        Assert.Equal([("missing", "1. Failed: Sign in"), ("second", "Failed: License")], tasks.Snapshot().Where(t => t.Stage == AgentTaskStage.Unresolved).Select(t => (t.Id, t.Attention)).Order());
     }
 
     [Fact]
@@ -485,9 +551,9 @@ public sealed partial class AgentTasksTests
         Directory.CreateDirectory(_state);
         var now = DateTime.UtcNow;
         var prior = new AgentTasks.Interrupted("abc12345", AgentTasks.Codex, ChatId, now.AddMinutes(-4), now.AddMinutes(-3),
-            "completed", "", Asked, "", _wow, "Submit", "Blocked", null, Attention: "Please log in.");
+            "completed", "", Asked, "", _wow, "Submit", "Blocked", null, Attention: "Login failed.");
         var review = prior with { Id = "abc12346", Created = now.AddMinutes(-2), EndedAt = now.AddMinutes(-1),
-            Message = "Resume", Written = "Submission confirmed", Attention = "Pending review", Waiting = true };
+            Message = "Resume", Written = "Submission confirmed", Attention = "Review failed", Waiting = true };
         var other = prior with { Id = "abc12347" };
         File.WriteAllText(Path.Combine(_state, "interrupted-tasks.json"), System.Text.Json.JsonSerializer.Serialize(new[] { prior, review, other }));
         File.WriteAllText(Path.Combine(_state, "task-links.json"), System.Text.Json.JsonSerializer.Serialize(new[] {
@@ -510,19 +576,36 @@ public sealed partial class AgentTasksTests
         }
     }
 
-    [Fact]
-    public async Task ANextStepStillFollowsATaskThatLeftSomethingOpen()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AReleaseWaitOnlyMattersWhenAQueuedTaskActuallyNeedsIt(bool dependent)
     {
         var connections = new ConcurrentQueue<Codex>();
         await using var tasks = Many(connections);
         var first = Id(await Call(tasks, "send_task", new { project = _wow, message = "Fix it", when = "now", summary = Asked }));
         await UntilAsync(() => connections.Any(c => c.Sent == "Fix it"));
-        await Call(tasks, "send_task", NextIn(_wow, first));
+        var next = dependent ? Id(await Call(tasks, "send_task", NextIn(_wow, first))) : null;
         var codex = connections.Single(c => c.Sent == "Fix it");
-        codex.Answer = "Fixed.\nSKYREACH: attention | " + Open;
+        codex.Answer = "Built.\nSKYREACH-ITEM external | Wait for release\nSKYREACH: waiting | Pending release.";
         codex.Status = "completed";
+        tasks.Reported((await ReportAsync(tasks)).Id);
+        var row = Row(await Call(tasks, AgentTools.Status, new { id = first }), first);
+        Assert.Equal(dependent, row.TryGetProperty("work", out _));
+        Assert.Equal(dependent, tasks.Snapshot().Any(t => t.Id == first && t.Stage == AgentTaskStage.Unresolved));
+        if (!dependent)
+        {
+            Assert.False(row.TryGetProperty("settled", out _));
+            Assert.Contains("Wait for release", tasks.Read(first)!.Text);
+            return;
+        }
+        Assert.Contains(next!, tasks.Snapshot().Single(t => t.Id == first).Blocked);
+        Assert.Equal(AgentTaskStage.WaitsForTask, tasks.Snapshot().Single(t => t.Id == next).Stage);
+        Assert.DoesNotContain(connections, c => c.Sent == "Review the fix in git");
+        var result = await Call(tasks, AgentTools.Settle, new { id = first, reminder = row.Str("attention"), criteria = "1", revision = "1", evidence = "Release is public" });
+        Assert.False(result.Error, result.Text);
         await UntilAsync(() => connections.Any(c => c.Sent == "Review the fix in git"));
-        Assert.Equal(AgentTaskStage.Unresolved, tasks.Snapshot().Single(t => t.Id == first).Stage);
+        Assert.Single(connections, c => c.Sent == "Review the fix in git");
     }
 
     // Tasks that wait for another one

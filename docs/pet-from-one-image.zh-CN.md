@@ -140,13 +140,13 @@ sheet.save("spritesheet.webp", lossless=True)
 ```
 
 - 保存为 UTF-8 的 `pet.json`，顶层为对象。Skyreach 使用区分大小写的字段名，省略 `displayName` 时用目录名，省略 `spritesheetPath` 时用 `spritesheet.webp`，PNG 需写明实际文件名。`id` 和 `description` 不参与选取和播放。版本用整数 1 或 2，缺省或写成字符串会按 v1 处理，其他可解析的整数被拒绝。不要依赖图高自动识别。
-- [PetCatalog.Available / Load](../src/Skyreach.Core/Pets/PetCatalog.cs#L42-L82) 可按目录或直接按清单文件加载，列表包含唯一内置的鲸鱼女仆和[当前配置的 pets 目录](../src/Skyreach.Core/AppPaths.cs#L13)的直接子目录。分享时可以压缩整个 `piplet/` 文件夹，安装时先解压，确保最终是 `pets/piplet/pet.json` 和 `pets/piplet/spritesheet.webp`，避免双层目录。
+- [PetCatalog.Available / Load](../src/Skyreach.Core/Pets/PetCatalog.cs#L42-L82) 可按目录或直接按清单文件加载，列表包含唯一内置的 Skyreach 和[当前配置的 pets 目录](../src/Skyreach.Core/AppPaths.cs#L13)的直接子目录。分享时可以压缩整个 `piplet/` 文件夹，安装时先解压，确保最终是 `pets/piplet/pet.json` 和 `pets/piplet/spritesheet.webp`，避免双层目录。
 - 在[设置 → 宠物](../src/Skyreach.App/Views/SettingsWindow.axaml#L740-L778)点「打开宠物文件夹」。Windows 默认是 `%APPDATA%\Skyreach\pets`，指定 `--config-dir` 时用该目录下的 `pets`。复制到新子目录，点「重新加载」，选新宠物。[选择后保存目录](../src/Skyreach.App/ViewModels/SettingsViewModel.cs#L720)，[重新加载](../src/Skyreach.App/ViewModels/SettingsViewModel.cs#L781-L788)尽量保留原选择。同路径换图时可先切到别的宠物再切回，触发路径变化。回滚时选回原宠物。
-- **不出现或画错时**，先查文件层级、JSON、版本和文件名。[PetSprite.Load](../src/Skyreach.App/Controls/PetSprite.cs#L81-L108) 在路径为空、清单加载返回空或选中已移除的内置宠物时回退到 `deepseek-whale`。用户目录中的同名旧宠物仍按保存的路径加载。默认宠物也不可用时不画。清单只查图文件存在，不检查尺寸、透明度或缺帧。位图解码遇到代码捕获的异常会记警告，可能保留旧图或无图，不再尝试默认图。空格没有逐帧替补。
+- **不出现或画错时**，先查文件层级、JSON、版本和文件名。[PetSprite.Load](../src/Skyreach.App/Controls/PetSprite.cs#L81-L108) 在路径为空、清单加载返回空或选中已移除的内置宠物时回退到 `skyreach-navigator`。已选中的用户安装版仍按保存的目录加载，即使与新旧内置宠物同名。默认宠物也不可用时不画。清单只查图文件存在，不检查尺寸、透明度或缺帧。位图解码遇到代码捕获的异常会记警告，可能保留旧图或无图，不再尝试默认图。空格没有逐帧替补。
 
 ## 验收与实物对照
 
 1. **先离线看图。** 按表裁格，检查有效格有主体、四角透明、格外无串色。按毫秒表逐行循环至少两遍，特别看末帧到首帧、左右脚滑动和跳跃落点。设置页选中宠物后会轮播九个动作，包括挥手、跳跃，v2 还会依次展示 16 个注视方向。检查首格缩略图、轮播和最大缩放下的边缘，确认没有串格或局部放大。注视帧可打乱顺序请人辨认方向，再核对格号。
 2. **再看悬浮窗。** [设置缩略图](../src/Skyreach.App/ViewModels/SettingsViewModel.cs#L24-L41)只取第一格。分别测试左右拖、拖动中反向、松手，测试听写开始和收尾、等待回复、朗读及已有报错。拖动期间让原状态结束，松手应显示新状态。切换三种空闲模式，v2 在附近绕一圈、停 5 秒、移远，v1 应始终没有方向覆盖。
-3. **核对仓库样本。** 唯一内置宠物是 [DeepSeek Whale（鲸鱼女仆）](../assets/pets/deepseek-whale/pet.json)，与仓库原型图集相同。实测为 1536×2288 的 RGBA WebP，v2 的 16 个注视格和第 0 行第 6 列均有像素。Piplet 仍是独立示例。鲸鱼女仆的素材权利与代码 AGPL-3.0 分列，分发许可未核实，详见[素材声明](../assets/pets/deepseek-whale/NOTICE.md)。
-4. **仓库回归检查**可运行 `dotnet test tests/Skyreach.App.Tests --filter FullyQualifiedName~PetSpriteTests`。[内置素材测试](../tests/Skyreach.App.Tests/PetSpriteTests.cs)核对唯一默认目录、随包声明、v2 图集尺寸、基础动作和注视帧的透明与实色像素。新导入的宠物仍需自行检查。
+3. **核对仓库样本。** 唯一内置宠物是 [Skyreach](pet-prototype/skyreach-navigator/)。构建只复制 `pet.json` 和 `spritesheet.webp` 到可执行文件旁的 `pets/skyreach-navigator/`。图集为 1536×2288 的 RGBA WebP，含 16 个注视方向和第 0 行第 6 列的正视图。预览和两条可选扩展保留在原型目录。Piplet 仍是独立示例。
+4. **仓库回归检查**可运行 `dotnet test tests/Skyreach.App.Tests --filter FullyQualifiedName~PetSpriteTests`。[内置素材测试](../tests/Skyreach.App.Tests/PetSpriteTests.cs)核对随包文件、默认回退、v2 图集尺寸、有效帧和透明空格。新导入的宠物仍需自行检查。

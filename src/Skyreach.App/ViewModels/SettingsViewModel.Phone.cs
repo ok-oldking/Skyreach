@@ -60,7 +60,7 @@ public sealed partial class SettingsViewModel
         var code = phones?.Pairing?.ToUri() ?? "";
         if (code != PairingCode)
         {
-            PairingPicture = code.Length == 0 ? null : Draw(code);
+            PairingPicture = code.Length == 0 ? null : DrawPairingCode(code);
             PairingUntil = phones?.Pairing is { } pairing ? T("Works once, until {0}.", pairing.Expires.ToLocalTime().ToString("t", OverlayViewModel.Culture)) : "";
             PairingCode = code;
         }
@@ -78,7 +78,7 @@ public sealed partial class SettingsViewModel
         return ways.Count > 0 ? T("Ready for paired phones: {0}.", string.Join(T(", "), ways)) : phones.Problem.Length > 0 ? "" : T("Getting ready…");
     }
 
-    private static Bitmap Draw(string code)
+    internal static Bitmap DrawPairingCode(string code)
     {
         using var data = QRCodeGenerator.GenerateQrCode(code, QRCodeGenerator.ECCLevel.L);
         using var picture = new MemoryStream(new PngByteQRCode(data).GetGraphic(6));

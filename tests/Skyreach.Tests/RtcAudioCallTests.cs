@@ -87,5 +87,14 @@ public class RtcAudioCallTests
         // 4 and 5 are swapped, 10 is lost, and 15 arrives twice.
         var order = new[] { 0, 1, 2, 3, 5, 4, 6, 7, 8, 9, 11, 12, 13, 14, 15, 15, 16, 17, 18, 19 };
         Assert.Equal(20 * 960, order.SelectMany(i => receiver.Add(packets[i])).Sum(a => a.Length));
+        var phone = new OpusReceiver(16000);
+        var blocks = order.SelectMany(i => phone.Add(packets[i], unchecked((uint)(i - 3) * 960), 100 + i)).ToArray();
+        Assert.Equal(20, blocks.Length);
+        for (int i = 0; i < blocks.Length; i++)
+        {
+            Assert.Equal(320, blocks[i].Samples.Length);
+            Assert.Equal(unchecked((uint)(i - 3) * 960), blocks[i].Timestamp);
+            Assert.Equal(i == 10 ? 111 : 100 + i, blocks[i].Arrival);
+        }
     }
 }

@@ -6,7 +6,10 @@ namespace Skyreach.Core.Chat;
 /// <summary>The provider has announced that it will reset the limits of everyone. The time can be the latest one, and not every account may get it.</summary>
 /// <param name="At">In UTC.</param>
 /// <param name="Site">The website that says so. Wherever this is shown, the site is named, with a link to <paramref name="Url"/>.</param>
-public sealed record GlobalReset(DateTime At, string Site, string Url);
+public sealed record GlobalReset(DateTime At, string Site, string Url)
+{
+    internal bool EarlierThan(UsageLimit window, DateTime now) => At > now && window.Resets > At;
+}
 
 /// <summary>
 /// Global resets that a provider has officially announced for a time to come. A website of the community collects those for Codex. The one for Claude Code
@@ -32,6 +35,15 @@ public sealed class GlobalResets(HttpClient http)
     {
         if (!CodexAccounts.IsCodex(app)) return Task.FromResult<GlobalReset?>(null);
         lock (_gate) return _last.IsCompleted && Now() >= _askAgain ? _last = Task.Run(AskAsync) : _last;
+    }
+
+    // Ranking can use the same recent announcement as the rings. Never start a
+    // website request for a task, wait for one, or use a stale or withdrawn notice.
+    internal GlobalReset? Known(string app, DateTime now)
+    {
+        if (!CodexAccounts.IsCodex(app)) return null;
+        lock (_gate)
+            return _last.IsCompletedSuccessfully && now < _askAgain && _last.Result is { } reset && reset.At > now ? reset : null;
     }
 
     private async Task<GlobalReset?> AskAsync()
