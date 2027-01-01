@@ -16,6 +16,19 @@ internal static class DispatchAsAsked
     {
         if (!maySend || tasks.ConfirmationMode != TaskConfirmation.Smart || tool is not (AgentTools.Send or AgentTools.Steer or AgentTools.Order)) return tasks.CallAsync(tool, args, maySend, token);
         tasks.UserSaid("");
+        return tool == AgentTools.Send ? OneReplyAsync(tasks, args, token) : AskNowAsync(tasks, tool, args, maySend, token);
+    }
+
+    /// <summary>The reply ends with the call, so a draft is never left waiting to be compared with the queue. TaskFitTests is about that.</summary>
+    private static async Task<ToolResult> OneReplyAsync(AgentTasks tasks, JsonElement args, CancellationToken token)
+    {
+        var result = await AskNowAsync(tasks, AgentTools.Send, args, true, token);
+        tasks.ShowUndecided();
+        return result;
+    }
+
+    private static Task<ToolResult> AskNowAsync(AgentTasks tasks, string tool, JsonElement args, bool maySend, CancellationToken token)
+    {
         if (tool == AgentTools.Order) return tasks.CallAsync(tool, args, maySend, token);
         if (tool == AgentTools.Send && args.Str("dispatch") is not ("confirm" or "buffered"))
         {

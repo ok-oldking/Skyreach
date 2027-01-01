@@ -77,6 +77,62 @@ public partial class CompanionOverlayTests
         finally { window.Close(); }
     });
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task TheFirstCardOfADraftOffersTheRecommendedTaskAndSendingItSeparately(bool combine) => Run(async (host, vm, _) =>
+    {
+        using var state = new TempState();
+        var project = state.Directory.CreateSubdirectory("fits").FullName;
+        var other = new UiFakeOther(project);
+        await using var agents = new AgentTasks(_ => Task.FromResult<ICodexAppServer>(new UiDummyCodex()), state.Directory.FullName, other);
+        host.Agents = agents;
+        async Task<ToolResult> Call(string tool, object input)
+        {
+            var result = await agents.CallAsync(tool, JsonSerializer.SerializeToElement(input), true, default);
+            Assert.False(result.Error, result.Text);
+            return result;
+        }
+        Task<ToolResult> Send(string name) => Call(AgentTools.Send, new { project, app = other.App, message = name, when = "now", summary = name, acceptance = "Check " + name,
+            dispatch = "confirm", assessment = new { risk = "safe", intent = "clear", requirements = "complete" } });
+        await Send("Two lines for queued cards");
+        var waiting = Assert.Single(agents.Snapshot());
+        Assert.True(agents.SetQueuePaused(waiting.ProjectKey, true));
+        Assert.True(await agents.SendDraftAsync(waiting.Id));
+        await Until(() => agents.Snapshot().Single().Stage == AgentTaskStage.Queued);
+        var window = new OverlayWindow(host, vm) { KeepPosition = true, Width = 520, RequestedThemeVariant = ThemeVariant.Dark };
+        try
+        {
+            window.Show();
+            (vm.SelectedTab, vm.IsExpanded) = (TaskTab.NeedsYou, true);
+            var sent = (await Send("The same for finished cards")).Text;
+            var id = JsonSerializer.Deserialize<JsonElement>(sent[(sent.LastIndexOf('\n') + 1)..]).GetProperty("id").GetString()!;
+            vm.RefreshTasks();
+            await Drawn();
+            // Nothing shows before the agent has compared it with the queue.
+            Assert.Equal([waiting.Id], vm.ActiveTasks.Select(t => t.Id));
+            await Call(AgentTools.Steer, new { id, group_into = waiting.Id, reason = "Same card template" });
+            vm.RefreshTasks();
+            vm.SelectedTab = TaskTab.NeedsYou;
+            await Drawn();
+            var row = vm.ActiveTasks.Single(t => t.Id == id);
+            Assert.Contains("Two lines for queued cards", row.Fit);
+            Assert.EndsWith("Same card template", row.Fit);
+            Assert.Contains(window.GetVisualDescendants().OfType<SelectableTextBlock>(), t => t.IsEffectivelyVisible && t.Classes.Contains("draftFit") && t.Text == row.Fit);
+            Button Action(string style) => window.GetVisualDescendants().OfType<Button>().Single(b => b.IsEffectivelyVisible && b.Classes.Contains(style) && b.CommandParameter == row);
+            Assert.Equal(("Combine with #1", "Send separately"), (Action("joinRecommended").Content, Action("sendDraft").Content));
+            Assert.DoesNotContain(window.GetVisualDescendants().OfType<Button>(), b => b.IsEffectivelyVisible && b.Classes.Contains("combineTask"));
+            Picture(window, "draft-fit");
+            var button = Action(combine ? "joinRecommended" : "sendDraft");
+            button.Command!.Execute(button.CommandParameter);
+            await Drawn();
+            Assert.Equal(combine ? [waiting.Id] : new[] { waiting.Id, id }, agents.Snapshot().Select(t => t.Id));
+            Assert.Equal(combine ? 2 : 1, agents.Snapshot()[0].Requirements.Count);
+            Assert.Equal(0, other.Starts);
+        }
+        finally { window.Close(); }
+    });
+
     [Fact]
     public Task QueueEditorCancelsOrSavesTheWholePausedCardWithoutChangingItsAgent() => Run(async (host, vm, _) =>
     {
@@ -192,7 +248,7 @@ public partial class CompanionOverlayTests
             var hover = (ComboBoxItem)boxes[0].ContainerFromIndex(1)!;
             var top = TopLevel.GetTopLevel(hover)!;
             var popup = selected.GetVisualAncestors().OfType<Border>().Single(b => b.Name == "PopupBorder");
-            var notes = scroll.GetVisualDescendants().OfType<SelectableTextBlock>().Single();
+            var notes = scroll.GetVisualDescendants().OfType<SelectableTextBlock>().Single(t => t.Classes.Contains("draftNotes"));
             static Border ItemSurface(ComboBoxItem item) =>
                 item.GetVisualDescendants().OfType<Border>().Single(b => b.Name == "LayoutRoot");
             static bool Light(IBrush? brush) => Assert.IsAssignableFrom<ISolidColorBrush>(brush).Color.G > 128;

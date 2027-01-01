@@ -26,6 +26,8 @@ public sealed class DispatchPolicyTests : QueuedAgents
             ? new { chat, app, message, when = "now", summary = message, dispatch, workload, assessment = facts }
             : new { project = _project, app, message, when = "now", summary = message, dispatch, workload, after, continues, assessment = facts });
         Assert.False(result.Error, result.Text);
+        // The reply ends without comparing it with the queue.
+        tasks.ShowUndecided();
         return JsonSerializer.Deserialize<JsonElement>(result.Text[(result.Text.LastIndexOf('\n') + 1)..]).Str("id");
     }
 

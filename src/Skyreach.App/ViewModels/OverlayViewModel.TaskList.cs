@@ -99,6 +99,11 @@ public sealed partial class TaskItem(string id) : ObservableObject
     /// <summary>It can start now in a worktree of its own.</summary>
     [ObservableProperty] private bool _canRunParallel;
     [ObservableProperty] private string _parallelTip = "";
+    /// <summary>The waiting task that the agent recommends for this draft, or "".</summary>
+    internal string FitInto = "";
+    /// <summary>That task and why, or "".</summary>
+    [ObservableProperty] private string _fit = "";
+    [ObservableProperty] private string _fitLabel = "";
     internal Action<string>? JoinInto;
     [RelayCommand] private void Join(string id) => JoinInto?.Invoke(id);
     /// <summary>The account of its agent, for the ring. Null when it has no limits that Skyreach can read.</summary>
@@ -389,6 +394,10 @@ public sealed partial class OverlayViewModel
             if (_host.Agents.JoinTasks(item.Id, into) != null) ShowError("These tasks can no longer be combined, because one of them has started or changed. Both are kept.");
             RefreshTasks();
         };
+        var fit = task.CanSend ? task.Fit : null;
+        item.FitInto = fit?.Into ?? "";
+        item.FitLabel = fit == null ? "" : T("Combine with #{0}", fit.Position);
+        item.Fit = fit == null ? "" : T("Recommended: combine with #{0} · {1}", fit.Position, fit.Summary) + "\n" + fit.Reason;
         item.CanChooseAgent = isDraftStage && task.CanSend && task.ChatId.Length == 0 && task.Project.Length > 0;
         item.ChooseAgent ??= app =>
         {
@@ -467,7 +476,7 @@ public sealed partial class OverlayViewModel
         item.HasQueue = task.ProjectKey.Length > 0;
         var held = !item.IsEnded && !task.Here && _manualPauses.ContainsKey(item.ProjectKey);
         item.Paused = held || task.PausedProject || task.BlockedByPause || task.CanResumeProject;
-        item.ShowCombine = item.CanJoin && item.Tab != TaskTab.Queue;
+        item.ShowCombine = item.CanJoin && item.Tab != TaskTab.Queue && !(item.FitInto.Length > 0 && item.JoinChoices.Count == 1);
         item.FinishedAt = task.Ended?.ToLocalTime().ToString("G", CultureInfo.CurrentCulture) ?? "";
         item.CardTime = item.Tab == TaskTab.Completed ? CompletionTime(task.Ended, now) :
             time is { } runtime ? Elapsed(runtime) : "";
@@ -511,7 +520,7 @@ public sealed partial class OverlayViewModel
                 ? new(_host.Agents, task.Id, requests, ResetProposal) : null;
         }
         else if (item.QueueEditor?.Proposal == true) item.QueueEditor = null;
-        item.SendLabel = task.Stage == AgentTaskStage.PendingDispatch ? T("Send now") : T("Send");
+        item.SendLabel = fit != null ? T("Send separately") : task.Stage == AgentTaskStage.PendingDispatch ? T("Send now") : T("Send");
         item.IsRunning = item.Tab == TaskTab.Running;
         item.IsWorking = item.IsRunning && task.Stage == AgentTaskStage.Working;
         // Following is Skyreach's own part, so it can always end.
@@ -577,6 +586,14 @@ public sealed partial class OverlayViewModel
         }
         task.CanSend = task.CanEdit = false;
         if (!await _host.Agents.SendDraftAsync(task.Id)) ShowError("This draft could not be sent.");
+        RefreshTasks();
+    }
+
+    [RelayCommand]
+    private void JoinRecommended(TaskItem task)
+    {
+        if (task.FitInto.Length == 0) return;
+        if (_host.Agents.JoinRecommended(task.Id, task.FitInto) != null) ShowError("These tasks can no longer be combined, because one of them has started or changed. Both are kept.");
         RefreshTasks();
     }
 

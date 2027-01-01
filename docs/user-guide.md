@@ -681,6 +681,11 @@ The agent is asked to check and locally commit each finished change separately u
   Your order takes priority. Moving a task leaves running work alone and cannot put it before its prerequisite.
 - **Related requests.** The agent can add a compatible request to a pending card to share context or tests. The card
   explains the addition. Open the request to see the individual acceptance criteria, tested revisions and reported checks.
+- **Fits a waiting task?** Before the card of a new request appears, the agent compares it with the tasks of that project
+  that wait in the queue and could take it in. If one fits, the card names it with a short reason. **Combine with #2** adds the
+  request to that task, which keeps its place. **Send separately** sends it as a task of its own, and so does a countdown that
+  ends. Nothing is combined without you. If nothing fits, the agent gives no answer, or one of the two tasks has changed
+  since, it is an ordinary card.
 - **Review with each new task.** Whenever you add a task, the agent looks at all tasks of that project that have not
   started, checks whether to combine or reorder them, and tells you its conclusion in a sentence. Running work and the
   positions you chose stay as they are. The same happens when a task ends and at least two others of the project have not

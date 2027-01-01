@@ -116,7 +116,11 @@ public sealed partial class AgentTasks
         if (_countdownHold == CountdownHold.None) RunCountdown(task, UtcNow);
     }
 
-    private static void RunCountdown(AgentTask task, DateTime now) => (task.DispatchAt, task.CountdownBegun) = (now + task.Countdown, true);
+    private static void RunCountdown(AgentTask task, DateTime now)
+    {
+        // It starts when the user can see it.
+        if (task.WeighUntil == null) (task.DispatchAt, task.CountdownBegun) = (now + task.Countdown, true);
+    }
 
     private static void EndCountdown(AgentTask task) => (task.Countdown, task.DispatchAt, task.CountdownBegun) = (null, null, false);
 
@@ -148,7 +152,7 @@ public sealed partial class AgentTasks
     private const string OnlyUserSends = "Nothing was changed or sent. The user has not said anything since this draft was made, so they cannot have confirmed it. They can click Send on its card or say so in their next message.";
 
     /// <summary>The agent may only send a draft for the user when they have spoken since. Call it inside the lock.</summary>
-    private bool MaySendDraft(AgentTask task) => !task.IsDraft || _confirmationMode != TaskConfirmation.Smart && task.InvestigationId == null || _userTurn > task.DraftedTurn;
+    private bool MaySendDraft(AgentTask task) => !task.IsDraft || _confirmationMode != TaskConfirmation.Smart && task is { InvestigationId: null, WeighUntil: null } || _userTurn > task.DraftedTurn;
 
     private static DispatchDecision DecisionOf(AgentTask task) =>
         DispatchPolicy.Decide(new(task.Stale ? null : task.Assessment, Held: task.Held, Proposal: task.InvestigationId != null, Revised: true));
@@ -189,7 +193,7 @@ public sealed partial class AgentTasks
     /// <summary>True when at least one task counts down to automatic dispatch, also while that is held.</summary>
     public bool HasPendingDispatch
     {
-        get { lock (_gate) return _tasks.Any(t => t is { Ended: null, IsDraft: true, Countdown: not null }); }
+        get { lock (_gate) return _tasks.Any(t => t is { Ended: null, IsDraft: true, Countdown: not null, WeighUntil: null }); }
     }
 
     /// <summary>
@@ -222,6 +226,7 @@ public sealed partial class AgentTasks
     {
         List<AgentTask> toStart = [], waiting = [];
         List<AgentTask> dropped = [];
+        ShowUndecided(overdue: true);
         lock (_gate)
         {
             if (_closing) return;

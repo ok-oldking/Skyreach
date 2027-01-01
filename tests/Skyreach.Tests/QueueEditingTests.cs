@@ -84,9 +84,12 @@ public sealed class QueueEditingTests : ParallelWork
         var busy = await BusyAsync(tasks);
         var queued = await Edit(tasks, "Queued");
         var draft = await Edit(tasks, "Large", dispatch: "confirm");
-        var refused = await Attach(tasks, draft, queued);
-        Assert.True(refused.Error);
-        Assert.Contains("confirmation", refused.Text);
+        // Without that, the card only recommends it.
+        var recommended = await Attach(tasks, draft, queued);
+        Assert.False(recommended.Error, recommended.Text);
+        Assert.Contains("Nothing is combined yet", recommended.Text);
+        Assert.Equal((queued, "Shared tests"), (View(tasks, draft).Fit!.Into, View(tasks, draft).Fit!.Reason));
+        Assert.Single(View(tasks, queued).Requirements);
         // What is approved never disappears into something that still has to be confirmed.
         var backwards = await Attach(tasks, queued, draft);
         Assert.True(backwards.Error);

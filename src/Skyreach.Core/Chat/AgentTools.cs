@@ -45,6 +45,8 @@ public static class AgentTools
     internal const string ConflictStop = "stop", ConflictMark = "mark";
     /// <summary>What the agent can ask for. In Smart mode <see cref="DispatchPolicy"/> decides, and only a hold for the user counts on send_task.</summary>
     internal const string DispatchImmediate = "immediate", DispatchConfirm = "confirm", DispatchBuffered = "buffered";
+    /// <summary>For group_into: the draft belongs into none of the waiting tasks.</summary>
+    internal const string NoGroup = "none";
 
     /// <summary>Goes along with every task. A task that only sleeps takes no corrections, and what it leaves in the background outlives it.</summary>
     internal const string LongWaits = "Do not wait with long or repeated sleep commands, and leave no waiting loop running in the background (nohup, &, Start-Process). " +
@@ -101,7 +103,7 @@ public static class AgentTools
                 workload = new { type = "string", @enum = new[] { "small", "medium", "large" }, description = "Small lookup, medium fix or large review/feature/refactor." },
                 work = new { type = "string", @enum = new[] { WorkEdit, WorkRead }, description = "Read for no file changes, otherwise edit. Edits queue per project." },
                 acceptance = new { type = "string", maxLength = NotesLimit, description = "Testable criteria in the user’s language." },
-                group_into = new { type = "string", description = "Compatible pending id to share context/checks in place, else separate." },
+                group_into = new { type = "string", description = "Compatible pending id to share context/checks in place, else separate. For a draft the card only recommends it." },
                 reason = new { type = "string", maxLength = 300, description = "For group_into: time or tokens saved, in user language." },
                 branch = new { type = "string", description = "User-named local branch. Default master or repo default." },
                 parallel = new { type = "boolean", description = "Only on explicit request for parallel edits." },
@@ -134,7 +136,7 @@ public static class AgentTools
                 acceptance = new { type = "string", maxLength = NotesLimit, description = "Before the start: updated testable criteria." },
                 files = new { type = "string", description = "Before the start. As in send_task." },
                 requirement = new { type = "string", description = "Before the start: requirement id to edit in a combined task." },
-                group_into = new { type = "string", description = "Waiting task that takes this one in, in a call without edits. If this one still awaits confirmation, add dispatch \"immediate\" once the user agreed." },
+                group_into = new { type = "string", description = "Waiting task that takes this one in, in a call without edits. For a draft its card recommends that, or \"none\". Add dispatch \"immediate\" once the user agreed." },
                 reason = new { type = "string", maxLength = 300, description = "As in send_task." },
                 repairs = new { type = "string", description = "As in send_task, until the end. \"none\" unlinks before the start." },
                 manual = new { type = "boolean", description = "Only when the user asked to combine one that they placed." },

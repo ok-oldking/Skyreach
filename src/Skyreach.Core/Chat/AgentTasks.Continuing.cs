@@ -99,7 +99,7 @@ public sealed partial class AgentTasks
         }
     }
 
-    private static ToolResult AlreadySent(AgentTask task) => new(task.IsDraft
+    private ToolResult AlreadySent(AgentTask task) => new(task.WeighUntil != null ? WeighNote(task, $"A draft for this task already exists. Its id is {task.Id}.") : task.IsDraft
         ? $"A draft for this task already exists. Its id is {task.Id}. Use steer_task to update or send it, or stop_task to cancel it."
         : $"This task was already sent. Its id is {task.Id}. Its delivery is {Name(task.Delivery)}.");
 

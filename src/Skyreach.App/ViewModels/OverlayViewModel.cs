@@ -441,6 +441,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     partial void OnIsReplyPendingChanged(bool value)
     {
         if (value) InterruptObservation();
+        else if (!WorksInBackground) _host.Agents.ShowUndecided();
         PauseCountdowns();
         OnPropertyChanged(nameof(CanNavigate));
         UpdatePet();

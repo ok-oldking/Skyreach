@@ -12,6 +12,8 @@ public sealed partial class AgentTasks
         public string? Refused;
         /// <summary>The card that has the request now.</summary>
         public AgentTask? Sent;
+        /// <summary>The request is from the user, so a draft of it is compared with the queue before they see it.</summary>
+        public bool Weighs;
     }
 
     private static TaskRequirement Requirement(AgentTask task, string acceptance, string reason = "") =>

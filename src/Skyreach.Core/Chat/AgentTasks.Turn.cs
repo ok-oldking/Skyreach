@@ -37,6 +37,7 @@ public sealed partial class AgentTasks
     /// <returns>Tells what they did, one line for each. A task is described as it is at that moment.</returns>
     public Func<IReadOnlyList<string>> BeginTurn()
     {
+        ShowUndecided();
         List<TaskCall> calls = [];
         lock (_gate) (_calls, _userWords) = (calls, "");
         return () =>

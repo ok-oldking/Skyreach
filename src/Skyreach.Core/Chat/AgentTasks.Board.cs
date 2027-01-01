@@ -76,6 +76,8 @@ public sealed record AgentTaskView(string Id, string App, string AppName, string
     public ParallelAdvice? Parallel { get; init; }
     /// <summary>Waiting tasks that can take this one in, with their positions.</summary>
     public IReadOnlyList<(string Id, int Position, string Summary)> Joins { get; init; } = [];
+    /// <summary>The one of them that the agent recommends for this draft. Null without one.</summary>
+    public TaskFit? Fit { get; init; }
     public string Blocked { get; init; } = "";
     public string Selection { get; init; } = "";
     /// <summary>The interrupted tasks that this one continues. They have no line of their own any more.</summary>
@@ -170,7 +172,7 @@ public sealed partial class AgentTasks
         {
             manualPauses = _manualPauses.AsReadOnly();
             var scheduled = Waiting();
-            var shown = _tasks.Where(t => !t.Dismissed && !t.Hidden && t.SupersededBy == null &&
+            var shown = _tasks.Where(t => !t.Dismissed && !t.Hidden && t.SupersededBy == null && t is not { Ended: null, WeighUntil: not null } &&
                 (!t.Past || t.IsOpen || NeededByQueue(t) || Carries(t) ||
                     t.Problem != ClosedEarly && (t.Ended is "failed" or Unverified || t.Delivery == Delivery.Unconfirmed) ||
                     t is { Ended: "completed", Done: true, SettledAt: null, Delivery: Delivery.Active } && !HasArchive(t)) && t.Problem != BecameBusy &&
@@ -301,7 +303,7 @@ public sealed partial class AgentTasks
         BlockedByPause = blocker != null && Paused(blocker) && Front(blocker.Id) is not { Ended: null },
         Movable = Pending(task), CanEditQueue = EditableInQueue(task), PausedProject = Paused(task), CanResumeProject = (Paused(task) ? task : HiddenPause(task)) is { } pause && pause.Delivery != Delivery.Unconfirmed,
         Branch = BranchOf(task), IsUsualBranch = IsUsual(task), ChoosesBranch = task is { Ended: null, Development.Git: true } && BranchOf(task).Length == 0,
-        Joins = JoinsOf(task), Parallel = AdviceOf(task),
+        Joins = JoinsOf(task), Fit = ShownFit(task), Parallel = AdviceOf(task),
         Blocked = BlockedTasks(task) is { } names ? Localization.Localizer.T("Blocks queued work: {0}", string.Join(", ", names))
             : blocker is { } first
             ? Paused(first) && Front(first.Id) is not { Ended: null } ? Localization.Localizer.T("Queue paused by {0} · {1}", (Front(first.Id) ?? first).Label, PauseReason(first))
