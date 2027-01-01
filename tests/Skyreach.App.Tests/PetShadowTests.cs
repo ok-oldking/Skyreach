@@ -50,7 +50,8 @@ public partial class CompanionOverlayTests
         }
         Light("pet");
         NoShadow("pet");
-        await s.ShowSmall();
+        await s.Point((s.PetAt.X + 40, s.PetAt.Y + 50));
+        Assert.True(s.Vm.IsSmallView);
         Light("small");
         // One line of words is still in the middle of the panel.
         var (words, small) = (Part(s, "SmallView"), Part(s, "Panel"));

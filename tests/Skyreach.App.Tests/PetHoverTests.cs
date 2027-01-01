@@ -8,36 +8,46 @@ using Skyreach.Core.Chat;
 
 namespace Skyreach.App.Tests;
 
-/// <summary>The mouse over the pet shows nothing, whichever pet it is and whatever is open beside it.</summary>
+/// <summary>The mouse over the pet opens the small view and from there the full one, and the pet has no tip, whichever pet it is.</summary>
 public partial class CompanionOverlayTests
 {
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public Task TheMouseOverThePetShowsNothing(bool right) => OnStage(async s =>
+    public Task TheMouseOverThePetOpensTheViewsWithoutATip(bool right) => OnStage(async s =>
     {
+        var (vm, window) = (s.Vm, s.Window);
         var pet = Assert.IsType<PetSprite>(s.Pet);
-        // All of this would be there to show.
-        (s.Vm.Prompt, s.Vm.ReplyText) = ("Question", "An answer.");
-        s.Vm.ShowTaskList([Task_("a", AgentTaskStage.NeedsUser)], Now);
-        bool TipOpen() => s.Window.GetVisualDescendants().OfType<Control>().Prepend(s.Window).Any(ToolTip.GetIsOpen);
-        Point On(Control control, double x, double y) => control.TranslatePoint(new Point(x, y), s.Window)!.Value;
-        async Task HoverPet(string name)
+        (vm.Prompt, vm.ReplyText) = ("Question", "An answer.");
+        vm.ShowTaskList([Task_("a", AgentTaskStage.NeedsUser)], Now);
+        bool TipOpen() => window.GetVisualDescendants().OfType<Control>().Prepend(window).Any(ToolTip.GetIsOpen);
+        Point On(Control control, double x, double y) => control.TranslatePoint(new Point(x, y), window)!.Value;
+        // The mouse of the window and the one of the desktop, on the same place.
+        async Task Move(Control control, double x, double y)
         {
-            var before = (s.Vm.IsContentVisible, s.Vm.IsExpanded, s.Vm.ShowTasks, s.Rect, s.PetAt);
-            // In and out, and in again for longer than the delay of a tip.
-            foreach (var stay in new[] { 0, ToolTip.GetShowDelay(pet) + 100 })
-            {
-                s.Window.MouseMove(On(pet, 40, 50));
-                await s.Point((s.PetAt.X + 40, s.PetAt.Y + 50));
-                Assert.True(pet.IsPointerOver, name);
-                await Task.Delay(stay);
-                await s.Look();
-                Assert.False(TipOpen(), name);
-                Assert.Equal(before, (s.Vm.IsContentVisible, s.Vm.IsExpanded, s.Vm.ShowTasks, s.Rect, s.PetAt));
-                s.Window.MouseMove(new Point(-50, -50));
-                Assert.False(pet.IsPointerOver, name);
-            }
+            var at = control.PointToScreen(new Point(x, y));
+            window.MouseMove(On(control, x, y));
+            await s.Point((at.X, at.Y));
+        }
+        // Over the pet, for longer than the delay of a tip if asked.
+        async Task Hover(string name, bool stay = false)
+        {
+            var home = s.PetAt;
+            await Move(pet, 40, 50);
+            // The view beside the pet can give it another place in the window.
+            await Move(pet, 41, 50);
+            Assert.True(pet.IsPointerOver, name);
+            if (stay) await Task.Delay(ToolTip.GetShowDelay(pet) + 100);
+            await s.Look();
+            Assert.False(TipOpen(), name);
+            Assert.Equal(home, s.PetAt);
+        }
+        async Task HoverIdle(string name, bool stay = false)
+        {
+            Assert.True(window.ShowsOnlyThePet, name);
+            await Hover(name, stay);
+            Assert.True(vm.IsSmallView && vm.ShowTasks, name);
+            Assert.Equal(right, s.Panel.PointToScreen(default).X < s.PetAt.X);
         }
         try
         {
@@ -45,27 +55,43 @@ public partial class CompanionOverlayTests
             {
                 s.Host.Store.Update(settings => settings.PetPath = path);
                 await Until(() => pet.PetPath == path);
-                await HoverPet($"alone, pet '{path}'");
-                Assert.True(s.Window.ShowsOnlyThePet);
-                await s.ShowSmall();
-                await HoverPet($"small view, pet '{path}'");
-                s.Window.ShowFull();
-                await Drawn();
-                await HoverPet($"full view, pet '{path}'");
+                Assert.Null(ToolTip.GetTip(pet));
+
+                // In, out and in again.
+                await HoverIdle($"first, pet '{path}'", stay: true);
+                await s.Leave();
+                await HoverIdle($"again, pet '{path}'");
+                // On to the small view, which opens the full one without a click.
+                await Move(s.Panel, s.Panel.Bounds.Width / 2, s.Panel.Bounds.Height / 2);
+                Assert.True(vm.IsExpanded);
+                await Hover($"full view, pet '{path}'", stay: true);
+                Assert.True(vm.IsExpanded);
                 // Other tips still come.
-                var button = s.Window.FindControl<Button>("SettingsButton")!;
-                s.Window.MouseMove(On(button, button.Bounds.Width / 2, button.Bounds.Height / 2));
+                var button = window.FindControl<Button>("SettingsButton")!;
+                await Move(button, button.Bounds.Width / 2, button.Bounds.Height / 2);
                 await Until(() => ToolTip.GetIsOpen(button));
                 await s.Leave();
-                // The other views closed again, and the pet is still quiet.
-                await HoverPet($"alone again, pet '{path}'");
+
+                // A click on the pet opens the full view directly.
+                await HoverIdle($"before the click, pet '{path}'");
+                await s.Drag(pet, new Point(40, 50));
+                Assert.True(vm.IsExpanded);
+                await s.Leave();
             }
-            // The right button still opens the menu.
-            s.Window.MouseDown(On(pet, 40, 50), MouseButton.Right);
-            s.Window.MouseUp(On(pet, 40, 50), MouseButton.Right);
+
+            // Dragged out of the small view, the pet opens it again at its new place.
+            await HoverIdle("before the drag");
+            var before = s.PetAt;
+            await s.Put(s.Screen.Width * (right ? 7 : 2) / 8, s.Screen.Height / 2);
+            Assert.NotEqual(before, s.PetAt);
+            await HoverIdle("after the drag");
+
+            // The right button opens the menu.
+            window.MouseDown(On(pet, 40, 50), MouseButton.Right);
+            window.MouseUp(On(pet, 40, 50), MouseButton.Right);
             await Until(() => pet.ContextMenu!.IsOpen);
             pet.ContextMenu!.Close();
         }
-        finally { s.Vm.ShowTaskList([], Now); }
+        finally { vm.ShowTaskList([], Now); }
     }, right);
 }

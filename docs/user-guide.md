@@ -44,8 +44,8 @@ right of one anywhere else, upwards, or downwards near the top of the screen. Th
 side on the way where it has to. Otherwise an open view keeps its side until it closes. Where a view does not fit beside the pet, such as on a
 small screen, the pet makes room while the view is open and goes back afterwards.
 
-Click the pet to open the full view. Pointing at the pet shows nothing. The small view opens by itself while something is going on, such as a reply
-or an error, and pointing at it opens the full view.
+Point at the pet to open the small view, and move on to that view to open the full one. A click on the pet opens the full view directly. The
+small view also opens by itself while something is going on, such as a reply or an error. The pet has no tooltip.
 
 Click the tray icon, or choose **Show Skyreach** in its menu, to open the full view on top of all windows, also when the overlay was
 minimized. It stays for ten seconds or until you pointed at it. When a borderless game covers the overlay, Skyreach puts it back on top by

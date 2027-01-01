@@ -269,12 +269,11 @@ public partial class CompanionOverlayTests
             {
                 vm.ShowTaskList([draft with { Stage = AgentTaskStage.NeedsUser }], Now);
                 await s.Look();
-                // The mouse over the pet adds nothing to the small view.
-                Assert.False(vm.ShowTasks || list.IsEffectivelyVisible);
-                var middle = s.Panel.PointToScreen(new Point(s.Panel.Bounds.Width / 2, s.Panel.Bounds.Height / 2));
-                await s.Point((middle.X, middle.Y));
-                Assert.True(vm.IsExpanded && list.IsEffectivelyVisible);
+                Assert.True(list.IsEffectivelyVisible);
                 var row = list.PointToScreen(new Point(list.Bounds.Width / 2, list.Bounds.Height / 2));
+                await s.Point((row.X, row.Y));
+                Assert.True(vm.IsExpanded && list.IsEffectivelyVisible);
+                row = list.PointToScreen(new Point(list.Bounds.Width / 2, list.Bounds.Height / 2));
                 await s.Point((row.X, row.Y));
                 vm.ShowTaskList([pending], Now);
                 Assert.True(vm.ShowTasks);

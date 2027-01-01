@@ -317,7 +317,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     public const int SubtitleRows = 3;
     // A little extra so the third row is never cut by rounding.
     public double SubtitleHeight => SubtitleRows * SubtitleLineHeight + 2;
-    /// <summary>Something is going on that the small view shows by itself. The mouse over the pet never opens it.</summary>
+    /// <summary>Something is going on that the small view should show without the mouse over the pet.</summary>
     public bool NeedsAttention => WatchAlert.Length > 0 || DateTime.UtcNow < _announceUntil || IsBusy || UserIsTalking || StatusIsError || !IsConnected;
     public string PetPath => Settings.PetPath;
     public string PetIdleMode => Settings.PetIdleMode;
