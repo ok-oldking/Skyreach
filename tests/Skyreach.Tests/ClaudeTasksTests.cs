@@ -249,22 +249,75 @@ public sealed class ClaudeTasksTests : IDisposable
     }
 
     [Fact]
-    public async Task AResultTellsWhatWasNotAllowedAndHowToGoOn()
+    public async Task OrdinaryClaudeDenialsAreCountedOnceWithoutGuessingTheReason()
     {
-        var stream = new ClaudeStream(ChatId, () => { }, _ => { }, joins: true);
-        object denied = new { tool_name = "PowerShell", tool_use_id = "a" };
-        foreach (var refused in new[] { new[] { denied }, [denied, new { tool_name = "PowerShell", tool_use_id = "b" }] })
-            stream.Accept(JsonSerializer.SerializeToElement(new { type = "result", subtype = "success", session_id = ChatId, result = "Half", permission_denials = refused }));
-        Assert.Equal(["PowerShell", "PowerShell"], stream.Refused);
+        Write(Rejected("a")); // Earlier turn, even if an ID is reused.
         await using var tasks = Tasks();
         await Call(tasks, "send_task", new { chat = ChatId, message = "修复测试" });
         await Until(() => _runs.Count == 1);
-        _runs[0].Request.More!.Refused = stream.Refused;
+        var stream = new ClaudeStream(ChatId, () => { }, _ => { }, joins: true, input: _runs[0].Request.More);
+        Write(Rejected("b", session: ScriptId));
+        Write(Rejected("b", sidechain: true));
+        Write(Rejected("unrelated"));
+        object denied = new { tool_name = "PowerShell", tool_use_id = "a", tool_input = new { command = "private dangerousRemoval" } };
+        foreach (var refused in new[] { new[] { denied }, [denied, new { tool_name = "PowerShell", tool_use_id = "b" }] })
+            stream.Accept(JsonSerializer.SerializeToElement(new { type = "result", subtype = "success", session_id = ChatId, result = "Half", permission_denials = refused }));
         _answer.SetResult("Half.");
         var report = (await ReportAsync(tasks)).Text;
-        Assert.Contains("did not run 2 action(s)", report);
-        Assert.Contains("without approvals", report);
-        Assert.Equal("", ClaudeTasks.RefusedNote([]));
+        Assert.Contains("Claude Code refused and did not run 2 action(s)", report);
+        Assert.Contains("Skyreach received no approval request", report);
+        Assert.Contains("PowerShell ×2 (permission denied, specific reason unavailable)", report);
+        Assert.DoesNotContain("safety check", report);
+        Assert.DoesNotContain("private", report);
+    }
+
+    private static object Rejected(string id, string session = ChatId, bool sidechain = false) => new
+    {
+        type = "user", sessionId = session, isSidechain = sidechain, toolDenialKind = "permission-rule",
+        permissionDecision = new { decision = "reject", reasonCode = "safetyCheck", circuitBreaker = "dangerousRemoval" },
+        toolRefusal = new { advice = "private advice" },
+        message = new { content = new[] { new { type = "tool_result", tool_use_id = id, is_error = true, content = "private output" } } }
+    };
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ClaudeDeletionCheckIsReportedOnlyForTheMatchingDeniedCall(bool transcriptOnly)
+    {
+        await using var tasks = Tasks();
+        await Call(tasks, "send_task", new { chat = ChatId, message = "修复测试" });
+        await Until(() => _runs.Count == 1);
+        var stream = new ClaudeStream(ChatId, () => { }, _ => { }, joins: true, input: _runs[0].Request.More);
+        var row = Rejected("private-id");
+        if (transcriptOnly) Write(row);
+        else stream.Accept(JsonSerializer.SerializeToElement(row));
+        stream.Accept(JsonSerializer.SerializeToElement(new
+        {
+            type = "result", subtype = "success", session_id = ChatId, result = "Half",
+            permission_denials = new object[]
+            {
+                new { tool_name = "Bash", tool_use_id = "private-id", tool_input = new { command = "private command" } },
+                new { tool_name = "Bash", tool_use_id = "b", reason = "private reason" },
+                new { tool_name = "mcp__private", tool_use_id = "c" }
+            }
+        }));
+        _answer.SetResult("Half.");
+        var report = (await ReportAsync(tasks)).Text;
+        Assert.Contains("Claude Code refused and did not run 3 action(s)", report);
+        Assert.Contains("Skyreach received no approval request for these calls and did not review them", report);
+        Assert.Contains("Bash ×1 (safety check for potentially dangerous deletion)", report);
+        Assert.Contains("Bash ×1 (permission denied, specific reason unavailable)", report);
+        Assert.Contains("Other tool ×1", report);
+        Assert.DoesNotContain("private", report);
+        Assert.DoesNotContain("dangerousRemoval", report);
+    }
+
+    [Fact]
+    public void ADecisionAloneDoesNotEstablishThatClaudeSkippedAnAction()
+    {
+        var denials = new ClaudeDenials();
+        denials.ObserveDecision(JsonSerializer.SerializeToElement(Rejected("a")));
+        Assert.Empty(denials.Note(new ClaudeSessions(_config), ChatId, _file, 0));
     }
 
     [Fact]

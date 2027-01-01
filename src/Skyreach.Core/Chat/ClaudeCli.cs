@@ -387,7 +387,7 @@ internal static class ClaudeCli
         {
             more?.Steps.Claude(row);
             stream.Accept(row);
-            if (more != null) (more.Model, more.Refused, more.Written) = (stream.Model, stream.Refused, stream.Written);
+            if (more != null) (more.Model, more.Written) = (stream.Model, stream.Written);
             return stream.Finished;
         }, token);
     }
@@ -451,7 +451,7 @@ internal sealed class ClaudeInput
     public Action<string>? TurnResult { get; init; }
 
     /// <summary>The tools that Claude Code did not run because of permissions, once the turn has ended.</summary>
-    public IReadOnlyList<string> Refused { get; set; } = [];
+    public ClaudeDenials Denials { get; } = new();
 
     /// <summary>The model that answered, or "".</summary>
     public string Model { get; set; } = "";
@@ -613,8 +613,6 @@ internal sealed partial class ClaudeStream(string id, Action sent, Action<string
     /// <summary>All messages of the chat itself, without those of its subagents.</summary>
     public string Written { get; private set; } = "";
     public ClaudeTokens Tokens { get; } = new(saved: false);
-    private readonly Dictionary<string, string> _refused = [];
-    public IReadOnlyList<string> Refused => _refused.Values.ToList();
 
     // What was certainly done when an error ends the turn.
     private readonly HashSet<string> _running = [];
@@ -648,6 +646,7 @@ internal sealed partial class ClaudeStream(string id, Action sent, Action<string
                     }
                 break;
             case "user":
+                if (row.Str("parent_tool_use_id").Length == 0) input?.Denials.ObserveDecision(row);
                 foreach (var part in row.Prop("message").Items("content"))
                     if (part.Str("type") == "tool_result")
                     {
@@ -715,7 +714,7 @@ internal sealed partial class ClaudeStream(string id, Action sent, Action<string
                 if (_text.Length > 0) update(_text.ToString());
                 break;
             case "result" when row.Str("parent_tool_use_id").Length == 0:
-                foreach (var refusal in row.Items("permission_denials")) _refused[refusal.Str("tool_use_id")] = refusal.Str("tool_name");
+                input?.Denials.ObserveResult(row);
                 if (!_sent || row.Str("subtype") != "success") throw new ClaudeError(ClaudeCli.Failed);
                 var final = row.Str("result");
                 if (final.Length == 0 && _text.Length == 0) throw new ClaudeError(ClaudeCli.Failed);

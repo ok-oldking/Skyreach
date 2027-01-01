@@ -76,17 +76,6 @@ internal sealed class ClaudeTasks : IOtherAgent
     internal const string Closed = "The chat was closed in Claude Code before the task finished.";
     internal static TimeSpan Poll = TimeSpan.FromSeconds(1), GoneAfter = TimeSpan.FromSeconds(20), ListFor = TimeSpan.FromSeconds(5);
 
-    /// <summary>
-    /// A task runs without approvals, but Claude Code still refuses what its rules forbid or leave to the user. The result says so, and
-    /// Skyreach does not look for a way around it.
-    /// </summary>
-    internal static string RefusedNote(IReadOnlyList<string> tools) => tools.Count == 0 ? "" :
-        $"\n\n[Skyreach: Claude Code did not run {tools.Count} action(s) because of permissions: " +
-        string.Join(", ", tools.GroupBy(t => t).Select(g => $"{g.Key} ×{g.Count()}")) + ". " +
-        "The task ran without approvals, so a rule in the settings of Claude Code or of the organization refused them, or they are too critical " +
-        "for Claude Code to do unasked. Tell the user, and how to go on: change that rule, or continue the chat in a terminal with " +
-        "\"claude --resume\" and approve there. Do not try to get around it.]";
-
     // Two processes writing one transcript would lose messages.
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _turns = new();
     private readonly SemaphoreSlim _listing = new(1);
@@ -240,8 +229,9 @@ internal sealed class ClaudeTasks : IOtherAgent
                     if (free)
                     {
                         // The message has no mark then, so its place in the transcript tells what was asked after a restart.
-                        Placed?.Invoke(session.Id, From + new FileInfo(session.File).Length);
-                        return await WorkAsync(session.Id, session.Project.Id, message, null, token);
+                        var start = new FileInfo(session.File).Length;
+                        Placed?.Invoke(session.Id, From + start);
+                        return await WorkAsync(session.Id, session.Project.Id, message, null, token, session.File, start);
                     }
                     if (LookupHost?.RequiresDesktop == true)
                         return new(false, "Another app owns this Claude chat. Private controls need a free chat.", "");
@@ -262,7 +252,8 @@ internal sealed class ClaudeTasks : IOtherAgent
 
         private string Exe() => owner.Exe();
 
-        private async Task<RelayResult> WorkAsync(string id, string folder, string message, string? newTitle, CancellationToken token)
+        private async Task<RelayResult> WorkAsync(string id, string folder, string message, string? newTitle, CancellationToken token,
+            string? transcript = null, long start = 0)
         {
             _chat = id;
             var (sent, answer) = (false, "");
@@ -295,7 +286,8 @@ internal sealed class ClaudeTasks : IOtherAgent
                     sent = true;
                     Delivered?.Invoke(Delivery.Active);
                 }, text => answer = text, token);
-                return new(true, answer.Trim().Length == 0 ? AgentTasks.NoAnswer : null, answer + RefusedNote(input.Refused));
+                var note = input.Denials.Note(owner.Sessions, id, transcript, start);
+                return new(true, answer.Trim().Length == 0 ? AgentTasks.NoAnswer : null, answer + note);
             }
             catch (OperationCanceledException) { return new(sent, "Stopped", answer); }
             catch (Exception error) when (error is ClaudeError or IOException or JsonException or System.ComponentModel.Win32Exception)
