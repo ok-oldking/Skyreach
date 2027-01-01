@@ -499,51 +499,12 @@
                   <StackPanel Spacing="4">
                     <TextBlock Classes="cardTitle" Text="{l:Tr 'Automatically merge completed tasks'}" />
                     <TextBlock Classes="caption" TextWrapping="Wrap"
-                               Text="{l:Tr 'For all projects. Tasks that run beside each other commit on branches of their own. Skyreach checks what a finished task did together with the local main branch, and merges it when that passes. Nothing is pushed, and no branch is deleted. When this is off, you decide in the chat what goes into a project.'}" />
+                               Text="{l:Tr 'Skyreach merges eligible commits into the local main branch after its writer finishes. Review blocked merges in Needs you. Nothing is pushed, and no branch is deleted. When this is off, you decide in the chat what goes into a project.'}" />
                   </StackPanel>
                   <ToggleSwitch x:Name="AutoMergeSwitch" Grid.Column="1" VerticalAlignment="Center" OnContent="" OffContent="" IsChecked="{Binding AutoMerge}" IsEnabled="{Binding !MergesFailed}" AutomationProperties.Name="{l:Tr 'Automatically merge completed tasks'}" />
                 </Grid>
                 <TextBlock Classes="caption error" TextWrapping="Wrap" IsVisible="{Binding !!AutoMergeError.Length}" Text="{Binding AutoMergeError}" />
                 <TextBlock Classes="caption error" TextWrapping="Wrap" IsVisible="{Binding MergesFailed}" Text="{l:Tr 'The saved merge queue cannot be read, so nothing is merged. The commits are still on their branches.'}" />
-                <ItemsControl ItemsSource="{Binding Merges}">
-                  <ItemsControl.ItemTemplate>
-                    <DataTemplate x:DataType="vm:MergeItem">
-                      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" Margin="0,0,0,8">
-                        <StackPanel>
-                          <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
-                          <TextBlock Classes="caption" TextTrimming="CharacterEllipsis"><Run Text="{Binding Project, Mode=OneWay}" /><Run Text=" · " /><Run Text="{Binding State, Mode=OneWay}" /></TextBlock>
-                          <SelectableTextBlock FontSize="13" TextWrapping="Wrap" IsVisible="{Binding !!Reason.Length}" Text="{Binding Reason}" />
-                        </StackPanel>
-                        <StackPanel Grid.Column="1" VerticalAlignment="Top">
-                          <Button Content="{l:Tr 'Merge'}" IsVisible="{Binding CanMerge}" Command="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).ReleaseMergeCommand}" CommandParameter="{Binding}" />
-                          <Button Content="{l:Tr 'Do not merge yet'}" IsVisible="{Binding CanHold}" Command="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).HoldMergeCommand}" CommandParameter="{Binding}" />
-                        </StackPanel>
-                      </Grid>
-                    </DataTemplate>
-                  </ItemsControl.ItemTemplate>
-                </ItemsControl>
-                <Expander x:Name="MergeChecks" Header="{l:Tr 'Checks before merging (optional)'}" HorizontalAlignment="Stretch" IsVisible="{Binding HasMergeProjects}">
-                  <StackPanel Spacing="12">
-                    <TextBlock Classes="caption" TextWrapping="Wrap"
-                               Text="{l:Tr 'Skyreach builds and tests a project with the usual command for its kind, as the main branch has it. Enter another one only when that does not fit. It runs on this PC by itself, so use one that you trust. An empty box goes back to the choice of Skyreach.'}" />
-                    <ItemsControl x:Name="MergeProjectList" ItemsSource="{Binding MergeProjects}">
-                      <ItemsControl.ItemTemplate>
-                        <DataTemplate x:DataType="vm:MergeProjectItem">
-                          <StackPanel Spacing="4" Margin="0,0,0,12">
-                            <TextBlock Classes="label" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
-                            <TextBlock Classes="caption" Text="{Binding Top}" TextTrimming="CharacterEllipsis" />
-                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                              <TextBox Text="{Binding Command}" MaxLength="1000" PlaceholderText="{l:Tr 'Automatic'}" AutomationProperties.Name="{l:Tr 'Check command'}" />
-                              <Button Grid.Column="1" Content="{l:Tr 'Save'}" IsEnabled="{Binding CanConfirm}" Command="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).ConfirmMergeCommandCommand}" CommandParameter="{Binding}" />
-                            </Grid>
-                            <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding Status}" />
-                            <TextBlock Classes="caption error" TextWrapping="Wrap" IsVisible="{Binding !!Error.Length}" Text="{Binding Error}" />
-                          </StackPanel>
-                        </DataTemplate>
-                      </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                  </StackPanel>
-                </Expander>
               </StackPanel>
             </Border>
             <Border x:Name="SchedulesCard" Classes="card">

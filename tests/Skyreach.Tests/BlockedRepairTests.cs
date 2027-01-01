@@ -7,8 +7,6 @@ namespace Skyreach.Tests;
 [Collection("Merges 2")]
 public sealed class BlockedRepairTests : ParallelWork
 {
-    // Main itself fails as long as this file is there.
-    private const string Check = "if exist broken.txt (echo main is broken & exit 1) else (exit 0)";
     private const string Attention = "SKYREACH-ITEM user | Palette failed. Choose a color\nSKYREACH: attention | A color is needed.";
 
     private Task<ToolResult> Request(AgentTasks tasks, string message, string repairs = "", string dispatch = "", string continues = "") =>
@@ -24,19 +22,10 @@ public sealed class BlockedRepairTests : ParallelWork
     private static AgentTaskView? Card(AgentTasks tasks, string id) => tasks.Snapshot().SingleOrDefault(t => t.Id == id);
     private static AgentTaskView View(AgentTasks tasks, string id) => tasks.Snapshot().Single(t => t.Id == id);
 
-    private void Break()
-    {
-        Write(_project, "broken.txt", "x\n");
-        Commit(_project, "Break main", "broken.txt");
-    }
+    // An untracked local file prevents the branch from landing until the repair moves it.
+    private void Break() => Write(_project, "accounts.txt", "local");
+    private void Fix() => File.Move(Path.Combine(_project, "accounts.txt"), Path.Combine(_project, "saved.txt"));
 
-    private void Fix()
-    {
-        Git(_project, "rm", "-q", "broken.txt");
-        Git(_project, "commit", "-q", "-m", "Fix main");
-    }
-
-    /// <summary>Finished work whose merge is blocked, because main fails its own check.</summary>
     private async Task<(string Id, string Card, string Commit)> BlockedMergeAsync(AgentTasks tasks)
     {
         var (id, run) = await BesideAsync(tasks, "Accounts");
@@ -44,14 +33,14 @@ public sealed class BlockedRepairTests : ParallelWork
         Write(run.Folder, "accounts.txt", "accounts\n");
         var commit = Commit(run.Folder, "Accounts", "accounts.txt");
         End(run);
-        await MergeAsync(tasks, id, MergeState.Blocked, MergeNeed.Baseline);
+        await MergeAsync(tasks, id, MergeState.Waiting, MergeNeed.Folder);
         return (id, AgentTasks.MergePrefix + id, commit);
     }
 
     [Fact]
     public async Task ASeparateChatThatRepairsMainTakesTheBlockedMergeOverAndItsSuccessSettlesBoth()
     {
-        await using var tasks = Merging(check: Check);
+        await using var tasks = Merging();
         tasks.Start();
         var (id, card, commit) = await BlockedMergeAsync(tasks);
         Assert.Equal(AgentTaskStage.Unresolved, View(tasks, card).Stage);
@@ -65,7 +54,7 @@ public sealed class BlockedRepairTests : ParallelWork
         var run = await StartedAsync("Repair main");
         await UntilAsync(() => Card(tasks, card) == null, "the merge gives its card away");
         Assert.Equal(AgentTaskStage.Working, View(tasks, repair).Stage);
-        Assert.Equal(MergeState.Blocked, tasks.Merges.Find(id)!.State);
+        Assert.False(InMain(commit));
         Fix();
         End(run);
         await MergeAsync(tasks, id, MergeState.Merged);
@@ -77,7 +66,7 @@ public sealed class BlockedRepairTests : ParallelWork
     public async Task OnlyTheRepairShowsThatTheMergeStillFailsAlsoAfterARestart()
     {
         string id, card, repair, own;
-        await using (var tasks = Merging(check: Check))
+        await using (var tasks = Merging())
         {
             tasks.Start();
             (id, card, _) = await BlockedMergeAsync(tasks);
@@ -88,11 +77,11 @@ public sealed class BlockedRepairTests : ParallelWork
             Commit(_project, "Half a repair", "more.txt");
             End(run);
             // The new state of main is checked again and fails again.
-            await UntilAsync(() => tasks.Merges.Find(id) is { State: MergeState.Blocked } m && m.On == Main, "the merge fails again");
+            await UntilAsync(() => tasks.Merges.Find(id) is { State: MergeState.Waiting, Need: MergeNeed.Folder } m && m.On == Main, "the merge fails again");
             await UntilAsync(() => Card(tasks, repair) is { Stage: AgentTaskStage.Unresolved, Work.Owner: "user" }, "the repair asks for attention");
             Assert.Null(Card(tasks, card));
-            Assert.Contains("fails on main already", View(tasks, repair).Attention);
-            Assert.Contains("main is broken", tasks.Read(repair)!.Text);
+            Assert.Contains("accounts.txt", View(tasks, repair).Attention);
+            Assert.Contains("accounts.txt", tasks.Read(repair)!.Text);
             Assert.Contains($"\"taken_over_by\":\"{repair}\"", (await Call(tasks, AgentTools.Status, new { })).Text.Replace(" ", ""));
             await ReportAsync(tasks, repair);
         }
@@ -100,7 +89,7 @@ public sealed class BlockedRepairTests : ParallelWork
         var path = Path.Combine(_state, "interrupted-tasks.json");
         var saved = System.Text.Json.JsonSerializer.Deserialize<AgentTasks.Interrupted[]>(File.ReadAllText(path))!;
         File.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(saved.Select(i => i with { Created = i.Created.AddDays(-30), EndedAt = i.EndedAt.AddDays(-30) })));
-        await using var later = Merging(check: Check);
+        await using var later = Merging();
         later.Start();
         await UntilAsync(() => Card(later, repair) is { Stage: AgentTaskStage.Unresolved }, "still open after the restart");
         Assert.Null(Card(later, card));
@@ -114,26 +103,6 @@ public sealed class BlockedRepairTests : ParallelWork
         await UntilAsync(() => View(later, second) is { Stage: AgentTaskStage.Completed, Attention: "" }, "settled");
         own = Assert.Single(later.Snapshot(), t => t.Id == repair || t.Id == card || t.Id == second).Id;
         Assert.Equal(second, own);
-    }
-
-    [Fact]
-    public async Task ACheckThatFailsBecauseOfTheTaskItselfIsTriedAgainAfterTheRepair()
-    {
-        var fixedNow = Path.Combine(_root.FullName, "fixed.txt");
-        await using var tasks = Merging(check: $"if exist \"{fixedNow}\" (exit 0) else if exist *.own (exit 1) else (exit 0)");
-        tasks.Start();
-        var (id, run) = await BesideAsync(tasks, "Accounts");
-        Write(run.Folder, "it.own", "x\n");
-        var commit = Commit(run.Folder, "Accounts", "it.own");
-        End(run);
-        await MergeAsync(tasks, id, MergeState.Blocked, MergeNeed.Check);
-        var repair = await Edit(tasks, "Repair the test", repairs: id);
-        var fix = await StartedAsync("Repair the test");
-        File.WriteAllText(fixedNow, "");
-        End(fix);
-        await MergeAsync(tasks, id, MergeState.Merged);
-        Assert.True(InMain(commit));
-        await UntilAsync(() => View(tasks, repair) is { Stage: AgentTaskStage.Completed, Attention: "" }, "settled");
     }
 
     [Fact]
@@ -220,7 +189,7 @@ public sealed class BlockedRepairTests : ParallelWork
     [Fact]
     public async Task ARepairThatNeverStartsGivesNothingUp()
     {
-        await using var tasks = Merging(check: Check);
+        await using var tasks = Merging();
         tasks.Start();
         var (id, card, _) = await BlockedMergeAsync(tasks);
         await Edit(tasks, "Serial");
@@ -235,7 +204,7 @@ public sealed class BlockedRepairTests : ParallelWork
     [Fact]
     public async Task TheAgentLearnsWhatIsBlockedAndCanLinkItLater()
     {
-        await using var tasks = Merging(check: Check);
+        await using var tasks = Merging();
         tasks.Start();
         var (id, card, _) = await BlockedMergeAsync(tasks);
         var sent = await Request(tasks, "Look into main");

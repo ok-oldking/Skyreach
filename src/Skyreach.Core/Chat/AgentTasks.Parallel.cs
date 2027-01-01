@@ -231,9 +231,9 @@ public sealed partial class AgentTasks
     private string PlaceNote(AgentTask task) => task.SyncNote + task switch
     {
         { Read: true } => "This task only reads. Do not change, create or delete files of the project, and do not change its Git state. Other tasks may be changing files at the same time.\n\n",
+        _ when MergeOf(task) is { } merge && IsAuto(merge) => MergeNote(merge),
         { Development: { Git: true, Isolated: false } development } => $"Work in the actual local checkout {FolderOf(task)} on branch {development.Target}. Check the branch before editing. Do not switch branches or edit other checkouts. " +
             "Skyreach waits until you finish before it merges parallel work into this checkout.\n\n",
-        _ when MergeOf(task) is { } merge && IsAuto(merge) => MergeNote(merge),
         { Place: { IsOwn: true } place } => $"""
             Skyreach gave this task a Git worktree of its own, because other tasks work in the same repository now. Work only in {place.Top}, on its branch {place.Branch}. Never change
             files in the project's own folder {task.Folder} or in another worktree, also when the message names paths there: use the same path in your worktree. Do not switch
@@ -249,7 +249,7 @@ public sealed partial class AgentTasks
     /// <summary>Its changes are in a worktree that the project does not have yet.</summary>
     private static bool IsApart(AgentTask task) => task is { Read: false, Followed: false, Integrates: "", Place.IsOwn: true };
     private string? Apart(AgentTask task) => MergeOf(task) is { } merge && IsApart(task) && IsAuto(merge)
-        ? $"This task worked in its own worktree {merge.Top} on branch {merge.Branch}. Skyreach merges its commits into the local {merge.Target} by itself after the project's check, so do not integrate or merge them. State: {merge.State.ToString().ToLowerInvariant()}. {merge.Text}".TrimEnd()
+        ? $"This task worked in its own worktree {merge.Top} on branch {merge.Branch}. Skyreach merges its commits into the local {merge.Target} by itself after the main writer finishes, so do not integrate or merge them. State: {merge.State.ToString().ToLowerInvariant()}. {merge.Text}".TrimEnd()
         : IsApart(task)
         ? $"This task worked in its own worktree {task.Place!.Top} on branch {task.Place.Branch}. Its changes are not in the project's folder. When the user wants them there, use integrate_task with id {task.Id}." : null;
 

@@ -102,6 +102,7 @@ public sealed record AgentTaskView(string Id, string App, string AppName, string
     public bool Here { get; init; }
     /// <summary>When Skyreach will automatically resume this task after a usage limit reset, in UTC.</summary>
     public DateTime? ResumeAt { get; init; }
+    public MergeAction[] MergeActions { get; init; } = [];
     public string[] QuotaBlocks { get; init; } = [];
     /// <summary>Number of post-reset retries when waiting again after a limit hit.</summary>
     public int ResumeRetry { get; init; }
@@ -302,6 +303,8 @@ public sealed partial class AgentTasks
             : task.Ticket?.Blocker is { } owner ? Localization.Localizer.T("Waiting for {0}", owner.Label) : "",
         Tokens = Tokens(task), OwnTokens = task.Used, NeverSent = task.Delivery == Delivery.NotSent, Ran = Ran(task), Clock = ClockOf(task), InQueue = InQueue(task),
         Schedule = task.Scheduled?.Schedule ?? "", Here = task.Here != null, Step = StepOf(task),
+        MergeActions = task.Ended == null ? [] : _merges.All.Where(m => m.NeedsUser && !m.Dismissed && IsAuto(m)
+            && MergeOwner(m) == task).Select(ActionFor).ToArray(),
         QuotaBlocks = task.ResumeAt == null ? [] : _tasks.Where(t => t != task && t is { Ended: null, IsDraft: false, JoinedTo.Length: 0 }
             && (t.After == task.Id || Blocker(t) == task)).Select(t => t.Label).ToArray(),
         ResumeAt = task.ResumeAt, ResumeRetry = task.IsPostResetRetry ? task.ImmediateLimitRetries : 0,

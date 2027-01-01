@@ -1,15 +1,9 @@
-using System.Collections.Concurrent;
 using System.Text.RegularExpressions;
 using Skyreach.Core.Diagnostics;
 
 namespace Skyreach.Core.Chat;
 
-/// <summary>One repository in the settings.</summary>
-/// <param name="Command">What the user wants to run instead of the check that Skyreach finds, or "".</param>
-public sealed record MergeProjectView(string Top, string Name, string Command);
-
-/// <summary>The commits of one task on their way into the main branch, for the settings.</summary>
-public sealed record MergeView(string Id, string ProjectTop, string Summary, string Branch, string Target, MergeState State, MergeNeed Need, string Reason, bool CanMerge, bool CanHold);
+public sealed record MergeAction(string Id, string Branch, string Reason, bool CanRetry, bool CanHold, bool NeedsReview);
 
 /// <summary>
 /// Automatic mode: what a task commits in its own worktree goes into the local main branch by itself once the task is clearly done, one merge at a time for each repository.
@@ -25,8 +19,7 @@ public sealed partial class AgentTasks
     internal TimeSpan MergeRetry { get; init; } = TimeSpan.FromMinutes(1);
     /// <summary>For tests: what happens right before a step of a merge.</summary>
     internal Func<string, Task>? MergeStep { get; init; }
-    // One worker per repository. Keep the same checkout reservation across group checks,
-    // individual fallbacks and retries, including the handoff from an active writer.
+    // One worker per repository. Keep the same checkout reservation across eligible tasks and any requested regression, including the handoff from an active writer.
     private sealed class MergePump
     {
         public Task Work = Task.CompletedTask;
@@ -71,9 +64,6 @@ public sealed partial class AgentTasks
             Missing = missing.Take(20).ToList(), Label = task.Label, State = MergeState.Working, Hold = task.HoldMerge ? AskedToHold : null
         }), upstream)).Place;
     }
-    private const string NoCheck = "Skyreach found no build or test that it can run for this project. Look at the changes on {0} and choose Merge in Settings under Other chats, or enter a check command there.";
-    private const string MergedUnchecked = "Skyreach knows no build or test for this project, so none ran before this was merged.";
-    private const string Unchecked = "none";
     private const string AskedToHold = "It was sent with the wish not to merge it yet.";
 
     /// <summary>A task goes on in the worktree, so what was queued from there is no longer the last word. Its commits stay pinned.</summary>
@@ -81,7 +71,12 @@ public sealed partial class AgentTasks
     {
         // One that stopped halfway is finished first. The task gets its turn for the files after that, and is looked at when it ends.
         if (task.Read || MergeOf(task) is not { State: not MergeState.Landing } merge) return;
-        if (_merges.Update(merge.Id, m => m.State == MergeState.Landing ? m : m.At(MergeState.Working) with { Hold = m.Hold ?? (task.HoldMerge ? AskedToHold : null) }) == null)
+        if (_merges.Update(merge.Id, m => m.State == MergeState.Landing ? m : m.At(MergeState.Working) with
+        {
+            Hold = m.Hold ?? (task.HoldMerge ? AskedToHold : null), ApprovedTip = "", Accepted = "", Passed = "", On = "", Candidate = "",
+            Regression = m.Regression == RegressionState.Pending ? RegressionState.Pending : RegressionState.None,
+            TestedRevision = "", RegressionKey = ""
+        }) == null)
             throw new AgentError("Skyreach could not save its merge queue, so the task was not started.");
     }
 
@@ -91,8 +86,10 @@ public sealed partial class AgentTasks
         branches, rebase, reset, push or remove the worktree, and never take commits from another task's branch. Your worktree began with the last commit of {merge.Target}.{(merge.Missing.Count == 0 ? "" : $"""
          These files had uncommitted changes in the project's folder, which are not here: {BranchMerges.List(merge.Missing)}. If the work needs them, do not copy them. Stop, and end with attention and what is missing.
         """)} Files that Git ignores, such as installed packages, build output and local secrets, are not here.
-        When you are done, Skyreach merges your commits into the local {merge.Target} by itself, after the project's check has passed on the result. It only takes commits: commit all of your
+        When you are done, Skyreach merges your commits into the local {merge.Target} by itself, when the main writer finishes. It only takes commits: commit all of your
         finished work, and leave nothing uncommitted in the worktree. Never merge into {merge.Target} yourself. Only when Skyreach or the user reports a conflict with {merge.Target}, merge {merge.Target} into your branch, resolve it, check and commit.
+        Run focused checks here. Respect explicit tests and independent project checks. For full regression of the integrated result, do not run it on this branch or the old base.
+        When that regression is required, add SKYREACH-REGRESSION on its own line before SKYREACH-CHECK or the footer. Skyreach schedules it after merging. This is not a pass.
         When this must not be merged yet, such as a preview, one of several versions to choose from, or when the message says so, add this line right before the last line of your answer:
         SKYREACH-HOLD <short reason in the user's language>
         Say in your answer what you changed and checked, and that it is not in {merge.Target} yet.
@@ -118,7 +115,7 @@ public sealed partial class AgentTasks
     /// <summary>Decides what becomes of the commits in a worktree in which nobody works any more.</summary>
     private async Task ReviewMergeAsync(string id, CancellationToken token)
     {
-        if (_merges.Find(id) is not { } merge || merge.State is MergeState.Landing) return;
+        if (_merges.Find(id) is not { } merge || merge.State is MergeState.Landing or MergeState.Merged) return;
         AgentTask? last;
         lock (_gate)
         {
@@ -129,13 +126,16 @@ public sealed partial class AgentTasks
         BranchMerge next;
         try { next = await BranchMerges.AssessAsync(merge, token); }
         catch (AgentError error) { next = Stuck(merge, error.Message); }
-        if (next is { State: not (MergeState.Nothing or MergeState.Merged) } && next.Accepted != next.Commit && Unclear(last) is var (reason, part))
+        if (next.State == MergeState.Queued && merge.Commit.Length > 0 && merge.State != MergeState.Working && merge.Need != MergeNeed.Commit && merge.Commit != next.Commit)
+            next = next.At(MergeState.Blocked, MergeNeed.Task, "There are new commits on its branch since the task ended.");
+        else if (next.State == MergeState.Queued && next.Accepted != next.Commit && Unclear(last) is var (reason, part))
             next = next.At(MergeState.Blocked, MergeNeed.Task, reason, part);
-        else if (next is { State: MergeState.Queued, Hold: { } why }) next = Held(next, why);
+        if (next is { State: MergeState.Queued, Hold: { } why }) next = Held(next, why);
+        if (next.State == MergeState.Queued) next = next with { ApprovedTip = next.Commit };
         // What only resolves a conflict is still the same work for the user.
         if (last != null && last.Label.Length > 0 && next.Returns == 0) next = next with { Label = last.Label };
         // It is looked at again and again while something is not committed. The same is no news.
-        if ((next.State, next.Need, next.Text, next.Commit, next.Label) == (merge.State, merge.Need, merge.Text, merge.Commit, merge.Label)) return;
+        if (next.ApprovedTip == merge.ApprovedTip && (next.State, next.Need, next.Text, next.Commit, next.Label) == (merge.State, merge.Need, merge.Text, merge.Commit, merge.Label)) return;
         _merges.Update(merge, _ => next);
         Log.Info($"Merge {id} is {next.State} {next.Need}");
         Changed?.Invoke();
@@ -150,9 +150,21 @@ public sealed partial class AgentTasks
         null => ("Skyreach no longer knows how this task ended. Look at its commits first.", ""),
         { Ended: not "completed" } => ("The task did not complete its work: {0}.", task.Ended!),
         { Delivery: not Delivery.Active } => ("It is not certain that the task got its message.", ""),
+        { SupersededBy: not null } => ("This work has been superseded.", ""),
+        { Done: not true } when Passive(task) => null,
         { Done: not true } => task.Attention is { Length: > 0 } open ? ("The task left something open: {0}", open) : ("The task did not say that it is done.", ""),
         _ => null
     };
+
+    // Only structured external waits, optional follow-ups and the generated reminder about
+    // missing evidence can be passive. Leave the requirement open and keep its original evidence.
+    private static bool Passive(AgentTask task)
+    {
+        if (task.Development?.Requests?.Any(r => r.Outcome == "open" && ReportsError(r.Evidence)) == true) return false;
+        var points = task.IsOpen ? Criteria(task) : task.Work?.History.LastOrDefault(h => h.Kind == Retired)?.Before;
+        return points is { Length: > 0 } && points.All(c => !ReportsError(c.Text) && (c.Owner is "external" or "optional"
+            || c.Text.StartsWith("Verification outstanding for ", StringComparison.Ordinal) || c.Text.StartsWith("以下需求仍待验证：", StringComparison.Ordinal)));
+    }
 
     /// <summary>Called when a task has ended, while it still holds its worktree.</summary>
     private async Task SettleMergeAsync(AgentTask task)
@@ -173,7 +185,7 @@ public sealed partial class AgentTasks
         foreach (var repo in _merges.All.Where(IsPending).Select(m => m.Repo).Distinct(StringComparer.OrdinalIgnoreCase)) PumpMerges(repo, periodic);
     }
 
-    private static bool IsPending(BranchMerge merge) => merge.State is MergeState.Queued or MergeState.Waiting or MergeState.Landing || merge is { State: MergeState.Blocked, Need: MergeNeed.Conflict or MergeNeed.Baseline or MergeNeed.Command };
+    private static bool IsPending(BranchMerge merge) => merge.State == MergeState.Landing || merge.Hold == null && !merge.Dismissed && (merge.State is MergeState.Queued or MergeState.Waiting || merge is { State: MergeState.Blocked, Need: MergeNeed.Conflict } || merge is { State: MergeState.Merged, Regression: RegressionState.Pending });
 
     private void PumpMerges(string repo, bool periodic = false)
     {
@@ -206,7 +218,7 @@ public sealed partial class AgentTasks
                         pump.Again = new(TaskCreationOptions.RunContinuationsAsynchronously);
                         continue;
                     }
-                    // Release even on a failed check. Only a merge that actually waited for a
+                    // Release even on a failed merge. Only a merge that actually waited for a
                     // writer keeps its place. A new request or a grant wakes this same worker.
                     foreach (var (top, ticket) in pump.Folders.ToList())
                         if (!pump.Waiting.Contains(ticket.Turn.Task))
@@ -244,13 +256,8 @@ public sealed partial class AgentTasks
             foreach (var merge in _merges.All.Where(m => m.State == MergeState.Landing && m.Repo.Equals(repo, StringComparison.OrdinalIgnoreCase)))
                 try { await RecoverAsync(merge, _shutdown.Token); }
                 catch (Exception error) when (!_shutdown.IsCancellationRequested) { Log.Warning($"Could not finish merge {merge.Id} ({error.GetType().Name})."); }
-            IReadOnlyList<string> together = [];
-            try { together = await MergeTogetherAsync(repo, _shutdown.Token); }
-            catch (OperationCanceledException) when (_shutdown.IsCancellationRequested) { return; }
-            // Each of them still goes on by itself.
-            catch (Exception error) { Log.Warning($"Could not check merges together ({error.GetType().Name})."); }
             // Each one once in a round, oldest first. One that has to wait does not hold up the others.
-            foreach (var id in _merges.All.Where(m => IsPending(m) && m.State != MergeState.Landing && m.Repo.Equals(repo, StringComparison.OrdinalIgnoreCase)).OrderBy(m => m.Created).Select(m => m.Id).Except(together).ToList())
+            foreach (var id in _merges.All.Where(m => IsPending(m) && m.State is not (MergeState.Landing or MergeState.Merged) && m.Repo.Equals(repo, StringComparison.OrdinalIgnoreCase)).OrderBy(m => m.Created).Select(m => m.Id).ToList())
             {
                 if (_closing || _shutdown.IsCancellationRequested) return;
                 try { await MergeNowAsync(id, _shutdown.Token); }
@@ -263,27 +270,44 @@ public sealed partial class AgentTasks
                 }
                 Changed?.Invoke();
             }
+            if (!pump.Again.Task.IsCompleted && pump.Waiting.Count == 0)
+                await RunRegressionsAsync(repo, _shutdown.Token);
         }
     }
 
     private async Task MergeNowAsync(string id, CancellationToken token)
     {
         if (_merges.Find(id) is not { } merge) return;
-        if (merge.State == MergeState.Landing || !IsPending(merge) || _denied || !IsAuto(merge)) return;
+        if (merge.State is MergeState.Landing or MergeState.Merged || !IsPending(merge) || _denied || !IsAuto(merge)) return;
         lock (_gate) if (IsUsed(merge.Top)) return;
+        lock (_gate)
+        {
+            if (WorkerOf(merge) is { SupersededBy: not null })
+            {
+                _merges.Update(merge, m => m.At(MergeState.Nothing));
+                return;
+            }
+        }
+        if (merge.ApprovedTip != merge.Commit || merge.Commit.Length == 0)
+        {
+            await ReviewMergeAsync(id, token);
+            if (_merges.Find(id) is not { State: MergeState.Queued } reviewed || reviewed.ApprovedTip != reviewed.Commit) return;
+            merge = reviewed;
+        }
+        var ticket = EnterFolder(merge);
+        if (!ticket.Granted || HeldWriter(merge.ProjectTop) != null)
+        {
+            if (!ticket.Granted) lock (_pumps) _pumps[merge.Repo].Waiting.Add(ticket.Turn.Task);
+            if (!merge.NeedsUser) Wait(MergeNeed.None, "It waits until the project's folder is free.");
+            return;
+        }
         if (merge.State == MergeState.Blocked)
         {
             // Only a new state of the main branch can change these.
             var now = await RepoWorktrees.GitAsync(merge.ProjectTop, token, "rev-parse", "refs/heads/" + merge.Target);
             if (now.Code != 0 || now.Output.Trim() == merge.On || Set(merge.At(MergeState.Queued)) == null) return;
         }
-        EnterFolder(merge);
-        try { await GoOnAsync(); }
-        finally
-        {
-            // Another turn takes it up, unless the next start does.
-            if (!token.IsCancellationRequested && _merges.Find(id) is { State: MergeState.Checking } left) _merges.Update(left, m => m.At(MergeState.Queued));
-        }
+        await GoOnAsync();
 
         async Task GoOnAsync()
         {
@@ -299,33 +323,11 @@ public sealed partial class AgentTasks
                     _worktrees.Integrated(merge.Top, merge.Commit);
                     return;
                 }
-                // From the main branch that it is combined with, never from the task's side.
-                var project = _merges.ProjectOf(merge.Repo, merge.ProjectTop);
-                var check = project.Key is { } own ? new ProjectCheck(project.Command, Path.GetRelativePath(merge.ProjectTop, merge.Project), own)
-                    : await ProjectCheck.FindAsync(BranchMerges.Key(merge.Repo), merge.ProjectTop, merge.On, token);
-                if (check == null)
-                {
-                    if (merge.Reviewed != merge.Commit && !(await BranchMerges.ChangesAsync(merge.ProjectTop, merge.On, merge.Candidate, token)).All(c => ProjectCheck.IsDocument(c.File)))
-                    {
-                        Set(merge.At(MergeState.Blocked, MergeNeed.Command, NoCheck, merge.Branch));
-                        return;
-                    }
-                    if (merge.Passed != Unchecked && Set(merge with { Passed = Unchecked }) == null) return;
-                }
-                else if (merge.Passed != check.Key)
-                {
-                    if (merge.Reviewed != merge.Commit && await BranchMerges.ScriptsAsync(merge, check.Command, token) is { Count: > 0 } scripts)
-                    {
-                        Set(merge.At(MergeState.Blocked, MergeNeed.Script, "The task changes what the project's check runs: {0}. Look at that on {1}, then choose Merge in Settings under Other chats.", BranchMerges.List(scripts), merge.Branch));
-                        return;
-                    }
-                    if (Set(merge.At(MergeState.Checking)) == null || !await CheckAsync(check)) return;
-                }
-                var landing = await LandAsync([merge], merge.On, merge.Candidate, merge.Passed, project.Key, token);
+                var landing = await LandAsync([merge], merge.On, merge.Candidate, token);
                 if (landing.Moved == false) return;
                 merge = landing.Group[0];
             }
-            Wait(MergeNeed.None, "The main branch changed each time while the merge was checked. It is tried again.");
+            Wait(MergeNeed.None, "The main branch changed during integration. It is tried again.");
         }
 
         // Everything below goes on from the state that was saved last, and stops when somebody else changed it.
@@ -345,65 +347,10 @@ public sealed partial class AgentTasks
             if ((merge.State, merge.Need, merge.Text) != (next.State, next.Need, next.Text)) Set(next);
         }
 
-        async Task<bool> CheckAsync(ProjectCheck check)
-        {
-            var progress = NewProgress([merge]);
-            await EnterCheckAsync(progress, token);
-            try
-            {
-                await StepAsync("check");
-                var (passed, output) = await CheckTwiceAsync([merge], merge.Candidate, check, progress, token);
-                if (output == null) Wait(MergeNeed.None, "Another Skyreach checks something in this repository.");
-                else if (passed) return Set(merge with { Passed = check.Key }) != null;
-                else
-                {
-                    if (!AreCurrent([merge])) return false;
-                    // Whether the main branch passes on its own tells whose failure this is.
-                    progress.Retry("The check failed again. Now {0} is checked without these changes.", merge.Target);
-                    var (before, _) = await BranchMerges.CheckAsync(merge, merge.On, check, progress, ["Checking {0} without these changes", merge.Target], token);
-                    token.ThrowIfCancellationRequested();
-                    Set(merge.At(MergeState.Blocked, before ? MergeNeed.Check : MergeNeed.Baseline, before ? "The check fails with this task's changes, but passes on {0} without them. Let the task's chat fix it."
-                        : "The check fails on {0} already, so it cannot show whether these changes are fine. It is tried again when {0} changes.", merge.Target) with { Output = output.Length > MostOutput ? output[^MostOutput..] : output });
-                }
-                return false;
-            }
-            catch (AgentError error)
-            {
-                // Such as a program from the last check that still holds a file there. The project itself is not touched.
-                Wait(MergeNeed.Folder, "The check could not be prepared: {0}", error.Message);
-                return false;
-            }
-            finally
-            {
-                progress.End();
-                _checks.Release();
-            }
-        }
     }
 
-    /// <summary>A check can fail for a reason that has nothing to do with the change, so it gets a second try.</summary>
-    private async Task<(bool Passed, string? Output)> CheckTwiceAsync(List<BranchMerge> group, string commit, ProjectCheck check, MergeProgress progress, CancellationToken token)
-    {
-        var merge = group[0];
-        var result = await BranchMerges.CheckAsync(merge, commit, check, progress, group.Count > 1 ? ["Checking {0} finished tasks together", group.Count.ToString()] : ["Running the project's check"], token);
-        token.ThrowIfCancellationRequested();
-        if (result is { Passed: false, Output: not null } && AreCurrent(group))
-        {
-            Log.Info($"The check of merge {merge.Id} failed and is tried once more.");
-            progress.Retry("The check failed and is tried once more.");
-            result = await BranchMerges.CheckAsync(merge, commit, check, progress, group.Count > 1 ? ["Checking {0} finished tasks together, second try", group.Count.ToString()] : ["Running the project's check, second try"], token);
-            token.ThrowIfCancellationRequested();
-        }
-        return result;
-    }
-
-    /// <summary>Whether nobody has changed them since, such as the user who put one on hold. Otherwise nothing uses the result of another long check.</summary>
-    private bool AreCurrent(List<BranchMerge> group) => group.All(m => ReferenceEquals(_merges.Find(m.Id), m));
-
-    /// <summary>
-    /// Only a granted reservation permits the move. A changed main branch requires a new combination and check.
-    /// </summary>
-    private async Task<(bool Moved, List<BranchMerge> Group)> LandAsync(List<BranchMerge> group, string on, string candidate, string passed, string? own, CancellationToken token)
+    // A changed main branch requires a new combination under the same checkout reservation.
+    private async Task<(bool Moved, List<BranchMerge> Group)> LandAsync(List<BranchMerge> group, string on, string candidate, CancellationToken token)
     {
         await StepAsync("land");
         var whole = group[0] with { On = on, Candidate = candidate };
@@ -425,7 +372,7 @@ public sealed partial class AgentTasks
                 if (Worktree(merge) is not { } free) return Over();
                 ours.Add(free);
             }
-            if (!IsAuto(whole) || _denied || _merges.ProjectOf(whole.Repo, whole.ProjectTop).Key != own) return Over();
+            if (!IsAuto(whole) || _denied) return Over();
             var gate = _worktrees.Gate(whole.Repo);
             await gate.WaitAsync(token);
             try
@@ -440,19 +387,24 @@ public sealed partial class AgentTasks
                     Set(merge, seen.State == MergeState.Queued ? seen.At(MergeState.Blocked, MergeNeed.Task, "There are new commits on its branch since the task ended.") : seen);
                     return Over();
                 }
-                // Everything can have changed while the check ran, so all of it is looked at again right before the move.
+                // Everything can have changed since preparation, so all of it is looked at again right before the move.
                 var target = await RepoWorktrees.GitAsync(whole.ProjectTop, token, "rev-parse", "refs/heads/" + whole.Target);
                 if (target.Code == 0 && target.Output.Trim() != whole.On) return (true, group);
                 if (await BranchMerges.NotReadyAsync(whole, token) is { } not) return Later(not);
-                if (!IsAuto(whole)) return Over();
+                if (!IsAuto(whole) || _denied) return Over();
                 foreach (var merge in group.ToList())
-                    if (merge.Hold != null || !Set(merge, merge.At(MergeState.Landing) with { On = on, Candidate = candidate, Passed = passed }))
+                    if (merge.Hold != null || !Set(merge, merge.At(MergeState.Landing) with { On = on, Candidate = candidate, Passed = "" }))
                     {
                         // Nothing has moved yet, so none of them is on its way.
                         foreach (var begun in group.Where(m => m.State == MergeState.Landing).ToList()) Set(begun, begun.At(MergeState.Queued));
                         return Over();
                     }
                 await StepAsync("move");
+                if (_denied || !IsAuto(whole))
+                {
+                    foreach (var merge in group.ToList()) Set(merge, merge.At(MergeState.Queued));
+                    return Over();
+                }
                 foreach (var merge in group) BeginLanding(merge);
                 string? problem;
                 try { problem = await BranchMerges.LandAsync(whole); }
@@ -486,97 +438,6 @@ public sealed partial class AgentTasks
             group[group.IndexOf(seen)] = saved;
             Changed?.Invoke();
             return true;
-        }
-    }
-
-    // What passed together but could not go into the project's folder yet, so that it is not checked again for nothing.
-    private readonly ConcurrentDictionary<string, (string On, string Work, string Candidate, string Passed)> _together = new(StringComparer.OrdinalIgnoreCase);
-    private bool PassedTogether(BranchMerge merge) => merge is { State: MergeState.Waiting, Need: MergeNeed.None } && _together.TryGetValue(merge.Repo, out var known) && known.Work.Contains(merge.Commit, StringComparison.Ordinal);
-
-    /// <summary>
-    /// Checks all finished tasks of a repository at once and brings them in with one step. When that fails, or something conflicts, each of them goes on by itself, so only the one with the
-    /// problem stays behind. Returns those that passed and wait together for the project's folder.
-    /// </summary>
-    private async Task<IReadOnlyList<string>> MergeTogetherAsync(string repo, CancellationToken token)
-    {
-        List<BranchMerge> group = [];
-        try
-        {
-            for (var turn = 0; turn < MostTurns; turn++)
-            {
-                group = [];
-                ProjectCheck? check = null;
-                string? own = null;
-                foreach (var queued in _merges.All.Where(m => m.Hold == null && (m.State == MergeState.Queued || PassedTogether(m)) && m.Repo.Equals(repo, StringComparison.OrdinalIgnoreCase)).OrderBy(m => m.Created))
-                {
-                    if (_denied || !IsAuto(queued) || group.Count > 0 && (queued.Target, queued.ProjectTop) != (group[0].Target, group[0].ProjectTop)) continue;
-                    lock (_gate) if (IsUsed(queued.Top)) continue;
-                    if (await BranchMerges.CombineAsync(queued, token) is not { State: MergeState.Queued or MergeState.Waiting, Candidate.Length: > 0 } ready || group.Count > 0 && ready.On != group[0].On) continue;
-                    if (group.Count == 0)
-                    {
-                        var project = _merges.ProjectOf(ready.Repo, ready.ProjectTop);
-                        own = project.Key;
-                        check = own != null ? new(project.Command, Path.GetRelativePath(ready.ProjectTop, ready.Project), own) : await ProjectCheck.FindAsync(BranchMerges.Key(ready.Repo), ready.ProjectTop, ready.On, token);
-                        if (check == null) return [];
-                    }
-                    // These need a decision, or can go in at once.
-                    if (ready.Passed == check!.Key || await BranchMerges.NotReadyAsync(ready, token) != null
-                        || ready.Reviewed != ready.Commit && await BranchMerges.ScriptsAsync(ready, check.Command, token) is { Count: > 0 }) continue;
-                    if (_merges.Update(queued, _ => ready) is { } saved) group.Add(saved);
-                }
-                if (group.Count < 2) return [];
-                var (candidate, members) = await BranchMerges.CombineAllAsync(group, token);
-                if (members.Count < 2) return [];
-                group = members;
-                EnterFolder(group[0]);
-                var (on, work) = (group[0].On, string.Join(' ', group.Select(m => m.Commit)));
-                if (_together.TryGetValue(repo, out var known) && (known.On, known.Work, known.Passed) == (on, work, check!.Key)) candidate = known.Candidate;
-                else
-                {
-                    for (var i = 0; i < group.Count; i++)
-                    {
-                        if (_merges.Update(group[i], m => m.At(MergeState.Checking)) is not { } saved) return [];
-                        group[i] = saved;
-                    }
-                    Changed?.Invoke();
-                    Log.Info($"{group.Count} merges are checked together.");
-                    var progress = NewProgress(group);
-                    await EnterCheckAsync(progress, token);
-                    bool passed;
-                    try
-                    {
-                        await StepAsync("check");
-                        (passed, _) = await CheckTwiceAsync(group, candidate, check!, progress, token);
-                    }
-                    finally
-                    {
-                        progress.End();
-                        _checks.Release();
-                    }
-                    if (!passed)
-                    {
-                        Log.Info("They do not pass together, so each is checked by itself.");
-                        return [];
-                    }
-                    _together[repo] = (on, work, candidate, check!.Key);
-                }
-                var landing = await LandAsync(group, on, candidate, check!.Key, own, token);
-                group = landing.Group;
-                if (!landing.Moved) return group.Where(m => m is { State: MergeState.Waiting, Need: MergeNeed.None }).Select(m => m.Id).ToList();
-                Requeue();
-            }
-            return [];
-        }
-        finally
-        {
-            if (!token.IsCancellationRequested) Requeue();
-        }
-
-        void Requeue()
-        {
-            foreach (var merge in group)
-                if (_merges.Find(merge.Id) is { State: MergeState.Checking } left)
-                    _merges.Update(left, m => m.At(MergeState.Queued));
         }
     }
 
@@ -666,7 +527,7 @@ public sealed partial class AgentTasks
     {
         if (problem == null)
         {
-            _merges.Update(merge.Id, m => m.At(MergeState.Merged, MergeNeed.None, m.Passed == Unchecked ? MergedUnchecked : "") with { Merged = DateTime.UtcNow, Returns = 0 });
+            _merges.Update(merge.Id, m => m.At(MergeState.Merged) with { Merged = DateTime.UtcNow, Returns = 0 });
             _worktrees.Integrated(merge.Top, merge.Commit);
             RetryRepaired(merge);
         }
@@ -691,21 +552,47 @@ public sealed partial class AgentTasks
                 Landed(merge, null);
                 return;
             }
-            // Finishing the same move is safest. When Git refuses, the files go back to how they were.
-            if (IsAuto(merge) && merge.Hold == null && !_denied && await BranchMerges.LandAsync(merge) is var failed)
-            {
-                if (failed == null) Landed(merge, null);
-                else
-                {
-                    Log.Info($"Merge {merge.Id} was interrupted before it landed.");
-                    _merges.Update(merge.Id, m => m.At(MergeState.Queued));
-                }
-                return;
-            }
-            var left = await BranchMerges.TakeBackAsync(merge);
-            _merges.Update(merge.Id, m => left.Count > 0 ? m.At(MergeState.Blocked, MergeNeed.Manual, "A merge was interrupted, and these files need a look: {0}.", BranchMerges.List(left)) : m.Hold is { } why ? Held(m, why) : m.At(MergeState.Queued));
+            // A saved candidate may predate new work or a branch switch. Never force the old
+            // tree back over local edits. Recombine from the pinned tip under the normal guards.
+            _merges.Update(merge, m => m.Hold is { } why ? Held(m, why) : m.At(MergeState.Queued) with { Passed = "" });
         }
         finally { gate.Release(); }
+    }
+
+    private async Task ReconcileMergeAsync(BranchMerge merge, CancellationToken token)
+    {
+        if (merge.State is MergeState.Landing or MergeState.Nothing or MergeState.Merged || merge.Dismissed) return;
+        lock (_gate)
+        {
+            if (IsUsed(merge.Top)) return;
+            if (WorkerOf(merge) is { SupersededBy: not null } || !Directory.Exists(merge.Top))
+            {
+                if (_merges.Update(merge, m => m.At(MergeState.Nothing)) != null) Changed?.Invoke();
+                return;
+            }
+        }
+        try
+        {
+            var branch = await RepoWorktrees.GitAsync(merge.ProjectTop, token, "show-ref", "--verify", "--quiet", "refs/heads/" + merge.Branch);
+            if (branch.Code == 1 && BranchMerges.RepoOf(merge.ProjectTop)?.Equals(BranchMerges.Key(merge.Repo), StringComparison.OrdinalIgnoreCase) == true)
+            {
+                if (_merges.Update(merge, m => m.At(MergeState.Nothing)) != null) Changed?.Invoke();
+                return;
+            }
+            if (merge.State == MergeState.Working || merge.Need == MergeNeed.Commit)
+                await ReviewMergeAsync(merge.Id, token);
+            else if (merge.NeedsUser && merge.Commit.Length > 0)
+            {
+                var tip = await RepoWorktrees.GitAsync(merge.ProjectTop, token, "rev-parse", "--verify", "refs/heads/" + merge.Branch);
+                if (await BranchMerges.HasAsync(merge.ProjectTop, merge.Commit, "refs/heads/" + merge.Target, token))
+                {
+                    if (_merges.Update(merge, m => m.At(MergeState.Nothing)) != null) Changed?.Invoke();
+                }
+                else if (merge.Need == MergeNeed.Task && merge.Reason != "There are new commits on its branch since the task ended." && tip.Code == 0 && tip.Output.Trim() == merge.Commit)
+                    await ReviewMergeAsync(merge.Id, token);
+            }
+        }
+        catch (AgentError error) { Log.Warning($"Cannot reconcile merge {merge.Id} ({error.GetType().Name})."); }
     }
 
     private async Task MergeLoopAsync(CancellationToken token)
@@ -717,18 +604,14 @@ public sealed partial class AgentTasks
         }
         try
         {
-            var working = _merges.All.Where(m => m.State == MergeState.Working).ToList();
-            foreach (var merge in working)
-                await ReviewMergeAsync(merge.Id, token);
-            if (working.Any(m => _merges.Find(m.Id)?.State == MergeState.Queued)) PumpMerges();
             using var timer = new PeriodicTimer(MergeRetry);
-            while (await timer.WaitForNextTickAsync(token))
+            do
             {
                 foreach (var merge in _merges.All)
-                    // The user or an agent may have put it right in the worktree.
-                    if (merge is { State: MergeState.Working } or { State: MergeState.Blocked, Need: MergeNeed.Commit } && Directory.Exists(merge.Top)) await ReviewMergeAsync(merge.Id, token);
+                    if (merge.State is MergeState.Working or MergeState.Blocked or MergeState.Waiting)
+                        await ReconcileMergeAsync(merge, token);
                 PumpMerges(periodic: true);
-            }
+            } while (await timer.WaitForNextTickAsync(token));
         }
         catch (Exception) when (token.IsCancellationRequested) { }
     }
@@ -741,18 +624,6 @@ public sealed partial class AgentTasks
     }
 
     // What the user and the main chat see and decide
-
-    /// <summary>The Git projects that Skyreach knows.</summary>
-    public IReadOnlyList<MergeProjectView> MergeProjects()
-    {
-        List<string> folders;
-        lock (_gate) folders = _tasks.Where(t => !IsOwn(t.Folder)).Select(t => t.Folder).ToList();
-        return _merges.Tops().Concat(folders.Select(RepoWorktrees.TopOf).OfType<string>()).Distinct(StringComparer.OrdinalIgnoreCase)
-            .Select(top => (Top: top, Repo: BranchMerges.RepoOf(top))).Where(p => p.Repo != null).DistinctBy(p => p.Repo, StringComparer.OrdinalIgnoreCase)
-            .Select(p => (p.Top, Repo: p.Repo!, Project: _merges.ProjectOf(p.Repo!, p.Top)))
-            .Select(p => new MergeProjectView(p.Top, Path.GetFileName(p.Top), p.Project.Key != null ? p.Project.Command : ""))
-            .OrderBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
-    }
 
     /// <summary>The saved queue cannot be read. Automatic merges are off until the user looks at the file.</summary>
     public bool MergesFailed => _merges.Failed;
@@ -771,41 +642,37 @@ public sealed partial class AgentTasks
     }
     private const string NotSaved = "Skyreach could not save this.";
 
-    /// <summary>The user wants another check for a project than the one that Skyreach finds, or that one again with "". No agent can do that.</summary>
-    public string? ConfirmMergeCommand(string top, string command)
-    {
-        command = command.Trim();
-        if (command.Length > 1000 || command.Any(char.IsControl)) return "Write the command in one line.";
-        if (BranchMerges.RepoOf(top) is not { } repo || !_merges.Confirm(repo, top, command)) return NotSaved;
-        Log.Info("The user changed the check command of a project.");
-        PumpMerges();
-        Changed?.Invoke();
-        return null;
-    }
+    private MergeAction ActionFor(BranchMerge m) => new(m.Id, m.Branch, Told(m),
+        !_denied && m.State != MergeState.Merged && m.Need is not (MergeNeed.Check or MergeNeed.Baseline),
+        !_denied && m.State != MergeState.Merged, m.Need is MergeNeed.Task or MergeNeed.Script);
 
-    public IReadOnlyList<MergeView> MergeList() => _merges.All.Where(m => m.State is not (MergeState.Nothing or MergeState.Working) && (m.State != MergeState.Merged || DateTime.UtcNow - m.Merged < MergedShown))
-        .OrderByDescending(m => m.Changed).Select(m => new MergeView(m.Id, m.ProjectTop, m.Label, m.Branch, m.Target, m.State, m.Need, Explain(m), IsAuto(m) && m.State == MergeState.Blocked, IsAuto(m) && m.Hold == null && m.State is MergeState.Queued or MergeState.Waiting or MergeState.Checking)).ToList();
+    private AgentTask? MergeOwner(BranchMerge merge) => Front(merge) ??
+        (WorkerOf(merge) is { Ended: not null, Dismissed: false, Hidden: false } task &&
+            (task.IsOpen || Paused(task) || task.Ended is "failed" or Unverified) ? task : null);
 
     private string Explain(BranchMerge merge) => !IsAuto(merge) && merge.State != MergeState.Merged ? Localization.Localizer.T(MergeOff) : Told(merge);
     private const string MergeOff = "Automatic merging is off, so this stays on its branch.";
     private static string Told(BranchMerge merge) => merge.Reason.Length == 0 ? "" : Localization.Localizer.T(merge.Reason, [.. merge.Parts]);
 
     /// <summary>
-    /// The user wants this merged: whatever the task said, but never without the check that the project has. Null when it goes on, and otherwise why not.
+    /// The user wants this merged: explicitly accept only the revision that was reviewed. Null when it goes on, and otherwise why not.
     /// </summary>
-    /// <param name="looked">The user clicked it below the reason. An agent cannot say that a changed or missing check is fine.</param>
+    /// <param name="looked">The user clicked it below the reason. Only a user can acknowledge changes to project scripts.</param>
     public async Task<string?> ReleaseMergeAsync(string id, bool looked = false, CancellationToken token = default)
     {
         if (_merges.Find(id) is not { } merge) return "Skyreach does not know this work.";
         if (!IsAuto(merge)) return "Automatic merging is off.";
-        var check = merge is { State: MergeState.Blocked, Need: MergeNeed.Script or MergeNeed.Command };
-        if (check && !looked) return merge.Text;
+        var check = merge is { State: MergeState.Blocked, Need: MergeNeed.Check or MergeNeed.Baseline or MergeNeed.Script };
+        if (merge.Need is MergeNeed.Check or MergeNeed.Baseline || check && !looked) return merge.Text;
+        if (merge.Dismissed) return "This merge is no longer active.";
         if (merge.State is MergeState.Landing or MergeState.Merged) return null;
+        if (_denied) return NotAllowed;
         lock (_gate)
-            if (IsUsed(merge.Top)) return _merges.Update(id, m => m with { Hold = null }) == null ? NotSaved : null;
+            if (IsUsed(merge.Top)) return "A task is still using this worktree.";
         var tip = await RepoWorktrees.GitAsync(merge.ProjectTop, token, "rev-parse", "refs/heads/" + merge.Branch);
-        // A failed check runs again, because the user may know why it failed.
-        if (tip.Code != 0 || _merges.Update(id, m => m with { Hold = null, Reviewed = check ? merge.Commit : m.Reviewed, Accepted = tip.Output.Trim(), Passed = "", On = "", Candidate = "" }) == null) return NotSaved;
+        if (_denied) return NotAllowed;
+        if (tip.Code != 0 || merge.Need != MergeNeed.Commit && merge.Commit.Length > 0 && tip.Output.Trim() != merge.Commit) return "The task branch changed. Review the new commits first.";
+        if (_merges.Update(merge, m => m.At(MergeState.Working) with { Hold = null, Accepted = merge.Need is MergeNeed.Task or MergeNeed.Hold ? tip.Output.Trim() : merge.Accepted, Passed = "", On = "", Candidate = "" }) == null) return NotSaved;
         await ReviewMergeAsync(id, token);
         PumpMerges();
         return _merges.Find(id) is { State: MergeState.Blocked } still ? still.Text : null;
@@ -830,22 +697,29 @@ public sealed partial class AgentTasks
         if (found == null || !IsAuto(found)) return merge == AgentTools.MergeHold ? new("This task is not merged automatically, so there is nothing to hold.", true) : null;
         if (merge == AgentTools.MergeHold) return HoldMerge(found.Id) is { } no ? new(no, true) : new($"Held. The commits on {found.Branch} are not merged until the user wants it.");
         return await ReleaseMergeAsync(found.Id, token: token) is { } problem ? new($"Not merged: {problem}", true)
-            : new($"Skyreach merges the commits on {found.Branch} into the local {found.Target} as soon as nobody works on them and the project's check has passed. verify and conflicts have no effect here. task_status shows how far it is. Tell the user in one sentence, then end your turn.");
+            : new($"Skyreach merges the commits on {found.Branch} into the local {found.Target} as soon as nobody works on them. No tests are implied by a merge. task_status shows how far it is. Tell the user in one sentence, then end your turn.");
     }
 
     /// <summary>What the list of tasks shows about merges: what goes on, what needs the user, and for a while what is done.</summary>
     private IEnumerable<AgentTaskView> MergeRows()
     {
+        HashSet<string> shown = [];
         foreach (var merge in _merges.All)
         {
-            if (merge.Dismissed || merge.State is MergeState.Working or MergeState.Nothing || !IsAuto(merge)) continue;
-            if (merge.State == MergeState.Merged && !(DateTime.UtcNow - merge.Merged < MergedShown) || IsShownElsewhere(merge)) continue;
+            if (merge.Hold != null || merge.Need == MergeNeed.Hold || merge.Dismissed || merge.State is MergeState.Working or MergeState.Nothing || !IsAuto(merge)) continue;
+            if (merge.State == MergeState.Merged && !merge.NeedsUser && !(DateTime.UtcNow - merge.Merged < MergedShown) || IsShownElsewhere(merge)) continue;
+            if (merge.State != MergeState.Merged && !Directory.Exists(merge.Top)) continue;
+            if (merge.State == MergeState.Merged && merge.RegressionKey.Length > 0 && !shown.Add(merge.RegressionKey)) continue;
+            if (WorkerOf(merge) is { SupersededBy: not null }) continue;
             var needs = merge.NeedsUser;
+            var finished = merge.State == MergeState.Merged && merge.Regression is not (RegressionState.Pending or RegressionState.Running);
+            if (needs && MergeOwner(merge) != null) continue;
             var (stage, blocker, step) = Progress(merge);
             yield return new(MergePrefix + merge.Id, "", "Skyreach", "", merge.Branch, Path.GetFileName(merge.Project), Localization.Localizer.T("Merge: {0}", merge.Label),
-                merge.State == MergeState.Merged ? AgentTaskStage.Completed : needs ? AgentTaskStage.Unresolved : stage,
-                "", "", blocker ?? "", merge.Changed, merge.State == MergeState.Merged || needs ? merge.Merged ?? merge.Changed : null, false, false, false, [])
+                needs ? AgentTaskStage.Unresolved : finished ? AgentTaskStage.Completed : stage,
+                "", "", blocker ?? "", merge.Changed, finished || needs ? merge.Merged ?? merge.Changed : null, false, false, false, [])
             {
+                MergeActions = needs ? [ActionFor(merge)] : [],
                 Here = true, NeverSent = true, ProjectFolder = merge.Repo, Attention = needs ? Told(merge) : "",
                 Work = needs ? new("user", 0, [new(1, "user", Told(merge))], null) : null,
                 Step = step, Clock = stage == AgentTaskStage.Working ? new(TimeSpan.Zero, merge.Changed) : null
@@ -859,7 +733,7 @@ public sealed partial class AgentTasks
         string? blocker = null;
         lock (_pumps) if (merge.State == MergeState.Waiting && _pumps.TryGetValue(merge.Repo, out var pump)
             && pump.Folders.TryGetValue(merge.ProjectTop, out var ticket)) blocker = ticket.Blocker?.Label;
-        return (blocker != null ? AgentTaskStage.WaitsForTask : merge.State is MergeState.Checking or MergeState.Landing or MergeState.Working ? AgentTaskStage.Working : AgentTaskStage.Queued,
+        return (blocker != null ? AgentTaskStage.WaitsForTask : merge.State is MergeState.Checking or MergeState.Landing or MergeState.Working || merge.Regression == RegressionState.Running ? AgentTaskStage.Working : AgentTaskStage.Queued,
             blocker, StepOf(merge));
     }
 
@@ -870,10 +744,10 @@ public sealed partial class AgentTasks
             merge.Output.Length > 0 ? CheckOutput.Block(CheckOutput.Hide(merge.Output)) : ProgressOf(merge)?.Text ?? ""
         }.Where(t => t.Length > 0)), merge.State == MergeState.Merged || merge.NeedsUser, false) { Folder = merge.Project, Steps = ProgressOf(merge)?.Steps ?? [], Output = ProgressOf(merge)?.Output };
 
-    private object[]? MergeStatus() => _merges.All.Where(m => m.State is not (MergeState.Working or MergeState.Nothing or MergeState.Merged))
+    private object[]? MergeStatus() => _merges.All.Where(m => !m.Dismissed && (m.State is not (MergeState.Working or MergeState.Nothing or MergeState.Merged) || m.Regression != RegressionState.None))
         .OrderByDescending(m => m.NeedsUser).ThenByDescending(m => m.Changed).Take(10).Select(object (m) => new
         {
             id = m.Id, task = m.Label, branch = m.Branch, into = m.Target, state = m.State.ToString().ToLowerInvariant(), needs = m.Need == MergeNeed.None ? null : m.Need.ToString().ToLowerInvariant(),
-            taken_over_by = Front(m)?.Id, reason = Optional(IsAuto(m) || m.State == MergeState.Merged ? m.Text : MergeOff), commit = Optional(m.Commit), merge_commit = m.State == MergeState.Merged ? Optional(m.Candidate) : null
+            regression = m.Regression.ToString().ToLowerInvariant(), tested_revision = Optional(m.TestedRevision), taken_over_by = Front(m)?.Id, reason = Optional(IsAuto(m) || m.State == MergeState.Merged ? m.Text : MergeOff), commit = Optional(m.Commit), merge_commit = m.State == MergeState.Merged ? Optional(m.Candidate) : null
         }).ToArray() is { Length: > 0 } rows ? rows : null;
 }

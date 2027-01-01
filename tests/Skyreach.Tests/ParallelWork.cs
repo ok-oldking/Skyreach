@@ -348,10 +348,9 @@ public abstract class ParallelWork : IDisposable
     private protected const string DoneLine = "Did it.\nSKYREACH: done | It is done.";
     private protected static readonly TimeSpan Soon = TimeSpan.FromMilliseconds(150);
 
-    private protected AgentTasks Merging(bool confirmed = true, Func<string, Task>? step = null, TimeSpan? retry = null, string check = "git --version")
+    private protected AgentTasks Merging(Func<string, Task>? step = null, TimeSpan? retry = null, Func<string, CancellationToken, Task<(bool, string?)>>? regression = null)
     {
-        var tasks = new AgentTasks((account, _) => Task.FromResult<ICodexAppServer>(account.IsDefault ? _codex : _second), _state, TimeProvider.System, _claude, _antigravity) { MergeStep = step, MergeRetry = retry ?? Soon };
-        if (confirmed) Assert.Null(tasks.ConfirmMergeCommand(_project, check));
+        var tasks = new AgentTasks((account, _) => Task.FromResult<ICodexAppServer>(account.IsDefault ? _codex : _second), _state, TimeProvider.System, _claude, _antigravity) { MergeStep = step, MergeRetry = retry ?? Soon, RegressionRunner = regression };
         return tasks;
     }
 

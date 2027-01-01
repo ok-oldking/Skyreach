@@ -146,7 +146,7 @@ public static class AgentTools
             [Order] = ("Move pending work within a project as the user requested or to optimize it, or resume a paused project without resending or accepting failed work.", new
             {
                 id = new { type = "string", description = "Task id to move or the failed task id for resume." },
-                action = new { type = "string", @enum = new[] { "before", "after", "parallel", "resume" }, description = "parallel: only when the user wants a waiting task to run now beside the others. It gets its own worktree, and its checked commits are merged automatically." },
+                action = new { type = "string", @enum = new[] { "before", "after", "parallel", "resume" }, description = "parallel: only when the user wants a waiting task to run now beside the others. It gets its own worktree, and its eligible commits are merged automatically." },
                 dependents = new { type = "string", description = "For resume: comma-separated ids of waiting tasks that need the failed one and keep waiting." },
                 verified_idle = new { type = "boolean", description = "If delivery was uncertain, resume only after the user explicitly verified that no work is running. Never resend an uncertain request." },
                 relative = new { type = "string", description = "Pending reference task id for before or after." },
@@ -286,7 +286,7 @@ public static class AgentTools
         Call create_project only when the user asks for a new project, then send_task with its folder.
         Call integrate_task when the user wants the changes of a task that worked in its own worktree in the project. Give verify unless Skyreach merges by itself. When they say so in advance, call it right away: it waits, and only goes on if the task is completed. It never allows a commit or a push.
         Where Skyreach merges by itself, call it only to release what is held, to try again, or with merge "hold". Before the user has chosen between versions or looked at a preview, never release it.
-        merges in task_status shows what waits and why. Skyreach chooses the check. Only the user changes it or merges without one, in Settings under Other chats.
+        merges in task_status shows what waits and why. Review blocked work in Needs you. A merge is not test evidence.
         Use settle_task with revision and criteria from task_status with id for each verified subset, whichever chat did it. Check evidence yourself when needed.
         Keep unverified checks, decisions and user steps open: its age, a similar title, an agent's claim or a successful build alone settle nothing.
         When integrate_task reports a conflict or a failed check, nothing is lost: tell the user which files, and suggest to let the task's chat fix it in its worktree.

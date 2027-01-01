@@ -114,6 +114,8 @@ public sealed partial class TaskItem(string id) : ObservableObject
     internal string ProjectKey = "", Project = "";
     internal bool Paused, HasQueue;
     internal TaskTab? Tab;
+    [ObservableProperty] private MergeAction[] _mergeActions = [];
+    [ObservableProperty] private string _mergeError = "";
     [ObservableProperty] private TaskReport? _finished;
     [ObservableProperty] private string _metadata = "";
     [ObservableProperty] private string _inlineTime = "";
@@ -306,6 +308,11 @@ public sealed partial class OverlayViewModel
     private void Fill(TaskItem item, AgentTaskView task, DateTime now)
     {
         (item.App, item.AppName, item.ChatId, item.Summary) = (task.App, task.AppName, task.ChatId, task.Summary);
+        if (!item.MergeActions.SequenceEqual(task.MergeActions))
+        {
+            item.MergeActions = task.MergeActions;
+            item.MergeError = "";
+        }
         var isDraftStage = task.Stage is AgentTaskStage.Draft or AgentTaskStage.PendingDispatch;
         var state = task.Stage switch
         {
@@ -400,7 +407,7 @@ public sealed partial class OverlayViewModel
         if (task.StillOpen.Length > 0) details.Add(T("Open there until this is done:") + "\n" + task.StillOpen);
         if (task.Parallel is { } advice) details.Add(T(advice.Recommended ? "Parallel: recommended. {0}" : advice.Possible ? "Parallel: better wait. {0}" : "Parallel: not possible. {0}", advice.Reason));
         item.CanRunParallel = task.Parallel is { Possible: true };
-        item.ParallelTip = T("Start it now in a worktree of its own. Its checked commits are merged by themselves.") + (task.Parallel is { } why ? "\n" + why.Reason : "");
+        item.ParallelTip = T("Start it now in a worktree of its own. Eligible commits merge automatically.") + (task.Parallel is { } why ? "\n" + why.Reason : "");
         if (task is { CanResumeProject: true, PausedProject: true }) details.Add(T("Resolve this task or resume the queue to continue independent work."));
         if (task.Requirements.Count > 0 && task.Ended != null)
             details.Add(T("{0} of {1} requirements verified", task.Requirements.Count(r => r.Outcome == "pass"), task.Requirements.Count));
@@ -431,7 +438,8 @@ public sealed partial class OverlayViewModel
         var uncertainChange = task.Ended == null && task.Changes.Any(c => c.State is Delivery.NotSent or Delivery.Unconfirmed);
         var asks = item.Tracked && (task.RequiresAttention || !task.Waiting && task.Work?.Owner is null or "user");
         item.NeedsUser = quotaBlock || task.CanRetry || task.Stage is AgentTaskStage.NeedsUser or AgentTaskStage.Missed or AgentTaskStage.Draft or AgentTaskStage.Quiet or AgentTaskStage.Unconfirmed or AgentTaskStage.Unverified || asks || uncertainChange;
-        item.IsAttention = quotaBlock || task.PausedProject || task.Stage is AgentTaskStage.NeedsUser or AgentTaskStage.Missed or AgentTaskStage.Draft or AgentTaskStage.PendingDispatch or AgentTaskStage.Failed or AgentTaskStage.Unverified
+        item.NeedsUser |= task.MergeActions.Length > 0;
+        item.IsAttention = task.MergeActions.Length > 0 || quotaBlock || task.PausedProject || task.Stage is AgentTaskStage.NeedsUser or AgentTaskStage.Missed or AgentTaskStage.Draft or AgentTaskStage.PendingDispatch or AgentTaskStage.Failed or AgentTaskStage.Unverified
             || task is { Stage: AgentTaskStage.Unconfirmed, Ended: not null } || asks || uncertainChange;
         item.IsWaiting = task.Stage is AgentTaskStage.WaitsForTask or AgentTaskStage.WaitsForReset or AgentTaskStage.Queued;
         item.WaitsForOutside = item.Tracked && task.Waiting && task.Work?.Handling == null;
@@ -609,6 +617,30 @@ public sealed partial class OverlayViewModel
         task.CanRun = false;
         if (_host.Agents.AnswerLate(task.Id, start) is { } problem) ShowError(problem, explain: false);
         RefreshTasks();
+    }
+
+    [RelayCommand]
+    private async Task RetryMergeAsync(MergeAction action) => await DecideMergeAsync(action, false);
+
+    [RelayCommand]
+    private async Task HoldMergeAsync(MergeAction action) => await DecideMergeAsync(action, true);
+
+    private async Task DecideMergeAsync(MergeAction action, bool hold)
+    {
+        var row = Tasks.FirstOrDefault(t => t.MergeActions.Contains(action));
+        if (row == null) return;
+        string? error;
+        try
+        {
+            error = hold ? _host.Agents.HoldMerge(action.Id) : await _host.Agents.ReleaseMergeAsync(action.Id, looked: true);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException) { error = ex.Message; }
+        RefreshTasks();
+        if (!string.IsNullOrWhiteSpace(error))
+        {
+            row.MergeError = T(error);
+            ShowError(row.MergeError, explain: false);
+        }
     }
 
     [RelayCommand]

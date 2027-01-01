@@ -51,7 +51,7 @@ public sealed partial class AgentTasks
 
     /// <summary>It is the same work after an interruption, so one card is enough from its turn on, also when it cannot be sent. One that waits or was cancelled hides nothing.</summary>
     private static bool GoesOn(AgentTask next) => Took(next) || next.Ended is not (null or "stopped") || next is { Ended: null, IsDraft: false, After: null } && !Pending(next);
-    private bool IsShownElsewhere(BranchMerge merge) => Front(merge) is { } front && !(front.Dismissed && merge.NeedsUser);
+    private bool IsShownElsewhere(BranchMerge merge) => Front(merge) != null;
 
     /// <summary>The blocked work that a task shows on its own card. Call it inside the lock.</summary>
     private (List<AgentTask> Tasks, List<BranchMerge> Merges) Owned(AgentTask task)
@@ -84,7 +84,7 @@ public sealed partial class AgentTasks
     /// <summary>Something that this card stands for is not settled, so it stays, also after a restart.</summary>
     private bool Carries(AgentTask task) => task.Ended != null && !task.Dismissed && Owned(task) is var (tasks, merges) && (tasks.Any(NeedsCare) || merges.Any(m => !m.Dismissed && (m.NeedsUser || IsUnderWay(m))));
 
-    private static bool IsUnderWay(BranchMerge merge) => !merge.NeedsUser && merge.State is not (MergeState.Merged or MergeState.Nothing);
+    private static bool IsUnderWay(BranchMerge merge) => merge.Hold == null && !merge.NeedsUser && (merge.State is not (MergeState.Merged or MergeState.Nothing) || merge.Regression is RegressionState.Pending or RegressionState.Running);
 
     /// <summary>The task whose failure holds the project's queue, behind this card.</summary>
     private AgentTask? PausedBy(AgentTask task) => Paused(task) ? task : task.Ended == null ? null : Owned(task).Tasks.FirstOrDefault(t => !t.Dismissed && Paused(t));
@@ -250,7 +250,7 @@ public sealed partial class AgentTasks
             if (task is not { Ended: "completed", Done: true, IsOpen: false, Delivery: Delivery.Active, Read: false } || task.Repairs.Length == 0) return;
             var own = MergeOf(task);
             if (own is { State: not (MergeState.Merged or MergeState.Nothing) }) return;
-            blocked = Owned(task).Merges.Where(m => m.Id != own?.Id && m is { State: MergeState.Blocked, Need: MergeNeed.Check or MergeNeed.Baseline or MergeNeed.Conflict }).ToList();
+            blocked = Owned(task).Merges.Where(m => m.Id != own?.Id && m is { State: MergeState.Blocked, Need: MergeNeed.Conflict }).ToList();
         }
         foreach (var merge in blocked)
         {

@@ -57,53 +57,23 @@ public sealed class MergeDecisionTests : ParallelWork
     }
 
     [Fact]
-    public async Task AFailedCheckKeepsMainAndTellsWhoseFailureItIs()
+    public async Task AHoldDuringPreparationStopsTheMove()
     {
-        await using var tasks = Merging(check: "git ls-files --error-unmatch \"o*.txt\"");
-        var (id, run) = await BesideAsync(tasks);
-        Git(run.Folder, "rm", "-q", "old.txt");
-        Git(run.Folder, "commit", "-q", "-m", "Remove");
-        var before = Main;
-        End(run);
-        var failed = await MergeAsync(tasks, id, MergeState.Blocked, MergeNeed.Check);
-        Assert.Contains("o*.txt", failed.Output);
-        Assert.Contains("o*.txt", tasks.Read(AgentTasks.MergePrefix + id)!.Text);
-        Assert.Equal((before, "old\n"), (Main, ReadFile(_project, "old.txt")));
-
-        // Broken before the task already. It goes on when the main branch is repaired.
-        Assert.Null(tasks.ConfirmMergeCommand(_project, "git ls-files --error-unmatch \"r*.txt\""));
-        await tasks.ReleaseMergeAsync(id);
-        await MergeAsync(tasks, id, MergeState.Blocked, MergeNeed.Baseline);
-        Assert.Equal(before, Main);
-        Write(_project, "repaired.txt", "x\n");
-        Commit(_project, "Repair", "repaired.txt");
-        tasks.SetAutoMerge(true);
-        await MergeAsync(tasks, id, MergeState.Merged);
-    }
-
-    [Fact]
-    public async Task AMergeThatIsHeldDuringItsCheckGetsNoSecondTryAndNoCheckOfMain()
-    {
-        var count = Path.Combine(_root.FullName, "checks.txt");
-        var id = "";
-        AgentTasks? tasks = null;
-        await using (tasks = Merging(check: $"echo x>>\"{count}\" & exit 1", step: step =>
+        string id = "";
+        AgentTasks? active = null;
+        await using var tasks = Merging(step: step =>
         {
-            if (step == "check") Assert.Null(tasks!.HoldMerge(id));
+            if (step == "land") Assert.Null(active!.HoldMerge(id));
             return Task.CompletedTask;
-        }))
-        {
-            (id, var run) = await BesideAsync(tasks);
-            Write(run.Folder, "a.txt", "a\n");
-            Commit(run.Folder, "One", "a.txt");
-            End(run);
-            await MergeAsync(tasks, id, MergeState.Blocked, MergeNeed.Hold);
-            await UntilAsync(() => File.Exists(count), "the check runs");
-            // The next one in the queue is only checked when this one is over.
-            Assert.Null(await tasks.ReleaseMergeAsync(id));
-            await UntilAsync(() => File.ReadAllLines(count).Length == 2 && tasks.Merges.Find(id)!.Hold != null, "the second check runs");
-        }
-        Assert.Equal(2, File.ReadAllLines(count).Length);
+        });
+        active = tasks;
+        (id, var run) = await BesideAsync(tasks);
+        Write(run.Folder, "held.txt", "work");
+        var commit = Commit(run.Folder, "Held", "held.txt");
+        End(run);
+        await MergeAsync(tasks, id, MergeState.Blocked, MergeNeed.Hold);
+        Assert.DoesNotContain(tasks.Snapshot(), t => t.Id == AgentTasks.MergePrefix + id);
+        Assert.False(InMain(commit));
     }
 
     [Theory]
@@ -133,6 +103,20 @@ public sealed class MergeDecisionTests : ParallelWork
     }
 
     [Fact]
+    public async Task ReleaseWaitingOnThisMergeDoesNotBlockItOrReportTestsPassed()
+    {
+        await using var tasks = Merging();
+        var (id, run) = await BesideAsync(tasks);
+        Write(run.Folder, "release.txt", "ready");
+        var commit = Commit(run.Folder, "Ready", "release.txt");
+        End(run, "SKYREACH-ITEM external | Release waits for merge.\nSKYREACH: waiting | Release waits for merge.");
+        var merged = await MergeAsync(tasks, id, MergeState.Merged);
+        Assert.True(InMain(commit));
+        Assert.Equal(RegressionState.None, merged.Regression);
+        Assert.Empty(merged.Passed);
+    }
+
+    [Fact]
     public async Task CommitsOfOtherWorkAreNotMergedAlong()
     {
         await using var tasks = Merging();
@@ -148,24 +132,6 @@ public sealed class MergeDecisionTests : ParallelWork
         End(run);
         Assert.Contains("feature", (await MergeAsync(tasks, id, MergeState.Blocked, MergeNeed.Manual)).Text);
         Assert.False(InMain(foreign));
-    }
-
-    [Fact]
-    public async Task ATaskCannotChangeWhatTheConfirmedCommandRuns()
-    {
-        Write(_project, "tools/check.cmd", "@exit /b 0\r\n");
-        Commit(_project, "Check", "tools/check.cmd");
-        await using var tasks = Merging(check: OperatingSystem.IsWindows() ? "call tools\\check.cmd" : "true tools/check.cmd");
-        var (id, run) = await BesideAsync(tasks);
-        Write(run.Folder, "tools/check.cmd", "@rem changed\r\n@exit /b 0\r\n");
-        var commit = Commit(run.Folder, "Change the check", "tools/check.cmd");
-        End(run);
-        await MergeAsync(tasks, id, MergeState.Blocked, MergeNeed.Script);
-        Assert.False(InMain(commit));
-        Assert.Contains("tools/check.cmd", await tasks.ReleaseMergeAsync(id));
-        Assert.False(InMain(commit));
-        Assert.Null(await tasks.ReleaseMergeAsync(id, looked: true));
-        await MergeAsync(tasks, id, MergeState.Merged);
     }
 
     [Fact]

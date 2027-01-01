@@ -35,7 +35,7 @@ dotnet test tests/Skyreach.Tests --filter FullyQualifiedName~RecognizesSpeech --
 Tests do not see the agent programs of this computer (`InstalledAgents.Hidden`). Otherwise a used-up limit of a real account moves the chat of a
 test to another agent, which then really answers. The checks with real agents turn this off through their environment variables.
 
-Release builds and GitHub Actions run `Skyreach.Tests` only. `Skyreach.App.Tests` runs on a developer's computer and in Skyreach's merge check.
+Release builds and GitHub Actions run `Skyreach.Tests` only. `Skyreach.App.Tests` runs on a developer's computer and during requested integrated regressions.
 
 ### Administrator rights of agents
 

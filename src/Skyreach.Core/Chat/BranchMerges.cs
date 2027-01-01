@@ -92,7 +92,12 @@ internal sealed record BranchMerge
 
     [JsonIgnore] public string Text => Parts.Length == 0 ? Reason : string.Format(Reason, Parts);
     public BranchMerge At(MergeState state, MergeNeed need = MergeNeed.None, string reason = "", params string[] parts) => this with { State = state, Need = need, Reason = reason, Parts = parts, Output = "" };
-    [JsonIgnore] public bool NeedsUser => State == MergeState.Blocked || State == MergeState.Waiting && Need != MergeNeed.None;
+    public string ApprovedTip { get; init; } = "";
+    public RegressionState Regression { get; init; }
+    public string RegressionKey { get; init; } = "";
+    public string TestedRevision { get; init; } = "";
+    [JsonIgnore] public bool NeedsUser => Hold == null && Need != MergeNeed.Hold && (State == MergeState.Blocked ||
+        State == MergeState.Waiting && Need != MergeNeed.None || State == MergeState.Merged && Regression is RegressionState.Failed or RegressionState.Missing);
 }
 
 /// <summary>The user's choices for one repository.</summary>
@@ -110,13 +115,14 @@ internal sealed record MergeProject(string Repo, string Top)
 }
 
 /// <summary>
-/// Brings the commits of finished tasks into the local main branch: a merge commit is made without touching any checkout, checked in a worktree of its own, and only then the
+/// Brings the commits of finished tasks into the local main branch: a merge commit is made without touching any checkout, then the
 /// project's folder is fast-forwarded to exactly that commit. It never takes what is not committed, never rewrites or deletes a branch, and never pushes.
 /// </summary>
 internal sealed class BranchMerges
 {
     /// <param name="Auto">The switch for all projects. Null in files from before there was one.</param>
     private sealed record Saved(List<MergeProject> Projects, List<BranchMerge> Merges, bool? Auto = null);
+    internal const string RegressionMissing = "Merged. The integrated regression has no confirmed result.";
     internal const string WasOff = "Automatic merging was off for this project before.";
     private const int KeptMerged = 100;
     private readonly string _path;
@@ -140,6 +146,16 @@ internal sealed class BranchMerges
         {
             (_projects, _merges, _auto) = (saved.Projects, saved.Merges, saved.Auto ?? true);
             if (saved.Auto == null) LeaveProjectSwitches();
+            // Never execute persisted shell commands. Keep failed checks and explicit holds for review.
+            _projects = [];
+            _merges = _merges.Select(m => m switch
+            {
+                { Regression: RegressionState.Running } => m with { Regression = RegressionState.Missing, Reason = RegressionMissing, Parts = [] },
+                { State: MergeState.Checking } or { State: MergeState.Blocked or MergeState.Waiting, Need: MergeNeed.Command }
+                    => m.At(MergeState.Working) with { Passed = "", On = "", Candidate = "" },
+                { State: MergeState.Blocked, Need: MergeNeed.Script } => m with { Reason = "Review the changes to the project's scripts.", Parts = [] },
+                _ => m
+            }).ToList();
         }
     }
 
@@ -151,8 +167,6 @@ internal sealed class BranchMerges
         var off = _projects.Where(p => p.Auto == false).Select(p => p.Repo).ToList();
         _merges = _merges.Select(m => m.Hold != null || m.State is MergeState.Merged or MergeState.Nothing || !off.Any(o => Same(o, Key(m.Repo))) ? m
             : (m.State is MergeState.Queued or MergeState.Checking or MergeState.Waiting ? m.At(MergeState.Blocked, MergeNeed.Hold, WasOff) : m) with { Hold = WasOff }).ToList();
-        // What waited for a confirmed command, or for the same one to be confirmed again, is looked at anew.
-        _merges = _merges.Select(m => m is { State: MergeState.Waiting, Need: MergeNeed.Command } or { State: MergeState.Blocked, Need: MergeNeed.Script } ? m.At(MergeState.Queued) : m).ToList();
         _projects = _projects.Select(p => p with { Auto = null }).ToList();
     }
 
@@ -187,29 +201,7 @@ internal sealed class BranchMerges
     /// <summary>The Git folder of a project whose own checkout this is, or null for a linked worktree and without Git. Starts no program.</summary>
     public static string? RepoOf(string top) => Path.Combine(top, ".git") is var git && Directory.Exists(git) ? Key(git) : null;
 
-    public MergeProject ProjectOf(string repo, string top)
-    {
-        lock (_gate) return _projects.FirstOrDefault(p => Same(p.Repo, Key(repo))) ?? new(Key(repo), top);
-    }
-
     public bool IsAuto(string top) => Auto && RepoOf(top) != null;
-
-    public IReadOnlyList<string> Tops()
-    {
-        lock (_gate) return _projects.Select(p => p.Top).Concat(_merges.Select(m => m.ProjectTop)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-    }
-
-    private bool Change(string repo, string top, Func<MergeProject, MergeProject> change)
-    {
-        lock (_gate)
-        {
-            var (before, project) = (_projects, ProjectOf(repo, top));
-            _projects = [.. _projects.Where(p => !Same(p.Repo, project.Repo)), change(project)];
-            if (Save()) return true;
-            _projects = before;
-            return false;
-        }
-    }
 
     public bool SetAuto(bool auto)
     {
@@ -225,19 +217,6 @@ internal sealed class BranchMerges
             }
             _auto = before;
             return false;
-        }
-    }
-
-    /// <summary>Only the user's click leads here. "" goes back to the check that Skyreach finds.</summary>
-    public bool Confirm(string repo, string top, string command)
-    {
-        lock (_gate)
-        {
-            if (!Change(repo, top, p => p with { Command = command, Confirmed = command.Length == 0 ? "" : MergeProject.Fingerprint(p.Repo, command), ConfirmedAt = command.Length == 0 ? null : DateTime.UtcNow })) return false;
-            // The user has seen why these waited.
-            foreach (var merge in _merges.Where(m => Same(Key(m.Repo), Key(repo)) && m is { State: MergeState.Blocked, Need: MergeNeed.Script or MergeNeed.Command or MergeNeed.Baseline }).ToList())
-                Update(merge, m => m.At(MergeState.Queued) with { Reviewed = m.Need == MergeNeed.Script && command.Length > 0 ? m.Commit : m.Reviewed });
-            return true;
         }
     }
 
@@ -324,6 +303,9 @@ internal sealed class BranchMerges
     public static async Task<BranchMerge> AssessAsync(BranchMerge merge, CancellationToken token)
     {
         if (!Directory.Exists(merge.Top)) return Block(merge, MergeNeed.Manual, "The worktree {0} is gone. Its commits may still be on branch {1}.", merge.Top, merge.Branch);
+        if (!File.Exists(Path.Combine(merge.Top, ".git")) || !Same(Key(merge.Repo), RepoOf(merge.ProjectTop) ?? "")
+            || !Same(Key(merge.Repo), Key(await MustAsync(merge.Top, token, "rev-parse", "--path-format=absolute", "--git-common-dir"))))
+            return Block(merge, MergeNeed.Manual, "The worktree no longer belongs to this project.");
         if (await CommitOf(merge.Top, Head(merge.Target), token) is not { } target) return Block(merge, MergeNeed.Manual, "The branch {0} no longer exists.", merge.Target);
         if (await BranchOf(merge.Top, token) != merge.Branch) return Block(merge, MergeNeed.Manual, "The worktree {0} is no longer on its branch {1}.", merge.Top, merge.Branch);
         var commit = await MustAsync(merge.Top, token, "rev-parse", "HEAD");
@@ -358,11 +340,11 @@ internal sealed class BranchMerges
         var top = merge.ProjectTop;
         if (await CommitOf(top, Head(merge.Target), token) is not { } target) return Block(merge, MergeNeed.Manual, "The branch {0} no longer exists.", merge.Target);
         if (await HasAsync(top, merge.Commit, target, token)) return merge.At(MergeState.Merged) with { Candidate = "", Merged = DateTime.UtcNow };
-        if (merge.On == target && merge.Candidate.Length > 0 && (await MustAsync(top, token, "rev-parse", merge.Candidate + "^2")) == merge.Commit) return merge;
         var (commit, conflicts) = await JoinAsync(merge, target, token);
         if (commit == null)
             return Block(merge with { On = target, Candidate = "", Passed = "" }, MergeNeed.Conflict,
                 "It conflicts with {0} in: {1}. Ask the task's chat to merge {0} into its branch {2}, resolve that, check and commit it.", merge.Target, List(conflicts), merge.Branch);
+        if (commit == merge.Candidate && target == merge.On) return merge;
         await MustAsync(top, token, "update-ref", "refs/skyreach/candidate/" + merge.Id, commit);
         return merge with { Candidate = commit, On = target, Passed = "" };
     }
@@ -375,24 +357,16 @@ internal sealed class BranchMerges
         if (made.Code is not (0 or 1)) throw new AgentError("Git could not combine the changes. It needs Git 2.40 or newer.");
         var parts = made.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries);
         if (made.Code == 1) return (null, parts.Skip(1).Distinct().ToList());
+        // On recovery, reuse the exact commit only when a fresh combination of
+        // the current parents produces the same tree. A saved hash alone proves neither.
+        if (merge.On == onto && merge.Candidate.Length > 0 &&
+            await TryAsync(top, token, "show", "-s", "--format=%H %P %T", merge.Candidate) is (0, var saved, _) &&
+            saved.Trim() == $"{merge.Candidate} {onto} {merge.Commit} {parts[0].Trim()}")
+            return (merge.Candidate, []);
         var title = merge.Label.ReplaceLineEndings(" ").Trim();
         List<string> arguments = ["commit-tree", parts[0].Trim(), "-p", onto, "-p", merge.Commit, "-m", "Merge task: " + (title.Length > 0 ? title : merge.Id), "-m", $"Merged by Skyreach from {merge.Branch}."];
         if ((await TryAsync(top, token, "var", "GIT_COMMITTER_IDENT")).Code != 0) arguments.InsertRange(0, ["-c", "user.name=Skyreach", "-c", "user.email=skyreach@localhost"]);
         return (await MustAsync(top, token, [.. arguments]), []);
-    }
-
-    /// <summary>One commit with the work of several tasks, so that one check covers all of them. What conflicts with the others stays out. The first one is combined with the main branch already.</summary>
-    public static async Task<(string Commit, List<BranchMerge> Members)> CombineAllAsync(IReadOnlyList<BranchMerge> merges, CancellationToken token)
-    {
-        var (tip, members) = (merges[0].Candidate, new List<BranchMerge> { merges[0] });
-        foreach (var merge in merges.Skip(1))
-        {
-            if ((await JoinAsync(merge, tip, token)).Commit is not { } next) continue;
-            tip = next;
-            members.Add(merge);
-        }
-        await MustAsync(merges[0].ProjectTop, token, "update-ref", "refs/skyreach/candidate/together", tip);
-        return (tip, members);
     }
 
     internal sealed record FileChange(string File, string Before, string After)
@@ -426,6 +400,7 @@ internal sealed class BranchMerges
         {
             var name = Path.GetFileName(file);
             if (Names(file)) return true;
+            if (Names("dotnet") && Path.GetExtension(name).ToLowerInvariant() is ".csproj" or ".fsproj" or ".vbproj" or ".targets" or ".props") return true;
             return name.ToLowerInvariant() switch
             {
                 "package.json" => Names("npm", "yarn", "bun"),
@@ -442,7 +417,7 @@ internal sealed class BranchMerges
     /// Runs the check on exactly this commit, in a worktree that is only for that and is emptied before each check. Null output when another Skyreach uses it.
     /// </summary>
     /// <param name="stage">What to call it while it runs, with its parts.</param>
-    public static async Task<(bool Passed, string? Output)> CheckAsync(BranchMerge merge, string commit, ProjectCheck check, MergeProgress progress, string[] stage, CancellationToken token)
+    public static async Task<(bool Passed, string? Output)> CheckAsync(BranchMerge merge, string commit, ProjectCheck check, MergeProgress progress, string[] stage, CancellationToken token, bool requireResults = false)
     {
         using var only = LockFile(merge.Repo, "skyreach-merge-check.lock");
         if (only == null) return (false, null);
@@ -463,9 +438,39 @@ internal sealed class BranchMerges
         var at = Path.Combine(folder, check.Folder);
         if (!Directory.Exists(at)) return (false, "The project's folder is not in this commit.");
         progress.Begin(true, stage[0], stage[1..]);
-        var result = await RepoWorktrees.VerifyAsync(at, check.Command, token, progress.Print);
+        var results = ".skyreach-tests-" + Guid.NewGuid().ToString("N");
+        var started = 0;
+        void Observe(string line)
+        {
+            if (line.StartsWith("Test run for ", StringComparison.Ordinal)) Interlocked.Increment(ref started);
+            progress.Print(line);
+        }
+        var command = requireResults ? check.Command + " --logger trx --results-directory " + results : check.Command;
+        var result = await RepoWorktrees.VerifyAsync(at, command, token, Observe);
+        if (requireResults && result.Passed && (string.IsNullOrWhiteSpace(result.Output)
+            || !CompleteResults(Path.Combine(at, results), started) || await MustAsync(folder, token, "rev-parse", "HEAD") != commit
+            || (await TryAsync(folder, token, "diff", "--quiet", "HEAD")).Code != 0))
+        {
+            progress.End();
+            return (false, null);
+        }
         progress.End(result.Passed);
         return result;
+    }
+
+    internal static bool CompleteResults(string directory, int started = 0)
+    {
+        if (!Directory.Exists(directory)) return false;
+        var files = Directory.GetFiles(directory, "*.trx");
+        return files.Length > 0 && files.Length >= started && files.All(file =>
+        {
+            var root = System.Xml.Linq.XDocument.Load(file).Root;
+            var summary = root?.Element(root.Name.Namespace + "ResultSummary");
+            var counts = summary?.Element(summary.Name.Namespace + "Counters");
+            return (string?)summary?.Attribute("outcome") == "Completed" && counts != null
+                && (int?)counts.Attribute("failed") == 0 && (int?)counts.Attribute("passed") is > 0 and var passed
+                && (int?)counts.Attribute("executed") == passed && (int?)counts.Attribute("total") == passed;
+        });
     }
 
     /// <summary>Another Skyreach can have other settings and does not see this queue.</summary>

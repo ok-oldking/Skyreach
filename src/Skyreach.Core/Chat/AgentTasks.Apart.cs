@@ -8,7 +8,7 @@ namespace Skyreach.Core.Chat;
 /// <param name="Reason">In the user's language.</param>
 public sealed record ParallelAdvice(bool Possible, bool Recommended, string Reason);
 
-/// <summary>Work that the user takes out of the serial queue. It runs in a worktree of its own, and its commits are checked and merged like those of any other worktree.</summary>
+/// <summary>Work that the user takes out of the serial queue. It runs in a worktree of its own, and its commits are merged like those of any other worktree.</summary>
 public sealed partial class AgentTasks
 {
     private static readonly TimeSpan FilesKeep = TimeSpan.FromMinutes(1);
@@ -78,7 +78,7 @@ public sealed partial class AgentTasks
     {
         lock (_gate) if (_tasks.FirstOrDefault(t => t.Id == id) is { } draft && !MaySendDraft(draft)) return new(OnlyUserSends, true);
         if (await StartParallelAsync(id, token) is { } problem) return new($"Task {id} stays where it is. {problem}", true);
-        lock (_gate) return new($"Task {id} starts now in a worktree of its own. When it is done, Skyreach checks its commits and merges them into the main branch by itself. Tell the user in one sentence.\n" + Details(_tasks.First(t => t.Id == id)));
+        lock (_gate) return new($"Task {id} starts now in a worktree of its own. When it is done, Skyreach merges its commits into the main branch by itself. Tell the user in one sentence.\n" + Details(_tasks.First(t => t.Id == id)));
     }
 
     /// <summary>It is worked out anew each time, so it follows whatever starts or ends. Null when nothing is in its way. Call it inside the lock.</summary>

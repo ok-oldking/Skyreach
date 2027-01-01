@@ -9,126 +9,50 @@ public sealed class MergeProgressTests : ParallelWork
 {
     private static readonly DateTimeOffset Start = new(2026, 12, 31, 12, 0, 0, TimeSpan.Zero);
 
-    /// <summary>A check that prints, then waits until <see cref="Answer"/> ends this try.</summary>
-    private string Script()
+    [Theory]
+    [InlineData(true, "", RegressionState.Missing)]
+    [InlineData(false, "Failed test", RegressionState.Failed)]
+    [InlineData(true, "Complete", RegressionState.Passed)]
+    public async Task TheMergeSurvivesMissingOrFailedResults(bool passed, string output, object expected)
     {
-        var folder = _root.CreateSubdirectory("check").FullName;
-        if (OperatingSystem.IsWindows())
+        var runs = 0;
+        string id;
+        await using (var tasks = Merging(regression: (_, _) =>
         {
-            File.WriteAllText(Path.Combine(folder, "check.cmd"), $"""
-                @echo off
-                set n=1
-                if exist "{folder}\ran1" set n=2
-                if exist "{folder}\ran2" set n=3
-                echo x>"{folder}\ran%n%"
-                echo password=hunter2hunter2
-                if %n%==1 echo   Failed App.Tests.Flaky [12 ms]
-                for /L %%i in (1,1,30) do echo line %%i of try %n%
-                :wait
-                if not exist "{folder}\go%n%" (ping -n 2 127.0.0.1 >nul & goto wait)
-                echo Tests ended %n%
-                set /p code=<"{folder}\go%n%"
-                exit /b %code%
-
-                """.ReplaceLineEndings("\r\n"));
-            return $"call \"{folder}\\check.cmd\"";
+            Interlocked.Increment(ref runs);
+            return Task.FromResult<(bool, string?)>((passed, output));
+        }))
+        {
+            tasks.Start();
+            (id, var run) = await BesideAsync(tasks);
+            Write(run.Folder, "change", "x");
+            var commit = Commit(run.Folder, "Change", "change");
+            End(run, "SKYREACH-REGRESSION\n" + DoneLine);
+            await MergeAsync(tasks, id, MergeState.Merged);
+            await UntilAsync(() => tasks.Merges.Find(id)?.Regression == (RegressionState)expected, "recorded");
+            Assert.True(InMain(commit));
+            Assert.Equal(1, runs);
+            Assert.Equal((RegressionState)expected != RegressionState.Passed, tasks.Merges.Find(id)!.NeedsUser);
         }
-        File.WriteAllText(Path.Combine(folder, "check.sh"), $"""
-            n=1
-            [ -e "{folder}/ran1" ] && n=2
-            [ -e "{folder}/ran2" ] && n=3
-            echo x > "{folder}/ran$n"
-            echo password=hunter2hunter2
-            [ $n = 1 ] && echo "  Failed App.Tests.Flaky [12 ms]"
-            i=1; while [ $i -le 30 ]; do echo "line $i of try $n"; i=$((i+1)); done
-            while [ ! -e "{folder}/go$n" ]; do sleep 0.1; done
-            echo "Tests ended $n"
-            exit "$(cat "{folder}/go$n")"
-
-            """.ReplaceLineEndings("\n"));
-        return $"sh \"{folder}/check.sh\"";
-    }
-
-    private void Answer(int attempt, int code)
-    {
-        var file = Path.Combine(_root.FullName, "check", "go" + attempt);
-        File.WriteAllText(file + ".new", code + "\n");
-        File.Move(file + ".new", file);
-    }
-
-    private async Task<(string Id, string Row)> CheckedAsync(AgentTasks tasks)
-    {
-        var (id, run) = await BesideAsync(tasks);
-        Write(run.Folder, "feature.txt", "feature\n");
-        Commit(run.Folder, "Feature", "feature.txt");
-        End(run);
-        return (id, AgentTasks.MergePrefix + id);
-    }
-
-    private static Task PrintsAsync(AgentTasks tasks, string row, string text) => UntilAsync(() => tasks.Read(row)?.Text.Contains(text) == true, text);
-
-    [Fact]
-    public async Task OutputStepsAndARetryShowWhileTheCheckRunsAndStayAfterTheMerge()
-    {
-        await using var tasks = Merging(check: Script());
-        tasks.Start();
-        var (id, row) = await CheckedAsync(tasks);
-
-        // Nothing has ended yet.
-        await PrintsAsync(tasks, row, "line 30 of try 1");
-        var read = tasks.Read(row)!;
-        Assert.False(read.Ended);
-        Assert.Contains("line 25 of try 1", read.Text);
-        Assert.DoesNotContain("line 10 of try 1", read.Text);
-        Assert.DoesNotContain("hunter2", read.Text);
-        Assert.Contains("Earlier errors:", read.Text);
-        Assert.Contains("Failed App.Tests.Flaky", read.Text);
-        Assert.True(read.Output is { Any: true });
-        Assert.True(read.Steps[^1] is { Text: "Running the project's check", Runs: true, Started: not null });
-        Assert.Contains(read.Steps, s => s is { Text: "Preparing a clean copy for the check", Runs: false, Ended: not null });
-        Assert.Equal("Running the project's check", tasks.StepOf(row)!.Text);
-        Assert.True(tasks.Snapshot().Single(t => t.Id == row) is { Stage: AgentTaskStage.Working, Ended: null, Step.Text: "Running the project's check" });
-
-        Answer(1, 1);
-        await PrintsAsync(tasks, row, "line 30 of try 2");
-        read = tasks.Read(row)!;
-        Assert.Contains("The check failed and is tried once more. Failed tests: App.Tests.Flaky", read.Text);
-        Assert.DoesNotContain("of try 1", read.Text);
-        Assert.Contains(read.Steps, s => s is { Text: "Running the project's check · failed", Runs: false });
-        Assert.Equal("Running the project's check, second try", tasks.StepOf(row)!.Text);
-
-        Answer(2, 0);
-        await MergeAsync(tasks, id, MergeState.Merged);
-        await UntilAsync(() => tasks.Read(row)!.Steps.All(s => !s.Runs), "all steps are over");
-        read = tasks.Read(row)!;
-        Assert.True(read.Ended);
-        Assert.Null(read.Output);
-        Assert.Null(tasks.StepOf(row));
-        Assert.Contains("Tests ended 2", read.Text);
-        Assert.Contains("tried once more", read.Text);
-        Assert.Equal(["Running the project's check · failed", "Preparing a clean copy for the check", "Running the project's check, second try · passed", "Updating the project's folder"],
-            read.Steps.Select(s => s.Text).TakeLast(4));
-        Assert.All(read.Steps, s => Assert.NotNull(s.Ended));
+        var saved = new BranchMerges(_state);
+        Assert.Equal(expected, saved.Find(id)!.Regression);
+        saved.Update(id, m => m with { Regression = RegressionState.Running });
+        Assert.Equal(RegressionState.Missing, new BranchMerges(_state).Find(id)!.Regression);
     }
 
     [Fact]
-    public async Task AFailedCheckKeepsItsOutputAndEachTry()
+    public void RegressionScopeAndEnvironmentArePartOfCoverage()
     {
-        await using var tasks = Merging(check: Script());
-        tasks.Start();
-        foreach (var (attempt, code) in new[] { (1, 1), (2, 1), (3, 0) }) { _root.CreateSubdirectory("check"); Answer(attempt, code); }
-        var (id, row) = await CheckedAsync(tasks);
-        var merge = await MergeAsync(tasks, id, MergeState.Blocked, MergeNeed.Check);
-        Assert.DoesNotContain("hunter2", merge.Output);
-        await UntilAsync(() => tasks.Read(row)!.Steps.All(s => !s.Runs), "all steps are over");
-        var read = tasks.Read(row)!;
-        Assert.True(read.Ended);
-        Assert.Contains("passes on main without them", read.Text);
-        Assert.Contains("Tests ended 2", read.Text);
-        Assert.DoesNotContain("Tests ended 3", read.Text);
-        Assert.Equal(["Running the project's check · failed", "Running the project's check, second try · failed", "Checking main without these changes · passed"],
-            read.Steps.Select(s => s.Text).Where(t => t.Contains(" · ")));
-        Assert.Null(tasks.StepOf(row));
+        var key = AgentTasks.RegressionKey("repo", "a", "all");
+        Assert.NotEqual(key, AgentTasks.RegressionKey("repo", "a", "focused"));
+        Assert.NotEqual(key, AgentTasks.RegressionKey("repo", "b", "all"));
+        Assert.Equal(key, AgentTasks.RegressionKey("repo", "a", "all"));
+        Assert.False(BranchMerges.CompleteResults(_project));
+        Write(_project, "a.trx", """<TestRun><ResultSummary outcome="Completed"><Counters total="2" passed="1" failed="0" executed="1"/></ResultSummary></TestRun>""");
+        Assert.False(BranchMerges.CompleteResults(_project));
+        Write(_project, "a.trx", """<TestRun><ResultSummary outcome="Completed"><Counters total="1" passed="1" failed="0" executed="1"/></ResultSummary></TestRun>""");
+        Assert.True(BranchMerges.CompleteResults(_project));
+        Assert.False(BranchMerges.CompleteResults(_project, started: 2));
     }
 
     [Fact]

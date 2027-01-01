@@ -10,13 +10,14 @@ public sealed class MergeStatusTests : ParallelWork
     [Fact]
     public async Task ABlockedMergeWakesTheChatOnceAndItsWorkCanGoOnInItsWorktree()
     {
-        await using var tasks = Merging(check: "git ls-files --error-unmatch \"o*.txt\"");
+        await using var tasks = Merging();
         tasks.Start();
         var (id, run) = await BesideAsync(tasks, "Accounts");
         Git(run.Folder, "rm", "-q", "old.txt");
         Git(run.Folder, "commit", "-q", "-m", "Accounts");
+        Write(run.Folder, "other.txt", "uncommitted");
         End(run);
-        await MergeAsync(tasks, id, MergeState.Blocked, MergeNeed.Check);
+        await MergeAsync(tasks, id, MergeState.Blocked, MergeNeed.Commit);
 
         AgentReport? blocked = null;
         await UntilAsync(() =>
@@ -30,7 +31,7 @@ public sealed class MergeStatusTests : ParallelWork
         }, "the blocked merge");
         Assert.Null(blocked!.Say);
         var update = JsonSerializer.Deserialize<JsonElement>(blocked.Text[(blocked.Text.IndexOf("\n{", StringComparison.Ordinal) + 1)..(blocked.Text.LastIndexOf('}') + 1)]).Items("updates").Last();
-        Assert.Equal((id, "merge is blocked", "check"), (update.Str("task_id"), update.Str("state"), update.Str("needs")));
+        Assert.Equal((id, "merge is blocked", "commit"), (update.Str("task_id"), update.Str("state"), update.Str("needs")));
         Assert.True(update.Bool("may_continue"));
         tasks.BeginReport(blocked.Id, away: true);
         tasks.Reported(blocked.Id);

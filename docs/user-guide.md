@@ -790,16 +790,15 @@ unless you name another folder.
   `agents-before-dispatch-rules.md`. The countdown starts when the reply has been read aloud. It pauses while you speak and until your message has been handled,
   so you can still change or cancel the task. **Send now** and **Cancel** always work.
 - **Merging completed tasks.** If you request parallel edits or a separate preview, Skyreach can give a task its own worktree and branch. **Settings → Other chats → Automatically merge completed tasks** is one switch for
-  all projects, and it is on unless you turn it off. Skyreach then combines a clearly completed task with the latest local main branch, builds and tests the result in a separate folder, and only merges it when that passes.
-  Nothing is pushed, and no branch is deleted. A conflict, a failed check, uncommitted files, an unclear result or a wish not to merge yet stops it, and the task list says why.
-  - Read-only tasks can run throughout a merge. Skyreach can check a merge separately while a task edits the project's folder, but waits for that task to finish before updating the folder, also while the task waits for its usage limit.
-    Ready merges go before the next edit. If the main branch changed during a check, Skyreach combines and checks the new result first. It leaves uncommitted changes alone.
-  - Several finished tasks are checked together. If that fails, Skyreach tries again once and then checks each by itself, so only the one with the problem stays out.
-  - While a merge is checked, its entry shows the current step and how long it has run. Open it for each step with its time, the latest lines that the check printed, earlier errors, a second try, and how long nothing
-    has come. What looks like a password or key is left out. The steps and the last lines stay there after the merge, until Skyreach restarts. A failure keeps the end of its output.
-  - A failed check runs a second time before it counts. A conflict goes back to the task's own chat, up to two times. After that Skyreach stops and the task list tells you.
-  - Skyreach chooses the check from the build files on the main branch (.NET, npm, pnpm, Yarn, Bun, Cargo, Go, Maven and Gradle), never from what a task says. You can enter another command under **Checks before merging (optional)**.
-  - If it knows no check for a project, only documents and pictures are merged by themselves. For anything else, look at the changes and click **Merge**. The same goes for a task that changes what the check runs.
+  all projects, and it is on unless you turn it off.
+  - Independent worktrees can run focused tests while a task edits the main checkout. Ready merges wait for the writer to finish and take priority over the next writer.
+    Read-only work can continue. Skyreach combines eligible commits with the latest local target, checking again if it moves. It preserves local edits and never pushes or deletes branches.
+  - **Needs you** shows conflicts, uncommitted changes and unclear results with the available actions. A repair task takes over the original notice.
+    Explicitly held work stays on its branch until you ask to merge it.
+  - There is no required build or test command before a merge. Previous custom commands are ignored. A successful merge says nothing about test results.
+    When a worktree task requests integrated regression, Skyreach groups ready changes and checks the resulting revision in a separate worktree.
+    It reuses results only for the same code, environment and test scope. Failed tests and missing evidence are shown separately.
+    Automatic regression currently supports recognized .NET build and test scopes. Other projects still need their own checks.
   - When it is off, commits stay on their branches until you ask the chat to bring them into the project. Skyreach never takes in worktrees from before automatic merging.
 - Quitting Skyreach ends the tasks it runs itself, and it warns you first. Tasks in a chat that is open in another app go on, and Skyreach
   reports them after the next start.

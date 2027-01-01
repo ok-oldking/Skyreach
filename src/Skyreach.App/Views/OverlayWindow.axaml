@@ -202,6 +202,26 @@
           </WrapPanel>
           <ContentControl Content="{Binding}" ContentTemplate="{StaticResource TaskLinks}" VerticalAlignment="Center" />
         </c:TaskCardPanel>
+        <ItemsControl ItemsSource="{Binding MergeActions}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="chat:MergeAction">
+              <StackPanel Spacing="4" Margin="4,4,4,0">
+                <TextBlock Classes="caption" Text="{Binding Branch}" TextWrapping="Wrap" />
+                <SelectableTextBlock Text="{Binding Reason}" TextWrapping="Wrap" FontSize="12" />
+                <WrapPanel ItemSpacing="4">
+                  <Button Classes="chip" IsVisible="{Binding CanRetry}" Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).RetryMergeCommand}" CommandParameter="{Binding}">
+                    <Panel>
+                      <TextBlock Text="{l:Tr 'Merge'}" IsVisible="{Binding NeedsReview}" />
+                      <TextBlock Text="{l:Tr 'Retry'}" IsVisible="{Binding !NeedsReview}" />
+                    </Panel>
+                  </Button>
+                  <Button Classes="chip" Content="{l:Tr 'Do not merge yet'}" IsVisible="{Binding CanHold}" Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).HoldMergeCommand}" CommandParameter="{Binding}" />
+                </WrapPanel>
+              </StackPanel>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <TextBlock Classes="caption error" Text="{Binding MergeError}" IsVisible="{Binding !!MergeError.Length}" TextWrapping="Wrap" />
         <ContentControl HorizontalContentAlignment="Stretch" Classes="draftEditor" IsVisible="{Binding CanSend}" Margin="0,6,4,0">
           <ScrollViewer Classes="draftScroll" MaxHeight="160" HorizontalScrollBarVisibility="Disabled"
                         VerticalScrollBarVisibility="Auto" AllowAutoHide="False" Focusable="True">

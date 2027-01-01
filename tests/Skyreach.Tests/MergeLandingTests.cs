@@ -13,7 +13,7 @@ namespace Skyreach.Tests;
 public sealed class MergeLandingTests : ParallelWork
 {
     [Fact]
-    public async Task FinishedCommitsReachMainOnceTheUserConfirmedTheCheckAndNothingElseIsTouched()
+    public async Task FinishedCommitsReachMainWithoutACheckAndNothingElseIsTouched()
     {
         Write(_project, "staged.txt", "staged\n");
         Git(_project, "add", "staged.txt");
@@ -21,7 +21,7 @@ public sealed class MergeLandingTests : ParallelWork
         Write(_project, "untracked.txt", "untracked\n");
         Write(_project, "my.secret", "ignored\n");
         var status = Git(_project, "status", "--porcelain", "--ignored");
-        await using var tasks = Merging(confirmed: false);
+        await using var tasks = Merging();
         tasks.Start();
         var (id, run) = await BesideAsync(tasks);
 
@@ -38,14 +38,6 @@ public sealed class MergeLandingTests : ParallelWork
         End(run);
         Assert.Contains("by itself", await ReportAsync(tasks, id));
 
-        // This project has nothing that Skyreach knows how to check, so only the user can say that it goes on.
-        await MergeAsync(tasks, id, MergeState.Blocked, MergeNeed.Command);
-        Assert.Contains(tasks.Snapshot(), t => t is { Id: var row, Stage: AgentTaskStage.Unresolved, Work.Owner: "user" } && row == AgentTasks.MergePrefix + id);
-        Assert.Contains("found no build or test", (await Call(tasks, AgentTools.Status, new { })).Text);
-        Assert.NotNull(await tasks.ReleaseMergeAsync(id));
-        Assert.Equal(before, Main);
-
-        Assert.Null(tasks.ConfirmMergeCommand(_project, "git ls-files --error-unmatch \"a*.cs\""));
         var merge = await MergeAsync(tasks, id, MergeState.Merged);
         Assert.Equal(merge.Candidate, Main);
         Assert.Equal($"{before} {two}", Git(_project, "show", "-s", "--format=%P", "main"));
@@ -59,10 +51,14 @@ public sealed class MergeLandingTests : ParallelWork
     }
 
     [Fact]
-    public async Task ManyTasksThatEndAtOnceAreAllMergedAndNoneIsUnchecked()
+    public async Task SimultaneousRequestsShareOneIntegratedRegression()
     {
-        var count = Path.Combine(_root.FullName, "checks.txt");
-        await using var tasks = Merging(check: $"echo x>>\"{count}\"");
+        List<string> runs = [];
+        await using var tasks = Merging(regression: (revision, _) =>
+        {
+            runs.Add(revision);
+            return Task.FromResult<(bool, string?)>((true, "Tests complete"));
+        });
         var busyId = await NewAsync(tasks, "antigravity", "Busy");
         var busy = await StartedAsync("Busy");
         var ids = await Task.WhenAll(Enumerable.Range(0, 4).Select(i => NewAsync(tasks, i % 2 == 0 ? "claude" : "antigravity", "Task " + i)));
@@ -76,24 +72,36 @@ public sealed class MergeLandingTests : ParallelWork
         // The one in the project's folder commits there meanwhile.
         Write(_project, "direct.txt", "direct\n");
         commits.Add(Commit(_project, "Direct", "direct.txt"));
-        for (var i = 0; i < 4; i++) End(await StartedAsync("Task " + i));
-        await Task.Delay(300);
+        for (var i = 0; i < 4; i++) End(await StartedAsync("Task " + i), "SKYREACH-REGRESSION\n" + DoneLine);
+        foreach (var id in ids) await MergeAsync(tasks, id, MergeState.Waiting);
+        Assert.Empty(runs);
         Assert.False(File.Exists(Path.Combine(_project, "file0.txt")));
         busy.Finish();
         foreach (var id in ids) await MergeAsync(tasks, id, MergeState.Merged);
         Assert.All(commits, c => Assert.True(InMain(c)));
         Assert.Equal("4", Git(_project, "rev-list", "--count", "--merges", "main"));
         Assert.Equal("", Git(_project, "status", "--porcelain"));
-        // Those that wait together share a check.
-        Assert.InRange(File.ReadAllLines(count).Length, 1, 8);
+        await UntilAsync(() => ids.All(id => tasks.Merges.Find(id)?.Regression == RegressionState.Passed), "results saved");
+        Assert.Equal([Main], runs);
+        Assert.All(ids, id => Assert.Equal(Main, tasks.Merges.Find(id)!.TestedRevision));
     }
 
     [Fact]
-    public async Task WhenMainMovesDuringTheCheckTheNewCombinationIsCheckedToo()
+    public async Task MatchingParentsAloneDoNotAuthorizeASavedTree()
     {
-        var count = Path.Combine(_root.FullName, "checks.txt");
+        var merge = OldMerge("cafe0001", "ready.txt", MergeState.Queued, MergeNeed.None);
+        var wrong = Git(_project, "commit-tree", Main + "^{tree}", "-p", Main, "-p", merge.Commit, "-m", "Wrong tree");
+        var next = await BranchMerges.CombineAsync(merge with { On = Main, Candidate = wrong }, default);
+        Assert.NotEqual(wrong, next.Candidate);
+        Assert.Equal("x", Git(_project, "show", next.Candidate + ":ready.txt").Trim());
+        Assert.Equal(next.Candidate, (await BranchMerges.CombineAsync(next, default)).Candidate);
+    }
+
+    [Fact]
+    public async Task WhenMainMovesBeforeLandingTheCandidateIsRebuilt()
+    {
         string? late = null;
-        await using var tasks = Merging(check: $"echo x>>\"{count}\"", step: step =>
+        await using var tasks = Merging(step: step =>
         {
             if (step == "land" && late == null)
             {
@@ -107,7 +115,7 @@ public sealed class MergeLandingTests : ParallelWork
         var commit = Commit(run.Folder, "One", "a.txt");
         End(run);
         await MergeAsync(tasks, id, MergeState.Merged);
-        Assert.Equal(2, File.ReadAllLines(count).Length);
+        Assert.Empty(tasks.Merges.Find(id)!.Passed);
         Assert.Equal($"{late} {commit}", Git(_project, "show", "-s", "--format=%P", "main"));
     }
 
@@ -181,12 +189,12 @@ public sealed class MergeLandingTests : ParallelWork
         if (crash == "foreign") Change(_project, "two", "two by the user");
         if (crash == "after") Git(_project, "merge", "-q", "--ff-only", merge.Candidate);
 
-        await using var next = Merging(confirmed: false);
+        await using var next = Merging();
         next.Start();
-        if (crash == "foreign")
+        if (crash is "foreign" or "half")
         {
             await MergeAsync(next, id, MergeState.Waiting, MergeNeed.Folder);
-            Assert.Contains("two by the user", ReadFile(_project, "shared.txt"));
+            if (crash == "foreign") Assert.Contains("two by the user", ReadFile(_project, "shared.txt"));
             Assert.False(InMain(commit));
             return;
         }
@@ -200,20 +208,22 @@ public sealed class MergeLandingTests : ParallelWork
     public async Task WorkThatEndedOrWaitedBeforeARestartIsNotForgotten()
     {
         string id, commit;
-        await using (var tasks = Merging(confirmed: false))
+        await using (var tasks = Merging())
         {
             (id, var run) = await BesideAsync(tasks);
             Write(run.Folder, "a.cs", "a\n");
             commit = Commit(run.Folder, "One", "a.cs");
+            Assert.Null(tasks.SetAutoMerge(false));
             End(run);
             await ReportAsync(tasks, id);
-            await MergeAsync(tasks, id, MergeState.Blocked, MergeNeed.Command);
+            await MergeAsync(tasks, id, MergeState.Queued);
             // As if Skyreach had been killed while it checked, or before it looked at the ended task.
             Assert.NotNull(tasks.Merges.Update(id, m => m.At(MergeState.Working)));
         }
         await using (var tasks = Merging())
         {
             tasks.Start();
+            Assert.Null(tasks.SetAutoMerge(true));
             await MergeAsync(tasks, id, MergeState.Merged);
         }
         Assert.True(InMain(commit));

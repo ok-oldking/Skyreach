@@ -1874,6 +1874,12 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         if (IsCodex(task.App) && !task.Followed && result.Error?.Contains("blocked by policy", StringComparison.OrdinalIgnoreCase) == true)
             result = result with { Error = Localization.Localizer.T("Codex blocked the action by policy. There is no pending approval. Ask the Codex administrator to review the policy.") };
         var answer = result.Answer;
+        if (!task.Followed && !task.Read && MergeOf(task) is { } request && RegressionLine().IsMatch(answer))
+        {
+            if (_merges.Update(request.Id, m => m with { Regression = RegressionState.Pending, RegressionKey = "", TestedRevision = "" }) == null)
+                result = result with { Error = NotSaved };
+            result = result with { Answer = answer = RegressionLine().Replace(answer, "") };
+        }
         // It counts also when the rest of the answer does not.
         if (!task.Followed && TakeHold(ref answer) is { } hold)
         {

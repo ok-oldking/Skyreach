@@ -354,7 +354,7 @@ public sealed partial class AgentTasks
             Delivery.Queued => side ? "" : $"is in the queue of{where}. That chat has not started on it yet.",
             _ => side ? "" : $"is on its way to{where}. Its delivery is not confirmed yet."
         });
-        if (MergeOf(task) is { } merge && IsApart(task) && IsAuto(merge)) text += $" It works in its own worktree on branch {merge.Branch}, from the last commit and without uncommitted changes. Skyreach merges its commits into the local {merge.Target} by itself when it is done and checked.";
+        if (MergeOf(task) is { } merge && IsApart(task) && IsAuto(merge)) text += $" It works in its own worktree on branch {merge.Branch}, from the last commit and without uncommitted changes. Skyreach merges its commits into the local {merge.Target} by itself when it is done and eligible.";
         else if (IsApart(task)) text += $" It works in its own worktree on branch {task.Place!.Branch}, because other work goes on in this repository. The project's folder stays as it is until integrate_task.";
         if (Moved(task) is { } moved)
         {

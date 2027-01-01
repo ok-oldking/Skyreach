@@ -53,11 +53,11 @@ a tool outside it, such as ok-use, and only while Skyreach is stopped.
 - While working, run only the tests that cover the change, with `--filter`.
 - Before committing a shared or high-risk change, run `dotnet build Skyreach.slnx` and then `dotnet test Skyreach.slnx --no-build` once.
   The result holds until a file, the configuration or the merged result changes. Do not repeat it for a commit, a review or a report.
-- For a task in its own worktree that Skyreach merges, Skyreach runs the whole suite on the merged result. Focused tests are enough there,
-  unless the change is shared or high-risk.
-- Run one full suite at a time on this computer. Look for a running `testhost.exe` first: it can be Skyreach's merge check, which must not be stopped.
+- Use focused checks in an independent worktree. If a full regression is needed for the integrated result, request it once
+  after the merge. Keep explicit test requests and independent project checks.
+- Run one full suite at a time on this computer. Look for a running `testhost.exe` first: it can be Skyreach's integrated regression, which must not be stopped.
 - When a test fails, run that test alone, not the suite. If it then passes, find what it depends on (time, load, order, another process) and fix that.
-  Do not raise a timeout or repeat runs until one passes. After a failed merge check, the log names the failed tests, also when the second try passes.
+  Do not raise a timeout or repeat runs until one passes.
 - Tests use a `TimeProvider` that they move themselves instead of measuring real time. A fixed delay is only for showing that nothing happens.
 
 See [Tests](docs/development.md#tests) for how the suite is split and for the tests that need an environment variable.
@@ -76,6 +76,9 @@ Keep MirrorChyan and GitHub release checks and downloads disabled during routine
 - Queued tasks that have not started can always be edited.
 - Skyreach Desktop task tabs are Running, Needs you, Queue and Completed. Show drafts awaiting confirmation in Needs you. Support pausing and resuming the queue without a Stop button.
 - When a new fix task takes over a blocked merge, remove the original blocked card from the active list. Keep retry status and any further errors or attention requests on the new task, even if the merge still fails.
+- Defer merges while a task writes to master. Allow read-only tasks during merges and start the next master write task only after the merge finishes.
+- Use two lines for task cards like finished chat cards. Hide detailed instructions in collapsed cards. Keep usage rings, expansion and action buttons,
+  and omit the queue Combine button. Pending drafts show their full controls inline.
 - The microphone button switches between Free mic and hold-to-talk. It shows the icon of the mode with "Free mic" or "Hold {hotkey} to talk". Clicking the button never records. The audio menu has no Free mic switch.
 - Whenever a queued task is added, and whenever a task ends, review the existing queue for tasks to combine, reorder or run in parallel. After the user chooses parallel work, review the remaining tasks again. Do not limit parallel work to two tasks.
 - For local GPT-SoVITS, use the configured one-click package directory in place of GSV-TTS-Lite. Share reference audio across TTS settings that use it.
