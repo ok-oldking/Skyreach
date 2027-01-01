@@ -450,6 +450,29 @@ public sealed partial class OverlayViewModel
         _ = SendFreeTurnsAsync();
     }
 
+    // This result belongs to the interrupted chat, even if the cable has restarted by now.
+    // Never pass partial words to Accepted, spoken approvals or the send queue.
+    private async Task KeepInterruptedSpeechAsync()
+    {
+        var session = Session?.Id;
+        var cancel = CaptionToken;
+        try
+        {
+            var audio = await _host.FreeMic.StopForDraftAsync();
+            if (audio == null || cancel.IsCancellationRequested || Session?.Id != session) return;
+            ShowError("Recording interrupted. This message was not sent.", 8_000);
+            var text = await InputTranscriptAsync(audio);
+            if (cancel.IsCancellationRequested || Session?.Id != session) return;
+            if (!string.IsNullOrWhiteSpace(text)) KeepSpeech(text.Trim(), null);
+            else if (_host.UsesDirectAudio) await KeepRecordingAsync(audio);
+        }
+        catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
+        catch (Exception error)
+        {
+            Log.Warning($"Could not keep interrupted speech ({error.GetType().Name})");
+        }
+    }
+
     /// <summary>Speech that was not sent becomes part of the draft.</summary>
     private void KeepSpeech(string text, byte[]? audio)
     {

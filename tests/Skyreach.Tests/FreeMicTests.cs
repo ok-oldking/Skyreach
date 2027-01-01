@@ -775,6 +775,42 @@ public class FreeMicTests
     }
 
     [Fact]
+    public async Task AStallDuringSilenceDoesNotProduceADraftOrSendAnything()
+    {
+        using var test = new Session(new Device());
+        await test.StartAsync();
+        var heard = test.Device.AfterSamples(16_000);
+        test.Play(1, false);
+        await heard;
+        Assert.Null(await test.Mic.StopForDraftAsync());
+        test.ExpectNothing();
+    }
+
+    [SkippableFact]
+    public async Task InstalledRecognizerHearsTheInterruptedSentenceWithoutAnAcceptedTurn()
+    {
+        Skip.If(!OperatingSystem.IsWindows() || Environment.GetEnvironmentVariable("SKYREACH_CHECK_LOCAL_ASR") != "1");
+        var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+            "Skyreach", "models", "stt", SpeechModels.XAsr);
+        Skip.IfNot(Directory.Exists(folder));
+        var sentence = await Recordings.SayAsync("There is a garden beside the long river. There is a garden beside the long river.", default);
+        var speech = new VoiceCaption(sentence, "").Decode(default);
+        using var test = new Session(new Device());
+        await test.StartAsync();
+        var heard = test.Device.AfterSamples(speech.Length);
+        (await test.Device.Samples.Task)(speech);
+        await heard;
+        await test.ExpectAsync("possible 1", "confirmed 1");
+        var draft = await test.Mic.StopForDraftAsync();
+        Assert.NotNull(draft);
+        test.ExpectNothing();
+        using var recognizer = new LocalSpeechRecognizer { ModelFolder = folder };
+        var text = recognizer.Transcribe(SpeechModels.XAsr, new VoiceCaption(draft, "").Decode(default));
+        Assert.Contains("garden", text, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("river", text, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public async Task StopReleasesTheMicrophoneWithoutLaterEvents()
     {
         using var test = new Session(new Device());

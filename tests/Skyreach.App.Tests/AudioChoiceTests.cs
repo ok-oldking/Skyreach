@@ -1,7 +1,9 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Skyreach.Core.Configuration;
+using Skyreach.Core.Localization;
 using Skyreach.Core.Platform;
+using Skyreach.Core.Voice;
 
 namespace Skyreach.App.Tests;
 
@@ -15,6 +17,7 @@ public partial class CompanionOverlayTests
         public bool FailStart { get; set; }
         public bool Active { get; private set; }
         public bool Ready { get; private set; }
+        public bool AudioStalled { get; set; }
         public bool Measuring => false;
         public CableLevels? Result => null;
         public string? Error => null;
@@ -22,6 +25,7 @@ public partial class CompanionOverlayTests
         {
             if (FailStart) throw new IOException("Synthetic start failure");
             Assert.False(Active);
+            AudioStalled = false;
             Active = true;
             return (_, _, _, _) => Ready = true;
         }
@@ -29,6 +33,89 @@ public partial class CompanionOverlayTests
         public CableState ProbeCable() => CableState.Ready;
         public void Measure() => throw new NotSupportedException();
         public Task<CableState> InstallCableAsync(CancellationToken cancel) => throw new NotSupportedException();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task StalledVirtualMicKeepsFiveSecondsAsAnEditableDraftAndOnlySendsNewSpeech(bool hasTranscript)
+    {
+        var chat = new SkilledChat();
+        return Run(async (host, vm, _) =>
+        {
+            host.Settings.SttBackend = "codex";
+            var mic = (SyntheticMicrophone)host.Platform.Microphone;
+            var cable = new TestCable();
+            mic.VirtualMic = cable;
+            using var phone = vm.CreateDesk().CreateSpeech("selected");
+            phone.Identify("iOS", "Phone", false);
+            phone.SupportsVirtualMic = true;
+            phone.NegotiateAudio(new());
+            var peer = new AudioPeer();
+            phone.Peer = peer;
+            Assert.Null(phone.ApplyAudio(Edit("free", 1, true)));
+            Assert.Null(phone.ApplyAudio(Edit("virtual", 2, true)));
+            Assert.Null(phone.SwitchAudio("released"));
+            async Task OpenAsync()
+            {
+                Assert.Null(phone.SwitchAudio("mic.open"));
+                peer.SendMic(0, [1]);
+                host.MicPanel.Advance();
+                await Until(() => mic.Open == 1);
+            }
+            await OpenAsync();
+            var transcript = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var samples = 0;
+            vm.Transcriber = (audio, cancel) =>
+            {
+                samples = audio.Decode(cancel).Length;
+                return transcript.Task;
+            };
+            vm.ComposerText = "原稿";
+            Localizer.Instance.SetLanguage("zh");
+            try
+            {
+                mic.Speak(5);
+                await Until(() => vm.FreeMicHearing);
+                cable.AudioStalled = true;
+                mic.Pause(2.5); // The cable can supply silence before the worker stops.
+                cable.Stop();
+                host.MicPanel.Advance();
+                await Until(() => samples > 0);
+                Assert.InRange(samples, 78_400, 81_600);
+                Assert.Equal("录音中断，这句未发送", vm.Status);
+                Assert.True(vm.ShowStatus && vm.StatusIsError);
+                Assert.False(vm.FreeMicHearing);
+                Assert.Equal(host.MicPanel.HoldsReading, host.Platform.Audio.Paused);
+                Assert.Empty(chat.Sent);
+                Assert.Null(phone.SwitchAudio("mic.retry"));
+                await OpenAsync();
+                Assert.False(host.Platform.Audio.Paused);
+                transcript.SetResult(hasTranscript ? "这句只说了半截" : null);
+                await Until(() => vm.HasRecording || vm.ComposerText != "原稿");
+                var draft = hasTranscript ? "原稿 这句只说了半截" : "原稿";
+                Assert.Equal(draft, vm.ComposerText);
+                Assert.Equal(!hasTranscript, vm.HasRecording);
+                Assert.Empty(chat.Sent);
+                Assert.Empty(chat.Steered);
+                vm.ComposerText += "，已编辑";
+                vm.Transcriber = (_, _) => Task.FromResult<string?>("新的一句");
+                mic.Speak(1);
+                mic.Pause();
+                await Until(() => chat.Sent.Count > 0);
+                var sent = Assert.Single(chat.Sent);
+                Assert.True(sent.FreeMic);
+                Assert.Empty(sent.Text);
+                Assert.InRange(new VoiceCaption(sent.OggOpus!, "").Decode(default).Length, 15_000, 20_000);
+                Assert.Equal(draft + "，已编辑", vm.ComposerText);
+                Assert.Equal(!hasTranscript, vm.HasRecording);
+            }
+            finally
+            {
+                Localizer.Instance.SetLanguage("en");
+                phone.Peer = null;
+            }
+        }, provider: Fake(chat));
     }
 
     [Fact]

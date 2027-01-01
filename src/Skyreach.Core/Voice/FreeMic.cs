@@ -218,7 +218,10 @@ public sealed record Utterance(int Id, string Text, byte[]? OggOpus, bool CutOff
 
 /// <param name="Model">The local model that writes the text to send, or null to send audio.</param>
 /// <param name="CheckModel">An installed local model that checks audio before it is sent, if there is one.</param>
-public sealed record FreeMicOptions(string Device, string? Model, string? CheckModel, bool Headphones);
+public sealed record FreeMicOptions(string Device, string? Model, string? CheckModel, bool Headphones)
+{
+    internal IVirtualMicrophone? Cable { get; init; }
+}
 
 internal sealed class MicrophoneDisconnectedException() : IOException(Text)
 {
@@ -249,7 +252,14 @@ public sealed class FreeMic : IDisposable
     private readonly Lock _gate = new();
     /// <summary>Held while a stream is open, so there is never a second one.</summary>
     private readonly SemaphoreSlim _open = new(1);
-    private CancellationTokenSource? _run;
+    private sealed class Capture
+    {
+        public readonly CancellationTokenSource Stop = new();
+        public Task Completion = Task.CompletedTask;
+        public volatile bool KeepDraft;
+        public float[]? Draft;
+    }
+    private Capture? _run;
     private int _lastId;
     // The device that listened last and the selection that led to it. Kept over a stop, until Forget.
     private (string Selection, MicrophoneDevice Device)? _known;
@@ -298,15 +308,14 @@ public sealed class FreeMic : IDisposable
 
     public void Start(FreeMicOptions options)
     {
-        CancellationTokenSource run;
         lock (_gate)
         {
-            _run?.Cancel();
-            _run = run = new CancellationTokenSource();
+            _run?.Stop.Cancel();
+            var run = _run = new Capture();
             // Another choice in the settings is not about the missing device.
             if (_known?.Selection != options.Device) (_known, _missing) = (null, false);
+            run.Completion = Task.Run(() => RunAsync(options, run));
         }
-        _ = Task.Run(() => RunAsync(options, run));
     }
 
     /// <summary>
@@ -317,10 +326,25 @@ public sealed class FreeMic : IDisposable
     {
         lock (_gate)
         {
-            _run?.Cancel();
+            _run?.Stop.Cancel();
             _run = null;
             Level = double.NaN;
         }
+    }
+
+    /// <summary>Stop a stalled input. Only the caller receives the unfinished speech, never Accepted.</summary>
+    internal async Task<byte[]?> StopForDraftAsync()
+    {
+        Capture run;
+        lock (_gate)
+        {
+            if (_run == null) return null;
+            run = _run;
+            run.KeepDraft = true;
+            Stop();
+        }
+        await run.Completion.ConfigureAwait(false);
+        return run.Draft is { } audio ? await Task.Run(() => VoiceMessage.Encode(audio)) : null;
     }
 
     /// <summary>The user is done with free mic, so the next start opens the device of the settings.</summary>
@@ -328,9 +352,9 @@ public sealed class FreeMic : IDisposable
 
     public void Dispose() => Stop();
 
-    private async Task RunAsync(FreeMicOptions options, CancellationTokenSource run)
+    private async Task RunAsync(FreeMicOptions options, Capture run)
     {
-        var cancel = run.Token;
+        var cancel = run.Stop.Token;
         // An event must not follow Stop.
         void Raise(Action action) { lock (_gate) if (!cancel.IsCancellationRequested) action(); }
         var finished = Channel.CreateUnbounded<Finished>();
@@ -388,6 +412,8 @@ public sealed class FreeMic : IDisposable
                     var echo = options.Headphones ? null : new SpeakerEcho();
                     void Samples(float[] block)
                     {
+                        // Silence made by the cable during a stall must not finish and send a sentence.
+                        if (options.Cable?.AudioStalled == true) return;
                         echo?.Heard(block.Length);
                         if (!blocks.Writer.TryWrite(block)) blocks.Writer.TryComplete(new IOException("The microphone audio could not be processed in time"));
                     }
@@ -404,7 +430,7 @@ public sealed class FreeMic : IDisposable
                     using var monitor = echo == null ? null : _output.Monitor(played => echo.Played(played));
                     Log.Info($"Free mic listening device={now.Name} cancels_echo={stream.CancelsEcho} checks_echo={monitor != null} returned={again != null} voice_clarity={_microphone.VoiceClarity(now.Name).Status}");
                     Raise(() => Listening?.Invoke(now.Name));
-                    await ListenAsync(blocks.Reader, finished.Writer, detector, monitor == null ? null : echo, stream, Raise, cancel);
+                    await ListenAsync(blocks.Reader, finished.Writer, detector, monitor == null ? null : echo, stream, Raise, run);
                 }
                 finally { _open.Release(); }
             }
@@ -439,8 +465,9 @@ public sealed class FreeMic : IDisposable
     private sealed record Finished(int Id, float[] Audio, bool CutOff, bool Held, Func<SpeakerCheck>? Recheck, string Where);
 
     private async Task ListenAsync(ChannelReader<float[]> blocks, ChannelWriter<Finished> finished, ISpeechDetector detector,
-        SpeakerEcho? echo, IMicrophoneStream stream, Action<Action> raise, CancellationToken cancel)
+        SpeakerEcho? echo, IMicrophoneStream stream, Action<Action> raise, Capture run)
     {
+        var cancel = run.Stop.Token;
         var turns = new SpeechTurns();
         var gate = new LevelGate();
         var id = 0;
@@ -567,7 +594,12 @@ public sealed class FreeMic : IDisposable
         }
         finally
         {
-            if (turns.Active) LogDrop(id, turns.Samples, cancel.IsCancellationRequested ? "stopped" : "capture failed", Where());
+            if (turns.Active && run.KeepDraft && !held && turns.EnoughSpeech)
+            {
+                run.Draft = turns.Take();
+                Log.Info($"Free mic utterance {id} seconds={run.Draft.Length / 16_000.0:F1} interrupted, draft only");
+            }
+            else if (turns.Active) LogDrop(id, turns.Samples, cancel.IsCancellationRequested ? "stopped" : "capture failed", Where());
         }
     }
 

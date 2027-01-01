@@ -15,6 +15,8 @@ public interface IVirtualMicrophone
     bool Active { get; }
     /// <summary>The cable gets sound.</summary>
     bool Ready { get; }
+    /// <summary>Phone frames stopped reaching the cable. Also read from the capture thread.</summary>
+    bool AudioStalled => false;
     /// <summary>Why it ended by itself, or null.</summary>
     string? Error { get; }
     bool Measuring { get; }

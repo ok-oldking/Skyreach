@@ -757,6 +757,7 @@ public static class ChineseCatalog
         ["Free mic · disconnected, waiting for {0}"] = "自由麦克风 · 已断开，正在等待 {0}",
         ["Free mic: just speak, no key to hold"] = "自由麦克风：直接说话，无需按键",
         ["Free mic stopped after three minutes of speech. Check the message, then send it."] = "已连续说话三分钟，自由麦克风已停止。请检查消息后再发送。",
+        ["Recording interrupted. This message was not sent."] = "录音中断，这句未发送",
         ["Could not keep the last three minutes of speech, because another recording is waiting to be sent."] = "无法保留最近三分钟的语音，因为还有另一段录音等待发送。",
         ["Skyreach could not check whether this was its own voice. Check the recording, then send it."] = "Skyreach 无法确认这是否是它自己的声音。请检查录音后再发送。",
         ["not for Skyreach or unclear"] = "不是对 Skyreach 说的，或听不清",

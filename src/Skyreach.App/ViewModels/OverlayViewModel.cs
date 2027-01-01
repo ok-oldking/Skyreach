@@ -89,6 +89,8 @@ public sealed partial class OverlayViewModel : ObservableObject
                 _suspendSavedMic = true;
                 foreach (var turn in _freeTurns)
                     if (turn.Said is { } speech) KeepSpeech(speech.Text, speech.OggOpus);
+                if (_freeOptions?.Cable is { Active: false, AudioStalled: true })
+                    _ = KeepInterruptedSpeechAsync();
                 StopFreeMic();
             }
             if (Dictation == DictationPhase.Listening)

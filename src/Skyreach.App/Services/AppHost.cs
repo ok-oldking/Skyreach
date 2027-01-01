@@ -126,7 +126,10 @@ public sealed class AppHost : IAsyncDisposable
     {
         var local = !UsesDirectAudio;
         var check = !local && SpeechModels.IsInstalled(SpeechModels.Get(Settings.SttModel));
-        return new(RecordingInput, local ? Settings.SttModel : null, check ? Settings.SttModel : null, Settings.FreeMicHeadphones);
+        return new(RecordingInput, local ? Settings.SttModel : null, check ? Settings.SttModel : null, Settings.FreeMicHeadphones)
+        {
+            Cable = MicPanel.Started ? VirtualMic : null
+        };
     }
 
     internal Task<string?> CaptionAsync(VoiceCaption caption, CancellationToken cancel)

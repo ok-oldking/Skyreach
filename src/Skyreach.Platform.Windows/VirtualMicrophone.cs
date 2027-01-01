@@ -29,6 +29,16 @@ public sealed class VirtualMicrophone : IVirtualMicrophone
     internal Task<bool> Started => _started.Task;
     public bool Active => _worker is { IsCompleted: false };
     public bool Ready => _outputId != null;
+    private long _lastFrame;
+    // The cable can keep supplying zeros until the worker's two-second timeout.
+    public bool AudioStalled
+    {
+        get
+        {
+            var last = Volatile.Read(ref _lastFrame);
+            return last != 0 && Stopwatch.GetElapsedTime(last).TotalMilliseconds > 500;
+        }
+    }
     public string? Error => _error;
     public bool Measuring => _measure;
     public CableLevels? Result => _levels;
@@ -164,7 +174,7 @@ public sealed class VirtualMicrophone : IVirtualMicrophone
         var monitor = new Reader(check, 1);
         long written = 0;
         Comparison? comparison = null;
-        var lastMic = Stopwatch.GetTimestamp();
+        Volatile.Write(ref _lastFrame, Stopwatch.GetTimestamp());
 
         void OnSpeakers(long time, ReadOnlySpan<float> samples)
         {
@@ -177,15 +187,15 @@ public sealed class VirtualMicrophone : IVirtualMicrophone
             writer.Write(processor.Process(time, phoneEcho.Process(time, samples), Playback, speakerId, hybrid: true), phone.StretchSamples);
             _echo = processor.HasReference || phoneEcho.Active;
             written++;
-            lastMic = Stopwatch.GetTimestamp();
+            Volatile.Write(ref _lastFrame, Stopwatch.GetTimestamp());
             comparison?.Mic.Add(samples);
         }
 
         Packet send = OnFrame;
         Packet onSpeakers = OnSpeakers;
         Packet onCable = (_, samples) => comparison?.Cable.Add(samples);
-        var routeChecked = lastMic;
-        var reported = lastMic;
+        var routeChecked = _lastFrame;
+        var reported = _lastFrame;
         loopback.Start();
         phone.Open();
         var outputId = output.ID;
@@ -225,7 +235,7 @@ public sealed class VirtualMicrophone : IVirtualMicrophone
                 using var current = Speakers(devices, Playback);
                 if (current.ID != speakerId || output.State != DeviceState.Active)
                     throw new IOException("Audio device changed. Restart the virtual microphone.");
-                if (Stopwatch.GetElapsedTime(lastMic).TotalSeconds > (!Ready ? 20 : 2))
+                if (Stopwatch.GetElapsedTime(_lastFrame).TotalSeconds > (!Ready ? 20 : 2))
                     throw new IOException("No audio packets from the iPhone.");
                 routeChecked = Stopwatch.GetTimestamp();
             }
