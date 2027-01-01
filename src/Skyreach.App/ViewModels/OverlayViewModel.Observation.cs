@@ -27,7 +27,7 @@ public sealed partial class OverlayViewModel
     private DateTime _lastHint;
 
     [ObservableProperty] private bool _watching;
-    private static string TipWithKey(string tip, string key) => key.Length > 0 ? $"{tip} ({key})" : tip;
+    private static string TipWithKey(string tip, string key) => key.Length > 0 ? $"{tip} ({HotkeyLabel.Of(key)})" : tip;
     [ObservableProperty] private string _watchStatus = "";
     [ObservableProperty] private string _watchAlert = "";
     private sealed record Hint(string Text, DateTime Time) { public bool Dismissed { get; set; } }

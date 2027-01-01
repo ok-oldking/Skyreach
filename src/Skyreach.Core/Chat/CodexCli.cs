@@ -125,6 +125,7 @@ internal static partial class CodexCli
     /// <summary>The user's own come first, so one of them is used when Desktop has the same version.</summary>
     private static List<string> All()
     {
+        if (InstalledAgents.Hidden) return [];
         var all = Installed(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Environment.GetEnvironmentVariable("PATH") ?? "");
         if (Bundled() is { } bundled) all.Add(bundled);
         return all;

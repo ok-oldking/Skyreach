@@ -400,7 +400,7 @@ public sealed class AntigravityTests : IDisposable
         tasks.ChatApp = "antigravity";
         tasks.Choose("antigravity", new("tier:balanced", "low"));
         tasks.ChooseSide("antigravity", new("tier:balanced", "low"));
-        tasks.SetPermissions(new() { ["antigravity"] = new() { ["gemini-4-neon"] = new(true, true) } });
+        tasks.AllowSideChats = true;
         AddChat(NewId, "New", "");
         var sent = await Call(tasks, "send_task", new { project = side ? "side" : _folder, app = "antigravity", message = "Go" });
         Assert.False(sent.Error, sent.Text);
@@ -408,6 +408,31 @@ public sealed class AntigravityTests : IDisposable
         var opened = agent.Called("session/new")!.Value;
         Assert.Equal(!side, opened.Items("mcpServers").Any());
         Assert.Equal(!side, opened.GetRawText().Contains("side_lookup"));
+        Used(NewId, "gemini-4-neon-low");
+        agent.Says("m", "Complete.");
+        agent.End();
+        await ReportAsync(tasks);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ScopedAntigravityTaskUsesOnlyTheSessionGateway(bool side)
+    {
+        await using var tasks = Tasks();
+        tasks.Desktop = new AgentTasksTests.TestDesktop();
+        tasks.ChatApp = "antigravity";
+        tasks.Choose("antigravity", new("tier:balanced", "low"));
+        tasks.ChooseSide("antigravity", new("tier:balanced", "low"));
+        AddChat(NewId, "New", "");
+        var sent = await Call(tasks, AgentTools.Send, new { project = side ? "side" : _folder, app = "antigravity", message = "Inspect", pc = new { window = "42" } });
+        Assert.False(sent.Error, sent.Text);
+        var agent = await AgentAsync();
+        var opened = agent.Called("session/new")!.Value;
+        Assert.Equal(!side, opened.GetRawText().Contains("side_lookup"));
+        var server = Assert.Single(opened.Items("mcpServers"));
+        var key = Assert.Single(server.Items("headers")).Str("value")["Bearer ".Length..];
+        await TaskAccessTests.VerifyProviderAsync(server.Str("url"), key);
         Used(NewId, "gemini-4-neon-low");
         agent.Says("m", "Complete.");
         agent.End();
@@ -453,7 +478,7 @@ public sealed class AntigravityTests : IDisposable
             lock (_agents) _agents.Add(agent);
             return Task.FromResult<IAcp>(agent);
         }, () => _installed ? "agy.exe" : null, _ => _open) { ReadModels = _ => Task.FromResult(AgentModels.Antigravity(Listed)) });
-    private static Task<ToolResult> Call(AgentTasks tasks, string tool, object args) => tasks.CallAsync(tool, JsonSerializer.SerializeToElement(args), true, default);
+    private static Task<ToolResult> Call(AgentTasks tasks, string tool, object args) => tasks.AskAsync(tool, JsonSerializer.SerializeToElement(args), true, default);
 
     private static async Task Until(Func<bool> condition)
     {
@@ -849,7 +874,8 @@ public sealed class AntigravityTests : IDisposable
         {
             tasks.Start();
             Assert.False(tasks.HasOpenTasks);
-            var known = JsonSerializer.Deserialize<JsonElement>((await Call(tasks, "task_status", new { })).Text).Items("tasks").Single();
+            Assert.Equal(first, JsonSerializer.Deserialize<JsonElement>((await Call(tasks, "task_status", new { })).Text).Items("need_decision").Single().Str("id"));
+            var known = JsonSerializer.Deserialize<JsonElement>((await Call(tasks, "task_status", new { id = first })).Text).Items("tasks").Single();
             Assert.Equal((first, "failed", ChatId, "I look at the detector."), (known.Str("id"), known.Str("state"), known.Str("chat_id"), known.Str("last_progress")));
             Assert.Contains("Individual quota reached", known.Str("problem"));
             var sent = await Call(tasks, "send_task", new { project = _folder, app = "antigravity", message = "Go on", summary = "继续", when = "now", continues = first });
@@ -873,7 +899,7 @@ public sealed class AntigravityTests : IDisposable
             var report = await ReportAsync(tasks);
             Assert.Contains(AgentTasks.ClosedEarly, report.Text);
             tasks.Reported(report.Id);
-            var status = (await Call(tasks, "task_status", new { })).Text;
+            var status = (await Call(tasks, "task_status", new { id = second })).Text;
             Assert.Contains($"\"earlier_chat_id\":\"{ChatId}\"", status);
             // The agent still names the first task and its chat. The work is in the new one.
             var third = IdOf(await Call(tasks, "send_task", new { chat = ChatId, message = "Finish it", summary = "完成", continues = first }));
@@ -1141,7 +1167,9 @@ public sealed class AntigravityTests : IDisposable
         agent.Says("m1", "Looking ", "at it.");
         agent.Works();
         agent.Says("m2", "Done.");
-        Assert.Equal(new AgentTaskContent("Go", "Looking at it.\n\nDone.", false, false) { Folder = _folder }, tasks.Read(id));
+        var content = tasks.Read(id)!;
+        Assert.Equal(("run_command", true), (content.Steps.Single().Text, content.Steps.Single().Runs));
+        Assert.Equal(new AgentTaskContent("Go", "Looking at it.\n\nDone.", false, false) { Folder = _folder, Steps = content.Steps }, content);
         agent.End();
         tasks.Reported((await ReportAsync(tasks)).Id);
         Assert.Equal(new AgentTaskContent("Go", "Done.", true, true) { Folder = _folder }, tasks.Read(id));

@@ -35,7 +35,7 @@ internal sealed class WindowsElements
     private readonly Queue<string> _order = new();
     private int _next;
 
-    public (List<string> Lines, int Total) Find(nint window, string name, string role, int limit, Func<tagRECT, string> place)
+    public (List<string> Lines, int Total) Find(nint window, string name, string role, int limit, Func<tagRECT, string> place, Func<nint, bool>? inWindow = null)
     {
         var condition = _automation.CreatePropertyCondition(UIA_PropertyIds.UIA_IsOffscreenPropertyId, false);
         if (role.Length > 0)
@@ -50,6 +50,14 @@ internal sealed class WindowsElements
                 (PropertyConditionFlags)3)); // Ignore case, match part of the name.
         var cache = _automation.CreateCacheRequest();
         foreach (var property in Properties) cache.AddProperty(property);
+        if (inWindow != null)
+        {
+            cache.AddProperty(UIA_PropertyIds.UIA_NativeWindowHandlePropertyId);
+            cache.AddProperty(UIA_PropertyIds.UIA_ProcessIdPropertyId);
+            Native.GetWindowThreadProcessId(window, out var process);
+            condition = _automation.CreateAndCondition(condition,
+                _automation.CreatePropertyCondition(UIA_PropertyIds.UIA_ProcessIdPropertyId, (int)process));
+        }
 
         var filtered = role.Length > 0 || name.Length > 0;
         var found = new List<IUIAutomationElement>();
@@ -62,6 +70,7 @@ internal sealed class WindowsElements
             for (int i = 0, count = all?.Length ?? 0; i < count; i++)
             {
                 var element = all!.GetElement(i);
+                if (inWindow != null && element.CachedNativeWindowHandle is var own && own != 0 && !inWindow(own)) continue;
                 if (filtered || !string.IsNullOrWhiteSpace(element.CachedName) || Interactive.Contains(Role(element.CachedControlType)))
                     found.Add(element);
             }

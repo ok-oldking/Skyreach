@@ -10,7 +10,7 @@ using SkiaSharp;
 namespace Skyreach.Platform.Windows;
 
 /// <summary>Sees and operates the windows of other apps, in the background where Windows allows it.</summary>
-public sealed class WindowsDesktopControl : IDesktopControl
+public sealed partial class WindowsDesktopControl : IDesktopControl, ITaskControlSource
 {
     private const string Minimized = "The window is minimized. Use control_window with restore first. It stays behind other windows.";
     private readonly SemaphoreSlim _one = new(1);
@@ -117,7 +117,8 @@ public sealed class WindowsDesktopControl : IDesktopControl
             w => w.Title.Contains(wanted, StringComparison.OrdinalIgnoreCase)
         ];
         var found = tests.Select(test => windows.Where(test).ToList()).FirstOrDefault(matches => matches.Count > 0)
-            ?? throw new DesktopException($"No open window matches \"{wanted}\". Call list_windows.");
+            ?? throw new DesktopException($"No open window matches \"{wanted}\". Call list_windows." + (wanted.Contains("skyreach", StringComparison.OrdinalIgnoreCase)
+                ? $" Skyreach's own windows are never among them. To explain one to the user, use {AppTools.View}." : ""));
         return found.Count == 1 ? found[0] : throw new DesktopException("Several windows match. Use an id:\n" + string.Join('\n', found.Select(Line)));
     }
 
@@ -248,6 +249,7 @@ public sealed class WindowsDesktopControl : IDesktopControl
         var window = Resolve(args);
         var steps = args.Prop("steps").ValueKind == JsonValueKind.Array ? args.Items("steps").ToList() : [];
         if (steps.Count is 0 or > 50) throw new DesktopException("Give 1 to 50 steps.");
+        using var ownerLease = ControlLease.Acquire($"window:{window.Handle}") ?? throw new DesktopException("A task controls this window. Wait for it to finish.");
         var focus = args.Bool("focus");
         acting(window.Title);
         var before = Windows().Select(w => w.Handle).ToHashSet();
@@ -319,6 +321,7 @@ public sealed class WindowsDesktopControl : IDesktopControl
         var text = step.Prop("text").ValueKind == JsonValueKind.String ? step.Str("text") : null;
         var amount = (int)Math.Clamp(step.Num("amount") ?? 1, 1, 50);
         var target = element.Length > 0 ? Elements.WindowOf(element) : window;
+        using var targetLease = target == window ? null : ControlLease.Acquire($"window:{target}") ?? throw new DesktopException("A task controls this window.");
         if (target != window && !Belongs(target, window)) throw new DesktopException($"{element} belongs to another window.");
         if (action is not ("wait" or "restore" or "minimize" or "maximize") && !IsWindowEnabled(target))
             throw new DesktopException("A dialog blocks this window. Answer it first:\n" + string.Join('\n', Popups(target).Select(Line)));

@@ -61,7 +61,7 @@ public sealed class ClaudeCodeCheck(ITestOutputHelper output) : IDisposable
         backend.Operating += title => Log("operating: " + title);
         backend.Notice += text => Log("notice: " + text);
         backend.Progress += text => Log("progress: " + text);
-        backend.AnswerRestarted += () => Log("restarted");
+        backend.AnswerRestarted += _ => Log("restarted");
         backend.UtteranceIgnored += () => Log("ignored");
         backend.ResponseFinished += (ok, error) =>
         {

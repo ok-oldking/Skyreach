@@ -74,12 +74,15 @@ public sealed partial class AgentTasks
 
     /// <summary>What a call of send_task asks for, as far as it tells a repeated call from a new one.</summary>
     /// <param name="App">The agent or account that the caller named, or "" when Skyreach chooses.</param>
-    private sealed record Request(string App, string Chat, string Folder, string Message, string After, string Shares, bool Read);
+    private sealed record Request(string App, string Chat, string Folder, string Message, string After, string Shares, bool Read, string Branch);
 
     /// <summary>Whether a task came from this same request. Call it inside the lock.</summary>
     private bool IsFrom(AgentTask task, Request request)
     {
-        if (!Asks(task, request.Message)) return false;
+        if (!Asks(task, request.Message) && task.Development?.Requests?.Any(r => r.Message == request.Message) != true) return false;
+        // A follow-up inherits a branch even if the caller didn't spell it out.
+        if ((task.Development?.Branch ?? "") != request.Branch &&
+            !(request.Branch.Length == 0 && (task.Awaited.Length > 0 || task.Shares.Length > 0))) return false;
         // Once it has started, a repeated call can no longer name the task that it waited for.
         var started = task.Awaited.Length > 0 && task.After == null && request.After.Length == 0;
         if (!started && task.Awaited != request.After) return false;
@@ -96,7 +99,7 @@ public sealed partial class AgentTasks
         }
     }
 
-    private static ToolResult AlreadySent(AgentTask task) => new(task.IsDraft
+    private ToolResult AlreadySent(AgentTask task) => new(task.WeighUntil != null ? WeighNote(task, $"A draft for this task already exists. Its id is {task.Id}.") : task.IsDraft
         ? $"A draft for this task already exists. Its id is {task.Id}. Use steer_task to update or send it, or stop_task to cancel it."
         : $"This task was already sent. Its id is {task.Id}. Its delivery is {Name(task.Delivery)}.");
 
@@ -129,7 +132,13 @@ public sealed partial class AgentTasks
         Log.Info($"Task {task.Id} was not certain to have arrived: known={known} arrived={turn != null} running={turn?.Running}");
         if (!known)
             return new($"It is still not certain whether the message of task {task.Id} arrived, because its chat cannot be read now. Nothing was sent, or the work could be done twice. Look with read_chat, chat \"{task.Chat}\", and try again later.", true);
-        lock (_gate) task.Delivery = turn == null ? Delivery.NotSent : Delivery.Active;
+        lock (_gate)
+        {
+            task.Delivery = turn == null ? Delivery.NotSent : Delivery.Active;
+            // Once reconciled, an old delivery warning is no longer a separate failure.
+            // Preserve the original report and any actual failure or queue hold.
+            if (task.Past && turn?.Problem == null && !NeededByQueue(task)) task.Hidden = true;
+        }
         Save();
         Changed?.Invoke();
         if (turn == null) return null;

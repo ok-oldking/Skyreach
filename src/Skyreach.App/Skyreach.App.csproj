@@ -11,8 +11,14 @@
   <ItemGroup>
     <AvaloniaResource Include="Assets\**" />
     <None Include="../../LICENSE" Link="LICENSE" CopyToOutputDirectory="PreserveNewest" />
-    <!-- Keep the artwork notice with the pet in builds and publish output. -->
-    <None Include="../../assets/pets/deepseek-whale/**" LinkBase="pets/deepseek-whale"
+    <!-- Only the runtime pair belongs in builds and publish output. -->
+    <None Include="../../docs/pet-prototype/skyreach-navigator/pet.json;../../docs/pet-prototype/skyreach-navigator/spritesheet.webp"
+          LinkBase="pets/skyreach-navigator"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <!-- Ship the vendor ZIP untouched. Only the virtual mic panel can start setup. -->
+    <None Include="../../assets/vb-cable/NOTICE.txt" Link="vb-cable/NOTICE.txt"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="../../assets/vb-cable/VBCABLE_Driver_Pack46.zip" Link="vb-cable/VBCABLE_Driver_Pack46.zip"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>

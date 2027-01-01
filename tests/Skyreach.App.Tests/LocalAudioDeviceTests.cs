@@ -20,9 +20,9 @@ public class LocalAudioDeviceTests(ITestOutputHelper log)
     {
         Assert.True(Matches(Cable, $"CABLE Input ({Cable})", Cable, "CABLE Input"));
         Assert.False(Matches(Cable, $"CABLE In 16ch ({Cable})", Cable, "CABLE Input"));
-        Assert.False(Matches(Razer, $"CABLE Input ({Cable})", Cable, "CABLE Input"));
+        Assert.False(Matches("USB microphone", $"CABLE Input ({Cable})", Cable, "CABLE Input"));
         Assert.False(Matches(Cable, $"CABLE Output ({Cable})", Cable, "CABLE Input"));
-        Assert.False(Matches(Cable, "Microphone", Razer, null));
+        Assert.False(Matches(Cable, "Microphone", "USB microphone", null));
     }
 
     [SkippableFact]

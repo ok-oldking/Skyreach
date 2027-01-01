@@ -154,17 +154,6 @@ public sealed class DailyLauncherTests : IDisposable
         Assert.Contains("up to date", Launch().Output);
     }
 
-    [Fact]
-    public void ACurrentCopyStartsWithoutARefresh()
-    {
-        Install(_head);
-        var (code, output) = Launch();
-        Assert.True(code == 0, output);
-        Assert.Contains("up to date", output);
-        Assert.Contains("Ready to start", output);
-        Assert.False(File.Exists(Calls));
-    }
-
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -178,8 +167,8 @@ public sealed class DailyLauncherTests : IDisposable
         Assert.Equal("new", File.ReadAllText(Exe));
     }
 
+    // An edit that is not staged is in the next test.
     [Theory]
-    [InlineData("edit")]
     [InlineData("add")]
     [InlineData("delete")]
     [InlineData("stage")]
@@ -233,6 +222,7 @@ public sealed class DailyLauncherTests : IDisposable
         var (code, output) = Launch();
         Assert.True(code == 0, output);
         Assert.Contains("up to date", output);
+        Assert.Contains("Ready to start", output);
         Assert.False(File.Exists(Calls));
     }
 

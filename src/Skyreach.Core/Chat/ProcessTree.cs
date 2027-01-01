@@ -41,6 +41,17 @@ internal sealed partial class ProcessTree : IDisposable
         return null;
     }
 
+    /// <summary>Whether a program belongs to it.</summary>
+    public bool Has(int id)
+    {
+        lock (_gate)
+        {
+            if (_job.IsClosed) return false;
+            Look();
+            return Members(_job).Contains((uint)id) || _outside.Any(o => o.Id == id || Members(o.Job).Contains((uint)id));
+        }
+    }
+
     /// <summary>End all of it now.</summary>
     public void End()
     {

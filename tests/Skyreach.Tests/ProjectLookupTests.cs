@@ -8,34 +8,58 @@ namespace Skyreach.Tests;
 
 public sealed partial class AgentTasksTests
 {
-    [Fact]
-    public async Task MainSidePermissionFollowsTheResolvedInitiatorAndAccount()
+    [Theory]
+    [InlineData("{}", true)]
+    [InlineData("""{"side_permissions":{}}""", true)]
+    [InlineData("""{"side_permissions":{"claude":{"a":{"main":true,"projects":true}}}}""", true)]
+    [InlineData("""{"side_permissions":{"codex":{"a":{"main":false,"projects":false}}}}""", false)]
+    [InlineData("""{"side_permissions":{"codex":{"a":{"main":true,"projects":false}}}}""", false)]
+    [InlineData("""{"side_permissions":{"codex":{"a":{"main":true,"projects":true}},"codex@work":{"b":{"main":false,"projects":true}}}}""", false)]
+    [InlineData("""{"allow_side_chats":false,"side_permissions":{"claude":{"a":{"main":true,"projects":true}}}}""", false)]
+    [InlineData("""{"allow_side_chats":true,"side_permissions":{"claude":{"a":{"main":false}}}}""", true)]
+    public void SideChatSwitchMigratesOnceAndKeepsAccountChoices(string json, bool enabled)
     {
-        var store = new SettingsStore(Path.Combine(_state, "permissions.json"));
-        store.Update(s =>
+        var path = Path.Combine(_state, "permissions.json");
+        File.WriteAllText(path, json);
+        var store = new SettingsStore(path);
+        Assert.Equal(enabled, store.Settings.AllowSideChats);
+        store.Update(s => s.SideChatModels["codex@work"] = new("tier:balanced", "low"));
+        foreach (var value in new[] { enabled, !enabled, enabled })
         {
-            s.SidePermissions["codex"] = new() { ["gpt-6.10-sol"] = new(false, true) };
-            s.SidePermissions["codex@work"] = new() { ["gpt-6.10-sol"] = new(true, false) };
-            s.SideChatModels["codex"] = new("tier:economy", "low");
-        });
-        store.SaveNow();
-        var saved = new SettingsStore(Path.Combine(_state, "permissions.json")).Settings;
-        await using var tasks = Tasks(new Codex(_wow));
-        tasks.SetPermissions(saved.SidePermissions);
-        tasks.Choose("codex", new("tier:balanced"));
-        Assert.Equal(new SidePermission(false, true), saved.SidePermissions["codex"]["gpt-6.10-sol"]);
-        Assert.Equal("low", saved.SideChatChoice("codex").Effort);
+            store.Update(s => s.AllowSideChats = value);
+            store.SaveNow();
+            Assert.DoesNotContain("side_permissions", File.ReadAllText(path));
+            store = new SettingsStore(path);
+            Assert.Equal(value, store.Settings.AllowSideChats);
+            Assert.Equal(new ModelChoice("tier:balanced", "low"), store.Settings.SideChatChoice("codex@work"));
+        }
+    }
+
+    [Theory]
+    [InlineData("codex", "tier:balanced")]
+    [InlineData("codex@work", "gpt-6-luna")]
+    [InlineData("codex@work", "")]
+    public async Task SideChatSwitchControlsDispatchRegardlessOfInitiator(string app, string model)
+    {
+        File.WriteAllText(Path.Combine(_root.CreateSubdirectory(".codex-work").FullName, "config.toml"), "");
+        using var accounts = CodexAccounts.UseForTest(_root.FullName, Path.Combine(_root.FullName, ".codex"));
+        var codex = new Codex(_wow);
+        await using var tasks = Tasks(codex);
+        tasks.ChatApp = app;
+        tasks.Choose(app, new(model));
+        tasks.ChooseSide(app, new("tier:economy", "low"));
+        tasks.AllowSideChats = false;
         var blocked = await Call(tasks, AgentTools.Send, new { project = "side", message = "Read", model = "gpt-6-luna" });
         Assert.True(blocked.Error);
         Assert.Contains("disabled", blocked.Text);
         Assert.True((await Call(tasks, ScheduleTools.Save, Sample(project: "side"))).Error);
         Assert.Empty(tasks.Snapshot());
-        tasks.MainModel = () => "gpt-6-luna";
-        Assert.True(await tasks.MainSideAllowedAsync("codex", default));
-        tasks.MainModel = () => "gpt-6.10-sol";
-        Assert.True(await tasks.MainSideAllowedAsync("codex@work", default));
-        Assert.False(await tasks.MainSideAllowedAsync("codex", default));
-        Assert.True((await tasks.NewLookup("codex@work", tasks.MainModel, default).AskAsync("Find", default)).Error);
+        Assert.Null(codex.Called("thread/start"));
+        tasks.AllowSideChats = true;
+        Assert.False((await Call(tasks, AgentTools.Send, new { project = "side", message = "Read" })).Error);
+        await ReportOrDeliveredAsync(codex);
+        var start = codex.Called("thread/start")!.Value;
+        Assert.Equal(("gpt-6-luna", "low"), (start.Str("model"), start.Prop("config").Str("model_reasoning_effort")));
     }
 
     [Fact]
@@ -71,7 +95,7 @@ public sealed partial class AgentTasksTests
         };
         tasks.Choose("codex", new("tier:balanced", "high"));
         tasks.ChooseSide("codex", new("tier:economy", "low"));
-        tasks.SetPermissions(new() { ["codex"] = new() { ["gpt-6.10-sol"] = new(false, true) } });
+        tasks.AllowSideChats = true;
         var sent = await Call(tasks, AgentTools.Send, new { project = _wow, app = "codex", message = "Investigate" });
         Assert.False(sent.Error, sent.Text);
         tasks.ChatApp = "claude";
@@ -81,9 +105,9 @@ public sealed partial class AgentTasksTests
         Assert.True((await Ask(NewId, AgentTools.Send)).Bool("isError"));
         Assert.Contains("private answer", (await Ask(NewId)).GetRawText());
         Assert.Equal(("codex", "gpt-6-luna", "low"), Assert.Single(calls));
-        tasks.SetPermissions(new());
+        tasks.AllowSideChats = false;
         Assert.True((await Ask(NewId)).Bool("isError"));
-        tasks.SetPermissions(new() { ["codex"] = new() { ["gpt-6.10-sol"] = new(true, true) } });
+        tasks.AllowSideChats = true;
         Assert.False((await Ask(NewId)).Bool("isError"));
         Assert.True((await Ask(NewId)).Bool("isError"));
         Assert.Equal(2, calls.Count);
@@ -117,7 +141,7 @@ public sealed partial class AgentTasksTests
     }
 
     [Fact]
-    public async Task ProjectLookupHonorsActualVariantAndParentCancellation()
+    public async Task ProjectLookupHonorsGlobalSwitchAndParentCancellation()
     {
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var stop = new CancellationTokenSource();
@@ -130,12 +154,10 @@ public sealed partial class AgentTasksTests
                 return "late";
             }
         };
-        var lookup = tasks.NewLookup("antigravity", () => "gemini-4-neon-high", stop.Token);
+        var lookup = tasks.NewLookup("antigravity", stop.Token);
+        tasks.AllowSideChats = false;
         Assert.True((await lookup.AskAsync("Check", default)).Error);
-        tasks.SetPermissions(new() { ["antigravity"] = new() { ["gemini-4-neon"] = new(false, true) } });
-        lookup.ReportedModel = () => "gemini-4-carbon-low";
-        Assert.True((await lookup.AskAsync("Check", default)).Error);
-        lookup.ReportedModel = () => "gemini-4-neon-medium";
+        tasks.AllowSideChats = true;
         var pending = lookup.AskAsync("Check", default);
         await started.Task.WaitAsync(TimeSpan.FromSeconds(3));
         Assert.True((await lookup.AskAsync("Concurrent", default)).Error);

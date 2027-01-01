@@ -23,8 +23,105 @@
       <SolidColorBrush x:Key="SuccessBrush" Color="#2BC28F" />
       <SolidColorBrush x:Key="DangerBrush" Color="#EF4458" />
       <SolidColorBrush x:Key="WarningBrush" Color="#F0A04B" />
+      <LinearGradientBrush x:Key="MenuFlyoutPresenterBackground" StartPoint="0%,0%" EndPoint="0%,100%">
+        <GradientStop Offset="0" Color="#111C42" />
+        <GradientStop Offset="1" Color="#0B122D" />
+      </LinearGradientBrush>
+      <SolidColorBrush x:Key="MenuFlyoutPresenterBorderBrush" Color="#364B83" />
+      <SolidColorBrush x:Key="PopupBrush" Color="#101A3D" />
+      <SolidColorBrush x:Key="DeviceBrush" Color="#1B2956" />
+      <SolidColorBrush x:Key="AudioSelectedBrush" Color="#173F59" />
+      <SolidColorBrush x:Key="SwitchTrackBrush" Color="#35456F" />
+      <SolidColorBrush x:Key="SwitchOnBrush" Color="#34B7E5" />
     </ResourceDictionary>
   </Styles.Resources>
+
+  <Style Selector="ToolTip">
+    <Setter Property="Background" Value="{StaticResource PopupBrush}" />
+    <Setter Property="BorderBrush" Value="{StaticResource MenuFlyoutPresenterBorderBrush}" />
+    <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="7" />
+    <Setter Property="Padding" Value="11,8" />
+    <Setter Property="MaxWidth" Value="480" />
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}"
+                Padding="{TemplateBinding Padding}">
+          <ContentPresenter Name="PART_ContentPresenter" Content="{TemplateBinding Content}"
+                            ContentTemplate="{TemplateBinding ContentTemplate}" TextWrapping="Wrap"
+                            Foreground="{TemplateBinding Foreground}" />
+        </Border>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+
+  <Style Selector="FlyoutPresenter.audio">
+    <Setter Property="Background" Value="{StaticResource MenuFlyoutPresenterBackground}" />
+    <Setter Property="BorderBrush" Value="{StaticResource MenuFlyoutPresenterBorderBrush}" />
+    <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="12" />
+    <Setter Property="Padding" Value="10" />
+    <!-- Its content knows the height of the screen. -->
+    <Setter Property="MaxHeight" Value="Infinity" />
+  </Style>
+  <Style Selector="Button.audioRow">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="CornerRadius" Value="7" />
+    <Setter Property="FontSize" Value="14" />
+    <Setter Property="Padding" Value="8,5" />
+    <Setter Property="MinHeight" Value="34" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="ToolTip.ShowOnDisabled" Value="True" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <ContentPresenter Name="PART_ContentPresenter" Background="{TemplateBinding Background}"
+                          CornerRadius="{TemplateBinding CornerRadius}" Padding="{TemplateBinding Padding}"
+                          Content="{TemplateBinding Content}" Foreground="{TemplateBinding Foreground}"
+                          HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center" />
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style Selector="Button.audioRow.selected">
+    <Setter Property="Background" Value="{StaticResource AudioSelectedBrush}" />
+  </Style>
+  <Style Selector="Button.audioRow:pointerover, Button.audioRow:pressed">
+    <Setter Property="Background" Value="{StaticResource SurfaceHoverBrush}" />
+  </Style>
+  <Style Selector="Button.audioRow:disabled">
+    <Setter Property="Opacity" Value="0.55" />
+  </Style>
+  <Style Selector="ToggleButton.audioSwitch">
+    <Setter Property="Background" Value="{StaticResource SwitchTrackBrush}" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Border Padding="3" Background="Transparent">
+          <Border Background="{TemplateBinding Background}" CornerRadius="9" Width="32" Height="18" Padding="3">
+            <Border Name="Knob" Background="{StaticResource TextBrush}" CornerRadius="6" Width="12" HorizontalAlignment="Left" />
+          </Border>
+        </Border>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style Selector="ToggleButton.audioSwitch:checked">
+    <Setter Property="Background" Value="{StaticResource SwitchOnBrush}" />
+  </Style>
+  <Style Selector="ToggleButton.audioSwitch:checked /template/ Border#Knob">
+    <Setter Property="HorizontalAlignment" Value="Right" />
+  </Style>
+  <Style Selector="ToggleButton.audioSwitch:pointerover">
+    <Setter Property="Opacity" Value="0.85" />
+  </Style>
+  <Style Selector="ToggleButton.audioSwitch:disabled">
+    <Setter Property="Opacity" Value="0.5" />
+  </Style>
 
   <!-- Round icon buttons used in the overlay header and composer. -->
   <Style Selector="Button.icon, ToggleButton.icon">

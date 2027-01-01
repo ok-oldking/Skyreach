@@ -6,8 +6,6 @@ public sealed record ChatRequest(string SessionId, string Text, IReadOnlyList<by
 {
     /// <summary>Skyreach sends the result of a task in another chat: see <see cref="AgentReport"/>.</summary>
     public bool Report { get; init; }
-    /// <summary>The user spoke it on this PC, whether it goes out as a recording or as recognized words.</summary>
-    public bool Spoken { get; init; }
     /// <summary>The user pressed Continue for a reply that was cut off: see <see cref="Continue"/>.</summary>
     public bool Continues { get; init; }
     /// <summary>Asks Codex to check what the reply that was cut off already did, and to finish the rest.</summary>
@@ -16,11 +14,12 @@ public sealed record ChatRequest(string SessionId, string Text, IReadOnlyList<by
     public string? Heard { get; init; }
     /// <summary>The phone that sent it. The reply is read there and not on this PC, and a failure never ends up in the draft here.</summary>
     public Phone.PhoneOrigin? Origin { get; init; }
-    /// <summary>What Skyreach already understood of <see cref="OggOpus"/> itself, or null. Only for an agent that may not get the recording: see <see cref="RecordingNote"/>.</summary>
+    /// <summary>What Skyreach already understood of <see cref="OggOpus"/> itself, or null.
+    /// A voice message shows it immediately and the agent can correct it: see <see cref="RecordingNote"/>.</summary>
     public string? Transcript { get; init; }
     /// <summary>In Auto screenshot mode, tells Codex which pictures Skyreach saved while the user spoke this. Never part of their message.</summary>
     public string? Snapshots { get; init; }
-    /// <summary>For the first message of a session that goes on with a conversation: see <see cref="HandoverNote"/>. Never part of their message.</summary>
+    /// <summary>What Skyreach adds for the agent: a <see cref="HandoverNote"/> with the first message of a new session, an <see cref="InterruptionNote"/>, and news about tasks. Never part of their message.</summary>
     public string? Handover { get; init; }
     /// <summary>Messages that join the turn while Claude Code runs it.</summary>
     internal ClaudeInput? More { get; init; }
@@ -90,7 +89,6 @@ public interface IChatHistory
 /// <summary>The model picker shows a choice that the settings keep.</summary>
 public interface IModelChoiceChat : IModelPicker
 {
-    string InitiatingModel => "";
     /// <summary>Applies to the next message. Null when the user never chose here.</summary>
     void Choose(ModelChoice? choice);
 }

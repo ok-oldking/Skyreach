@@ -59,7 +59,16 @@ public sealed partial class ScheduleEditor : ObservableObject
     public IReadOnlyList<Choice> Agents { get; } =
         [new(TaskSchedule.Automatic, T("Automatic")), .. UsageLimits.Agents.Select(a => new Choice(a.App, a.Name))];
     [ObservableProperty] private Choice _agent;
-    public IReadOnlyList<Choice> Kinds { get; } =
+    internal void RefreshKinds()
+    {
+        var selected = Kind.Value;
+        Kinds = Options();
+        OnPropertyChanged(nameof(Kinds));
+        Kind = Kinds.First(c => c.Value == selected);
+    }
+
+    public IReadOnlyList<Choice> Kinds { get; private set; } = Options();
+    private static Choice[] Options() =>
         [new("Daily", T("Every day")), new("Weekly", T("On some days of the week")), new("Interval", T("Again and again")), new("AfterStart", T("Once a day after Skyreach starts"))];
     public IReadOnlyList<Choice> LeftOpens { get; } =
         [new("FirstUse", T("When I first use the PC that day")), new("Midnight", T("Right after midnight")), new("NextStart", T("Only after the next start"))];
@@ -145,7 +154,7 @@ public sealed partial class SettingsViewModel
         var schedules = Source;
         (item.Name, item.Timing, item.IsPaused) = (schedule.Name, Timing(schedule), schedule.Paused);
         item.Target = schedule.IsMain ? T("In Skyreach’s own chat") : schedule.Project == "side" ? T("In a side chat")
-            : string.Join(" · ", new[] { schedule.App switch { TaskSchedule.Automatic => T("Automatic"), "claude" => "Claude Code", "antigravity" => "Antigravity", _ => "Codex" }, Path.GetFileName(schedule.Project), schedule.ChatTitle }.Where(t => t.Length > 0));
+            : string.Join(" · ", new[] { _host.Agents.AppName(schedule.App), Path.GetFileName(schedule.Project), schedule.ChatTitle }.Where(t => t.Length > 0));
         var active = schedule.Active;
         item.Next = schedule.Paused ? T("Paused") : active?.State == ScheduleRunState.Queued ? T("Starts in a moment") : active != null ? T("Running now")
             : schedules.Next(schedule) is { } next ? T("Next: {0}", OverlayViewModel.When(next, now)) : T("Next: on another day");

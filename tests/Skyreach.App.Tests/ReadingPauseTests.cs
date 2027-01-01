@@ -29,7 +29,20 @@ public partial class CompanionOverlayTests
             }
         }, null, 0, 10);
         public volatile bool Held;
-        public bool Paused { get => Held; set { lock (_waiting) Held = value; } }
+        public int Pauses, Resumes;
+        public bool Paused
+        {
+            get => Held;
+            set
+            {
+                lock (_waiting)
+                {
+                    if (Held == value) return;
+                    if (value) Pauses++; else Resumes++;
+                    Held = value;
+                }
+            }
+        }
         public float[] Heard { get { lock (_waiting) return _heard.ToArray(); } }
         public int SampleRate => 100;
         public IAudioStream Open(int sampleRate) { lock (_waiting) _played = _written = 0; return this; }
@@ -160,14 +173,14 @@ public partial class CompanionOverlayTests
     public Task AReplyThatArrivesDuringARecordingWaitsForItsEnd() => RunAloud(async (host, vm, speakers) =>
     {
         // Click to record and click to stop.
-        vm.ToggleDictationCommand.Execute(null);
+        vm.ToggleTalk();
         Assert.True(speakers.Paused);
         await Until(() => vm.IsListening);
         host.Voice.Update("1.", final: true);
         await Until(() => vm.IsReading);
         await HearsNothing(speakers);
         Assert.Empty(speakers.Heard);
-        vm.ToggleDictationCommand.Execute(null);
+        vm.ToggleTalk();
         await Until(() => speakers.Heard.Length == 60);
         Assert.Equal(Spoken(1), speakers.Heard);
         Assert.NotNull(vm.PendingAudio);
@@ -234,6 +247,9 @@ public partial class CompanionOverlayTests
         else vm.Stop();
         Assert.False(host.Voice.IsPlaying);
         var heard = speakers.Heard.Length;
+        // Stop signals cancellation synchronously, but aborts the device off the UI thread.
+        // While paused, only Abort can empty the buffer. Verify it before releasing the mic.
+        await Until(() => speakers.BufferedSeconds == 0);
         microphone.Pause();
         await Until(() => !speakers.Paused);
         await Task.Delay(250);
@@ -327,11 +343,46 @@ public partial class CompanionOverlayTests
     }
 
     [Fact]
+    public void OnlyPaddingWithinASentenceCountsAsAnUnderrun()
+    {
+        var output = new WindowsAudioOutput();
+        var source = new BufferedWaveProvider(WaveFormat.CreateIeeeFloatWaveFormat(24000, 1)) { ReadFully = false };
+        var pauser = new WindowsAudioOutput.Pauser(source.ToSampleProvider(), output, "test", () => 10_000_000);
+        var buffer = new float[240];
+        void Read() => Assert.Equal(buffer.Length, pauser.Read(buffer, 0, buffer.Length));
+        void Write(int samples, bool first)
+        {
+            var bytes = new byte[samples * sizeof(float)];
+            source.AddSamples(bytes, 0, bytes.Length);
+            pauser.Written(first);
+        }
+
+        Read(); // Start before the first write.
+        Write(360, true); // 15 ms of actual PCM silence.
+        Read();
+        Array.Fill(buffer, 1f);
+        Read();
+        Assert.False(buffer.AsSpan().ContainsAnyExcept(0f));
+        output.Paused = true;
+        Read();
+        output.Paused = false;
+        Read();
+        Write(240, false);
+        Read();
+        Read();
+        Read();
+        Write(240, true);
+        Read();
+        Read(); // Final drain.
+        Assert.Equal("underruns=1 underrun_ms=15 between_sentences_ms=20 paused_ms=10", pauser.Diagnostics);
+    }
+
+    [Fact]
     public void PausedSpeakersReadNothingAndContinueAtTheNextSample()
     {
         var output = new WindowsAudioOutput();
         var source = new Counter();
-        var pauser = new WindowsAudioOutput.Pauser(source, output);
+        var pauser = new WindowsAudioOutput.Pauser(source, output, "test", () => PhoneMicBuffer.Now);
         var buffer = new float[100];
         Assert.Equal(100, pauser.Read(buffer, 0, 100));
         Assert.Equal(100, buffer[99]);

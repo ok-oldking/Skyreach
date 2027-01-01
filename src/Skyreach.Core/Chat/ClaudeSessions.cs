@@ -17,13 +17,17 @@ internal sealed record ClaudeLive(string Status, string Pipe, bool Rereads = fal
 }
 
 /// <summary>Read-only view of local Claude Code transcripts.</summary>
-internal sealed class ClaudeSessions(string config, PromptHistory? prompts = null)
+internal sealed class ClaudeSessions(string config, PromptHistory? prompts = null, string agentName = ClaudeCodeBackend.Name)
 {
+    public string ConfigDirectory => config;
     public PromptHistory? Prompts => prompts;
 
-    public static ClaudeSessions Local()
+    public static ClaudeSessions Local(ClaudeAccount? account = null)
     {
-        var config = Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR");
+        if (account is { IsDefault: false })
+            return new ClaudeSessions(account.Home, new PromptHistory(Path.Combine(AppPaths.ConfigDirectory, $"claude-prompts-{account.Id}.json")), account.Name);
+        var config = account?.Home;
+        if (string.IsNullOrWhiteSpace(config)) config = Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR");
         if (string.IsNullOrWhiteSpace(config))
             config = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude");
         return new ClaudeSessions(config, new PromptHistory(Path.Combine(AppPaths.ConfigDirectory, "claude-prompts.json")));
@@ -89,13 +93,17 @@ internal sealed class ClaudeSessions(string config, PromptHistory? prompts = nul
     /// <summary>
     /// The user's own MCP servers that would control the PC beside Skyreach. A plugin can bring such a server too, which only its files tell.
     /// </summary>
-    public IReadOnlyList<string> ServersThatControlThePc()
+    public IReadOnlyList<string> ServersThatControlThePc(bool task = false)
     {
         // Claude Code keeps this file beside its folder, unless the folder was moved.
         var settings = ReadObject(File.Exists(Path.Combine(config, ".claude.json")) ? Path.Combine(config, ".claude.json") : config + ".json");
         var servers = settings.Prop("mcpServers");
         return servers.ValueKind != JsonValueKind.Object ? [] : servers.EnumerateObject()
-            .Where(s => DesktopTools.ControlsPc($"{s.Name} {s.Value.Str("command")} {string.Join(' ', s.Value.Items("args"))}")).Select(s => s.Name).ToList();
+            .Where(s =>
+            {
+                var command = $"{s.Name} {s.Value.Str("command")} {string.Join(' ', s.Value.Items("args"))}";
+                return DesktopTools.ControlsPc(command) || task && DesktopTools.ControlsBrowser(command + " " + s.Value.Str("url"));
+            }).Select(s => s.Name).ToList();
     }
 
     /// <summary>The process that works on the chat, or else one that has it open.</summary>
@@ -192,7 +200,7 @@ internal sealed class ClaudeSessions(string config, PromptHistory? prompts = nul
                 if (string.IsNullOrWhiteSpace(cwd) || !Path.IsPathFullyQualified(cwd)) continue;
                 cwd = Path.TrimEndingDirectorySeparator(cwd);
                 var name = Path.GetFileName(cwd);
-                var project = new ChatProject(cwd, name.Length == 0 ? cwd : name, "Claude Code");
+                var project = new ChatProject(cwd, name.Length == 0 ? cwd : name, agentName);
                 sessions.Add(new ClaudeSession(id, string.IsNullOrWhiteSpace(title) ? id : title,
                     project, file, File.GetLastWriteTimeUtc(file)) { Scripted = scripted });
             }

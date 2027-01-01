@@ -37,7 +37,7 @@ public sealed partial class AgentTasks
         lock (_gate)
         {
             if (_closing) return null;
-            room = _tasks.Count(t => t is { Ended: null, Followed: false, IsDraft: false }) < MostRunning;
+            room = _tasks.Count(t => t is { Ended: null, Followed: false, IsDraft: false } && !RunsApart(t)) < MostRunning;
         }
         var due = Schedules.Check(new(userIsActive, !_denied, room, chatIsFree));
         if (due == null || due.Schedule.IsMain) return due;
@@ -170,12 +170,15 @@ public sealed partial class AgentTasks
     private IEnumerable<AgentTaskView> Waiting() => Schedules.Known.SelectMany(s => s.Runs.Where(r => r.State is ScheduleRunState.Asking or ScheduleRunState.Queued or ScheduleRunState.Starting).Select(r =>
     {
         var app = s.IsMain || s.Project == AgentTools.Side ? ChatApp : s.App.Length > 0 ? s.App : Codex;
-        return new AgentTaskView(r.Id, app, AppName(app), "", s.Name, s.IsMain || s.Project == AgentTools.Side ? "" : Path.GetFileName(s.Project), s.Name,
+        // Before dispatch a scheduled run can already belong to a visible project queue.
+        var project = s.IsMain || s.Project == AgentTools.Side ? null :
+            _tasks.LastOrDefault(t => t.ProjectKey.Length > 0 && t.Folder.Equals(s.Project, StringComparison.OrdinalIgnoreCase));
+        return new AgentTaskView(r.Id, app, AppName(app), "", s.Name, s.IsMain || s.Project == AgentTools.Side ? "" : Path.GetFileName(s.Project), r.Request(s).Summary,
             r.State == ScheduleRunState.Asking ? AgentTaskStage.Missed : r.State == ScheduleRunState.Queued ? AgentTaskStage.Queued : AgentTaskStage.Sending,
-            "", "", "", r.Due.UtcDateTime, null, false, r.State == ScheduleRunState.Queued, false, []) { Schedule = s.Id, NeverSent = true, Effective = Merge(s.Project == AgentTools.Side ? SideChoice(app) : Choice(app), r.Overrides ?? new()) };
+            "", "", "", r.Due.UtcDateTime, null, false, r.State == ScheduleRunState.Queued, false, []) { CanEditQueue = r.State == ScheduleRunState.Queued && !s.IsMain && !s.IsAutomatic, Overrides = r.Overrides ?? new(), ProjectKey = project?.ProjectKey ?? "", Schedule = s.Id, NeverSent = true, Effective = Merge(s.Project == AgentTools.Side ? SideChoice(app) : Choice(app), r.Overrides ?? new()) };
     })).ToList();
 
-    private AgentTaskContent? ReadWaiting(string run) => Schedules.FindRun(run) is { } found ? new(found.Schedule.Instructions, "", false, false) : null;
+    private AgentTaskContent? ReadWaiting(string run) => Schedules.FindRun(run) is { } found ? new(found.Run.Request(found.Schedule).Message, "", false, false) : null;
 
     /// <summary>The user decided about a late run in the task list. Null when it worked, and otherwise what went wrong.</summary>
     public string? AnswerLate(string run, bool start) => Schedules.FindRun(run) is not { } found ? TaskSchedules.Unknown : start ? RunSchedule(found.Schedule.Id) : Schedules.Skip(found.Schedule.Id);
@@ -226,7 +229,7 @@ public sealed partial class AgentTasks
         {
             runs = ended.Select(t => new
             {
-                task_id = t.Id, name = t.Label, app = AppName(t.App), project = t.Folder, state = t.Ended, problem = t.Problem, attention = t.IsOpen ? t.Attention : null, waits_for_outside = t.IsOpen && t.Waiting ? true : (bool?)null, schedule = About(t.Scheduled),
+                task_id = t.Id, name = t.Label, app = AppName(t.App), project = t.Folder, state = t.State, problem = t.Problem, attention = t.IsOpen ? t.Attention : null, waits_for_outside = t.IsOpen && t.Waiting ? true : (bool?)null, schedule = About(t.Scheduled),
                 model_note = Optional(t.ModelNote), result = t.Result.Length > share ? t.Result[..share] : t.Result, result_was_cut = t.Result.Length > share ? true : (bool?)null
             })
         });
@@ -395,7 +398,7 @@ public sealed partial class AgentTasks
     {
         if (app != TaskSchedule.Automatic && WrongApp(app) is { } unknown) return (null, unknown.Text);
         if (project.Equals(TaskSchedule.Main, StringComparison.OrdinalIgnoreCase)) return app.Length > 0 ? (null, "This chat always uses its own agent. Leave app out.") : (new("", "", "", TaskSchedule.Main), null);
-        if (project.Equals(AgentTools.Side, StringComparison.OrdinalIgnoreCase) && !await MainSideAllowedAsync(ChatApp, token)) return (null, SideDisabled);
+        if (project.Equals(AgentTools.Side, StringComparison.OrdinalIgnoreCase) && !AllowSideChats) return (null, SideDisabled);
         if (project.Equals(AgentTools.Side, StringComparison.OrdinalIgnoreCase)) return app.Length > 0 && app != ChatApp ? (null, SideAccountOnly) : (new(ChatApp, "", "", AgentTools.Side), null);
         if (chat.Length > 0)
         {

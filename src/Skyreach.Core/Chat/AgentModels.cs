@@ -24,6 +24,7 @@ public sealed record AgentModel(string Id, string Name, IReadOnlyList<string> Ef
 /// <param name="AnyEfforts">The levels that can be chosen without a model.</param>
 public sealed partial record AgentModels(IReadOnlyList<AgentModel> Models, IReadOnlyDictionary<string, AgentModel> Tiers, IReadOnlyList<string> AnyEfforts)
 {
+    public bool DefaultAvailable { get; init; } = true;
     public const string Flagship = "flagship", Balanced = "balanced", Economy = "economy";
     public static readonly IReadOnlyList<string> TierNames = [Flagship, Balanced, Economy];
     private const string TierPrefix = "tier:";

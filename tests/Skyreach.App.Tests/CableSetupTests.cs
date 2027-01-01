@@ -1,5 +1,6 @@
 using Skyreach.Core.Platform;
 using System.ComponentModel;
+using System.IO.Compression;
 using NAudio.CoreAudioApi;
 using Skyreach.Platform.Windows;
 using Xunit.Abstractions;
@@ -55,6 +56,61 @@ public sealed class CableSetupTests(ITestOutputHelper log)
     public void RejectsUnreviewedPackage() =>
         Assert.Throws<InvalidDataException>(() => CableSetup.VerifyPackage([0x50, 0x4b]));
 
+    [Fact]
+    public async Task BundledPackMatchesPinnedHashAndKeepsVendorTerms()
+    {
+        var bytes = await CableSetup.LoadPackageAsync(CableSetup.PackagePath, default);
+        using var zip = new ZipArchive(new MemoryStream(bytes));
+        Assert.NotNull(zip.GetEntry("VBCABLE_Setup_x64.exe"));
+        Assert.NotNull(zip.GetEntry("vbaudio_cable64_win10.cat"));
+        Assert.NotNull(zip.GetEntry("readme.txt"));
+        var notice = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "vb-cable", "NOTICE.txt"));
+        Assert.Contains("www.vb-cable.com", notice);
+        Assert.Contains("donationware", notice);
+    }
+
+    [Fact]
+    public async Task MissingUnreadableOrCorruptBundlesNeverReachSetup()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            var path = Path.Combine(dir.FullName, "missing", "pack.zip");
+            Task<CableState> Attempt(CancellationToken cancel = default) =>
+                CableSetup.WithVerifiedSetupAsync(path, _ => throw new InvalidOperationException("Unexpected setup"), cancel);
+
+            await Assert.ThrowsAsync<DirectoryNotFoundException>(() => Attempt());
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            await Assert.ThrowsAsync<FileNotFoundException>(() => Attempt());
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Attempt(new CancellationToken(true)));
+
+            var corrupt = File.ReadAllBytes(CableSetup.PackagePath);
+            corrupt[^1] ^= 1;
+            File.WriteAllBytes(path, corrupt);
+            await Assert.ThrowsAsync<InvalidDataException>(() => Attempt());
+            using var locked = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None);
+            await Assert.ThrowsAsync<IOException>(() => Attempt());
+        }
+        finally { dir.Delete(recursive: true); }
+    }
+
+    [SkippableFact]
+    public async Task VerifiedBundleReachesSimulatedSetupAndCleansUp()
+    {
+        Skip.If(Environment.GetEnvironmentVariable("SKYREACH_CHECK_CABLE_PACK") == null);
+        string? extracted = null;
+        var state = await CableSetup.WithVerifiedSetupAsync(CableSetup.PackagePath, path =>
+        {
+            extracted = path;
+            Assert.True(File.Exists(Path.Combine(path, "VBCABLE_Setup_x64.exe")));
+            Assert.True(File.Exists(Path.Combine(path, "vbMmeCable64_win10.inf")));
+            return Task.FromResult(CableState.Cancelled);
+        }, default);
+        Assert.Equal(CableState.Cancelled, state);
+        Assert.NotNull(extracted);
+        Assert.False(Directory.Exists(extracted));
+    }
+
     [SkippableFact]
     public void CheckLocalVendorSignaturesWithoutLaunching()
     {
@@ -92,11 +148,22 @@ public partial class CompanionOverlayTests
         await panel.InstallCableCommand.ExecuteAsync(null);
         await panel.CheckCableCommand.ExecuteAsync(null);
         Assert.True(panel.CanInstall);
+        Assert.Contains("only the bundled installer", panel.CableStatus);
+        Assert.Contains("Install Driver", panel.CableStatus);
         Assert.Equal(0, count);
         await panel.InstallCableCommand.ExecuteAsync(null);
         Assert.Equal(1, count);
         Assert.False(panel.Installing || panel.CanInstall || panel.Active);
         Assert.Contains("cancelled", panel.CableStatus);
+        foreach (var error in new Exception[] { new FileNotFoundException(), new DirectoryNotFoundException(), new InvalidDataException() })
+        {
+            panel.Install = _ => throw error;
+            await panel.CheckCableCommand.ExecuteAsync(null);
+            await panel.InstallCableCommand.ExecuteAsync(null);
+            Assert.Contains(error is InvalidDataException ? "verification failed" : "installer is missing", panel.CableStatus);
+            Assert.Contains("Repair or reinstall Skyreach", panel.CableStatus);
+            Assert.False(panel.CanInstall || panel.Installing);
+        }
         panel.Probe = () => CableState.Ready;
         await panel.CheckCableCommand.ExecuteAsync(null);
         Assert.False(panel.CanInstall);

@@ -36,7 +36,7 @@ public sealed partial class ReplyView
         return Frame(row);
     }
 
-    private static Control CodexCode(Node node, string language, string source)
+    private static Control CodexCode(Node node, string language, string source, bool wraps)
     {
         var code = new SelectableTextBlock
         {
@@ -87,6 +87,7 @@ public sealed partial class ReplyView
             code.TextWrapping = enabled ? TextWrapping.Wrap : TextWrapping.NoWrap;
             scroller.HorizontalScrollBarVisibility = enabled ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Auto;
         };
+        wrap.IsChecked = wraps;
         Grid.SetColumn(wrap, 2);
         header.Children.Add(wrap);
         var copy = CopyButton(source);

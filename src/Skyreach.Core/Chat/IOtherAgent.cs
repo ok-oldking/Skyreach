@@ -30,8 +30,11 @@ internal interface IAgentRelay : IAsyncDisposable
     string Written { get; }
     /// <summary>What the turn does now, or null when nothing tells. Reading it takes no lock.</summary>
     AgentStep? Step => null;
+    /// <summary>The latest steps of the turn, oldest first. Empty when nothing tells. Reading it takes no lock.</summary>
+    IReadOnlyList<AgentTaskStep> Steps => [];
     /// <summary>The tokens of this turn so far, or null when the agent has not told. It stays after the turn has ended. Reading it takes no lock.</summary>
     TokenUse? Tokens { get; }
+    ApiUsage? Usage => null;
     /// <summary>
     /// Add a message to the task while it runs. It reports how far the message got, and can still report after it has returned,
     /// when a receipt comes late.
@@ -47,6 +50,8 @@ internal interface IOtherRelay : IAgentRelay
 {
     /// <summary>Only a new side chat may keep its account default after an explicit pre-send model refusal.</summary>
     CodexMcpHost? LookupHost { get => null; set { } }
+    /// <summary>Apply a read-only sandbox when the agent supports it.</summary>
+    bool ReadOnly { get => false; set { } }
     Action<Exception>? ModelFallback { get => null; set { } }
     /// <summary>A final answer that can precede the end of the task. Never a delta or a tool result.</summary>
     event Action<string>? TurnResult { add { } remove { } }

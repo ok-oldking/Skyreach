@@ -46,7 +46,13 @@ public partial class CodexAppServerTests
                 case "thread/read":
                     return new { thread = new { id, name = "Example chat", cwd = Folder, model = Chats[id].Model, reasoningEffort = Chats[id].Effort, turns = _turns.ToArray() } };
                 case "thread/resume":
-                    if (OpenInDesktop) throw new CodexAppServerException("thread has an active writer", refused: true);
+                    if (OpenInDesktop)
+                    {
+                        // The desktop takes the queued message when it refuses a second writer.
+                        // A timer could finish the turn before this path ran on a busy machine.
+                        Start();
+                        throw new CodexAppServerException("thread has an active writer", refused: true);
+                    }
                     if (!KeepsItsOwn && data.Str("model") is { Length: > 0 } resumed) Chats[id] = (resumed, data.Prop("config").Str("model_reasoning_effort", "high"));
                     _loaded.Add(id);
                     // The real one does not wait for thread/queue/start.
@@ -63,8 +69,7 @@ public partial class CodexAppServerTests
                         Ran.Add((id, Chats[id].Model, Chats[id].Effort));
                         lock (_turns) _turns.Add(Turn("completed", "Hi", client, "Done"));
                     }
-                    if (OpenInDesktop) _ = Task.Delay(600).ContinueWith(_ => Run());
-                    else _run = Run;
+                    _run = Run;
                     // A chat that this server has open starts at once.
                     if (_loaded.Contains(id) && !OpenInDesktop) Start();
                     return Queued(client, data);

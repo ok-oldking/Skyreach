@@ -25,7 +25,7 @@ public partial class CompanionOverlayTests
     {
         public bool ShowsEarlyMessage { get; private set; }
         public event Action<ChatMessage>? InterimReply;
-        public event Action? AnswerRestarted;
+        public event Action<ChatRequest>? AnswerRestarted;
         public Task<bool> SteerAsync(ChatRequest request) => Task.FromResult(true);
         public void Speak(string text) => InterimReply?.Invoke(new("assistant", text));
         public void Early(string text, bool complete = true)
@@ -47,7 +47,6 @@ public partial class CompanionOverlayTests
         var desktop = (FakeDesktop)DispatchProxy.Create<IDesktopIntegration, FakeDesktop>();
         return Run(async (host, vm, _) =>
         {
-            AddTheme();
             var window = new OverlayWindow(host, vm) { KeepPosition = true, RequestedThemeVariant = ThemeVariant.Dark };
             try
             {
@@ -166,9 +165,9 @@ public partial class CompanionOverlayTests
             var block = window.FindControl<ReplyView>("TaskText")!.GetVisualDescendants().OfType<SelectableTextBlock>().Single();
             await LinkAction(window, block, Path.Combine(root, "docs", "pet-from-one-image.zh-CN.md"));
             Click(window, block, new Point(15, 10));
+            await Until(() => viewer != null);
             await Drawn();
-            Assert.NotNull(viewer);
-            Assert.Equal("pet-from-one-image.zh-CN.md", viewer.Title);
+            Assert.Equal("pet-from-one-image.zh-CN.md", viewer!.Title);
             Assert.Contains(viewer.GetVisualDescendants().OfType<SelectableTextBlock>(), b => b.Inlines?.Text == title);
             Assert.Empty(desktop.Opened);
         }
@@ -449,6 +448,79 @@ public partial class CompanionOverlayTests
     });
 
     [Fact]
+    public Task ViewerCopiesTheWholePictureAndKeepsTheView() => InConversation(new TalkingChat(), async (_, _, window, _) =>
+    {
+        using var opened = Viewers(out var viewers);
+        var png = Drawing(1600, 900, new SkiaSharp.SKColor(255, 0, 0, 128));
+        ChatPicture picture = new(() => new Avalonia.Media.Imaging.Bitmap(new MemoryStream(png)), null) { IsOwned = true };
+        ImageViewerWindow.Open(window, [picture, new(() => null, null)], 0, new((_, _) => { }));
+        var viewer = Assert.Single(viewers);
+        try
+        {
+            await Drawn();
+            var copy = viewer.FindControl<Button>("CopyButton")!;
+            Assert.Equal("Copy picture", AutomationProperties.GetName(copy));
+            Assert.Equal("Copy picture", ToolTip.GetTip(copy));
+            viewer.MouseWheel(new Point(120, 200), new Vector(0, 2));
+            var before = viewer.Shown;
+            Assert.NotEqual(1600, before.Width);
+            Click(viewer, copy, new Point(12, 12));
+            await Until(() => copy.IsEnabled);
+            Assert.Equal("Copied", ToolTip.GetTip(copy));
+            Assert.Equal(before, viewer.Shown);
+
+            viewer.KeyPressQwerty(PhysicalKey.ArrowRight, RawInputModifiers.None);
+            Assert.False(copy.IsEnabled);
+            Assert.Equal("Copy picture", ToolTip.GetTip(copy));
+            using var result = await window.Clipboard!.TryGetBitmapAsync();
+            Assert.NotNull(result);
+            Assert.Equal(new PixelSize(1600, 900), result.PixelSize);
+            using var output = new MemoryStream();
+            result.Save(output, Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
+            using var decoded = SkiaSharp.SKBitmap.Decode(output.ToArray());
+            Assert.Equal(new SkiaSharp.SKColor(255, 0, 0, 128), decoded.GetPixel(100, 100));
+            Assert.Equal(SkiaSharp.SKColors.White, decoded.GetPixel(0, 0));
+        }
+        finally
+        {
+            viewer.Close();
+            await window.Clipboard!.ClearAsync();
+        }
+    });
+
+    [Fact]
+    public Task ViewerCanRetryAfterClipboardFailureAndCloseDuringCopy() => InConversation(new TalkingChat(), async (_, _, window, _) =>
+    {
+        using var opened = Viewers(out var viewers);
+        var png = Drawing(301, 127, SkiaSharp.SKColors.SeaGreen);
+        var source = new Avalonia.Media.Imaging.Bitmap(new MemoryStream(png));
+        ImageViewerWindow.Open(window, [new(() => source, null) { IsOwned = true }], 0, new((_, _) => { }));
+        var viewer = Assert.Single(viewers);
+        var clipboard = window.Clipboard!;
+        try
+        {
+            await Drawn();
+            var copy = viewer.FindControl<Button>("CopyButton")!;
+            await viewer.CopyPictureAsync(null);
+            Assert.True(copy.IsEnabled);
+            Assert.True(ToolTip.GetIsOpen(copy));
+            Assert.Equal("Could not copy the picture to the clipboard. Try again.", ToolTip.GetTip(copy));
+
+            var retry = viewer.CopyPictureAsync(clipboard);
+            viewer.Close();
+            await retry;
+            Assert.Throws<ObjectDisposedException>(() => source.Save(new MemoryStream(), Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default));
+            using var result = await clipboard.TryGetBitmapAsync();
+            Assert.Equal(new PixelSize(301, 127), result?.PixelSize);
+        }
+        finally
+        {
+            if (viewer.IsVisible) viewer.Close();
+            await clipboard.ClearAsync();
+        }
+    });
+
+    [Fact]
     public Task LocalImageLinksOpenAStandaloneViewer() => InConversation(new TalkingChat(), async (_, vm, window, desktop) =>
     {
         var folder = Directory.CreateTempSubdirectory();
@@ -610,26 +682,28 @@ public partial class CompanionOverlayTests
     }
 
     [Fact]
-    public Task CardsThatWereNotSentHaveTheColorOfTheChat() => InConversation(new TalkingChat(), async (_, vm, window, _) =>
+    public Task DraftAndAttentionCardsUseTheStandardTaskSurface() => InConversation(new TalkingChat(), async (_, vm, window, _) =>
     {
         var now = DateTime.UtcNow;
         AgentTaskView Card(string id, AgentTaskStage stage, string title) => Task_(id, stage, title, canStop: true) with
             { AppName = "Codex", Project = "skyreach", CanSend = true, NeverSent = true, DispatchAt = now.AddSeconds(15), Notes = "- Split the settings cards" };
-        var chat = window.FindResource("SurfaceHoverBrush");
+        var surface = Color.Parse("#14FFFFFF");
         foreach (var (name, task) in new[] { ("draft", Card("d", AgentTaskStage.Draft, "重构设置页")), ("pending", Card("p", AgentTaskStage.PendingDispatch, "补单元测试")) })
         {
             vm.ShowTaskList([task], now);
             await Drawn();
             var card = window.FindControl<ScrollViewer>("ActiveTaskList")!.GetVisualDescendants().OfType<Border>().Single(b => b.Classes.Contains("task"));
-            Assert.Same(chat, card.Background);
-            Assert.All(card.GetVisualDescendants().OfType<ComboBox>(), b => Assert.Same(chat, b.Background));
+            Assert.Equal(surface, Assert.IsAssignableFrom<ISolidColorBrush>(card.Background).Color);
+            Assert.All(card.GetVisualDescendants().OfType<ComboBox>(), b => Assert.Same(b.FindResource(b.ActualThemeVariant, "ComboBoxBackground"), b.Background));
             Picture(window, name);
         }
-        // One that needs the user for another reason still warns.
+        // Other requests for attention keep the status indicator on the same surface.
         vm.ShowTaskList([Task_("n", AgentTaskStage.NeedsUser)], now);
         await Drawn();
         var other = window.FindControl<ScrollViewer>("ActiveTaskList")!.GetVisualDescendants().OfType<Border>().Single(b => b.Classes.Contains("task"));
-        Assert.Equal(Color.Parse("#1FF0A04B"), Assert.IsAssignableFrom<ISolidColorBrush>(other.Background).Color);
+        Assert.Equal(surface, Assert.IsAssignableFrom<ISolidColorBrush>(other.Background).Color);
+        Assert.Contains(other.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Ellipse>(),
+            dot => dot.IsEffectivelyVisible && dot.Classes.Contains("needsUser"));
         vm.ShowTaskList([], now);
     });
 

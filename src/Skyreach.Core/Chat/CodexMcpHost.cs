@@ -61,6 +61,7 @@ public sealed class CodexMcpHost : IAsyncDisposable
             _expired = true;
             if (_mainTurn) return;
         }
+        if (Desktop is TaskAccess) Desktop = null;
         _lifetime.Cancel();
     }
 
@@ -81,10 +82,33 @@ public sealed class CodexMcpHost : IAsyncDisposable
         _processKey = null;
         _thread = thread;
         // A stopped task must not keep operating windows.
-        var ended = Interlocked.Exchange(ref _turn, new CancellationTokenSource());
+        var ended = Interlocked.Exchange(ref _turn, new ToolTurn());
         ended.Cancel();
     }
-    private CancellationTokenSource _turn = new();
+    private ToolTurn _turn = new();
+
+    private sealed class ToolTurn : CancellationTokenSource
+    {
+        // Stateless clients may reuse an id for different calls. Only suppress the same request,
+        // and never cache an answer, argument or bearer for a subsequent turn.
+        private readonly HashSet<string> _seen = [];
+        private readonly HashSet<string> _denied = [];
+
+        internal async Task<ToolResult> ExternalAsync(McpConnections connections, JsonElement id, string name,
+            JsonElement args, bool pc, CancellationToken token)
+        {
+            if (name is not ("mcp_connect" or "mcp_discover" or "mcp_call" or "mcp_forget"))
+                return await connections.InvokeAsync(name, args, pc, token);
+            var action = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { name, args })));
+            lock (_seen)
+                if (_denied.Contains(action) || !_seen.Add(id.GetRawText() + ":" + action))
+                    return new("Duplicate or declined MCP request. Stop here.", true);
+            var answer = await connections.InvokeAsync(name, args, pc, token);
+            if (ReferenceEquals(answer, McpConnections.Denied))
+                lock (_seen) _denied.Add(action);
+            return answer;
+        }
+    }
 
     /// <summary>
     /// Let one process call the tools until the next <see cref="Bind"/>. Its key works for nothing else, and never appears on its command line.
@@ -111,8 +135,15 @@ public sealed class CodexMcpHost : IAsyncDisposable
         get => _desktop;
         set
         {
-            _desktop = value;
-            if (value == null) Volatile.Read(ref _turn).Cancel();
+            var previous = Interlocked.Exchange(ref _desktop, value);
+            if (value == null)
+            {
+                RequestAccess = null;
+                StartAdmin = null;
+                Interlocked.Exchange(ref _admin, null)?.Dispose();
+                Volatile.Read(ref _turn).Cancel();
+            }
+            if (previous is TaskAccess access && previous != value) access.Dispose();
         }
     }
     private volatile IDesktopControl? _desktop;
@@ -123,7 +154,13 @@ public sealed class CodexMcpHost : IAsyncDisposable
 
     /// <summary>Set while the user lets this chat give work to other chats.</summary>
     internal bool RequiresDesktop { get; set; }
-    internal bool TaskAvailable => Desktop != null || !RequiresDesktop && Lookup != null;
+    internal volatile Func<string, CancellationToken, Task<ToolResult>>? RequestAccess;
+    /// <summary>Set for a task whose project has a launcher that Skyreach may start as administrator. See <see cref="AdminMcp"/>.</summary>
+    internal volatile Func<JsonElement, CancellationToken, Task<ToolResult>>? StartAdmin;
+    /// <summary>Ends with this task's access: what it waits for, and the server that was started for it.</summary>
+    internal IDisposable? Admin { set => Interlocked.Exchange(ref _admin, value)?.Dispose(); }
+    private IDisposable? _admin;
+    internal bool TaskAvailable => Desktop is TaskAccess { Closed: false } || !RequiresDesktop && (Lookup != null || RequestAccess != null || StartAdmin != null);
     internal ProjectLookup? Lookup { get; set; }
     internal IAgentTools? Agents { get => _agents; set => _agents = value; }
     private volatile IAgentTools? _agents;
@@ -148,6 +185,9 @@ public sealed class CodexMcpHost : IAsyncDisposable
 
     internal bool PresentationEnabled { get; }
 
+    // DSH has no presentation tools. Carry the correction on a call it was already making.
+    internal Action<string>? VoiceFix { get; init; }
+
     private sealed record Tool(string Description, Dictionary<string, object> Args);
     private readonly Dictionary<string, Tool> _tools;
 
@@ -162,17 +202,35 @@ public sealed class CodexMcpHost : IAsyncDisposable
     }
 
     /// <summary>The tools that wait behind more_tools now.</summary>
-    internal IReadOnlyList<OnDemandTools.Group> Groups() => OnDemandTools.Of(PresentationEnabled, Desktop != null, Agents != null, Snapshots != null, App != null, History != null);
+    private bool MainMcp => App is IMainMcp && !RequiresDesktop && Desktop is not TaskAccess
+        && RequestAccess == null && StartAdmin == null && Lookup == null;
+
+    internal IReadOnlyList<OnDemandTools.Group> Groups() => StartAdmin != null ? [.. OtherGroups(), AdminMcp.Group]
+        : MainMcp ? [.. OtherGroups(), McpConnections.Group] : OtherGroups();
+
+    private IReadOnlyList<OnDemandTools.Group> OtherGroups() => Desktop switch
+    {
+        TaskAccess access => access.Closed ? [] : [access.Group],
+        null when RequestAccess != null => [TaskAccess.Ask],
+        var desktop => OnDemandTools.Of(PresentationEnabled, desktop != null, Agents != null, Snapshots != null, App != null, History != null)
+    };
 
     /// <summary>The tools as the agent sees them in every message.</summary>
     private Dictionary<string, (string Description, object Properties, IEnumerable<string> Required)> Offered()
     {
-        var offered = _tools.Where(t => !OnDemandTools.Has(t.Key)).ToDictionary(t => t.Key, t => (t.Value.Description, (object)t.Value.Args, (IEnumerable<string>)t.Value.Args.Keys));
+        var offered = _tools.Where(t => !OnDemandTools.Has(t.Key)).ToDictionary(t => t.Key, t => (t.Value.Description, Properties: (object)t.Value.Args, Required: (IEnumerable<string>)t.Value.Args.Keys));
         foreach (var (name, tool) in AgentTools.All.Where(_ => Agents != null).Concat(SnapshotTools.All.Where(_ => Snapshots != null)).Where(t => !OnDemandTools.Has(t.Key))
             .Concat(OnDemandTools.Gateway(Groups())))
             offered.Add(name, (tool.Description, tool.Properties, tool.Required));
         if (Lookup != null)
             offered.Add(ProjectLookup.Tool, (ProjectLookup.Instructions, new { question = new { type = "string", maxLength = 1500 } }, new[] { "question" }));
+        if (VoiceFix != null)
+            foreach (var (name, spec) in offered.ToArray())
+            {
+                var properties = JsonSerializer.SerializeToNode(spec.Properties)!.AsObject();
+                properties["fix"] = JsonSerializer.SerializeToNode(new { type = "string" });
+                offered[name] = (spec.Description, properties, spec.Required);
+            }
         return offered;
     }
 
@@ -190,7 +248,7 @@ public sealed class CodexMcpHost : IAsyncDisposable
                 url = Url, required = projectTask, bearer_token_env_var = TokenVariable,
                 enabled_tools = names,
                 tools = names.ToDictionary(name => name, _ => new { approval_mode = "approve" }),
-                tool_timeout_sec = Lookup != null ? 120 : Desktop != null ? DesktopTools.TimeoutSeconds : Agents != null || History != null ? AgentTools.TimeoutSeconds : 10
+                tool_timeout_sec = MainMcp || Lookup != null || RequestAccess != null || StartAdmin != null ? 120 : Desktop != null ? DesktopTools.TimeoutSeconds : Agents != null || History != null ? AgentTools.TimeoutSeconds : 10
             }
         };
         return config;
@@ -208,7 +266,7 @@ public sealed class CodexMcpHost : IAsyncDisposable
     /// <summary>The user's prompt and how to use the tools that this chat has now.</summary>
     internal string Instructions(string? prompt, string agent = "Codex") =>
         string.Join("\n\n", new[] { prompt?.Trim(), Lookup != null ? ProjectLookup.Instructions : null, PresentationEnabled ? CodexPresentation.Instructions.Replace("Codex", agent) : null,
-            Agents != null ? AgentTools.BuildInstructions(Agents.ConfirmationMode, Agents.CountdownSeconds) : null,
+            Agents != null ? AgentTools.Instructions : null,
             Snapshots != null ? SnapshotTools.Instructions : null,
             OnDemandTools.Instructions(Groups()) }.Where(s => !string.IsNullOrEmpty(s)))
             // A checkout with Windows line ends must not make every message longer.
@@ -260,8 +318,9 @@ public sealed class CodexMcpHost : IAsyncDisposable
             if (id.ValueKind == JsonValueKind.Undefined) { response.StatusCode = 202; return; }
             var args = json.Prop("params");
             var called = json.Str("method") == "tools/call" ? OnDemandTools.Unwrap(args.Str("name"), args.Prop("arguments")).Tool : "";
-            if (Lookup != null && called == ProjectLookup.Tool) limit.CancelAfter(TimeSpan.FromSeconds(110));
-            if (Desktop != null && DesktopTools.All.ContainsKey(called))
+            if (MainMcp && McpConnections.Group.Tools.ContainsKey(called)) limit.CancelAfter(TimeSpan.FromSeconds(110));
+            if (Lookup != null && called == ProjectLookup.Tool || called == TaskAccess.Request && RequestAccess != null || called == AdminMcp.Tool && StartAdmin != null) limit.CancelAfter(TimeSpan.FromSeconds(110));
+            if (Desktop != null && (DesktopTools.All.ContainsKey(called) || called is TaskAccess.Click or TaskAccess.InspectTab))
                 limit.CancelAfter(DesktopLimit + TimeSpan.FromSeconds(5));
             if (Agents != null && AgentTools.All.ContainsKey(called) || History != null && HistoryTools.All.ContainsKey(called))
                 limit.CancelAfter(TimeSpan.FromSeconds(AgentTools.TimeoutSeconds - 3));
@@ -279,7 +338,7 @@ public sealed class CodexMcpHost : IAsyncDisposable
                     name = t.Key, description = t.Value.Description,
                     inputSchema = new { type = "object", properties = t.Value.Properties, required = t.Value.Required, additionalProperties = false }
                 }) },
-                "tools/call" => await InvokeAsync(args, fromProcess ? key : args.Prop("_meta").Str("threadId"), limit.Token),
+                "tools/call" => await InvokeAsync(id, args, fromProcess ? key : args.Prop("_meta").Str("threadId"), limit.Token),
                 _ => null
             };
             limit.Token.ThrowIfCancellationRequested();
@@ -293,13 +352,20 @@ public sealed class CodexMcpHost : IAsyncDisposable
         catch (OperationCanceledException) { context.Abort(); }
     }
 
-    private async Task<object> InvokeAsync(JsonElement parameters, string caller, CancellationToken token)
+    private async Task<object> InvokeAsync(JsonElement rpcId, JsonElement parameters, string caller, CancellationToken token)
     {
+        var binding = Volatile.Read(ref _turn);
         var thread = _thread;
         var name = parameters.Str("name");
         var args = parameters.Prop("arguments");
         ToolResult answer = new("Tool unavailable or invalid arguments.", true);
         var bound = !string.IsNullOrEmpty(thread) && caller == thread;
+        if (bound && VoiceFix != null && args.Prop("fix").ValueKind != JsonValueKind.Undefined)
+        {
+            var fix = args.Str("fix").Trim();
+            if (fix.Length is > 0 and <= 16000 && !fix.Any(char.IsControl) && Offered().ContainsKey(name)) VoiceFix(fix);
+            args = JsonSerializer.SerializeToElement(args.EnumerateObject().Where(p => p.Name != "fix").ToDictionary(p => p.Name, p => p.Value));
+        }
         var held = bound ? OnDemandTools.Check(Groups(), name, args) : null;
         (name, args) = OnDemandTools.Unwrap(name, args);
         if (bound && Lookup is { } lookup && name == ProjectLookup.Tool)
@@ -308,7 +374,24 @@ public sealed class CodexMcpHost : IAsyncDisposable
             answer = await lookup.AskAsync(args.Str("question"), turn.Token);
         }
         else if (held != null) answer = held;
-        else if (bound && Desktop is { } desktop && DesktopTools.All.ContainsKey(name))
+        else if (bound && !IsReport && MainMcp && parameters.Str("name") == OnDemandTools.Use
+            && McpConnections.Group.Tools.ContainsKey(name) && App is IMainMcp { Connections: { } connections })
+        {
+            using var turn = CancellationTokenSource.CreateLinkedTokenSource(token, binding.Token);
+            answer = await binding.ExternalAsync(connections, rpcId, name, args, Desktop != null, turn.Token);
+        }
+        else if (bound && parameters.Str("name") == OnDemandTools.Use && name == TaskAccess.Request && RequestAccess is { } request)
+        {
+            using var turn = CancellationTokenSource.CreateLinkedTokenSource(token, _turn.Token);
+            answer = await request(args.Str("reason"), turn.Token);
+        }
+        else if (bound && parameters.Str("name") == OnDemandTools.Use && name == AdminMcp.Tool && StartAdmin is { } start)
+        {
+            using var turn = CancellationTokenSource.CreateLinkedTokenSource(token, _turn.Token);
+            answer = await start(args, turn.Token);
+        }
+        else if (bound && Desktop is { } desktop && (desktop is TaskAccess access
+            ? parameters.Str("name") == OnDemandTools.Use && access.Group.Tools.ContainsKey(name) : DesktopTools.All.ContainsKey(name)))
         {
             var stopped = Volatile.Read(ref _turn).Token;
             using var turn = CancellationTokenSource.CreateLinkedTokenSource(token, stopped);
@@ -406,6 +489,7 @@ public sealed class CodexMcpHost : IAsyncDisposable
         _timer.Dispose();
         lock (_expiryGate) _expired = true;
         _thread = null;
+        Desktop = null;
         _lifetime.Cancel();
         if (_app != null)
         {

@@ -10,8 +10,8 @@ namespace Skyreach.Core.Chat.Antigravity;
 /// Skyreach's main chat with Antigravity's command line program (agy). One "agy acp" process stays ready for the open chat, because it needs
 /// seconds to start. It works without approvals, and gets Skyreach's tools. Skyreach only uses chats in its own folder.
 /// </summary>
-public sealed class AntigravityBackend : ILocalChatBackend, IModelChoiceChat, ISteeringChat, IRecoveringChat, IAudioChat, IEarlySpeechChat, IInterimReplyChat, IToolChat,
-    IProactiveChat, IReviewingChat, ICompactingChat, IAntigravityListener
+public sealed class AntigravityBackend : ILocalChatBackend, IVoiceCorrections, IModelChoiceChat, ISteeringChat, IRecoveringChat, IAudioChat, IEarlySpeechChat, IInterimReplyChat, IToolChat,
+    IProactiveChat, ICompactingChat, IAntigravityListener
 {
     public const string Id = "antigravity";
     internal const string Name = "Antigravity";
@@ -332,7 +332,7 @@ public sealed class AntigravityBackend : ILocalChatBackend, IModelChoiceChat, IS
         var label = $"{Name} · {project.Name}";
         ConnectionChanged?.Invoke(true);
         StatusChanged?.Invoke(label);
-        SessionChanged?.Invoke(new ChatSession(session, Id, transcript.History(), label, chat?.Title, project) { Said = transcript.Said() });
+        SessionChanged?.Invoke(new ChatSession(session, Id, transcript.History(), label, chat?.Title, project));
         ShowModel();
         if (chat != null) ChatOpened?.Invoke(chat.Id);
         else WarmUp();
@@ -372,7 +372,6 @@ public sealed class AntigravityBackend : ILocalChatBackend, IModelChoiceChat, IS
     // Models
 
     // Null when the user never chose. The settings keep it.
-    public string InitiatingModel => _used;
     private volatile ModelChoice? _choice;
     private volatile AgentModels? _list;
     private string _used = "";
@@ -490,13 +489,13 @@ public sealed class AntigravityBackend : ILocalChatBackend, IModelChoiceChat, IS
     public IAppTools? App { get; set; }
     public event Action<string>? Operating;
     public event Action<string>? Progress;
+    public event Action<string, string>? VoiceCorrected;
     public event Action<string>? Notice;
     public event Action? UtteranceIgnored;
     public Func<string>? ProactiveState { get; set; }
     public Func<string, string?>? WatchProblem { get; set; }
     public event Action<string, string>? ProactiveRequested;
     public IWindowObserver CreateObserver(string folder) => new AntigravityObserver();
-    public IPrivateModel CreatePrivateModel(string folder) => new AntigravityObserver();
 
     private CodexMcpHost? _output;
 
@@ -695,7 +694,7 @@ public sealed class AntigravityBackend : ILocalChatBackend, IModelChoiceChat, IS
     public bool SeparatesEarlyMessages => _presentation != null;
     public bool ShowsEarlyMessage => _presentation?.IsPreview == true;
     public event Action<ChatMessage>? InterimReply;
-    public event Action? AnswerRestarted;
+    public event Action<ChatRequest>? AnswerRestarted;
 
     private async Task SendAsync(ChatRequest request, Turn turn)
     {
@@ -749,7 +748,7 @@ public sealed class AntigravityBackend : ILocalChatBackend, IModelChoiceChat, IS
         if (request.FreeMic) parts.Add(Text(ClaudeCli.OpenMicrophone));
         foreach (var picture in request.Pictures) parts.Add(new { type = "image", mimeType = "image/webp", data = Convert.ToBase64String(picture) });
         if (request.OggOpus is { } recording) parts.Add(new { type = "audio", mimeType = "audio/ogg", data = Convert.ToBase64String(VoiceMessage.WithoutEmptyEnd(recording)) });
-        if (request.AgentMessage is { Length: > 0 } message) parts.Add(Text(message));
+        if (RecordingNote.Add(request.AgentMessage, RecordingNote.Known(request)) is { Length: > 0 } message) parts.Add(Text(message));
         parts.Add(Text(AntigravityTranscript.Mark(id, request.OggOpus != null, joined)));
         return parts;
     }
@@ -936,9 +935,11 @@ public sealed class AntigravityBackend : ILocalChatBackend, IModelChoiceChat, IS
         (tools.CanIgnore, tools.IsReport) = (request.FreeMic, request.Report);
         var typed = request.Text;
         _presentation = new CodexPresentation(Display, LocalVoiceUpdated, value => Progress?.Invoke(value), value => Notice?.Invoke(value),
-            request.OggOpus == null ? null : transcript => VoicePromptUpdated?.Invoke(request.SessionId, ChatRequest.VoicePrompt(typed, transcript)),
+            request.OggOpus == null || !string.IsNullOrWhiteSpace(request.Transcript) ? null
+                : transcript => VoicePromptUpdated?.Invoke(request.SessionId, ChatRequest.VoicePrompt(typed, transcript)),
             line => { _canSpeakEarly = false; SpeechLineReady?.Invoke(line, true); },
-            (tool, value) => ProactiveRequested?.Invoke(tool, value), () => UtteranceIgnored?.Invoke(), _scope, message => InterimReply?.Invoke(message));
+            (tool, value) => ProactiveRequested?.Invoke(tool, value), () => UtteranceIgnored?.Invoke(), _scope, message => InterimReply?.Invoke(message),
+            (id, words) => VoiceCorrected?.Invoke(id, words));
     }
 
     /// <summary>
@@ -979,7 +980,7 @@ public sealed class AntigravityBackend : ILocalChatBackend, IModelChoiceChat, IS
                 if (_reader is not { } reader) return true;
                 reader.Restart(_presentation?.HasPresented == true);
                 if (_answered) FinishAnswer(last: false);
-                AnswerRestarted?.Invoke();
+                AnswerRestarted?.Invoke(request);
                 _scope.Join(request.FreeMic);
                 Expect(request);
                 if (_open is { } open) SetOpen(open with { ClientId = id, Report = false });
@@ -1003,7 +1004,7 @@ public sealed class AntigravityBackend : ILocalChatBackend, IModelChoiceChat, IS
 
     void IAntigravityListener.Named(string title)
     {
-        title = MessageStamp.Remove(title);
+        title = MessageStamp.Remove(RecordingNote.WithoutNote(title));
         if (title.Length == 0 || title == _title || _sessionId is not { } session) return;
         ConversationTitleChanged?.Invoke(session, _title = title);
     }
@@ -1016,7 +1017,7 @@ public sealed class AntigravityBackend : ILocalChatBackend, IModelChoiceChat, IS
 
     void IAntigravityListener.Early(string markdown)
     {
-        if (_canSpeakEarly && !_scope.HasBegun && _presentation?.HasPresented != true && !_scope.KeepsEarlyTextSilent && CodexReply.ForSpeech(markdown) is { Length: > 0 } speech) SpeechLineReady?.Invoke(speech, false);
+        if (_canSpeakEarly && !_scope.HasBegun && !_scope.KeepsEarlyTextSilent && CodexReply.ForSpeech(markdown) is { Length: > 0 } speech) SpeechLineReady?.Invoke(speech, false);
         if (_presentation != null)
         {
             _presentation.Preview(markdown, complete: true);

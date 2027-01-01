@@ -76,15 +76,13 @@ public sealed class FreeMicRecoveryTests : IDisposable
         }
         public void Plug(string name) { lock (Opened) Active.Add(name); }
 
-        public bool IsAudible => false;
         public Action<float[]>? Played;
         public int Monitors;
-        private sealed class Follower(Devices all) : IOutputMonitor
+        private sealed class Follower(Devices all) : IDisposable
         {
-            public bool Ready => true;
             public void Dispose() => all.Monitors--;
         }
-        public IOutputMonitor? Monitor(Action<float[]> played)
+        public IDisposable? Monitor(Action<float[]> played)
         {
             Played = played;
             Monitors++;

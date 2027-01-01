@@ -21,8 +21,7 @@ public sealed class UsageTests : IDisposable
             new("Claude and GPT models", 10080, 0, now.AddMinutes(-1))], now);
         var budget = AgentTasks.Remaining(read, model, now, 15);
         Assert.Equal(88d, budget.Left);
-        Assert.Equal(88d, budget.FiveHour);
-        Assert.Null(budget.InsufficientFiveHour);
+        Assert.Null(budget.Short);
         Assert.Null(LimitReset.FromLimits(read.ForModel(model).Limits, "", model, now));
         Assert.Equal(0d, AgentTasks.Remaining(read with { Limits = read.Limits.Take(3).ToArray() }, "gpt-oss", now).Left);
     }

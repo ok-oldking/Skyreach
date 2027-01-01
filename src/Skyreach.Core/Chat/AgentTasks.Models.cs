@@ -18,7 +18,7 @@ public sealed partial class AgentTasks
     private readonly ConcurrentDictionary<string, ModelChoice> _sideChoices = new();
     public static readonly ModelChoice DefaultSideModel = new(AgentModels.OfTier(AgentModels.Economy), "medium");
     public void ChooseSide(string app, ModelChoice choice) => _sideChoices[app] = choice;
-    internal ModelChoice SideChoice(string app) => _sideChoices.GetValueOrDefault(app) ?? DefaultSideModel;
+    internal ModelChoice SideChoice(string app) => _sideChoices.GetValueOrDefault(app) ?? (app == Dsh.DshBackend.Id ? Choice(app) : DefaultSideModel);
 
     private readonly ConcurrentDictionary<string, ModelList> _models = new();
     private readonly ConcurrentDictionary<string, ModelChoice> _choices = new();
@@ -32,13 +32,16 @@ public sealed partial class AgentTasks
 
     public async Task<AgentModels> ModelsAsync(string app, bool refresh, CancellationToken token)
     {
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token, _shutdown.Token);
+        token = lifetime.Token;
         var list = _models.GetOrAdd(app, _ => new());
         await list.Reading.WaitAsync(token);
         try
         {
             if (!refresh && list.Models is { } known && DateTime.UtcNow - list.Read < ModelsKeep) return known;
+            if (app == Dsh.DshBackend.Id) list.Models = null;
             var models = IsCodex(app) ? await AgentModels.ReadCodexAsync((method, parameters) => QueryAsync(app, method, parameters, token))
-                : await (_others.FirstOrDefault(o => o.App == app) ?? throw new AgentError("Skyreach does not support this app.")).ModelsAsync(token);
+                : await (_others.FirstOrDefault(o => o.App == app) ?? throw new AgentError(IsClaude(app) ? ClaudeAccounts.Missing(app) : "Skyreach does not support this app.")).ModelsAsync(token);
             (list.Models, list.Read) = (models, DateTime.UtcNow);
             Log.Info($"Models of {app}: {models.Models.Count}, tiers: {string.Join(", ", models.Tiers.Select(t => $"{t.Key}={t.Value.Id}"))}");
             ModelsRead?.Invoke(app, models);
@@ -59,9 +62,10 @@ public sealed partial class AgentTasks
     private ModelChoice DisplayChoice(AgentTask task)
     {
         var choice = task.Run is { } run ? new ModelChoice(run.Name, run.Effort)
-            : task.IsDraft || task.After != null || task.ResumeAt != null ? Effective(task) : new();
+            : task.IsDraft || task.After != null || task.ResumeAt != null || Unstarted(task) ? Effective(task) : new();
         if (task.Actual is not { } use) return choice;
-        return new(use.Model.Length > 0 ? use.Model : choice.Model,
+        var actual = task.App == Dsh.DshBackend.Id ? Listed(task, use.Model)?.Name ?? use.Model : use.Model;
+        return new(actual.Length > 0 ? actual : choice.Model,
             use.Effort.Length > 0 ? use.Effort : use.Kept.Length > 0 ? "" : choice.Effort);
     }
 
@@ -72,7 +76,7 @@ public sealed partial class AgentTasks
     private async Task ChooseModelAsync(AgentTask task, CancellationToken token)
     {
         task.Run = null;
-        if (IsOwn(task.Folder) && task.Overrides.IsDefault)
+        if (IsOwn(task.Folder) && task.Overrides.IsDefault && task.App != Dsh.DshBackend.Id)
         {
             await ChooseSideModelAsync(task, token);
             return;

@@ -8,7 +8,6 @@ namespace Skyreach.Platform.Windows;
 internal static class LocalAudioDevices
 {
     internal const string Cable = "VB-Audio Virtual Cable";
-    internal const string Razer = "Razer Seiren V3 Mini";
 
     internal static bool Matches(string device, string name, string hardware, string? port) =>
         device.Equals(hardware, StringComparison.OrdinalIgnoreCase) &&
@@ -35,9 +34,9 @@ internal static class LocalAudioDevices
         return selected ?? throw new IOException($"Missing: {port ?? hardware}");
     }
 
-    public static MMDevice Speakers(MMDeviceEnumerator devices)
+    public static MMDevice Speakers(MMDeviceEnumerator devices, WindowsAudioOutput? playback = null)
     {
-        var speakers = devices.GetDefaultAudioEndpoint(DataFlow.Render, Role.Console);
+        var speakers = playback?.Resolve() ?? devices.GetDefaultAudioEndpoint(DataFlow.Render, Role.Console);
         if (!speakers.DeviceFriendlyName.Contains("VB-Audio", StringComparison.OrdinalIgnoreCase)) return speakers;
         speakers.Dispose();
         throw new IOException("Choose physical speakers as the Windows playback device.");

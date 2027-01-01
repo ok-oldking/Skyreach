@@ -19,10 +19,7 @@ public sealed partial class OverlayViewModel
     private void WireAgentTasks()
     {
         static void Post(Action action) => Dispatcher.UIThread.Post(action);
-        _host.Agents.Sending += title => Post(() =>
-        {
-            if (!_stopping && !_ignored && IsReplyPending) ReplyActivity = T("Sending a task to {0}…", Shorten(title));
-        });
+        _host.Agents.Sending += (id, title) => Post(() => OnTaskSending(id, title));
         // With a chat, DeliverReport reveals the prompt once it can speak without interrupting.
         _host.Agents.NeedsUser += (_, _) => Post(() => { if (Session == null) OnTaskNeedsUser(); });
         _host.Agents.TaskNotice += notice => Post(() => OnTaskNotice(notice));
@@ -92,15 +89,29 @@ public sealed partial class OverlayViewModel
     /// <summary>Wait for a moment when a new question interrupts neither the user nor a reply.</summary>
     internal void DeliverReport()
     {
-        if (_sendingReport != null || _host.Agents.NextReport() is not { } report) return;
+        if (_sendingReport != null || _host.Agents.NextReport() is not { } report)
+        {
+            _gathering = null;
+            return;
+        }
         if (Session == null || IsBusy || _stopping || UserIsTalking || FollowUp != null
             || _afterReply.Count > 0 || AwaitingVoice)
         {
             TryReportLater(ReportRetry);
             return;
         }
+        // Changes often come together, such as when an account runs out. They cost one reply then.
+        if (report.Say == null && DateTime.UtcNow - (_gathering ??= DateTime.UtcNow) < GatherTime)
+        {
+            TryReportLater(GatherTime);
+            return;
+        }
+        _gathering = null;
         Deliver(report);
     }
+
+    internal static TimeSpan GatherTime = TimeSpan.FromSeconds(2);
+    private DateTime? _gathering;
 
     internal void Deliver(AgentReport report)
     {
@@ -115,12 +126,6 @@ public sealed partial class OverlayViewModel
         StartReply(new ChatRequest(Session!.Id, report.Text, []) { Report = true });
     }
 
-    // Results that the agent of this chat has not seen. They go along with the next message.
-    private readonly List<string> _told = [];
-    private int _tellsWith;
-    // Schedules can bring many while nobody writes.
-    private const int MostTold = 8;
-
     /// <summary>Show and read a simple result without asking the agent, which would have to read the whole chat for one sentence.</summary>
     private void Tell(AgentReport report, string say)
     {
@@ -134,11 +139,14 @@ public sealed partial class OverlayViewModel
         if (report.ReviewFinished != null && PromptTask is { } task)
             PromptTask = task with { CommandPrompt = report };
         ReplyText = report.CommandReview ?? say;
+        ReplyHtml = report.CommandReviewHtml;
+        if (report.CommandReview == null) say = Core.Localization.ProductName.Assistant(say);
         // Codex reads replies from its own chat, and this one is not there.
         if (_readCodexReply) _host.Voice.ReadCodexHint(say);
         else if (_readLocalReply) _host.Voice.Update(say, final: true);
         _readLocalReply = _readCodexReply = false;
-        if (report.News.Length > 0) _told.Add(report.News);
+        // The agent of this chat has not seen it. It goes along with the next message.
+        if (report.News.Length > 0) _host.Agents.Keep(report);
         _host.Agents.Reported(report.Id);
         if (!IsReading) AutoHideRequested?.Invoke(8_000);
         TryReportLater(ReportRetry);
@@ -149,16 +157,12 @@ public sealed partial class OverlayViewModel
 
     private ChatRequest WithNews(ChatRequest request)
     {
-        _tellsWith = _told.Count;
-        return _told.Count == 0 ? request : request with { Handover = string.Join("\n\n", new[] { request.Handover, AgentReport.Told(_told.TakeLast(MostTold)) }.Where(t => t is { Length: > 0 })) };
+        var news = new[] { InterruptedNote(request), _host.Agents.News(fromUser: !request.Report && !request.Continues) }.OfType<string>().ToList();
+        return news.Count == 0 ? request : request with { Handover = string.Join("\n\n", news.Prepend(request.Handover).Where(t => t is { Length: > 0 })) };
     }
 
     /// <summary>The agent has the message, and what went along with it.</summary>
-    private void OnNewsDelivered()
-    {
-        _told.RemoveRange(0, Math.Min(_tellsWith, _told.Count));
-        _tellsWith = 0;
-    }
+    private void OnNewsDelivered() => _host.Agents.NewsTold();
 
     private void TryReportLater(TimeSpan delay)
     {
@@ -178,6 +182,7 @@ public sealed partial class OverlayViewModel
         if (success || _stopping || ++_reportFailures >= ReportAttempts)
         {
             _reportFailures = 0;
+            if (!success && !_stopping) _host.Agents.Keep(report);
             _host.Agents.Reported(report.Id);
             if (!success && !_stopping) ShowError(T("Could not bring back a result: {0}", AgentReport.Visible(report.Text)), 8_000, explain: false);
         }

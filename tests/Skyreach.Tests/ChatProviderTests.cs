@@ -6,9 +6,9 @@ namespace Skyreach.Tests;
 public sealed class ChatProviderTests
 {
     [Fact]
-    public void CodexClaudeCodeAndAntigravityAreOfferedAsTheMainChat()
+    public void AllFourProvidersAreOfferedAsTheMainChat()
     {
-        Assert.Equal([ChatProviders.Codex, ChatProviders.ClaudeCode, ChatProviders.Antigravity], ChatProviders.All);
+        Assert.Equal([ChatProviders.Codex, ChatProviders.ClaudeCode, ChatProviders.Antigravity, ChatProviders.DeepSeekHarness], ChatProviders.All);
         Assert.Same(ChatProviders.Codex, ChatProviders.Default);
         Assert.Same(ChatProviders.ClaudeCode, ChatProviders.Find(ClaudeCodeBackend.Id));
         Assert.Same(ChatProviders.Antigravity, ChatProviders.Find("antigravity"));

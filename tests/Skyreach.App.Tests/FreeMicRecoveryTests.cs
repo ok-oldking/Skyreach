@@ -29,6 +29,7 @@ public partial class CompanionOverlayTests
     public void WindowsFindsADeviceByIdOrNameAndNeverAnother()
     {
         var windows = new Skyreach.Platform.Windows.WindowsMicrophone();
+        Assert.ThrowsAny<IOException>(() => windows.Start("No such microphone"));
         Assert.False(windows.IsConnected(new("{0.0.1.00000000}.{00000000-0000-0000-0000-000000000000}", "No such microphone")));
         Assert.Throws<IOException>(() => windows.Listen(new MicrophoneDevice("gone", "No such microphone"), _ => { }, _ => { }));
         Assert.All(windows.InputDevices(), name => Assert.True(windows.IsConnected(new("moved to another port", name))));
@@ -48,6 +49,21 @@ public partial class CompanionOverlayTests
             else Assert.Equal(VoiceClarityStatus.Unknown, info.Status);
         }
     }
+
+    [Fact]
+    public Task DefaultInputMovesBetweenTurnsButNamedInputStaysPut() => Run(async (host, vm, _) =>
+    {
+        var mic = await StartFreeMicAsync(host, vm);
+        await Until(() => host.FreeMic.LastInput != null);
+        mic.DefaultInput = new("new", "Headset");
+        await vm.FollowDefaultInputAsync();
+        await Until(() => mic.Opened.Count == 2 && mic.Open == 1);
+        Assert.Equal(["", ""], mic.Opened);
+        host.Store.Update(s => s.SttInputDevice = "Synthetic");
+        await Until(() => mic.Opened.Count == 3 && mic.Open == 1);
+        await vm.FollowDefaultInputAsync();
+        Assert.Equal(["", "", "Synthetic"], mic.Opened);
+    });
 
     [Fact]
     public Task FreeMicWaitsForItsMicrophoneAndContinues() => Run(async (host, vm, _) =>
@@ -97,7 +113,7 @@ public partial class CompanionOverlayTests
     {
         var microphone = await LoseMicrophoneAsync(host, vm);
         var warning = vm.Status;
-        vm.ToggleDictationCommand.Execute(null);
+        vm.ToggleTalk();
         Assert.False(vm.IsDictating);
         await Task.Delay(200);
         Assert.Equal("Free mic · disconnected, waiting for Synthetic", vm.FreeMicStatus);

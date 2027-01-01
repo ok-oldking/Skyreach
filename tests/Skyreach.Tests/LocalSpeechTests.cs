@@ -59,7 +59,8 @@ public class LocalSpeechTests
         input.Start(model, microphone.DeviceName);
         Assert.True(await started.Task.WaitAsync(TimeSpan.FromSeconds(5)));
         input.Stop(cancel);
-        var result = await finished.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        // Loading a model takes nine seconds on an idle computer. This only ends a test that hangs.
+        var result = await finished.Task.WaitAsync(TimeSpan.FromSeconds(60));
         Assert.True(microphone.Disposed);
         return result;
     }
@@ -238,8 +239,10 @@ public class LocalSpeechTests
         Assert.Equal("joiner-epoch-99-avg-1.int8.onnx", model.ModelFile("joiner"));
     }
 
-    /// <summary>Runs with models in .cache\models and samples in .cache\speech-samples.</summary>
-    [Theory]
+    /// <summary>
+    /// Runs with models in .cache\models and samples in .cache\speech-samples. The models that a user has to choose take half a minute of all processors, so they need SKYREACH_TEST_SPEECH_MODELS=1.
+    /// </summary>
+    [SkippableTheory]
     [InlineData(SpeechModels.XAsr, "zh.wav")]
     [InlineData(SpeechModels.XAsr, "en.wav")]
     [InlineData(SpeechModels.ConformerSmall, "en.wav")]
@@ -250,7 +253,8 @@ public class LocalSpeechTests
     {
         var samplePath = Path.Combine(Cache, "speech-samples", sample);
         SpeechModels.Root = Path.Combine(Cache, "models");
-        if (!File.Exists(samplePath) || !SpeechModels.IsInstalled(SpeechModels.Get(model))) return;
+        Skip.If(!File.Exists(samplePath) || !SpeechModels.IsInstalled(SpeechModels.Get(model)));
+        Skip.If(model != SpeechModels.XAsr && Environment.GetEnvironmentVariable("SKYREACH_TEST_SPEECH_MODELS") != "1");
 
         using var recognizer = new LocalSpeechRecognizer();
         var text = recognizer.Transcribe(model, ReadWav(samplePath));

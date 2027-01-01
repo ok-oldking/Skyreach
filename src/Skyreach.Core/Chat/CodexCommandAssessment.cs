@@ -7,6 +7,24 @@ internal sealed record CommandAssessment(string CallId, string Outcome, string R
     public bool Permits => Outcome == "allow" && Risk == "low" && Authorization == "high";
 }
 
+/// <summary>The same decision before any approval UI. Mandatory local decisions never need
+/// a remote opinion or pass their payload into the main conversation.</summary>
+internal static class ApprovalPolicy
+{
+    internal static CommandConcern Assess(CommandConcern local, CommandAssessment? verdict) =>
+        (local, verdict) switch
+        {
+            (not CommandConcern.None, _) => local,
+            (_, null) => CommandConcern.Unavailable,
+            (_, { Permits: true }) => CommandConcern.None,
+            (_, { Outcome: "allow", Risk: "low" }) => CommandConcern.NotAsked,
+            _ => CommandConcern.Risk
+        };
+
+    internal static string Required(bool enabled, CommandConcern consent) =>
+        enabled ? Localization.Localizer.T("Not approved automatically: {0}", SafeCommand.Explain(Assess(consent, null))) : "";
+}
+
 /// <summary>One idle main conversation. The guardian evaluates a proposed call against its history
 /// without adding a user message, executing a tool, or changing the thread's permissions.</summary>
 internal sealed record CommandReviewer(string Session, string Thread, ICodexAppServer Server, Func<bool> Current, long Inputs = 0)

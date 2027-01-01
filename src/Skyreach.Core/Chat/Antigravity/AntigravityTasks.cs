@@ -234,7 +234,7 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityStore 
                 {
                     parameters["mcpServers"] = new[] { new { type = "http", name = "skyreach", url = LookupHost.Url,
                         headers = new[] { new { name = "Authorization", value = "Bearer " + key } } } };
-                    parameters["_meta"] = new { antigravity = new { systemPrompt = new { append = ProjectLookup.Instructions }, eagerMcpServers = new[] { "skyreach" } } };
+                    parameters["_meta"] = new { antigravity = new { systemPrompt = new { append = LookupHost.Instructions(null) }, eagerMcpServers = new[] { "skyreach" } } };
                 }
                 if (chat != null) parameters["sessionId"] = chat;
                 var opened = await agent.CallAsync(chat == null ? "session/new" : "session/resume", parameters, token);
@@ -246,11 +246,7 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityStore 
                     ours = owner._turns.GetOrAdd(chat, _ => new(1));
                     if (!ours.Wait(0, token)) ours = null;
                 }
-                if (LookupHost?.Lookup is { } lookup)
-                {
-                    lookup.ReportedModel = () => Run?.Id ?? opened.Prop("models").Str("currentModelId");
-                    LookupHost.Bind(key);
-                }
+                LookupHost?.Bind(key);
                 if (Run is { Model.Length: > 0 } run)
                 {
                     try { await agent.CallAsync("session/set_model", new { sessionId = chat, modelId = run.Model }, token); }
@@ -299,6 +295,7 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityStore 
         private volatile bool _agents, _tookTooLong;
         private readonly AgentSteps _steps = new();
         public AgentStep? Step => _steps.Now;
+        public IReadOnlyList<AgentTaskStep> Steps => _steps.Latest;
         public TokenUse? Tokens => _counted ?? _tokens;
 
         private void Count(AntigravityStore of, string id, long after, long? before, bool agents)
@@ -426,7 +423,7 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityStore 
             lock (_gate)
             {
                 if (_prompts.Count == 0) return;
-                _steps.Antigravity(update);
+                _steps.Acp(update);
                 switch (update.Str("sessionUpdate"))
                 {
                     case "agent_message_chunk":

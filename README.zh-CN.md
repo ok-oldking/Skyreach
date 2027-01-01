@@ -39,6 +39,10 @@ Skyreach 把 **Codex、Claude Code 和 Antigravity** 放进 Windows 悬浮窗。
 
 试着说：“在解谜游戏项目里做一个只用一面镜子的教学关卡。做好后，测试全部三个关卡。” Skyreach 可以把工作交给其他对话，也能让一个任务等另一个任务完成后再开始。点击任务可查看详情。需要你参与时，悬浮窗会提示下一步要做什么。
 
+同一项目的开发任务默认按顺序执行，不同项目可以同时进行。拖动待处理卡片左侧的手柄，或说“把登录修复排到设置页改版前面”，都能调整顺序。当前任务会继续执行，前置任务仍需先完成。相关需求合到一张卡片时，打开详情可以查看各自的验收条件和验证记录。
+
+项目因失败暂停时，可以要求继续修复。点击**恢复队列**只会放行独立任务，不会重发失败任务或将其标为通过。
+
 你还可以[设置周期任务](docs/user-guide.md#scheduled-tasks)，例如每天早上汇总昨天的提交。仅凭一条任务报告，智能体无法停止其他任务或修改项目摘要。
 
 ## 连接手机
@@ -55,4 +59,4 @@ Skyreach 把 **Codex、Claude Code 和 Antigravity** 放进 Windows 悬浮窗。
 
 ## 许可证与美术素材
 
-代码采用 [AGPL-3.0](LICENSE) 许可证。唯一随附的桌宠是 DeepSeek Whale，其美术素材、角色和品牌适用独立的权利条款。**再分发授权尚未核实。** 分发源码或二进制文件前，请阅读[美术素材声明](assets/pets/deepseek-whale/NOTICE.md)。
+代码采用 [AGPL-3.0](LICENSE) 许可证。内置默认桌宠为 [Skyreach](docs/pet-prototype/skyreach-navigator/)。原 DeepSeek Whale 素材仍保留在仓库中，应用打包时已排除。**DeepSeek Whale 的再分发授权尚未核实。** 分发源码前，请阅读[美术素材声明](assets/pets/deepseek-whale/NOTICE.md)。

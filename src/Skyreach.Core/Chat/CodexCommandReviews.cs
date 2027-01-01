@@ -9,9 +9,13 @@ internal sealed class CodexCommandReview(JsonElement id, JsonElement data)
     public long Received { get; } = System.Diagnostics.Stopwatch.GetTimestamp();
     public const string Method = "item/commandExecution/requestApproval";
     public JsonElement Id => id;
+    public TemporaryBuilds? Builds { get; set; }
     public JsonElement Data => data;
     public string Thread => data.Str("threadId");
     public string Turn => data.Str("turnId");
+    // Keep no raw commands for replay detection. A new item or RPC id cannot undo a refusal.
+    public string ActionKey => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+        JsonSerializer.SerializeToUtf8Bytes(new[] { Thread, Turn, data.Str("cwd"), data.Str("command") })));
     private readonly TaskCompletionSource<string?> _answer = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public Task<string?> Answer => _answer.Task;
     public bool Decide(bool allow) => _answer.TrySetResult(allow ? "accept" : CancelsTurn ? "cancel" : "decline");
@@ -40,14 +44,26 @@ internal sealed class CodexCommandReview(JsonElement id, JsonElement data)
 internal sealed class CodexCommandReviews
 {
     private readonly ConcurrentDictionary<string, CodexCommandReview> _pending = new();
+    // One decision per RPC on this connection, including delayed duplicates after a refusal.
+    private readonly HashSet<string> _seen = [];
     public Action<CodexCommandReview>? Requested { get; set; }
 
     public async Task<object?> ReplyAsync(JsonElement request)
     {
         var id = request.Prop("id");
         var review = new CodexCommandReview(id, request.Prop("params"));
-        var key = id.GetRawText();
-        if (!_pending.TryAdd(key, review)) return null;
+        var key = id.ValueKind == JsonValueKind.String ? "s" + id.GetString() : id.GetRawText();
+        lock (_seen)
+        {
+            if (!_seen.Add(key))
+            {
+                // A reused id with a different payload invalidates the original decision too.
+                if (_pending.TryGetValue(key, out var prior) && prior.Data.GetRawText() != review.Data.GetRawText())
+                    prior.Decide(false);
+                return null;
+            }
+            _pending[key] = review;
+        }
         try
         {
             if (Requested is not { } ask || !review.CanAsk)

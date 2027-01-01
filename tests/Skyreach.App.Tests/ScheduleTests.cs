@@ -156,22 +156,15 @@ public partial class CompanionOverlayTests
     [Fact]
     public Task QuittingWarnsAboutSchedulesAndAsksOnlyWhereItShould() => Run((_, _, _) =>
     {
-        if (!Application.Current!.Styles.OfType<Fluent2Theme>().Any()) Application.Current.Styles.Add(new Fluent2Theme());
-        var theme = new Avalonia.Markup.Xaml.Styling.StyleInclude((Uri?)null) { Source = new Uri("avares://Skyreach/Styles/Theme.axaml") };
-        Application.Current.Styles.Add(theme);
-        try
-        {
-            string Text(CloseChoiceWindow window, string name) => window.FindControl<TextBlock>(name)!.Text ?? "";
-            var plain = new CloseChoiceWindow(working: false);
-            var both = new CloseChoiceWindow(working: false, schedules: 2);
-            var warning = new CloseChoiceWindow(working: false, schedules: 2, asks: false);
-            Assert.DoesNotContain("scheduled", Text(plain, "Explanation"));
-            Assert.Contains("Active scheduled tasks: 2", Text(both, "Explanation"));
-            Assert.Equal(Text(plain, "Heading"), Text(both, "Heading"));
-            Assert.Equal("Scheduled tasks need Skyreach", Text(warning, "Heading"));
-            Assert.StartsWith("Active scheduled tasks: 2", Text(warning, "Explanation"));
-        }
-        finally { Application.Current.Styles.Remove(theme); }
+        string Text(CloseChoiceWindow window, string name) => window.FindControl<TextBlock>(name)!.Text ?? "";
+        var plain = new CloseChoiceWindow(working: false);
+        var both = new CloseChoiceWindow(working: false, schedules: 2);
+        var warning = new CloseChoiceWindow(working: false, schedules: 2, asks: false);
+        Assert.DoesNotContain("scheduled", Text(plain, "Explanation"));
+        Assert.Contains("Active scheduled tasks: 2", Text(both, "Explanation"));
+        Assert.Equal(Text(plain, "Heading"), Text(both, "Heading"));
+        Assert.Equal("Scheduled tasks need Skyreach", Text(warning, "Heading"));
+        Assert.StartsWith("Active scheduled tasks: 2", Text(warning, "Explanation"));
         return Task.CompletedTask;
     });
 }

@@ -1,0 +1,41 @@
+# Loaded only by DSH. Keep profile data inside DSH and let its own provider
+# resolve credential references. Never mount the desktop profile or evaluate
+# any of its expressions. ACP's own provider definitions take precedence.
+- id: llm-pi-ai
+  config: !!js |
+    (() => {
+      const fs = process.getBuiltinModule('node:fs')
+      const yaml = process.getBuiltinModule('node:module').createRequire(process.argv[1])('yaml')
+      function providers(...path) {
+        const file = dshHomePath(...path, 'cordis.patch.yml')
+        if (!fs.existsSync(file)) return {}
+        const doc = yaml.parseDocument(fs.readFileSync(file, 'utf8'), { prettyErrors: false })
+        if (doc.errors.length || !yaml.isSeq(doc.contents)) return {}
+        const row = doc.contents.items.findLast(item => yaml.isMap(item) && item.get('id') === 'llm-pi-ai')
+        if (!row || row.get('disabled') || (row.has('name') && row.get('name') !== '@deepseek-ai/dsh-llm-pi-ai')) return {}
+        const routes = row.getIn(['config', 'providers'])
+        if (!yaml.isMap(routes)) return {}
+        // Retain already configured native ACP/home routes. Only desktop imports
+        // need projection. A route requiring custom headers cannot be imported safely.
+        if (path[1] !== 'desktop') return routes.toJS(doc, {maxAliasCount: 0})
+        const fields = ['apiKeyEnv', 'displayName', 'api', 'baseURL', 'models', 'modelOverrides', 'compat',
+                        'defaultContextWindow', 'defaultMaxTokens']
+        const result = []
+        for (const {key, value} of routes.items) {
+          if (!yaml.isMap(value) || typeof key?.value !== 'string' || value.has('headers') || value.has('apiKey')) continue
+          let literal = true
+          yaml.visit(value, (_, node) => {
+            if (node?.tag || yaml.isAlias(node) || node?.value === '__jsExpr') literal = false
+          })
+          if (!literal) continue
+          const route = {}
+          for (const field of fields) {
+            const node = value.get(field, true)
+            if (node) route[field] = node.toJS(doc, {maxAliasCount: 0})
+          }
+          result.push([key.value, route])
+        }
+        return Object.fromEntries(result)
+      }
+      return {providers: {...providers('profiles', 'desktop'), ...providers('profiles', 'acp'), ...providers()}}
+    })()

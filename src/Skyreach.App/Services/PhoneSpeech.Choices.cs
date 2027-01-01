@@ -65,6 +65,7 @@ internal sealed partial class PhoneSpeech
                     break;
                 default: return "bad_message";
             }
+            var onPhone = _vm.ReadingOnPhone;
             _host.Store.Update(settings =>
             {
                 var saved = settings.AudioChoices;
@@ -77,9 +78,13 @@ internal sealed partial class PhoneSpeech
                         saved.FreeOnVirtual = false;
                         break;
                     case "virtual":
+                        // The replies stay where they are read now.
+                        if (flag == true) saved.PhoneOutputOnVirtual = onPhone;
+                        else if (saved.Virtual == true) saved.KeepOutput();
                         saved.Device = _device;
                         saved.IPhone = true;
                         saved.Virtual = flag;
+                        saved.ResumeVirtual = false;
                         if (flag == true) saved.FreeOnVirtual = true;
                         break;
                     case "free":

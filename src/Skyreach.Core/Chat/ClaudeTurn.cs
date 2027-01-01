@@ -21,6 +21,7 @@ internal interface IClaudeListener
     /// <summary>The number of things that run in the background changed.</summary>
     void BackgroundChanged();
     void Compacted(string chat);
+    void ReportUsage(string chat, ApiUsage usage, string? key) { }
     /// <summary>The process begins another turn.</summary>
     void Begins();
     /// <summary>Claude writes again after a complete answer: to a message that was added, or by itself about something that ran in the background.</summary>
@@ -80,7 +81,9 @@ internal sealed class ClaudeTurn(string id, IClaudeListener listener, string sen
     {
         _before = _message;
         _firstWork = null;
-        _calls.Clear();
+        // An addressed correction still belongs to the previous bubble. Discard its other output.
+        foreach (var (key, call) in _calls)
+            if (!CodexPresentation.IsCorrection(call.Tool, call.Input)) _calls.Remove(key);
         _text.Clear();
     }
 
@@ -94,10 +97,13 @@ internal sealed class ClaudeTurn(string id, IClaudeListener listener, string sen
         return Finished && _background == 0;
     }
 
+    private readonly ApiUsageTracker _usage = new();
+
     private void Read(JsonElement row)
     {
         if (row.Str("session_id") is { Length: > 0 } session && session != id) throw new ClaudeError(ClaudeCodeBackend.Changed);
         if (_order.IsEarlier(row)) return;
+        if (_usage.Claude(row, out var key) is { } usage) listener.ReportUsage(id, usage, key);
         Context = ContextOf(row) ?? Context;
         CacheLasts = CacheLife.OfClaude(row) ?? CacheLasts;
         // A subagent works for the answer, but does not write it.
@@ -209,10 +215,13 @@ internal sealed class ClaudeTurn(string id, IClaudeListener listener, string sen
         if (message.Str("model") is { Length: > 0 } model && model != "<synthetic>") Model = model;
         foreach (var part in message.Items("content"))
             if (IsWork(part)) listener.Worked(part.Str("id"));
-        if (message.Str("id") == _before && _before.Length > 0) return;
-        if (message.Items("content").Any(IsWork)) _firstWork ??= message.Str("id");
+        var earlier = message.Str("id") == _before && _before.Length > 0;
+        if (!earlier && message.Items("content").Any(IsWork)) _firstWork ??= message.Str("id");
         foreach (var part in message.Items("content"))
             if (part.Str("type") == "tool_use" && part.Str("name").StartsWith(ToolPrefix, StringComparison.Ordinal))
-                _calls[part.Str("id")] = OnDemandTools.Unwrap(part.Str("name")[ToolPrefix.Length..], part.Prop("input").Clone());
+            {
+                var call = OnDemandTools.Unwrap(part.Str("name")[ToolPrefix.Length..], part.Prop("input").Clone());
+                if (!earlier || CodexPresentation.IsCorrection(call.Tool, call.Args)) _calls[part.Str("id")] = call;
+            }
     }
 }

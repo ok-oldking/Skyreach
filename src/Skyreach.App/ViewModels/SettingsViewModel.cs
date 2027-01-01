@@ -72,19 +72,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             {
                 Save(s => s.SideChatModels[p.App] = c);
                 host.ApplySideModels();
-            }, side: true)
-            {
-                ReadPermission = id => S.SidePermissions.GetValueOrDefault(p.App)?.GetValueOrDefault(id) ?? new(),
-                WritePermission = (id, value) =>
-                {
-                    Save(s =>
-                    {
-                        if (!s.SidePermissions.TryGetValue(p.App, out var models)) s.SidePermissions[p.App] = models = new();
-                        models[id] = value;
-                    });
-                    host.ApplySideModels();
-                }
-            })).ToList();
+            }, side: true))).ToList();
         WindowsVoices = host.Platform.SystemVoices.Select(v => new Choice(v.Id, $"{v.Device} · {v.Language}")).ToList();
         _applyTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(600) };
         _applyTimer.Tick += (_, _) =>
@@ -109,11 +97,14 @@ public sealed partial class SettingsViewModel : ObservableObject
     public void SetTasksPageOpen(bool open)
     {
         if (open) ShowSchedules();
+        _mergesShown = open;
+        if (open) ShowMerges();
     }
 
     public IReadOnlyList<Choice> Languages { get; } =
         [new("", T("Follow Windows")), new("en", "English"), new("zh", "简体中文")];
-    public IReadOnlyList<Choice> CloseActions { get; } =
+    public IReadOnlyList<Choice> CloseActions { get; private set; } = CloseOptions();
+    private static Choice[] CloseOptions() =>
         [new("ask", T("Ask every time")), new("hide", T("Hide to tray")), new("quit", T("Quit Skyreach"))];
     public IReadOnlyList<Choice> PetIdleModes { get; } =
         [new("always", T("Always animate")), new("timed", T("Animate for a while, then rest")), new("never", T("Stay still"))];
@@ -122,6 +113,14 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         if (_loading) return;
         Save(s => s.PreferQuota = value);
+        _host.RefreshChatSettings();
+    }
+
+    [ObservableProperty] private bool _approveSafeCommands;
+    partial void OnApproveSafeCommandsChanged(bool value)
+    {
+        if (_loading) return;
+        Save(s => s.ApproveSafeCommands = value);
         _host.RefreshChatSettings();
     }
 
@@ -134,13 +133,12 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         Core.Chat.TaskConfirmation.Immediate => T("All tasks are dispatched right away without a confirmation card or countdown."),
         Core.Chat.TaskConfirmation.Always => T("Every project task pauses on a confirmation card until you click Send or confirm in chat."),
-        _ => T("Simple fixes and lookups start immediately; medium tasks wait {0} seconds; larger or ambiguous tasks wait for your confirmation.", TaskCountdownSeconds)
+        _ => T("Risky, unclear or incomplete tasks wait for you. Tasks that more details would help wait {1} seconds, and clear, safe ones {0} seconds, whatever their size. Only a very clear task whose agent or chat you named starts at once.", TaskCountdownSeconds, Math.Max(TaskCountdownSeconds, Core.Chat.TaskConfirmation.ExtendedCountdown))
     };
 
     public ObservableCollection<PetChoice> Pets { get; } = [];
     public ObservableCollection<Choice> SpeechModelChoices { get; } = [];
     [ObservableProperty] private IReadOnlyList<Choice> _speechSources = [];
-    public ObservableCollection<Choice> Microphones { get; } = [];
 
     public string Version => typeof(SettingsViewModel).Assembly.GetName().Version?.ToString(3) ?? "";
     public string VersionLabel => T("Version {0}", Version);
@@ -161,7 +159,6 @@ public sealed partial class SettingsViewModel : ObservableObject
     public bool UseDirectAudio { get => S.SttBackend == "codex"; set { if (value) SelectInput("codex"); } }
     public bool UseSherpaInput { get => S.SttBackend == "sherpa"; set { if (value) SelectInput("sherpa"); } }
     [ObservableProperty] private Choice? _speechModel;
-    [ObservableProperty] private Choice? _microphone;
     [ObservableProperty] private Choice? _speechSource;
     [ObservableProperty] private bool _speechModelInstalled;
     [ObservableProperty] [NotifyCanExecuteChangedFor(nameof(DownloadSpeechModelCommand), nameof(DeleteSpeechModelCommand))]
@@ -200,15 +197,16 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private bool _kokoroInstalled;
     [ObservableProperty] private bool _isDownloadingKokoro;
     [ObservableProperty] private double _kokoroDownloadPercent;
-    private bool _testingVoice;
+    private CancellationTokenSource? _voiceTest;
+    private bool _testingVoice => _voiceTest != null;
     /// <summary>The test of the voice in use was played to its end.</summary>
     [ObservableProperty] private bool _voicePlayed;
     /// <summary>End a test that is still playing.</summary>
     public void StopVoiceTest()
     {
-        if (!_testingVoice) return;
-        _testingVoice = false;
-        _host.Voice.Reset();
+        if (_voiceTest is not { } test) return;
+        _voiceTest = null;
+        test.Cancel();
         RefreshVoiceStatus();
     }
     [ObservableProperty] private string _voiceStatus = "";
@@ -238,6 +236,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             HotkeyError = T("“{0}” and “{1}” use the same key. Change one of them.", T("Hold to talk"), T("Free mic"));
         FreeMicHeadphones = S.FreeMicHeadphones;
         FreeMicMinLevel = S.FreeMicMinLevel;
+        AllowSideChats = S.AllowSideChats;
         CompactAt = S.CompactChatAt / 1000d;
         IsElevated = _host.Platform.Desktop.IsElevated;
         ShowChatAgent();
@@ -246,16 +245,16 @@ public sealed partial class SettingsViewModel : ObservableObject
         LoadSpeechModels();
         LoadSpeechSource();
         _host.SpeechDownload.Changed += OnSpeechDownloadChanged;
-        LoadMicrophones();
         WindowsVoice = WindowsVoices.FirstOrDefault(v => v.Value == _host.WindowsVoice?.Id);
         LoadKokoroSpeakers();
         _host.KokoroDownload.Changed += OnKokoroDownloadChanged;
         _host.AudioCppDownload.Changed += OnAudioCppDownloadChanged;
         _host.AudioCppVoiceDownload.Changed += OnAudioCppDownloadChanged;
         _host.AudioCppAlignerDownload.Changed += OnAudioCppDownloadChanged;
-        _host.Voice.Completed += OnVoiceCompleted;
         _host.Guide.Changed += OnGuideChanged;
+        Instance.LanguageChanged += RefreshProductLabels;
         _host.Agents.Schedules.Changed += OnSchedulesChanged;
+        _host.Agents.Changed += OnMergesChanged;
         ShowSchedules();
         _host.ConnectionChanged += OnConnectionChanged;
         ShowAudioCpp();
@@ -370,11 +369,12 @@ public sealed partial class SettingsViewModel : ObservableObject
         _host.AudioCppDownload.Changed -= OnAudioCppDownloadChanged;
         _host.AudioCppVoiceDownload.Changed -= OnAudioCppDownloadChanged;
         _host.AudioCppAlignerDownload.Changed -= OnAudioCppDownloadChanged;
-        _host.Voice.Completed -= OnVoiceCompleted;
+        StopVoiceTest();
         _host.Guide.Changed -= OnGuideChanged;
+        Instance.LanguageChanged -= RefreshProductLabels;
         _host.Agents.Schedules.Changed -= OnSchedulesChanged;
-        // The window has no question to ask when it closes, so what was written there is not lost.
-        if (GuideEdited) SaveGuide();
+        _host.Agents.Changed -= OnMergesChanged;
+        if (GuideEdited) _host.PreferenceDraft = Draft();
         _host.ConnectionChanged -= OnConnectionChanged;
         _applyTimer.Stop();
     }
@@ -432,6 +432,27 @@ public sealed partial class SettingsViewModel : ObservableObject
         ShowLanguage();
     }
 
+    private void RefreshProductLabels()
+    {
+        var loading = _loading;
+        _loading = true;
+        try
+        {
+            CloseActions = CloseOptions();
+            OnPropertyChanged(nameof(CloseActions));
+            CloseAction = CloseActions.FirstOrDefault(c => c.Value == S.CloseAction) ?? CloseActions[0];
+            OnPropertyChanged(nameof(ConnectionHelp));
+            ShowSchedules();
+            foreach (var item in Schedules) item.Editor?.RefreshKinds();
+            ShowFolder();
+            ShowPhones();
+            ShowGuide();
+            UpdateStatus = Retranslate(Updates.Status);
+            DriverHint = Retranslate(DriverHint);
+        }
+        finally { _loading = loading; }
+    }
+
     private void ShowLanguage()
     {
         var loading = _loading;
@@ -443,6 +464,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             LoadKokoroSpeakers();
             LoadTaskConfirmations();
             ShowSchedules();
+            if (_mergesShown) ShowMerges();
         }
         finally { _loading = loading; }
         foreach (var agent in Agents) agent.Translate();
@@ -478,9 +500,10 @@ public sealed partial class SettingsViewModel : ObservableObject
     private void LoadTaskConfirmations()
     {
         PreferQuota = S.PreferQuota;
+        ApproveSafeCommands = S.ApproveSafeCommands;
         TaskConfirmations =
         [
-            new(Core.Chat.TaskConfirmation.Smart, T("Smart · Confirm larger tasks (default)")),
+            new(Core.Chat.TaskConfirmation.Smart, T("Smart · Decide by risk and clarity (default)")),
             new(Core.Chat.TaskConfirmation.Immediate, T("Always send immediately")),
             new(Core.Chat.TaskConfirmation.Always, T("Always confirm"))
         ];
@@ -513,7 +536,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         if (_loading) return;
         if (_host.Platform.Hotkeys.Conflict(value, other))
         {
-            var error = T("{0} is already used for “{1}”. One key cannot do both, so the shortcut was not changed.", value, T(otherName));
+            var error = T("{0} is already used for “{1}”. One key cannot do both, so the shortcut was not changed.", HotkeyLabel.Of(value), T(otherName));
             // The box has to take the new text before it can go back to the old one.
             Dispatcher.UIThread.Post(() =>
             {
@@ -586,7 +609,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         // Free mic and a recording tell the level themselves.
         if (!_host.PcAudio || !_levelTimer.IsEnabled || _host.FreeMic.IsRunning || _host.Dictation.IsRecording) { StopMeasuring(); return; }
-        if (MicPanel.Pending || (MicPanel.UseIPhone && !MicPanel.Ready)) { StopMeasuring(); return; }
+        if (MicPanel.Waiting) { StopMeasuring(); return; }
         if (_measuring && _measuredDevice != _host.RecordingInput) StopMeasuring();
         if (_measuring) return;
         _measuring = true;
@@ -604,17 +627,9 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     public VirtualMicPanel MicPanel => _host.MicPanel;
     public bool HasVirtualMic => _host.VirtualMic != null;
-    [ObservableProperty] private string _virtualMicAction = "";
     [ObservableProperty] private string _virtualMicStatus = "";
     [ObservableProperty] private bool _canToggleVirtualMic;
     [ObservableProperty] private bool _canCompareVirtualMic;
-
-    [RelayCommand]
-    private void ToggleVirtualMic()
-    {
-        MicPanel.Toggle();
-        ShowVirtualMic();
-    }
 
     [RelayCommand]
     private void CompareVirtualMic()
@@ -626,8 +641,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     private void ShowVirtualMic()
     {
         if (_host.VirtualMic is not { } mic) return;
-        VirtualMicAction = MicPanel.ActionText;
-        CanToggleVirtualMic = MicPanel.Active || !MicPanel.Installing;
+        CanToggleVirtualMic = MicPanel.Idle && !MicPanel.Installing;
         CanCompareVirtualMic = mic.Ready && !mic.Measuring;
         VirtualMicStatus = MicPanel.Source + " · " + (mic.Measuring ? T("Measuring locally… No audio is saved.")
             : mic.Ready && mic.Result is { } levels ? T("Input {0:F1} · Speaker mix {1:F1} · CABLE Output {2:F1} dBFS", levels.InputDb, levels.SpeakerDb, levels.CableDb)
@@ -650,34 +664,12 @@ public sealed partial class SettingsViewModel : ObservableObject
         MicError = UserErrors.Explain(error);
         // It may be plugged in or allowed meanwhile.
         if (DateTime.UtcNow < _nextTry) return;
-        LoadMicrophones();
         StopMeasuring();
         Measure();
     }
 
-    private void LoadMicrophones()
-    {
-        var loading = _loading;
-        _loading = true;
-        try
-        {
-            var names = _host.Dictation.InputDevices();
-            var choices = names.Select(name => new Choice(name, name)).Prepend(new("", T("Windows default"))).ToList();
-            if (S.SttInputDevice.Length > 0 && !names.Contains(S.SttInputDevice)) choices.Add(new(S.SttInputDevice, T("{0} (not connected)", S.SttInputDevice)));
-            // An open list stays open when nothing changed.
-            if (!choices.SequenceEqual(Microphones))
-            {
-                Microphones.Clear();
-                foreach (var choice in choices) Microphones.Add(choice);
-            }
-            Microphone = Microphones.First(m => m.Value == S.SttInputDevice);
-        }
-        finally { _loading = loading; }
-    }
-
     private void OnMicrophoneMoved()
     {
-        LoadMicrophones();
         StopMeasuring();
         ShowMicLevel();
     }
@@ -693,15 +685,6 @@ public sealed partial class SettingsViewModel : ObservableObject
     partial void OnSpeechSourceChanged(Choice? value)
     {
         if (value is not null && value.Value != _host.SpeechDownloadSource) Save(s => s.SttDownloadSource = value.Value);
-    }
-    partial void OnMicrophoneChanged(Choice? value)
-    {
-        if (value is null) return;
-        Save(s => s.SttInputDevice = value.Value);
-        if (_loading && value.Value == _measuredDevice || !_levelTimer.IsEnabled) return;
-        StopMeasuring();
-        ShowMicLevel();
-        MicrophoneWatch.Refresh();
     }
     private void SelectInput(string backend)
     {
@@ -721,7 +704,8 @@ public sealed partial class SettingsViewModel : ObservableObject
     private void SelectReader(string backend)
     {
         if (_loading || backend == S.ReadingMethod) return;
-        _testingVoice = VoicePlayed = false;
+        StopVoiceTest();
+        VoicePlayed = false;
         Save(s => s.ReadingMethod = backend);
         _host.ApplyVoiceSettings();
         ShowReader();
@@ -849,33 +833,40 @@ public sealed partial class SettingsViewModel : ObservableObject
         _loading = false;
     }
 
-    [RelayCommand]
-    private void TestVoice()
+    [RelayCommand(AllowConcurrentExecutions = true)]
+    private async Task TestVoice()
     {
+        StopVoiceTest();
+        VoicePlayed = false;
+        var phone = _host.PhoneAudio;
+        var problem = phone != null ? phone.PreviewProblem
+            : _host.Voice.IsPlaying ? "Wait for playback to finish before testing the voice."
+            : _host.Dictation.IsRecording || _host.Platform.Audio.Paused ? "Wait for recording to finish before testing the voice."
+            : null;
+        if (problem != null) { VoiceStatus = T(problem); return; }
+
+        if (UseAudioCpp) ChooseShownVoice();
         _applyTimer.Stop();
         _host.ApplySettings();
         if (!_host.HasLocalReader) { RefreshVoiceStatus(); return; }
-        if (UseAudioCpp) ChooseShownVoice();
-        VoiceStatus = UseAudioCpp || UseGptSovits ? T("Loading the voice model… the first time can take a minute.") : "";
-        _host.Voice.Reset();
-        VoicePlayed = false;
-        _testingVoice = true;
         const string sample = "Hello! This is how Skyreach will read replies to you.";
         var preview = UseWindowsVoice ? _host.WindowsVoice?.Language.Split('-')[0] switch
         {
-            "en" => sample,
-            "zh" => "你好！Skyreach 会用这个声音为你朗读回复。",
+            "en" => Core.Localization.ProductName.Label(sample),
+            "zh" => Core.Localization.ProductName.Label("你好！Skyreach 会用这个声音为你朗读回复。"),
             _ => T(sample),
         } : UseSherpaVoice ? "你好！现在可以用中文和 English 朗读回复。" : T(sample);
-        _host.Voice.Announce(preview);
-    }
-
-    private void OnVoiceCompleted(bool success, string message) => Dispatcher.UIThread.Post(() =>
-    {
-        if (!_testingVoice) return;
-        _testingVoice = false;
+        // Allow audio.cpp's ten-minute cold start, but also bound a stalled output or server.
+        using var test = new CancellationTokenSource(TimeSpan.FromMinutes(12));
+        _voiceTest = test;
+        VoiceStatus = UseAudioCpp || UseGptSovits ? T("Loading the voice model… the first time can take a minute.") : "";
+        var (success, message) = await (phone != null ? phone.PreviewAsync(preview, test.Token)
+            : _host.Voice.PreviewAsync(preview, test.Token));
+        if (_voiceTest != test) return;
+        _voiceTest = null;
+        if (test.IsCancellationRequested) { VoiceStatus = T("The voice test timed out. Try again."); return; }
         VoicePlayed = success;
         if (success) RefreshVoiceStatus();
         else VoiceStatus = UserErrors.Explain(message);
-    });
+    }
 }

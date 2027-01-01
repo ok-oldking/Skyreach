@@ -20,6 +20,17 @@ public sealed record AgentLimits(string App, IReadOnlyList<UsageLimit> Limits, D
     // Keep just one previous sample alongside the reading, even across concurrent cache refreshes.
     internal AgentLimits? Previous { get; init; }
 
+    /// <summary>What the user can redeem by hand, or null when the provider does not tell.</summary>
+    public ManualResets? ManualResets { get; init; }
+
+    /// <summary>
+    /// A manual reset would help now: the account has one, and the 5-hour or the weekly limit is used up, or one is about to expire. A limit whose window has
+    /// started again since, or one for a single model, does not count.
+    /// </summary>
+    /// <param name="retry">The user goes on with an attempt that they confirmed on current numbers, so the last ones count also when no new ones came.</param>
+    public bool CanUseReset(DateTime now, bool retry = false) => ManualResets is { Available: > 0 } resets && (Problem.Length == 0 || retry) &&
+        (resets.Expiring(now) != null || Limits.Any(l => l is { Group: "", Minutes: 5 * 60 or 7 * 24 * 60, Left: <= 0 } && (l.Resets == null || l.Resets > now)));
+
     internal static string? Family(string? model) => model == null ? null :
         new[] { "Gemini", "Claude", "GPT" }.FirstOrDefault(f => model.Contains(f, StringComparison.OrdinalIgnoreCase));
 
@@ -46,10 +57,23 @@ public sealed class UsageLimits : IAsyncDisposable
     private static readonly TimeSpan Minimum = TimeSpan.FromMinutes(1);
     internal static readonly TimeSpan Fresh = TimeSpan.FromMinutes(5);
     public static IReadOnlyList<(string App, string Name)> Agents =>
-        [.. CodexAccounts.All.Select(a => (a.App, a.Name)), ("claude", "Claude Code"), (AntigravityStore.App, "Antigravity")];
+        ChatProviders.All.Select(p => (p.App, p.Name)).ToArray();
 
-    private readonly IReadOnlyDictionary<string, Func<CancellationToken, Task<IReadOnlyList<UsageLimit>>>> _readers;
+    // Unmetered routes can cost money. A missing meter is different from a temporarily failed reading.
+    internal static bool ReportsUsage(string app) => app != Dsh.DshBackend.Id && CodexAccounts.Of(app)?.ReportsUsage != false;
+
+    private sealed record Reading(IReadOnlyList<UsageLimit> Limits, ManualResets? Resets = null);
+
+    private readonly IReadOnlyDictionary<string, Func<CancellationToken, Task<Reading>>> _readers;
     private readonly ConcurrentDictionary<string, AgentLimits> _known = new();
+    // A short, in-memory history for comparing the work done between readings.
+    // Do not retain manual reset details or collect any additional usage data.
+    internal sealed record Sample(DateTime Started, DateTime Ended, IReadOnlyList<UsageLimit> Limits);
+    private readonly Dictionary<string, Queue<Sample>> _recent = [];
+    internal Sample[] Recent(string app)
+    {
+        lock (_gate) return _recent.TryGetValue(app, out var reads) ? reads.ToArray() : [];
+    }
     private readonly Dictionary<string, Task<AgentLimits>> _running = [];
     private readonly CancellationTokenSource _stop = new();
     private readonly Dictionary<string, DateTime> _retryAfter = [];
@@ -61,26 +85,57 @@ public sealed class UsageLimits : IAsyncDisposable
     public UsageLimits(Func<CancellationToken, Task<JsonElement>> codex) : this((_, token) => codex(token)) { }
 
     /// <param name="codex">Asks a Codex account ("codex" or "codex@id") over its connection.</param>
-    public UsageLimits(Func<string, CancellationToken, Task<JsonElement>> codex) : this(BuildReaders(codex)) { }
+    /// <param name="resets">The same with the details of its manual resets. Only used for an account that has some.</param>
+    public UsageLimits(Func<string, CancellationToken, Task<JsonElement>> codex, Func<string, CancellationToken, Task<JsonElement>>? resets = null) => _readers = BuildReaders(codex, resets);
 
-    private static Dictionary<string, Func<CancellationToken, Task<IReadOnlyList<UsageLimit>>>> BuildReaders(Func<string, CancellationToken, Task<JsonElement>> codex)
+    private static Dictionary<string, Func<CancellationToken, Task<Reading>>> BuildReaders(Func<string, CancellationToken, Task<JsonElement>> codex, Func<string, CancellationToken, Task<JsonElement>>? resets)
     {
-        var readers = new Dictionary<string, Func<CancellationToken, Task<IReadOnlyList<UsageLimit>>>>
+        var readers = new Dictionary<string, Func<CancellationToken, Task<Reading>>>
         {
-            ["claude"] = async token => OfClaude(await ClaudeCli.UsageAsync(ClaudeCli.Find() ?? throw new AgentError(NotInstalled), token)),
-            [AntigravityStore.App] = async token => OfAntigravity(await AntigravityCli.UsageAsync(token))
+            [AntigravityStore.App] = async token => new(OfAntigravity(await AntigravityCli.UsageAsync(token)))
         };
+        foreach (var account in ClaudeAccounts.All)
+        {
+            var current = account;
+            readers[current.App] = async token =>
+            {
+                if (!ClaudeAccounts.Exists(current)) throw new AgentError(ClaudeAccounts.Missing(current.App));
+                return new(OfClaude(await ClaudeCli.UsageAsync(ClaudeCli.Find() ?? throw new AgentError(NotInstalled), token, current)));
+            };
+        }
         foreach (var account in CodexAccounts.All)
         {
             var current = account;
             readers[current.App] = current.ReportsUsage
-                ? async token => OfCodex(await codex(current.App, token))
-                : _ => Task.FromResult<IReadOnlyList<UsageLimit>>([]);
+                ? async token =>
+                {
+                    var answer = await codex(current.App, token);
+                    return new(OfCodex(answer), await WithDetailsAsync(ManualResets.Of(answer), resets, current.App, token));
+                }
+                : _ => Task.FromResult(new Reading([]));
         }
         return readers;
     }
 
-    internal UsageLimits(IReadOnlyDictionary<string, Func<CancellationToken, Task<IReadOnlyList<UsageLimit>>>> readers) => _readers = readers;
+    /// <summary>When each reset expires. The limits do not wait long for it and also count without it.</summary>
+    private static async Task<ManualResets?> WithDetailsAsync(ManualResets? resets, Func<string, CancellationToken, Task<JsonElement>>? ask, string app, CancellationToken token)
+    {
+        if (resets is not { Available: > 0 } || ask == null) return resets;
+        try
+        {
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
+            limit.CancelAfter(TimeSpan.FromSeconds(15));
+            return resets with { Known = ManualResets.Of(await ask(app, limit.Token))?.Known ?? [] };
+        }
+        catch (Exception error)
+        {
+            Log.Warning($"Could not read when the manual resets of {app} expire ({error.GetType().Name}).");
+            return resets;
+        }
+    }
+
+    internal UsageLimits(IReadOnlyDictionary<string, Func<CancellationToken, Task<IReadOnlyList<UsageLimit>>>> readers) =>
+        _readers = readers.ToDictionary(r => r.Key, r => (Func<CancellationToken, Task<Reading>>)(async token => new(await r.Value(token))));
 
     /// <summary>What was read last, or null.</summary>
     public AgentLimits? Known(string app) => _known.GetValueOrDefault(app);
@@ -122,6 +177,18 @@ public sealed class UsageLimits : IAsyncDisposable
     /// <param name="again">Ask even when the last answer is recent.</param>
     public Task<AgentLimits> ReadAsync(string app, bool again = false) => ReadAsync(app, again ? TimeSpan.Zero : Fresh);
 
+    /// <summary>
+    /// Something has just changed the limits, so neither a read that began before nor the pause after a failed one counts.
+    /// </summary>
+    internal async Task<AgentLimits> ReadAnewAsync(string app)
+    {
+        Task? running;
+        lock (_gate) running = _running.GetValueOrDefault(app);
+        if (running != null) await running;
+        lock (_gate) _retryAfter.Remove(app);
+        return await ReadAsync(app, again: true);
+    }
+
     private Task<AgentLimits> ReadAsync(string app, TimeSpan age)
     {
         lock (_gate)
@@ -151,21 +218,33 @@ public sealed class UsageLimits : IAsyncDisposable
         string problem;
         try
         {
-            if (!_readers.TryGetValue(app, out var reader)) return _known[app] = new(app, [], Now(), NoLimits);
+            if (app == Dsh.DshBackend.Id) return _known[app] = new(app, [], Now(), "Quota unknown");
+            if (!_readers.TryGetValue(app, out var reader))
+                return _known[app] = new(app, [], Now(), ClaudeAccounts.IsSecondary(app) ? ClaudeAccounts.Missing(app) : NoLimits);
             using var limit = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
             limit.CancelAfter(TimeSpan.FromSeconds(40));
             limit.Token.ThrowIfCancellationRequested();
-            var limits = await reader(limit.Token);
+            var started = Now();
+            var (limits, resets) = await reader(limit.Token);
             if (limits.Count > 0)
             {
                 var previous = Known(app);
-                return _known[app] = new(app, limits, Now())
+                var current = new AgentLimits(app, limits, Now());
+                lock (_gate)
                 {
+                    if (!_recent.TryGetValue(app, out var reads)) _recent[app] = reads = new();
+                    reads.Enqueue(new(started, current.Read, limits));
+                    while (reads.Count > 32 || current.Read - reads.Peek().Ended > TimeSpan.FromHours(5)) reads.Dequeue();
+                }
+                return _known[app] = current with
+                {
+                    ManualResets = resets,
                     Previous = previous is { Limits.Count: > 0 } ? previous with { Previous = null } : null
                 };
             }
             // What was known belongs to another sign-in.
-            return _known[app] = new(app, [], Now(), NoLimits);
+            lock (_gate) _recent.Remove(app);
+            return _known[app] = new(app, [], Now(), NoLimits) { ManualResets = resets };
         }
         catch (Exception error)
         {
@@ -174,14 +253,17 @@ public sealed class UsageLimits : IAsyncDisposable
             problem = error switch
             {
                 AgentError { Message: NotInstalled or SignedOut or NoLimits } => error.Message,
+                AgentError or ClaudeError when ClaudeAccounts.IsSignedOutError(error.Message) => SignedOut,
+                AgentError or ClaudeError when ClaudeAccounts.IsMissingError(error.Message) => error.Message,
                 AgentError or ClaudeError when error.Message is AntigravityCli.Missing or ClaudeCli.Missing => NotInstalled,
                 CodexAppServerException { Refused: true } when error.Message.Contains("authentication required", StringComparison.OrdinalIgnoreCase) => NoLimits,
                 _ => Failed
             };
             if (problem == Failed && Known(app)?.Problem != Failed) Log.Warning($"Could not read the limits of {app} ({error.GetType().Name}).");
         }
+        lock (_gate) _recent.Remove(app);
         var before = problem == Failed ? _known.GetValueOrDefault(app) : null;
-        return _known[app] = new(app, before?.Limits ?? [], before?.Read ?? Now(), problem);
+        return _known[app] = new(app, before?.Limits ?? [], before?.Read ?? Now(), problem) { ManualResets = before?.ManualResets };
     }
 
     private static UsageLimit Used(string group, double minutes, double used, DateTime? resets) => new(group, (int)minutes, Math.Clamp(100 - used, 0, 100), resets);

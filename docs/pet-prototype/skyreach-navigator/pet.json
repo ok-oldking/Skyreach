@@ -1,0 +1,7 @@
+{
+  "id": "skyreach-navigator",
+  "displayName": "Skyreach",
+  "description": "A starlight jetpack cadet with a cyan flight display and a well-thumbed logbook.",
+  "spriteVersionNumber": 2,
+  "spritesheetPath": "spritesheet.webp"
+}

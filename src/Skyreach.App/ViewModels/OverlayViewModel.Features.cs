@@ -21,7 +21,8 @@ public sealed partial class OverlayViewModel
     public string AgentName => _host.ChatName;
 
     /// <summary>A message, a reply or a recording is under way, and would be lost with the chat it belongs to.</summary>
-    private bool ChatIsBusy => IsReplyPending || _stopping || _awaitingSend || FollowUp != null || _afterReply.Count > 0 || _freeTurns.Count > 0
+    private bool ChatIsBusy => (IsReplyPending || _afterReply.Count > 0) && _quotaResend == null
+        || _stopping || AwaitingSend || FollowUp != null || _freeTurns.Count > 0
         || _sendingReport != null || HasRecording || IsDictating || _moving;
 
     /// <summary>Another agent runs the main chat. The old chat was closed before.</summary>
@@ -51,14 +52,13 @@ public sealed partial class OverlayViewModel
     private void WireFeatures(ILocalChatBackend chat)
     {
         void Post(Action action) => PostFrom(chat, action);
+        if (chat is IVoiceCorrections corrections)
+            corrections.VoiceCorrected += (id, words) => Post(() => CorrectVoice(id, words));
         if (chat is IAudioChat audio)
             audio.VoicePromptUpdated += (session, prompt) => Post(() =>
             {
-                if (session == Session?.Id && IsReplyPending && !_stopping && !_ignored && _typedWithAudio != null)
-                {
+                if (session == Session?.Id && IsReplyPending && !_stopping && !_ignored && _typedWithAudio != null && OriginalPrompt == null)
                     Prompt = prompt;
-                    if (_phoneQuestion == null) SpokenMessageShown?.Invoke(false);
-                }
             });
         if (chat is IEarlySpeechChat speech)
             speech.SpeechLineReady += (line, answer) =>
@@ -67,10 +67,21 @@ public sealed partial class OverlayViewModel
                 Post(() => OnSpeechLine(line, answer, separate));
             };
         if (chat is IInterimReplyChat interim) interim.InterimReply += message => Post(() => OnInterimReply(message));
-        if (chat is ISteeringChat steering) steering.AnswerRestarted += () => Post(NextReply);
+        if (chat is ISteeringChat steering) steering.AnswerRestarted += request => Post(() =>
+        {
+            if (request.SessionId != Session?.Id) return;
+            NextReply();
+            // The following output is already for this message. SteerAsync may still be awaiting its receipt.
+            if (IsReplyPending && !_stopping && request.Stamp?.VoiceId is { } id && _joining.Remove(id, out var joining))
+            {
+                NoteDelivery(request);
+                ShowJoined(request, joining.Correction);
+            }
+        });
         if (chat is ICodexVoiceChat voice)
             voice.NativeReplyReady += reply => Post(() =>
             {
+                reply = Core.Localization.ProductName.Assistant(reply);
                 if (!_stopping && !_ignored) PhoneCodexReply?.Invoke(reply);
                 if (!_readCodexReply || _stopping || _host.PlayingBackend != "codex") return;
                 // Keep Stop available while Codex is fetching the audio.
@@ -117,6 +128,7 @@ public sealed partial class OverlayViewModel
 
     private void OnSpeechLine(string line, bool answer, bool separate)
     {
+        line = Core.Localization.ProductName.Assistant(line);
         // A local voice gets the answer through LocalVoiceUpdated, but not the messages before it.
         if (_readLocalReply && separate && !_stopping && !_ignored && !answer) _host.Voice.ReadEarlyMessage(line);
         if (!_readCodexReply || _stopping || _host.PlayingBackend != "codex") return;

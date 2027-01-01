@@ -31,6 +31,7 @@ internal sealed class TaskWorktree
     /// <summary>The state of the project that the worktree already has.</summary>
     public string Base { get; set; } = "";
     public DateTime? Integrated { get; set; }
+    public bool ReusedSinceIntegration { get; set; }
     /// <summary>Files in which conflicts were marked.</summary>
     public List<string> Marked { get; set; } = [];
     public WorkPlace Place => new(Repo, Top, Folder, Branch, Base);
@@ -40,7 +41,7 @@ internal sealed class TaskWorktree
 /// Gives tasks their own Git worktrees and brings their changes together. It works on snapshots: commits that no branch has, kept under refs/skyreach. So it needs
 /// no commit of the user or the agent, sees uncommitted work as well, and never changes a branch or the index of the project.
 /// </summary>
-internal sealed class RepoWorktrees
+internal sealed partial class RepoWorktrees
 {
     internal const string Holder = ".skyreach-worktrees";
     private static readonly TimeSpan GitLimit = TimeSpan.FromMinutes(5);
@@ -65,9 +66,50 @@ internal sealed class RepoWorktrees
     /// <summary>Held while something decides about a repository's checkouts, takes a snapshot of them or writes into them.</summary>
     public SemaphoreSlim Gate(string repo) => _repos.GetOrAdd(repo, _ => new(1));
 
+    internal TaskWorktree[] IntegratedWorktrees()
+    {
+        lock (_gate) return _known.Where(w => w is { Integrated: not null, ReusedSinceIntegration: false }).ToArray();
+    }
+
+    internal bool StillRegistered(TaskWorktree work)
+    {
+        var matches = SavedFile.Read<List<TaskWorktree>>(_path)?.Where(w =>
+            string.Equals(w.Top, work.Top, StringComparison.OrdinalIgnoreCase) || w.Id == work.Id).ToArray();
+        return matches is [{ ReusedSinceIntegration: false, Marked.Count: 0 } saved] && saved.Id == work.Id &&
+            saved.Integrated == work.Integrated && saved.Place == work.Place && saved.ProjectTop == work.ProjectTop && saved.Project == work.Project;
+    }
+
+    /// <summary>The task's commits are in the project now.</summary>
+    internal void Integrated(string top, string commit)
+    {
+        lock (_gate)
+        {
+            if (Of(top) is not { } work) return;
+            (work.Base, work.Integrated, work.ReusedSinceIntegration) = (commit, DateTime.UtcNow, false);
+            Save();
+        }
+    }
+
+    // Completion of an earlier integration says nothing about a new turn, even if it fails.
+    internal void Reusing(TaskWorktree work)
+    {
+        lock (_gate)
+        {
+            if (work.Integrated == null || work.ReusedSinceIntegration) return;
+            work.ReusedSinceIntegration = true;
+            Save();
+        }
+    }
+
     public TaskWorktree? Of(string folder)
     {
         lock (_gate) return folder.Length == 0 ? null : _known.LastOrDefault(w => IsUnder(folder, w.Top));
+    }
+
+    /// <summary>The worktree that was made for this task, if it is still there.</summary>
+    public WorkPlace? MadeFor(string id)
+    {
+        lock (_gate) return _known.FirstOrDefault(w => w.Id == id && Directory.Exists(w.Top))?.Place;
     }
 
     /// <summary>The project of a folder. For the user, a chat in a worktree belongs to the project it was made for.</summary>
@@ -155,8 +197,16 @@ internal sealed class RepoWorktrees
         (await MustAsync(top, token, "-c", "user.name=Skyreach", "-c", "user.email=skyreach@localhost", "commit-tree", tree, "-p", parent, "-m", "Skyreach snapshot")).Trim();
 
     /// <summary>A new worktree on its own branch, with the project as it is in <paramref name="start"/> or now, and what is not committed there. Call it inside the <see cref="Gate"/>.</summary>
-    public async Task<TaskWorktree> CreateAsync(Repository repo, string id, string project, string? start, CancellationToken token)
+    /// <param name="committed">Only takes what is committed. It gets the new worktree and the commit, and saves them, or the worktree is taken back.</param>
+    /// <param name="upstream">The commit that the worktree has to have, or "". See <see cref="SyncAsync"/>.</param>
+    public async Task<TaskWorktree> CreateAsync(Repository repo, string id, string project, string? start, CancellationToken token, Func<TaskWorktree, string, bool>? committed = null, string upstream = "")
     {
+        // A running task can have updated the branch itself, so what was there when it started is too old.
+        if (committed != null || start != null && upstream.Length > 0 && !await BranchMerges.HasAsync(repo.Top, upstream, start, token))
+        {
+            var head = (await MustAsync(repo.Top, token, "rev-parse", "HEAD")).Trim();
+            start = await CommitAsync(repo.Top, (await MustAsync(repo.Top, token, "rev-parse", head + "^{tree}")).Trim(), head, token);
+        }
         start ??= (await SnapshotAsync(repo.Top, "base/" + id, token)).Commit;
         await MustAsync(repo.Top, token, "update-ref", "refs/skyreach/base/" + id, start);
         var branch = "skyreach/" + id;
@@ -182,10 +232,12 @@ internal sealed class RepoWorktrees
         if (top.Length == 0) throw new AgentError("Git could not create a worktree. " + Short(problem));
         try
         {
+            if (upstream.Length > 0 && !await BranchMerges.HasAsync(top, upstream, "HEAD", token)) throw new AgentError("The new worktree does not have the latest commit of its upstream.");
             await ApplyAsync(top, start + "^1", start, token);
             var folder = Path.Combine(top, Path.GetRelativePath(repo.Top, project) is var inside and not "." ? inside : "");
             Directory.CreateDirectory(folder);
             var worktree = new TaskWorktree { Id = id, Repo = repo.Common, Project = project, ProjectTop = repo.Top, Top = top, Folder = Path.TrimEndingDirectorySeparator(folder), Branch = branch, Base = start };
+            if (committed != null && !committed(worktree, (await MustAsync(top, token, "rev-parse", "HEAD")).Trim())) throw new AgentError("Skyreach could not save the new worktree.");
             lock (_gate) _known.Add(worktree);
             Save();
             Log.Info($"Created a worktree for task {id}");
@@ -220,6 +272,7 @@ internal sealed class RepoWorktrees
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return Failed("Another Skyreach is integrating into this repository. Try again later."); }
         using (lockFile)
         {
+            Reusing(work);
             var gate = Gate(work.Repo);
             Snapshot? theirs = null;
             for (var attempt = 0; attempt < 3; attempt++)
@@ -265,7 +318,7 @@ internal sealed class RepoWorktrees
                     if ((await SnapshotAsync(work.ProjectTop, "project/" + work.Id, token)).Tree != ours.Tree) continue;
                     step("applying");
                     var files = await ApplyAsync(work.ProjectTop, ours.Commit, theirs.Commit, default);
-                    (work.Base, work.Integrated) = (theirs.Commit, DateTime.UtcNow);
+                    (work.Base, work.Integrated, work.ReusedSinceIntegration) = (theirs.Commit, DateTime.UtcNow, false);
                     Save();
                     var commits = (await GitAsync(work.Top, default, "rev-list", "--count", work.Branch, "--not", "--exclude=" + work.Branch, "--branches")).Output.Trim();
                     return new(true, $"The combined changes passed \"{verify}\" and are now in {work.ProjectTop}. They are not committed there, and nothing was pushed. Changed files: {List(files)}." +
@@ -349,7 +402,7 @@ internal sealed class RepoWorktrees
     }
 
     /// <summary>It is never cut short, because that would leave half of a change.</summary>
-    private static async Task WriteAsync(string top, IReadOnlyList<string> delete, IReadOnlyList<string> write, string source)
+    internal static async Task WriteAsync(string top, IReadOnlyList<string> delete, IReadOnlyList<string> write, string source)
     {
         foreach (var file in delete)
         {
@@ -364,8 +417,18 @@ internal sealed class RepoWorktrees
             await MustWithAsync(top, default, null, string.Join('\0', write), "--literal-pathspecs", "-c", "core.longpaths=true", "restore", "--source=" + source, "--worktree", "--pathspec-from-file=-", "--pathspec-file-nul");
     }
 
+    [System.Text.RegularExpressions.GeneratedRegex(@"^\s*Failed ([\w.+]+).* \[[^\]\n]*\d m?s\]\s*$", System.Text.RegularExpressions.RegexOptions.Multiline)] private static partial System.Text.RegularExpressions.Regex FailedTest();
+
+    /// <summary>The names of the tests that "dotnet test" calls failed, without their arguments. Several projects at once print them long before the end.</summary>
+    internal static string FailedTests(string output)
+    {
+        var names = FailedTest().Matches(output).Select(m => m.Groups[1].Value).Distinct().ToList();
+        return string.Join(", ", names.Take(10)) + (names.Count > 10 ? $" and {names.Count - 10} more" : "");
+    }
+
     /// <summary>Runs the project's own check, such as its tests, and returns the end of what it printed.</summary>
-    private static async Task<(bool Passed, string Output)> VerifyAsync(string folder, string command, CancellationToken token)
+    /// <param name="printed">Gets each line while the check runs.</param>
+    internal static async Task<(bool Passed, string Output)> VerifyAsync(string folder, string command, CancellationToken token, Action<string>? printed = null)
     {
         string? script = null;
         try
@@ -385,12 +448,19 @@ internal sealed class RepoWorktrees
             try
             {
                 process.StandardInput.Close();
-                var (output, errors) = (process.StandardOutput.ReadToEndAsync(stop.Token), process.StandardError.ReadToEndAsync(stop.Token));
+                var (output, errors) = (CheckOutput.ReadAsync(process.StandardOutput, printed, stop.Token), CheckOutput.ReadAsync(process.StandardError, printed, stop.Token));
                 await process.WaitForExitAsync(stop.Token);
                 // What it left running can keep the pipes open.
                 process.Kill();
                 var text = (await output).Trim() + "\n" + (await errors).Trim();
-                return (process.ExitCode == 0, text.Length > 3000 ? "…" + text[^3000..] : text.Trim());
+                var failed = process.ExitCode == 0 ? "" : FailedTests(text);
+                // A second try can pass, and then nothing else tells which test is not reliable.
+                if (failed.Length > 0) Log.Info($"The check failed in {failed}.");
+                var cut = text.Length > 3000;
+                // Before the cut, which could leave half of a password.
+                text = CheckOutput.Hide(text.Length > 12000 ? text[^12000..] : text);
+                string End(int most) => text.Length <= most ? text : text[^most..];
+                return (process.ExitCode == 0, !cut ? text.Trim() : failed.Length == 0 ? "…" + End(3000) : $"…{End(2000)}\nFailed tests: {failed}");
             }
             catch (OperationCanceledException) when (!token.IsCancellationRequested) { return (false, "It took too long and was stopped."); }
             finally { process.Kill(); }
@@ -403,17 +473,17 @@ internal sealed class RepoWorktrees
         }
     }
 
-    private static Task<string> MustAsync(string folder, CancellationToken token, params string[] arguments) => MustWithAsync(folder, token, null, null, arguments);
+    internal static Task<string> MustAsync(string folder, CancellationToken token, params string[] arguments) => MustWithAsync(folder, token, null, null, arguments);
 
-    private static async Task<string> MustWithAsync(string folder, CancellationToken token, string? index, string? input, params string[] arguments)
+    internal static async Task<string> MustWithAsync(string folder, CancellationToken token, string? index, string? input, params string[] arguments)
     {
         var (code, output, error) = await GitAsync(folder, token, index, input, arguments);
         return code == 0 ? output : throw new AgentError($"Git failed in {folder}. {Short(error)}");
     }
 
-    private static Task<(int Code, string Output, string Error)> GitAsync(string folder, CancellationToken token, params string[] arguments) => GitAsync(folder, token, null, null, arguments);
+    internal static Task<(int Code, string Output, string Error)> GitAsync(string folder, CancellationToken token, params string[] arguments) => GitAsync(folder, token, null, null, arguments);
 
-    private static async Task<(int Code, string Output, string Error)> GitAsync(string folder, CancellationToken token, string? index, string? input, string[] arguments)
+    private static async Task<(int Code, string Output, string Error)> GitAsync(string folder, CancellationToken token, string? index, string? input, string[] arguments, Action<IDictionary<string, string?>>? environment = null)
     {
         var info = CliProcess.Command("git", folder, arguments);
         // Set when a Git hook started Skyreach.
@@ -422,6 +492,7 @@ internal sealed class RepoWorktrees
         // The agent of another chat may be using Git there.
         info.Environment["GIT_OPTIONAL_LOCKS"] = "0";
         info.Environment["GIT_TERMINAL_PROMPT"] = "0";
+        environment?.Invoke(info.Environment);
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
         stop.CancelAfter(GitLimit);
         try
@@ -436,7 +507,15 @@ internal sealed class RepoWorktrees
                 return (process.ExitCode, await output, await errors);
             }
             catch (OperationCanceledException) when (!token.IsCancellationRequested) { return (-1, "", "Git took too long."); }
-            finally { if (!process.HasExited) process.Kill(); }
+            finally
+            {
+                if (!process.HasExited)
+                {
+                    process.Kill();
+                    // Until it is really gone, it holds the folder.
+                    await process.WaitForExitAsync(CancellationToken.None);
+                }
+            }
         }
         catch (Exception error) when (error is Win32Exception or IOException) { return (-1, "", error.Message); }
     }

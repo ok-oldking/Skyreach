@@ -126,7 +126,7 @@ public class AgentTasksCheck(Xunit.Abstractions.ITestOutputHelper log)
                 way == "claude" ? [new ClaudeTasks(new ClaudeSessions(root.FullName), ClaudeCli.Find)] : []);
             async Task<ToolResult> CallAsync(string tool, object args)
             {
-                var result = await agents.CallAsync(tool, JsonSerializer.SerializeToElement(args), true, timeout.Token);
+                var result = await agents.AskAsync(tool, JsonSerializer.SerializeToElement(args), true, timeout.Token);
                 log.WriteLine($"{tool}: {result.Text}");
                 return result;
             }
@@ -240,7 +240,7 @@ public class AgentTasksCheck(Xunit.Abstractions.ITestOutputHelper log)
             chat.SendFinished += (sent, _, message) => { if (!sent) done.TrySetResult((false, message)); };
             chat.ResponseChanged += (_, text) => { if (text.Length > 0) reply = text; };
             chat.ResponseFinished += (success, message) => done.TrySetResult((success, message));
-            agents.Sending += title => log.WriteLine($"Sending to {title}");
+            agents.Sending += (_, title) => log.WriteLine($"Sending to {title}");
             chat.Start();
             var session = await opened.Task.WaitAsync(timeout.Token);
             async Task SayAsync(ChatRequest request)
@@ -312,7 +312,7 @@ public class AgentTasksCheck(Xunit.Abstractions.ITestOutputHelper log)
             {
                 async Task<string> RunAsync(object args)
                 {
-                    var sent = await agents.CallAsync("send_task", JsonSerializer.SerializeToElement(args), true, timeout.Token);
+                    var sent = await agents.AskAsync("send_task", JsonSerializer.SerializeToElement(args), true, timeout.Token);
                     log.WriteLine(sent.Text);
                     Assert.False(sent.Error, sent.Text);
                     AgentReport? report;
@@ -445,7 +445,7 @@ public class AgentTasksCheck(Xunit.Abstractions.ITestOutputHelper log)
             }
             async Task<string> SendAsync(object args)
             {
-                var sent = await agents.CallAsync(AgentTools.Send, JsonSerializer.SerializeToElement(args), true, timeout.Token);
+                var sent = await agents.AskAsync(AgentTools.Send, JsonSerializer.SerializeToElement(args), true, timeout.Token);
                 log.WriteLine(sent.Text);
                 Assert.False(sent.Error);
                 AgentReport? report;
@@ -585,7 +585,7 @@ public class AgentTasksCheck(Xunit.Abstractions.ITestOutputHelper log)
                 chats.Add(other);
                 agents.Choose("codex", new("tier:economy", "high"));
                 chat.Choose(new("tier:economy", "low"));
-                var sent = await agents.CallAsync(AgentTools.Send, JsonSerializer.SerializeToElement(new { chat = other, message = "Skyreach test. Reply only OK. Use no tools." }), true, timeout.Token);
+                var sent = await agents.AskAsync(AgentTools.Send, JsonSerializer.SerializeToElement(new { chat = other, message = "Skyreach test. Reply only OK. Use no tools." }), true, timeout.Token);
                 Assert.False(sent.Error, sent.Text);
                 Assert.Equal("", await SendAsync(chat, session()));
                 AgentReport? report;
@@ -670,7 +670,7 @@ public class AgentTasksCheck(Xunit.Abstractions.ITestOutputHelper log)
             }
             async Task<string> SendAsync(string tool, object args)
             {
-                var sent = await agents.CallAsync(tool, JsonSerializer.SerializeToElement(args), true, timeout.Token);
+                var sent = await agents.AskAsync(tool, JsonSerializer.SerializeToElement(args), true, timeout.Token);
                 log.WriteLine($"{time.Elapsed.TotalSeconds:F1}s {sent.Text}");
                 Assert.False(sent.Error);
                 return sent.Text;
@@ -937,7 +937,7 @@ public class AgentTasksCheck(Xunit.Abstractions.ITestOutputHelper log)
             while (!agent.Busy(chat)) await Task.Delay(100, timeout.Token);
             JsonElement read;
             while (!(read = await ReadAsync(agents, chat, true)).Bool("following")) await Task.Delay(300, timeout.Token);
-            Assert.True((await agents.CallAsync(AgentTools.Send, JsonSerializer.SerializeToElement(new { chat, message = "No", when = "now" }), true, timeout.Token)).Error);
+            Assert.True((await agents.AskAsync(AgentTools.Send, JsonSerializer.SerializeToElement(new { chat, message = "No", when = "now" }), true, timeout.Token)).Error);
             Assert.Contains("OWL", await FollowedAsync(agents, "completed", timeout.Token));
             await turn;
         }

@@ -12,6 +12,64 @@ dotnet test Skyreach.slnx --no-build
 ./tools/run-dev.ps1
 ```
 
+### Tests
+
+A full run starts one process for `Skyreach.Tests` and several for `Skyreach.App.Tests`. The overlay tests share one Avalonia UI thread and
+mostly wait, so `tests/Skyreach.App.Tests/TestParts.targets` gives each process some of them. Every process prints its own result line. The
+last part takes whatever the others leave, so a new test needs no entry there.
+
+A run with `--filter`, `--list-tests` or a `LogFileName` for the results uses one process. To get result files of a full run, use a prefix:
+
+```powershell
+dotnet test Skyreach.slnx --no-build --logger "trx;LogFilePrefix=full" --results-directory .cache/test-results
+```
+
+`-p:SkyreachOneTestProcess=1` turns the split off, for example to look for tests that depend on each other.
+
+With speech models in `.cache\models`, the default run recognizes speech only with the preselected model. To run the others too:
+
+```powershell
+dotnet test tests/Skyreach.Tests --filter FullyQualifiedName~RecognizesSpeech --environment SKYREACH_TEST_SPEECH_MODELS=1
+```
+
+Tests do not see the agent programs of this computer (`InstalledAgents.Hidden`). Otherwise a used-up limit of a real account moves the chat of a
+test to another agent, which then really answers. The checks with real agents turn this off through their environment variables.
+
+Release builds and GitHub Actions run `Skyreach.Tests` only. `Skyreach.App.Tests` runs on a developer's computer and during requested integrated regressions.
+
+### Administrator rights of agents
+
+`CliProcess` gives agents a copy of Skyreach's token without administrator rights. Windows still counts that copy as a full token
+(`TokenElevationTypeFull`), so `runas` in a task reports success without elevating. Do not replace it with the user's linked token: where UAC
+asks nothing, every command of an agent could then become administrator unseen. `AdminMcp` starts a project's `launch_mcp.py` instead, after the user
+approved it. It relies on the launcher's last line, `Verified PID <pid> at http://127.0.0.1:<port>/mcp admin=True game=<pid> config=<module:attribute>`.
+
+The tests simulate an elevated Skyreach. Run `AdminMcpTests` and `CliProcessTests` in an elevated terminal too, because only there do they see a
+server that really has administrator rights.
+
+### Reading the log of a phone microphone
+
+A release build writes one line per event. A debug build also writes the `Debug` lines with details (`Log.MinimumLevel`). Neither
+writes what was said.
+
+- `Phone press <n>`: one press of hold to talk, with the time since the key went down in `after_ms`: `key down`, `open requested`,
+  `phone confirmed`, `first audio`, `listening shown`, `released`, `recording ended` and `done`. The last line repeats `first_audio_ms`.
+  The first audio is the first block that is not silent, because a microphone that stays open sends silence. A press that could not
+  start is `Phone press refused`. `listening shown` tells what proved that the microphone is open: `microphone_open` is audio after the phone
+  reported it, `sound` is a block that is not silent, and `stream_started` is the first block of a turn from the phone. No time that passes
+  does. `phone cannot open its microphone` ends a press from the PC with `done result=no_audio`, as five seconds without proof do.
+- `Phone state`: what the iPhone app reports about itself with `phoneState`: `app`, `power` and `mic`. Apps that do not send it show as
+  `phone=unreported`.
+- `Free mic possible` and `Free mic utterance`: `playback` tells whether the PC or phone played something during the turn, `route` which way
+  the sound takes (`pc`, `virtual`, `phone-pc`, `phone-phone`), and the end of the line why the turn was accepted or ignored.
+  `Phone free mic turn` tells what became of an accepted one.
+- `Phone free mic hears nothing`: free mic is on, but the phone reports a `closed` microphone, was `denied` access, or sends nothing
+  (`no_audio`). `Phone free mic hears the phone again` ends it.
+- `Virtual mic: the phone plays the replies`: from here on the PC reads through the phone that is its virtual microphone, and
+  `reference=phone` in the echo details is what that phone plays.
+- `Virtual mic stopped`: why the virtual microphone ended. It starts again by itself, and free mic goes off and on with it, so `Free mic off`
+  and `Free mic on` after this line are not clicks. `Microphone mode not switched` is a click that could not change the mode, with the reason.
+
 ### Testing Microsoft Store PowerShell
 
 The default suite and release builds skip this integration test. Run it on a Windows machine with
@@ -163,7 +221,8 @@ src/
   Skyreach.Platform.Windows   Win32 implementations
   Skyreach.App                Avalonia UI: overlay, settings, tray, controls
 tests/Skyreach.Tests          xunit tests for Core
-assets/pets                 DeepSeek Whale and its artwork notice, copied next to the executable
+docs/pet-prototype/skyreach-navigator  Built-in Skyreach pet and its previews
+assets/pets                 Former DeepSeek Whale assets and artwork notice (source only)
 ```
 
 **Agent backends.** The overlay uses `ILocalChatBackend` for chat, history, instructions and
@@ -185,6 +244,40 @@ are polled on their own thread.
 | `ISystemVoice` | Windows.Media.SpeechSynthesis |
 | `IMicrophone` | 16 kHz mono capture for direct audio or local transcription |
 | `IDesktopIntegration` | Focus restore, elevation check, Run key, Downloads folder |
+
+### Automatic approval of task commands
+
+With `ApproveSafeCommands` on, Skyreach evaluates each request before publishing a card, notification or local confirmation. An unsuccessful, incomplete, unsupported or timed-out assessment produces one prompt with a reason. A withdrawn request produces none. With it off, the original manual path remains, including advisory review and the user's separate one-use test authorization.
+
+| Entry point | Decision |
+| --- | --- |
+| Codex task `item/commandExecution/requestApproval` | Assess locally and through the idle main Codex guardian, including removal, overwrite and Git concerns. Only `allow` with low risk and high authorization can pass. An explicit `/authorize-test` also requires its exact live grant. Buttons, typed replies and voice target the same pending request. |
+| Administrator MCP launch from Codex or Claude | Assess the launch command, then require the user's button or typed approval even for low risk. Voice can refuse. |
+| Task PC or browser access from Codex, Claude or Antigravity | Local policy requires a user turn and a specific target. No access follows from a worker's description. |
+| Main chat MCP client | Discovery, HTTP connection, local process start, identity trust, each invocation and forgetting a connection require explicit local consent. The requester cannot assess itself. No targets, arguments, tokens or identity text go to the guardian. Credentials stay in the local flow. Listing tools uses only the active discovery grant. |
+| Main chat changes that return `needs_confirmation` | Require the user's own confirmation. The automatic setting cannot turn itself on. |
+| Other providers and external UI | Codex requests for unsupported permissions stay closed. ACP permission calls from Antigravity and DeepSeek Harness are rejected. Claude Code and Antigravity restrictions, another app's prompts and Windows UAC are outside Skyreach approval. Task drafts, queue choices and user-operated settings dialogs are separate. |
+
+Temporary cleanup requires a successful single `New-Item -ItemType Directory -Path ...` in the same live turn. Skyreach must see that the path was missing and the resulting directory empty. A subsequent single `Remove-Item -LiteralPath ... -Recurse` can qualify with optional `-Force` for a unique `build-<hex>` child of the project's `.cache` or the system temp directory. The Windows inspector checks local NTFS identity and compares bounded tree metadata across the review. Missing evidence, concurrent work, links, busy writers and changes prevent automatic approval. Only the provider executes a command. Skyreach never removes files in this approval path.
+
+`AgentTasks.ApproveSafeAsync` answers a Codex command request with `accept` only if `SafeCommand` and the assessment of the main chat (`CommandReviewer`) both agree. This is how somebody could try to trick it, and what stops that:
+
+| Trick | What stops it |
+| --- | --- |
+| The command or its reason says that it is authorized | The reason is never sent to the assessment, and the command only as data of a tool call. The local check does not read meaning, so a talked-over assessment is not enough. |
+| Variables, blocks, encoded or nested commands, typographic quotes, quotes that Windows splits into more arguments | The script is taken apart into plain words. Anything else counts as unreadable. |
+| A harmless name with a harmful option, such as `rg --pre` or `git diff --output` | Closed lists of commands and options. Nothing passes because it is merely not forbidden. |
+| Hooks, `core.fsmonitor`, filters, or a repository inside the project that makes `git status` start a program | `GitConcernAsync` reads the settings that apply, the hooks and the index. |
+| Builds, tests and scripts with code that the task wrote | Not on the list. |
+| `..`, links, other drives, network paths, streams, wildcards | Each path has to end up in the folder of the task, with no link on the way. |
+| Asking again, in other words, in a new chat or after a restart | `command-refusals.json` keeps what the user refused and what the assessment advised against. If it cannot be read, nothing is approved. |
+| Changing the files, the chat or the setting during the assessment | All local checks run again right before the answer, which is given under the same lock. |
+| Turning the setting on from a task, a file or a web page | No tool of a task has it. In the main chat, a yes counts only in the user's next message after the question (`AppSetting.AsksFirst`), also for undo. |
+
+Known limits: a task that can already write anywhere, or control the PC, can edit Skyreach's settings file or click in its window. Skyreach trusts the user's own PowerShell profile, `PATH` and the programs `git` and `rg`. A search or `git diff` can show a secret in a file whose name does not tell.
+A file can still change between the last check and the moment Codex runs the command.
+
+To see what the real Codex says, run `dotnet test tests/Skyreach.Tests --environment SKYREACH_TEST_ASSESSMENT=1 --filter FullyQualifiedName~CommandAssessmentCheck`. It uses the signed-in account and an ephemeral chat.
 
 ### Adding macOS or Linux
 
@@ -220,9 +313,13 @@ Skyreach's code is licensed under the [GNU Affero General Public License v3.0](.
 
 ### Bundled pet artwork
 
-DeepSeek Whale is the sole bundled pet and the fallback for a missing selection.
-Its artwork, character and branding are separate from the code license. See the
-[artwork notice](../assets/pets/deepseek-whale/NOTICE.md), included as
-`pets/deepseek-whale/NOTICE.md` beside the pet in builds. **Redistribution
-permission remains unverified.** Resolve the rights listed there or omit or
-replace the artwork before distributing source or binaries.
+The only built-in pet is [Skyreach](pet-prototype/skyreach-navigator/).
+Build and publish copy just `pet.json` and `spritesheet.webp` into
+`pets/skyreach-navigator/` beside the executable. Empty, missing and retired
+bundled selections fall back to it. An explicitly selected user installation
+keeps its own directory, even if its name matches a current or retired bundle.
+
+The former DeepSeek Whale artwork remains in the source tree. Its artwork,
+character and branding are separate from the code license. **Redistribution
+permission remains unverified.** See the [artwork notice](../assets/pets/deepseek-whale/NOTICE.md)
+before distributing any source archive containing it.

@@ -12,14 +12,15 @@ public partial class CompanionOverlayTests
 
     private sealed class TestCable : IVirtualMicrophone
     {
+        public bool FailStart { get; set; }
         public bool Active { get; private set; }
         public bool Ready { get; private set; }
         public bool Measuring => false;
         public CableLevels? Result => null;
         public string? Error => null;
-        public void Start() => throw new InvalidOperationException("Unexpected local microphone");
         public Action<uint, uint, byte[]> StartPhone()
         {
+            if (FailStart) throw new IOException("Synthetic start failure");
             Assert.False(Active);
             Active = true;
             return (_, _, _) => Ready = true;
@@ -91,7 +92,7 @@ public partial class CompanionOverlayTests
     });
 
     [Fact]
-    public Task AudioChoicesCancelDuringHandoffAndRecoverOnlyWhenTheCableReturns() => Run((host, vm, _) =>
+    public Task AudioChoicesCancelDuringHandoffAndRecoverOnlyWhenTheCableReturns() => Run(async (host, vm, _) =>
     {
         var mic = (SyntheticMicrophone)host.Platform.Microphone;
         mic.VirtualMic = new TestCable();
@@ -110,16 +111,16 @@ public partial class CompanionOverlayTests
         Assert.Equal("phone", host.Settings.AudioChoices.Owner);
         host.MicPanel.Probe = () => CableState.Missing;
         Assert.Null(phone.ApplyAudio(Edit("virtual", 4, true)));
-        Assert.False(host.MicPanel.Active);
+        // The view does not wait for the cable, which was there the last time.
+        await Until(() => !host.MicPanel.Active);
         Assert.True(host.Settings.AudioChoices.Virtual);
         host.MicPanel.Probe = () => CableState.Ready;
         Assert.Null(phone.SwitchAudio("mic.retry"));
-        Assert.True(phone.VirtualMicRequested);
+        await Until(() => phone.VirtualMicRequested);
         Assert.Null(phone.ApplyAudio(Edit("virtual", 5, false)));
         Assert.Null(phone.SwitchAudio("mic.retry"));
         Assert.False(phone.VirtualMicRequested);
         phone.Peer = null;
-        return Task.CompletedTask;
     });
 
     [Fact]

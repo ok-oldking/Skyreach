@@ -1,4 +1,5 @@
 using Skyreach.Core.Chat.Antigravity;
+using Skyreach.Core.Chat.Dsh;
 using Skyreach.Core.Configuration;
 
 namespace Skyreach.Core.Chat;
@@ -29,10 +30,10 @@ public sealed record ChatProvider(string Id)
     public Action<AppSettings, ModelChoice>? SaveModel { get; init; }
     /// <summary>The name of this agent in <see cref="AgentTasks.ModelsAsync"/>, which lists its models.</summary>
     public required string App { get; init; }
-    /// <summary>Non-empty for a secondary Codex account (e.g. "zhongzhuan").</summary>
+    /// <summary>Non-empty for a secondary Codex or Claude Code account (e.g. "zhongzhuan" or "work").</summary>
     public string AccountId { get; init; } = "";
     /// <summary>The provider ID persisted in <see cref="AppSettings.DefaultProvider"/>.</summary>
-    public string StorageId => AccountId.Length > 0 ? CodexAppServerBackend.Id : Id;
+    public string StorageId => AccountId.Length == 0 ? Id : ClaudeAccounts.IsClaude(App) ? ClaudeCodeBackend.Id : CodexAppServerBackend.Id;
     /// <summary>How the user installs it and signs in, for the setup wizard. Null when there is nothing to check.</summary>
     public AgentSetup? Setup { get; init; }
 }
@@ -92,7 +93,21 @@ public static class ChatProviders
         SaveModel = (settings, choice) => (settings.AntigravityModel, settings.AntigravityEffort) = (choice.Model, choice.Effort)
     };
 
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<IReadOnlyList<CodexAccount>, IReadOnlyList<ChatProvider>> _byAccounts = new();
+    public static ChatProvider DeepSeekHarness { get; } = new(DshBackend.Id)
+    {
+        Name = DshCli.Name,
+        App = DshBackend.Id,
+        Setup = AgentSetup.DeepSeekHarness,
+        CreateChat = store => new DshBackend { RestoreChat = store.Settings.DshChat },
+        CreateWorkspace = store => new DshWorkspace(store),
+        SavedChat = settings => settings.DshChat,
+        SaveChat = (settings, chat) => settings.DshChat = chat,
+        SavedModel = settings => settings.DshModel is { } model ? new(model, settings.DshEffort) : null,
+        SaveModel = (settings, choice) => (settings.DshModel, settings.DshEffort) = (choice.Model, choice.Effort)
+    };
+
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<IReadOnlyList<CodexAccount>,
+        System.Runtime.CompilerServices.ConditionalWeakTable<IReadOnlyList<ClaudeAccount>, IReadOnlyList<ChatProvider>>> _byAccounts = new();
 
     public static ChatProvider CodexOf(CodexAccount account) => account.IsDefault ? Codex : new(CodexAppServerBackend.Id + "@" + account.Id)
     {
@@ -118,13 +133,50 @@ public static class ChatProviders
         SaveModel = (settings, choice) => settings.CodexAccountModels[account.Id] = choice
     };
 
+    public static ChatProvider ClaudeOf(ClaudeAccount account) => account.IsDefault ? ClaudeCode : new(ClaudeCodeBackend.Id + "@" + account.Id)
+    {
+        Name = account.Name,
+        App = account.App,
+        AccountId = account.Id,
+        Setup = AgentSetup.ClaudeOf(account),
+        CreateChat = store => new ClaudeCodeBackend(account)
+        {
+            RestoreChat = store.Settings.ClaudeAccountChats.GetValueOrDefault(account.Id, ""),
+            RecoveryFile = Path.Combine(AppPaths.ConfigDirectory, $"claude-open-reply-{account.Id}.json")
+        },
+        CreateWorkspace = store => new ClaudeWorkspace(store),
+        SavedChat = settings => settings.ClaudeAccountChats.GetValueOrDefault(account.Id, ""),
+        SaveChat = (settings, chat) =>
+        {
+            if (chat.Length > 0) settings.ClaudeAccountChats[account.Id] = chat;
+            else settings.ClaudeAccountChats.Remove(account.Id);
+        },
+        SavedModel = settings => settings.ClaudeAccountModels.GetValueOrDefault(account.Id),
+        SaveModel = (settings, choice) => settings.ClaudeAccountModels[account.Id] = choice
+    };
+
     public static ChatProvider Default => Codex;
-    public static IReadOnlyList<ChatProvider> All => _byAccounts.GetValue(CodexAccounts.All, accounts => [.. accounts.Select(CodexOf), ClaudeCode, Antigravity]);
+    public static IReadOnlyList<ChatProvider> All => _byAccounts
+        .GetValue(CodexAccounts.All, _ => new())
+        .GetValue(ClaudeAccounts.All, claude => [.. CodexAccounts.All.Select(CodexOf), .. claude.Select(ClaudeOf), Antigravity, DeepSeekHarness]);
     /// <summary>Null for a provider that this version does not offer.</summary>
     public static ChatProvider? Find(string? id) => All.FirstOrDefault(p => p.Id == id);
     /// <summary>Resolves the saved main-chat provider, including a secondary Codex account when configured.</summary>
-    public static ChatProvider? Find(string? id, string? codexAccount) =>
-        id == CodexAppServerBackend.Id && !string.IsNullOrWhiteSpace(codexAccount)
-            ? All.FirstOrDefault(p => p.AccountId == codexAccount.Trim().ToLowerInvariant()) ?? Codex
-            : Find(id);
+    public static ChatProvider? Find(string? id, string? codexAccount) => Find(id, codexAccount, null);
+    /// <summary>Resolves the saved main-chat provider, including a secondary Codex or Claude Code account when configured.</summary>
+    public static ChatProvider? Find(string? id, string? codexAccount, string? claudeAccount)
+    {
+        if (id == CodexAppServerBackend.Id && !string.IsNullOrWhiteSpace(codexAccount))
+        {
+            var account = codexAccount.Trim().ToLowerInvariant();
+            return All.FirstOrDefault(p => p.StorageId == CodexAppServerBackend.Id && p.AccountId == account) ?? Codex;
+        }
+        if (id == ClaudeCodeBackend.Id && !string.IsNullOrWhiteSpace(claudeAccount))
+        {
+            var account = claudeAccount.Trim().ToLowerInvariant();
+            return All.FirstOrDefault(p => p.StorageId == ClaudeCodeBackend.Id && p.AccountId == account)
+                ?? ClaudeOf(ClaudeAccounts.Unconfigured(account));
+        }
+        return Find(id);
+    }
 }

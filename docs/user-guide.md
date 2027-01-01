@@ -32,6 +32,8 @@ a button in the overlay. To have Skyreach [watch a window](#watching-a-window), 
 While a reply is in progress, type a follow-up and press **Enter** or click **Send** to interrupt the reply and
 send the new message in the same chat. The partial reply stays in the overlay. To only silence the voice, click the
 **speaker button** next to the message box.
+The agent is told what was cut off, why, and which tasks it had already sent, so it can answer you first and then finish
+what you still want. What you stop with **Stop** counts as cancelled until you ask for it again.
 **Shift+Enter** starts a new line. A long message in the conversation shows its first lines, and **Show all** opens the rest.
 
 ### Place the overlay
@@ -41,6 +43,19 @@ corner. The pet stays where you put it, and the views open beside it: to the lef
 right of one anywhere else, upwards, or downwards near the top of the screen. The full view comes along while you drag the pet, and changes its
 side on the way where it has to. Otherwise an open view keeps its side until it closes. Where a view does not fit beside the pet, such as on a
 small screen, the pet makes room while the view is open and goes back afterwards.
+
+Drag the edges away from the pet to resize the full view, down to the width of a phone (360). Below a width of 520, the pet stands under the panel, or
+over it near the top of the screen, and the panel has all of the width. The settings window also gets that narrow, and then lists its pages as symbols at the top.
+
+The **⋯** menu of the header has **Hide the overlay when idle** and **Lock position**, and in a narrow view also **Keep expanded**, which otherwise is the pin.
+**Offline** in red means that the agent of the chat is not connected. Point at it to see why.
+
+Point at the pet to open the small view, and move on to that view to open the full one. A click on the pet opens the full view directly. The
+small view also opens by itself while something is going on, such as a reply or an error. The pet has no tooltip.
+
+Use **Minimize** beside Close to put the whole overlay, including the pet and captions, on the Windows taskbar.
+Speech, replies and task notifications stay in the background. Double-click the taskbar icon to restore the full view.
+The pin, microphone and idle-hide preferences stay as you set them. Window observation ends when its indicator disappears.
 
 Click the tray icon, or choose **Show Skyreach** in its menu, to open the full view on top of all windows, also when the overlay was
 minimized. It stays for ten seconds or until you pointed at it. When a borderless game covers the overlay, Skyreach puts it back on top by
@@ -69,6 +84,8 @@ such as an attachment inside a mail program, or when an app copied something in 
 - Click a picture to open the viewer. Use the arrows or the side buttons on your mouse to browse pictures in the same conversation, task or document. Opening another picture reuses the window.
 - Click a pasted text above the box to edit it as normal text. Click a file to see it in its folder.
 - Words you speak take along what you pasted, with the talk key and with free mic. Text you typed stays in the box when free mic sends.
+- A ring around the send button turns while a message is on its way. Then the conversation shows what the reply does, and each task has its
+  own card. Above the message box there are only errors, which you can close, a missing connection and short news that goes away by itself.
 - If a message could not be sent, its attachments return to the box. The same happens when the agent ignores what free mic heard.
 - Copied pictures and very long texts are kept in the `pasted` folder beside your settings, and deleted after 30 days.
 
@@ -89,8 +106,8 @@ transcript is available, the bubble keeps the **Voice message** label.
 Codex can keep the audio and transcript in chat history. Skyreach removes its temporary
 attachment after the turn.
 
-Hold a shortcut to send on release. To prepare a draft, click the microphone to
-start and click again to stop. Add text and press **Send**, or
+Hold the talk key to record and release it to send. If Skyreach keeps a recording as a
+draft, for example after a very long one, add text and press **Send**, or
 remove the recording by clicking its **×**.
 
 Skyreach opens the microphone in the communications mode of Windows, as calling apps
@@ -250,7 +267,12 @@ Skyreach leaves browser profiles untouched.
 Just speak: there is no key to hold. Each time you pause for about two seconds, Skyreach sends what you said.
 After more than 5 seconds of speech the pause may be longer, up to 3 seconds after 25 seconds. Messages take along
 [what you pasted](#paste-pictures-files-and-text), but no picture of the screen; see [Automatic screenshots](#automatic-screenshots). Free mic is on by
-default. Press **Right Ctrl**, or click the **sound wave** beside the microphone button, to turn it off or on.
+default. Press **Right Ctrl**, or click the **microphone button** next to the message box, to turn it off or on.
+The button shows the current mode: a microphone with sound waves on both sides with **Free mic**, or a plain microphone with **Hold Right Alt to talk** and the talk
+key that you chose. A click only switches between the two. The button never records, also when you hold it. During a
+recording with the talk key a click changes nothing. If a click cannot change the mode, Skyreach says why, and you can click again.
+While an iPhone is your microphone but is not connected, the button says **iPhone not connected**. Its icon still shows the mode, a click
+still switches it, and the label comes back with the iPhone or when you choose another microphone.
 Skyreach remembers your choice. A reply that is read aloud pauses while you speak, with free mic or the talk key, and
 then continues where it was. A new reply waits until you are done and the one before it has ended. What you say joins the
 task Codex is working on, without stopping it. If the task cannot take it, because another app runs it, your message is
@@ -278,13 +300,17 @@ that still waited in Skyreach are lost when it closes.
 for its own chats and tasks only and does not change the settings of Codex, Claude Code or Antigravity. Rules of your
 organization still apply: if they do not allow it, Skyreach does not start the work or tells you what is limited. The programs
 always run with your normal rights, also when Skyreach runs as administrator. If Windows cannot start them that way, Skyreach does
-not start them. A command that needs administrator rights therefore fails, and the agent tells you.
+not start them. A command that needs administrator rights therefore fails, and the agent tells you. The one exception is
+[a game's MCP server that you approve](#start-a-games-mcp-server-as-administrator).
 
-Windows removes the sound of your default speakers from the microphone, so videos, games and Skyreach's own voice do
-not count as you speaking. Some microphones report this although it has no effect, so Skyreach also compares what it hears with
-what the speakers play. It does this in memory on this PC and saves nothing. If your microphone does not support echo removal, or
-the comparison shows that it does not work, free mic waits while anything plays. Select
-**I use headphones** in **Settings → Recording** to keep it listening.
+Free mic keeps listening during playback, even when the playback reference is unavailable. In addition to echo cancellation
+and noise suppression, Skyreach compares microphone audio with available speaker audio to filter out matching echoes.
+With an installed speech model, it also drops what it heard during playback if there are no words in it, or only words that
+the PC has just played.
+A sound that is no louder than the speakers usually are in your microphone does not show a recording or pause a reply. Speak at
+about the level of the speakers or louder to interrupt a reply at once. Quieter words are only checked when you stop.
+The comparison runs in memory on this PC and saves nothing. Select **I use headphones** in **Settings → Recording**
+to skip this extra comparison.
 
 Windows 11 24H2 and later have an effect called Voice Clarity, which reduces echo, noise and reverb of microphones that support it.
 If it is off for your microphone, **Settings → Recording** and the setup say so, with a button to its settings in Windows.
@@ -309,12 +335,20 @@ and its own words.
 While you speak, with free mic or the talk key, the overlay shows a waveform of your voice and the length of this recording. It
 starts from 00:00 for each one and does not count the time in which free mic only listens.
 
-The button is blue while free mic listens, solid and pulsing while it hears you, and amber while it waits. The
-status is in its tooltip. Skyreach closes the microphone while the
-overlay is hidden or minimized, and after ten minutes without speech, mouse, keyboard or controller input. It opens
+The button is blue in free mic mode and shows the waveform while it hears you. The sound waves of its icon pulse slowly while free mic
+can hear you. They are faint and still while it cannot, and they do not move when animations are turned off in Windows. The small view only
+says **Free mic**, or **Recording** while you speak. The tooltip of the button tells why free mic waits. Skyreach closes the microphone while the
+overlay is hidden to the tray, and after ten minutes without speech, mouse, keyboard or controller input. It opens
 again when you are back. The overlay does not hide by itself while free mic listens. The talk keys keep working.
+With an iPhone as the microphone, free mic can be on while the iPhone has closed its microphone, which iOS does not open again in the
+background. After a few seconds without sound a message and the tooltip of the button say so. Open Skyreach Client on the iPhone, and free
+mic continues by itself. Skyreach does not use the microphone of this PC instead.
+With the talk key, Skyreach shows a recording only once sound from the phone's open microphone arrives for this press. If the iPhone cannot
+open its microphone in the background, a message says so at once. Open Skyreach Client on the iPhone, then hold the key again. The message also
+comes when nothing arrives within five seconds, and nothing is sent.
+
 If the microphone is disconnected while free mic is on, free mic waits for that same microphone and continues by itself
-within seconds after it is back. The button is amber and the status names the microphone. Skyreach does not switch to another one meanwhile.
+within seconds after it is back. The tooltip of the button and a message above the message box name the microphone. Skyreach does not switch to another one meanwhile.
 Turn free mic off to stop waiting, or choose another microphone in **Settings → Recording**. A sentence that the disconnection cut off is not sent.
 After three minutes of speech without such a pause, Skyreach stops and keeps the recording as a draft for you to check.
 
@@ -397,6 +431,11 @@ check that you answered. The result of a task in another chat can neither change
 A change that would interrupt a reply applies when the reply ends. Turning a permission off works
 at once. Turning it on works from your next message. The chat cannot read your Mirror酱 CDK, only whether one is set.
 
+Ask what something in Skyreach itself is, such as “What does the button beside Send do?” or “Where do I change this in the settings?”. The agent can then take
+one picture of the overlay or of the settings window as you have it open, and explains it. The picture shows only that window, without its open menus, and never
+another app. Codes for pairing a phone, keys and account addresses are covered. The agent cannot click there. This works with **automatic screenshots** and
+**PC control** off as well, and changes neither of them. It is told to look only when you ask about Skyreach.
+
 For **audio.cpp**, ask the chat to set it up. It asks you before it downloads the version for your graphics card and a voice model, the same ones as in
 **Settings → Reading aloud**. Skyreach always starts the audio.cpp server with your normal rights, also when Skyreach runs as administrator.
 
@@ -452,7 +491,45 @@ it is using. Turning the setting off ends it at once. Turning it on applies from
 - A browser or Electron app that is completely covered carries out actions but does not show the result until it can be
   seen again.
 - Apps that run as administrator can only be controlled when Skyreach runs as administrator too.
-- Skyreach's own windows are off limits. A chat that another app is running does not get these tools.
+- Skyreach's own windows are off limits. To explain them, the agent has [a picture of its own](#control-skyreach-from-the-chat). A chat that another app is running does not get these tools.
+
+#### Start a game's MCP server as administrator
+
+Some game projects, such as OK-WW, have a `launch_mcp.py` that starts an MCP server for testing. When the game runs as administrator,
+the server has to as well. If Skyreach itself runs as administrator, a Codex or Claude Code task in such a project can ask for that. You
+see the exact command, folder, game and reason, and press **Approve once** or **Deny** within five minutes. Your voice can only refuse.
+
+- While the server runs, the task can run any code as administrator through it, and it can change the code in its folder. Approve only
+  if you trust the task with the whole PC. Everything else that the task runs keeps your normal rights.
+- Each start needs its own approval. After a refusal or no answer, the task cannot ask again in the same run.
+- Skyreach starts only the launcher in the task's own folder, and only for a game that has administrator rights. It then checks
+  the rights of the server itself. If anything fails, it ends what it started.
+- Skyreach ends the server when the task ends or is stopped, when you turn off PC control, and when it closes. It leaves a server alone that already ran.
+- This needs **Let Codex control this PC** to be on. Scheduled tasks cannot ask.
+- If Skyreach does not run as administrator, the launcher asks Windows for the rights itself, as in any terminal. Your Windows
+  settings then decide whether you are asked. Skyreach does not change them.
+
+#### Controls for a single task
+
+Project tasks and side chats start without Skyreach controls. Code changes, log reviews and ordinary tests need no access.
+With PC control and work in other chats enabled, main chat can grant the minimum access your request needs when it sends
+one task. Side chats also need the side chat switch. The usual dispatch and action confirmation rules still apply.
+
+- For “Read the TestFlight status in this tab”, give the exact HTTPS URL of an already open tab. Skyreach needs Chrome's
+  existing local debugging connection in its default user data folder. Chrome may ask you to allow the connection.
+  Skyreach requires one exact match, reuses that connection and tab, and returns only the main document's layout text.
+  It cannot navigate, click, open or close tabs. A missing connection, ambiguous match or changed URL ends access.
+- For “Test the Save button in this app”, open the window first. Main chat identifies one window. A task can read it and
+  take isolated screenshots. Interaction adds background left clicks after a screenshot. No whole screen, keyboard, focus
+  switch, separate dialogs, elevated apps, browser windows or Skyreach windows. A second controller must wait. Apps that
+  cannot render in isolation or accept background clicks may be unavailable.
+- A running task can explain why it needs local access through main chat. Answer there within 90 seconds. The task cannot
+  grant itself access. Turning a required switch off revokes access. A failed or timed-out operation ends the grant,
+  as does the end of the task. A new task, retry or restart needs a fresh grant.
+
+This works in private Codex, Claude Code and Antigravity CLI sessions that Skyreach starts. An externally owned chat
+or DeepSeek Harness cannot receive a grant. The scope applies to Skyreach's tools. It does not sandbox command execution
+or third-party tools independently configured in an agent. Antigravity cannot disable your own servers for a single chat.
 
 ### Use Skyreach from your phone
 
@@ -482,6 +559,13 @@ The next way is tried only when one is unreachable or does not answer. A refusal
 - **No way is trusted.** The network, Bluetooth and the signaling service only pass on the signed messages that set up a connection. Each phone and this PC have a key of their own, and the
   signature covers the certificate of the encrypted connection. The private key of this PC is encrypted for your Windows account.
 - **Remove** a phone in the same place. It is disconnected at once and cannot come back without a new pairing.
+- **Hold to talk at the PC with the phone's microphone.** The phone opens its microphone when you press the key, which takes up
+  to a second and a half. The button shows **Starting…** until then. What you say before is not recorded. A current iPhone app
+  then keeps the microphone open for a minute, or as long as the iPhone is on power, so the next press starts at once. In
+  between it only sends silence, and nothing is recorded. If the microphone is closed, Skyreach has to be open on the screen of the phone.
+- **An iPhone as a virtual microphone can also play the replies.** Choose **iPhone** under **Reading aloud** in the audio menu. Turning
+  **Virtual microphone** on or off keeps this choice. A headset on the iPhone cannot be chosen meanwhile, because iOS moves the microphone
+  along with it. If the iPhone is away or cannot play, the replies stay silent until you choose another device.
 - **What stays apart.** A phone uses the same conversation, but not your draft, microphone or speakers. Speech from the phone is transcribed or sent as you chose in
   **Settings → Recording**. Whether replies are read on the phone is set there, with the voice of this PC or a Windows voice, and this PC stays quiet for them.
 - A paired phone can have the agents work on this PC, with the same rights as you have in Skyreach. Pair only your own.
@@ -489,11 +573,11 @@ The next way is tried only when one is unreachable or does not answer. A refusal
 
 ### Give work to your Codex, Claude Code and Antigravity chats
 
-This is on by default. To turn it off, say so in the chat. If it is off, also from an earlier version, it stays off until you choose **Settings → Other chats → Turn on** or ask for it.
+This is on by default. To turn it off, say so in the chat. If it is off, also from an earlier version, it stays off until you choose **Settings → Tasks → Turn on** or ask for it.
 Ask in your own words, by
 text or voice: “In the website project, fix the login page”, “Ask the bot project which tests fail” or “Create a project
-for a recipe app and set it up”. You do not need the exact name. Say “Claude”, “Codex” or “Antigravity” to choose the app. Otherwise the
-chat that fits decides, and a new chat uses the app that the project used last.
+for a recipe app and set it up”. You do not need the exact name. Say “Claude”, “Codex” or “Antigravity” (or a named account such as `claude@work` or `codex@work`) to choose the app. Otherwise the
+chat that fits decides, and a new chat uses automatic quota selection or the app that the project used last. All configured Codex and Claude Code accounts take part in that, each with its own quota. An account whose remaining quota does not cover the estimated need of the task is left out.
 
 1. **Find.** Codex compares your words with your projects, chat titles and recent activity. If that is not enough, it reads
    the project's README and saves a short summary with the project's main language, which it uses from then on until the
@@ -509,24 +593,44 @@ chat that fits decides, and a new chat uses the app that the project used last.
    When a task simply succeeded, Skyreach reads you its closing sentence itself, without asking the chat's model, which saves some of your plan. The chat learns of it with
    your next message. Failures, questions and results that need more than a sentence still go through the chat.
 
+**What the chat learns by itself.** A task that failed, left something open, waits for a usage limit or cannot be merged reaches the chat at once, also while you are away, but never in the middle of a reply or while you speak. Changes that
+come close together are one message, and none is reported twice, also after a restart. Tasks that started, resumed or simply finished use none of your plan: the chat learns of them with your next message. The same goes for a limit that Skyreach
+solves itself, such as by choosing another account for a Claude Code task that has not begun. Such a message never allows new work.
+
+**What the chat looks up.** When the chat checks its tasks, it gets those that run, wait or need a decision, and only the number of the others. It finds ended tasks, their results and what they left open when you ask about them or it needs them. An optional check that nobody has settled is archived 7 days after its task ended. It then no longer counts as open, but the chat can still find it, and it is never shown as verified. Your decisions, work for an agent, reviews and what waits for something outside stay open until they are settled.
+
+**What you are reminded of.** The task list only shows what you have to decide or do. The chat looks through everything else that ended tasks left open: it works through what an agent or a review still has to do, and closes a point only with evidence. It tells you once what is worth a
+reminder, such as a test on a real device that nobody else can do, after its answer to one of your messages. It does not repeat that, also after a restart. A point that it does not mention stays open. The task's details and its history have all of them, and you can ask for them at any time.
+
+**When something goes wrong while you are away.** The chat can handle the problem without you, within what you already asked for:
+
+- It can go on with the same work in its chat, or in a new one, also on another account of the same provider. It does so at most twice for a piece of work, and restarting Skyreach does not start the count again. After that it needs you. Your own “go on” is always possible.
+- It can set a failed task aside, so that the tasks that do not need it go on. The ones that need it wait. When the task left unfinished changes in the project, or Skyreach cannot tell, the queue stays paused, because the next task could
+  mix them into its commit. The task list then names the files. Skyreach never removes or moves such changes. In a project without Git, a failed task always pauses the queue.
+- What you stopped stays stopped, and a message whose arrival nobody confirmed is not sent again.
+- Approvals, refused actions, publishing, deleting, spending money, another provider and anything new wait for you.
+
+When you are back, the reply to your next message sums up what went wrong, what was done and what still needs you.
+
 A long chat (more than 100,000 tokens) that has rested as long as described in [One conversation](#one-conversation) gets no more tasks, because its agent would have to read all of it again.
 Skyreach starts a new chat with a note about the latest work and says so. A task that a usage limit interrupted goes on in its own chat.
+Claude Code and Codex repeat a request themselves when the API of the provider fails for a moment, and the task list shows that. If such a turn still ends with an error that the provider calls temporary, Skyreach goes on in the same chat
+after 30 seconds, 2 minutes and 4 minutes, at most three times for a task. The task keeps its account and its place in the queue. Skyreach does not go on by itself when it is not certain how far a command or background work got, and then says so.
 
-**The task list.** In the full view it sits above the conversation, in three parts:
+**The task list.** The full view shows the tabs that have tasks above the conversation. Scroll the cards below the tabs. While no conversation has begun, drafts also use its room.
 
-- **What needs you** comes first, in amber or red, with the reason and the buttons: a question or approval, a task that waits to be sent, a missed schedule, a correction that has not taken effect, and work that failed,
-  ended without a final answer or left something open. An entry leaves by itself once the task goes on. What has ended stays until you remove it or try it again. Three of those are shown, and **Show more** has the rest.
-- **What runs or waits** takes two short lines each: what the agent does now, or when the task goes on after a usage limit. Point at an entry to read all of it. Nothing is needed from you, and nothing folds it away.
-- **What is finished** is one line, such as “3 finished”. Click it to open or fold them. Completed tasks leave after an hour. One that only waits for something outside, such as a build, is marked in blue.
-  **Clear finished** never removes what still needs you.
+- **Running** shows the agent and account doing the work, the project and the elapsed time. The timer pauses when the task waits for you. When nothing new has come for a while, it says for how long.
+- **Needs you** shows questions, approvals, drafts, missed schedules and work that needs attention. Each card says what is needed, such as the question or the next open point. Removing an ended entry leaves any queue pause in place.
+- **Queue** shows the selected project's waiting tasks. The button right after the project names pauses or resumes the queue of the selected project only. A paused project stays there without tasks, so that you can resume it.
+- **Completed** shows the same results as the conversation. Use × to the left of the ring to dismiss one. The conversations remain available.
 
 What a task left open closes by itself once it is settled, also when that happens in another chat: when a task that goes on with it is done, when a later task of the same project names it with the evidence that it checked,
 or when a public GitHub run, pull request or release that the task waited for is there. The chat can also close it after a check, or when you say that it is done. If only a part is settled, or nobody checked it, it stays open.
 The result, and what settled it, stay in the history.
 
-An entry only offers what the app allows: stop the task, or try again after a message that was certainly not delivered. Click a task to replace the list and conversation with its details. They stay open when you leave the full view and come back. Use the mouse Back button, Left Arrow or Backspace to return. Text editing and configured shortcuts take precedence. The small view only shows what asks you now.
+An entry only offers what the app allows: cancel a task that has not begun, stop one that runs, which asks once more on the card, or try again after a message that was certainly not delivered. Click a task to replace the list and conversation with its details. They stay open when you leave the full view and come back. Use the mouse Back button, Left Arrow or Backspace to return, and the mouse Forward button or Right Arrow to open the last details again. Text editing and configured shortcuts take precedence. The small view only shows what asks you now.
 
-Point at the ring on an entry to see how many tokens the task used, with its new input, input from the cache and output, and what they would cost at API prices. The card of a finished task in the conversation has the same ring. Every model call counts,
+A ring shows once the limits of its agent are known. Point at the ring on an entry to see how many tokens the task used, with its new input, input from the cache and output, and what they would cost at API prices. The card of a finished task in the conversation has the same ring. Every model call counts,
 so most of a large number is usually the same context read from the cache again. Only this task counts, not what its chat did before. “≥” means that some of the work is missing from the count, such as a Codex or
 Antigravity subagent or work that was cut off, and “–” that the agent did not tell, or that the task is from before Skyreach kept its count. While a task runs, the number is what it used so far.
 No agent tells which part of your subscription a single task took, so Skyreach does not show or guess that.
@@ -541,6 +645,8 @@ way and when a task of this conversation runs. What overlaps counts once, breaks
 minute. At a number of tokens or a time, “≥” and “≈” mean that something could not be counted, such as tasks from before Skyreach kept their count. All of this comes from the files that the agents keep on your computer and from Skyreach's own clock.
 It uses no model and no tokens. Skyreach keeps the counts and times of tasks for 90 days in `chat-usage.json` in its settings folder, without any text.
 
+The header and task rings also show API cache hit rates when available. The session or task average divides all cached input tokens by all input tokens across requests, including those before compaction. The latest request appears separately. An incomplete history hides the average.
+
 **Usage and limits.** The ring left of the arrow of a task is about the account of its agent, not about the task. It fills with the part that is used of the account's most used limit.
 The card of a finished task in the conversation has the same ring. It is blue below 75%, amber from 75% and red from 90% on, and dashed while the limits are unknown. Point at it for a bar for each limit of that
 agent: one for each time window that the provider names, usually 5 hours and a week, with the percentage used and left and how long it takes until it resets. A small ring marks the limit that the ring shows.
@@ -552,12 +658,22 @@ While a reply or your message is under way, the agent does not change and the po
 Everything that uses these accounts counts, not only Skyreach. Skyreach asks the command line version of each agent, which takes a few seconds and uses no model. Skyreach checks at startup and every ten minutes.
 Pointing at a ring requests a refresh, with at least one minute between successful readings for the same agent. Concurrent requests share a read and failed checks back off.
 When Skyreach chooses an agent automatically for a project task, it can favor quota likely to go unused before a reset. Accounts that pay by API key have no such limits.
+Each applicable window has to cover the task. Skyreach estimates how many similar tasks fit in the tightest window when it has comparable measurements for at least two accounts.
+It uses recent usage readings around repeated tasks with the same workload estimate, a known model and effort on each account, and similar input, cached and output token counts.
+Other activity on the account can affect the estimate. Without comparable readings it uses the remaining percentages and reset times. It never infers capacity from account names or prices.
+An added requirement inherits its group's provider. A queued Claude task still checks Claude accounts when it starts, using the combined request.
 
 **Global resets.** When OpenAI has officially announced a time at which it resets the Codex limits of everyone, each Codex limit that would reset later by itself shows that time in blue, such as “global reset in 23h 12m”. A limit that
 resets earlier by itself keeps its own time. The announced time can be the latest one, and a global reset does not always include every account, so it is not certain for yours. A reset that you redeem yourself does not count, and neither does a forecast.
+A recent announcement from the usage display can break a tie in projected waste at account resets. It cannot make an account eligible or shorten a wait for quota.
 The announcements come from [codex-resets.com](https://codex-resets.com), a website of the community, and a link to it is below the limits. While it is there, the tip of a task's ring stays open for the mouse as well.
 Skyreach asks the website when it reads the limits of Codex, keeps an answer for five minutes, and sends nothing about you or your account. When it does not answer, you see the usual times. Claude Code and Antigravity always show their own times:
 claude-resets.com, which collects their announcements, does not tell when a coming reset happens. A task that waits for a limit goes by the time of the provider.
+
+**Manual resets.** Codex accounts can earn resets that you use yourself. When an account has some, a line below its limits says how many, such as “2 manual resets available”. The **Use reset** button beside it appears only when a reset helps:
+the 5-hour or the weekly limit is used up, or a reset expires within 24 hours, which the line then says too. The button first asks you to confirm, because this spends one reset of that account and cannot be undone. When one is about to expire,
+Skyreach uses the one that expires first. Afterwards the popup says what happened, and Skyreach reads the limits again. When the connection fails and nobody knows whether the reset was used, Skyreach says so. **Try again** then repeats the same attempt and cannot
+use a second reset. Skyreach never uses a reset by itself, and the chat cannot do it either.
 
 Click an entry to read the task in full, in place of the conversation. While it runs, you see what the other chat has written so far, and new text
 appears within about a second. When it completes, the same view changes to the whole result, from its first line. You can scroll, select and copy it.
@@ -572,7 +688,7 @@ restarted, for a week. The agent in Skyreach's chat says that a message continue
 never guesses, so another request to the same chat gets its own entry. For this, Skyreach saves the request and the progress of the last 20 interrupted tasks on this PC.
 
 **What comes next.** Ask for a follow-up in advance, such as “review it when the fix is done”. Skyreach sends it once, when the first task completes,
-and drops it if that task fails or is stopped. The list shows it and can cancel it. A result alone never starts new work.
+and drops it if that task fails or is stopped. The list shows it and can cancel it. A result alone never starts new work. At most, the chat goes on with work that failed.
 
 **Work you started yourself.** Ask “How is the website chat doing?” and Skyreach only reads the chat. Say “Check on it and tell
 me when it finishes” and Skyreach follows what is running there now and brings you the result once. It sends nothing to that
@@ -580,10 +696,62 @@ chat. If the work has already ended, you get the result at once. What you ask in
 Skyreach to stop following, and the work goes on without it. Skyreach also goes on following after a restart. A result says
 whether the work was completed, stopped or failed, for example because its app was closed.
 
-**Several tasks and changes of mind.** Tasks run side by side, also in one project, and each brings its own result. Say what you
-want changed while a task runs, such as “tell it to keep the old button”, and the agent in Skyreach's chat adds that to the running
-task where the app allows it. It also decides whether new work joins a running task, waits behind it or gets a chat of its own. Two chats that change the same files at
-once can overwrite each other. The agent is told to avoid that, but nothing enforces it.
+**Project queues.** Skyreach runs one development task at a time in each project. Different projects and independent
+read-only checks can run together. For Git projects the agent works in the local `master` checkout, or the repository default
+when there is no `master`. Name an existing local branch to use it for one task. Skyreach can open a linked checkout of that
+branch without switching the branch in your folder. If an existing chat points at the wrong branch, use a new project chat.
+The agent is asked to check and locally commit each finished change separately unless your instructions say otherwise.
+
+- **Change the order.** Drag the handle on a pending card above or below another in the same project. Or say “Move the
+  login fix before the settings page.” The agent considers urgency, impact and dependencies when placing new requests.
+  Your order takes priority. Moving a task leaves running work alone and cannot put it before its prerequisite.
+- **Related requests.** The agent can add a compatible request to a pending card to share context or tests. The card
+  explains the addition. Open the request to see the individual acceptance criteria, tested revisions and reported checks.
+- **Fits a waiting task?** Before the card of a new request appears, the agent compares it with the tasks of that project
+  that wait in the queue and could take it in. If one fits, the card names it with a short reason. **Combine with #2** adds the
+  request to that task, which keeps its place. **Send separately** sends it as a task of its own, and so does a countdown that
+  ends. Nothing is combined without you. If nothing fits, the agent gives no answer, or one of the two tasks has changed
+  since, it is an ordinary card.
+- **Review with each new task.** Whenever you add a task, the agent looks at all tasks of that project that have not
+  started, checks whether to combine or reorder them, and tells you its conclusion in a sentence. Running work and the
+  positions you chose stay as they are. The same happens when a task ends and at least two others of the project have not
+  started, with what that task changed. The queue does not wait for this. The agent can also add to a waiting request, but
+  never drops anything from it, and tells you only when it changed something. Work in parallel still needs your word.
+- **Combine waiting tasks.** Say “do the login fix together with number 7”. That card keeps its position and takes over the full request with its own acceptance criteria.
+  A draft can join a queued task too, once your click or your word confirms it, and nothing starts because of it. Tasks for
+  different agents, models, branches or prerequisites stay separate, and the agent tells you why. If one of them starts
+  at that moment, both stay as they were.
+- **Change a waiting task.** Until a task starts, you can change its request, checks, agent or model by voice or text.
+  On the queued card, **Edit** opens the agent or account, model and thinking level selectors. **Save** applies the selection
+  to this task and **Cancel** discards it. Use chat to change the request. The task keeps its position. A countdown comes before a task is sent, also when its project is busy. After that it waits in the
+  queue without one.
+- **Read a waiting row.** It shows the position, the account, a model or thinking level that was chosen, and a branch only
+  when it is not the usual one of the project. The details name the branch, or say that it is selected at the start.
+- **Run in parallel.** Work in a project is serial by default. Each queued card says whether it could run beside the
+  others, with a reason such as different or shared files. Skyreach looks at this again when work starts or ends. Click
+  **Run in parallel**, or ask the agent, to start that task at once in a worktree of its own. There is no limit on how many
+  run. A task for an existing chat or a named branch, and one that belongs to another waiting task, stays in the queue.
+  When such a task is done, its commits are merged as described under **Merging completed tasks**. A failure there does not
+  pause the queue.
+- **Start from the latest main branch.** Before new work starts from a project's main branch, Skyreach itself fetches the
+  branch that it follows on the remote. If yours is only behind, Skyreach moves it forward first. Local commits stay as
+  they are and are never pushed. A task for a worktree of its own waits while another task uses the project's folder, when
+  the branch has to move. If both sides have new commits, uncommitted or other local files are in the way, or the remote
+  cannot be reached, the task does not start, and the chat tells you why. Skyreach merges, resets and stashes nothing for
+  this and does not try again by itself. Ask for a repair, or solve it and continue the task. This does not apply to
+  read-only and scheduled tasks, another branch that you name, work that has already begun, and projects without a remote.
+- **Repair blocked work.** Ask for a fix of a failed task or a blocked merge, in the same chat or a new one. The agent links
+  the two. While the fix waits, the blocked card stays in the list. Once the fix has started, its card replaces the blocked
+  one, names what it takes over and shows everything that follows: the merge that is tried again, another failure, or
+  something you have to do, also after a restart. What was open stays open until there is evidence for it. If the fix is
+  cancelled before it starts, nothing changes. A task without a link never hides a blocked one.
+- **Recover.** When a failure pauses a project and the agent could not solve it by itself, ask it to continue the failed task. Use **Retry** when the message
+  never arrived. **Resume queue** lets independent work continue without resending or accepting the failed task. Work
+  that depends on it still needs its prerequisite. If delivery is uncertain, check the original chat before telling
+  Skyreach that it is idle and asking to resume. The order and groups survive a restart. Unsent drafts wait for confirmation.
+
+**Changes of mind.** Say what you want changed while a task runs, such as “tell it to keep the old button”.
+The agent in Skyreach's chat adds that to the running task where the app allows it.
 
 - Tasks that Skyreach runs itself and tasks in a chat that is open in Claude Code take a message while they work.
 - Another app that has a Codex chat open takes none during its own turn, and only you can stop that turn. Skyreach then sends nothing by itself. The
@@ -595,7 +763,7 @@ once can overwrite each other. The agent is told to avoid that, but nothing enfo
 **Side chats.** Skyreach's own chat writes one reply at a time. For a question that takes a while, such as research on the
 internet, it can start a side chat in its own project and stay free for your next question. Several side chats run at the
 same time, and each brings its answer to the open chat when it is done. You find them under your recent
-chats. A side chat does not see the open chat, your screen or Skyreach's tools, and it ends when you quit Skyreach. Codex decides when to use one. You can
+chats. A side chat cannot see the open chat and ends when you quit Skyreach. It can get [limited controls for one task](#controls-for-a-single-task). Codex decides when to use one. You can
 also ask for it: “Look that up on the side”. Side chats use Codex's fast Economy model. **Settings → Chat → Side chats** lets you choose another one.
 If Codex does not offer the model, they use what Codex is set to.
 
@@ -606,10 +774,21 @@ unless you name another folder.
 - **Command line versions.** Tasks run in the Codex CLI (0.179.0 or later), in Claude Code (`claude`) and in the Antigravity CLI
   (`agy`), each signed in by you. You need only those that you use, besides Codex. For Codex, the CLI inside Codex
   Desktop will do, if it is the newer one. Skyreach does not control the desktop apps and installs nothing. It suggests installing the Antigravity CLI only when you choose Antigravity and it is missing.
-- **No approvals.** Every task runs without asking: Codex with full access, Claude Code with `bypassPermissions` and Antigravity
+- **Provider permissions.** Skyreach requests full access for Codex tasks. Claude Code runs with `bypassPermissions` and Antigravity
   with `--dangerously-skip-permissions`. This applies to the process of that task only, and a continued Codex chat keeps the setting. The
   programs run with your normal rights, never as administrator. What the settings of an app or your organization still refuse stays
   refused. The result names it, and Skyreach does not look for a way around it.
+- **Commands that need your approval.** If your settings or organization make a Codex task ask before a command, the request appears in the conversation, and you have five minutes to decide with the buttons, by voice or with
+  `/approve` and `/deny`. **Settings → Tasks → Approve safe task commands automatically** lets Skyreach approve harmless ones without you. It is off by default. You can also ask the chat to turn it on, and it then asks you first.
+  - **What it approves:** reading, listing and searching files of the project, looking at the Git state, creating a folder, and `git add` and `git commit`. A check on your PC has to recognize every part of the command, and the main chat has to
+    find it clearly low risk and part of what you asked for. Each approval is for one command, once.
+  - Skyreach checks first and only shows a request when you need to decide. This includes cleanup with `Remove-Item` when Skyreach saw the same task create a fresh temporary build directory and can verify it again. A folder name alone never qualifies.
+  - Administrator starts, access to windows or browser tabs, and every external MCP invocation still require your consent. Enter any MCP token only in the local connection window.
+  - **What always stays with you:** everything else, such as pushing, publishing, sending, other deletions, overwriting, secrets, administrator rights, system settings, installing, payments, and commands that cannot be read completely. That includes builds,
+    tests and scripts, because the command does not show what their code does. So does a commit in a repository with hooks, and any case where the assessment fails or takes longer than 15 seconds.
+  - **What you refused** is not approved automatically later: nothing more in that task, and no similar command in the same project, also after a restart.
+  - The request says why it was not approved automatically. The details of the task list the decisions, and the log has them without the command.
+  - The main chat has to run on Codex for this. With another agent you are always asked. What an app or your organization refuses stays refused.
 - **Chats that are open elsewhere.** If another app has a Codex chat open, the task waits in the chat's queue, and that app runs it with
   its own permissions. A chat that is open in Claude Code gets the message there, and Skyreach reads the answer. If that chat skips
   permission checks, Claude Code takes no such messages. Close it first.
@@ -632,13 +811,39 @@ unless you name another folder.
   app keeps the model set there, and the result says so. A chat that Skyreach ran with another model stays on it afterwards.
 - Codex reads the titles and recent messages of your other chats for this, also those of Claude Code. A result from another chat can never send a
   further task by itself.
-- **Confirming tasks.** **Settings → Other chats → Confirm tasks before sending** decides whether a task waits for you. With **Smart**, simple tasks start at once, larger ones wait for
-  your confirmation, and medium ones count down for 20 seconds, which you can change there or by voice. The countdown starts when the reply has been read
-  aloud. It pauses while you speak and until your message has been handled, so you can still change or cancel the task. **Send now** and **Cancel** always work.
+- **Confirming tasks.** **Settings → Tasks → Confirm tasks before sending** decides whether a task waits for you. With **Smart**, Skyreach goes by risk and clarity, and not by size:
+  - A task that is risky, unclear or misses something essential waits until you send it.
+  - A safe task that more details would clearly improve is sent after 120 seconds.
+  - A clear and safe task is sent after 30 seconds, also a large one. You can make this longer there or by voice, up to 300 seconds.
+  - Only a very clear and safe task whose agent, account or chat you named in that message starts at once. When Skyreach or the agent chose the target, it always counts down. Lookups in a side chat
+    change nothing and start at once.
+
+  The agent reports what it knows about the request, and Skyreach itself decides. If that is missing, the task waits for you. Changing a draft decides anew, and after a restart
+  only you send what was still waiting. A rule about this in the shared AGENTS.md has no effect, so an update removes such rules there once and keeps the old file beside it as
+  `agents-before-dispatch-rules.md`. The countdown starts when the reply has been read aloud. It pauses while you speak and until your message has been handled,
+  so you can still change or cancel the task. **Send now** and **Cancel** always work.
+- **Review a draft in Needs you.** Open the task for details. Ask in chat to change the request or acceptance criteria.
+  Choose the agent, model and thinking level on the card. Interacting with these choices stops the countdown
+  for that draft and leaves it waiting for **Send**. **Cancel** removes the whole draft.
+  The checked account is selected. Choose another directly on the card, including for ordinary follow-ups. Switching from an existing chat starts a new session
+  in the same project with the draft and task requirements. Add any context it needs to the request. The previous chat
+  history stays private. Check the new target's model and thinking level before sending. The card explains when the task
+  must stay with its original target.
+- **Merging completed tasks.** If you request parallel edits or a separate preview, Skyreach can give a task its own worktree and branch. **Settings → Tasks → Automatically merge completed tasks** is one switch for
+  all projects, and it is on unless you turn it off.
+  - Independent worktrees can run focused tests while a task edits the main checkout. Ready merges wait for the writer to finish and take priority over the next writer.
+    Read-only work can continue. Skyreach combines eligible commits with the latest local target, checking again if it moves. It preserves local edits and never pushes or deletes branches.
+  - **Needs you** shows conflicts, uncommitted changes and unclear results with the available actions. A repair task takes over the original notice.
+    Explicitly held work stays on its branch until you ask to merge it.
+  - There is no required build or test command before a merge. Previous custom commands are ignored. A successful merge says nothing about test results.
+    When a worktree task requests integrated regression, Skyreach groups ready changes and checks the resulting revision in a separate worktree.
+    It reuses results only for the same code, environment and test scope. Failed tests and missing evidence are shown separately.
+    Automatic regression currently supports recognized .NET build and test scopes. Other projects still need their own checks.
+  - When it is off, commits stay on their branches until you ask the chat to bring them into the project. Skyreach never takes in worktrees from before automatic merging.
 - Quitting Skyreach ends the tasks it runs itself, and it warns you first. Tasks in a chat that is open in another app go on, and Skyreach
   reports them after the next start.
 
-A task report alone cannot authorize stopping tasks, changing project summaries, sending new tasks, creating projects or integrating changes. Ask for these actions in a user message.
+A task report alone cannot authorize stopping tasks, changing project summaries, sending new tasks, creating projects or integrating changes. Ask for these actions in a user message. It only lets the chat go on with the work it is about, set that aside, and arrange the waiting tasks of its project, as described above.
 
 ### Scheduled tasks
 
@@ -664,7 +869,7 @@ When you quit while schedules are active, Skyreach reminds you, until you tick *
 A run in Skyreach's own chat waits until nobody is talking. A run does not start while the one before it still goes on. After three failures in a row, the schedule is paused, and the report says so. A run is saved before it is sent. If Skyreach
 is closed at that moment, it says that the result is not certain and does not send it again.
 
-**Settings → Other chats → Scheduled tasks** shows each task with its next and last run and the past runs. You can run it now, pause, edit or delete it there. To give it to another project, chat or agent, ask in the chat. The result of a task
+**Settings → Tasks → Scheduled tasks** shows each task with its next and last run and the past runs. You can run it now, pause, edit or delete it there. To give it to another project, chat or agent, ask in the chat. The result of a task
 can never create, change or start a schedule.
 
 **The instructions are Markdown files.** What a task should do is in a file of its own in `%APPDATA%\Skyreach\schedules`, such as `daily-review.md`. **Open instructions (.md)** opens it in your editor. The first heading is the name, and everything below
@@ -673,36 +878,23 @@ in `schedules.json` beside the folder. The file of a deleted task moves to `sche
 
 ### Instructions and memory
 
-Everything that Skyreach's own chat should always know about you is in one file, `AGENTS.md` in Skyreach's settings folder
-(`%APPDATA%\Skyreach\AGENTS.md` on Windows). Codex, Claude Code and Antigravity share it, so nothing is lost when you switch. Edit it under
-**Settings → Memory** or in any editor. It has two parts:
+Open **Settings → Memory** or click the daily card in main chat. Both open the same editor.
+Change the software name, set a main chat persona, add or edit preferences, or switch a line off without deleting it.
+Save to apply changes, discard to reload, or undo the newest saved edit. Reset name restores Skyreach.
+The persona applies only to main chat replies. The app name does not change project agents or file paths.
 
-- **My instructions** is yours. Skyreach never changes it.
-- **What Skyreach learned** holds short notes in four groups: preferences, projects and ways of working, names and terms, and recent work.
-  You can edit or delete any of them. Skyreach's daily review leaves the lines that you wrote alone.
-
-Skyreach adds a built-in guide for dictation, games and short answers. It follows the interface language and improves with updates, so it is
-not in the file. **Skyreach’s own guide** turns it off.
-
-Your edits, and what you undo, apply from your next message. A note that the chat makes itself is already part of that chat, and reaches the
-next one.
+You can also say or type “Rename this app to Luna”, “Set your role to a patient tutor”,
+“Add preference: use metric units” or “Replace preference use metric units with use US units”.
+These commands work with automatic learning off. Use the editor for ambiguous values or untranscribed recordings.
+Use **Show the file** to edit your own instructions in the settings folder’s `AGENTS.md` file.
 
 ### What Skyreach learns
 
-**Learn from your messages** is on by default. Notes come from two places, and both are saved without asking you:
-
-- **The chat.** Say “Remember that the website goes to Claude Code” or “Forget that”. The agent also notes a lasting wish or correction by itself.
-- **The daily review.** When Skyreach starts and no review was done that day, the agent of the main chat reads your new messages once in
-  the background, without tools, and updates the notes. Nothing runs later that day. It needs at least three new messages, and it uses a little of your
-  subscription. A wish that you stated needs one message, and anything the agent infers needs two. If a review fails, the next start tries again.
-
-Notes on recent work go away after 14 days, and all notes together stay under 4,000 characters. Skyreach refuses notes that look like a password or key.
-
-**What changed** on the same settings page lists the latest 30 changes with their source, and **Undo** takes back the latest one. A note that you
-delete or undo is not learned again.
-
-For the review, Skyreach keeps the text of your messages in `guide-messages.json` in its settings folder for up to 7 days, without
-pictures and recordings. Turning learning off deletes that file and stops using the notes, but keeps them in `AGENTS.md`.
+Once a day during a pause, local rules check new user input in the open conversation. No additional model call is made.
+For example, “I prefer short replies” can produce a suggestion. Review and accept or dismiss each change separately.
+Only recent work can update automatically, for example “I'm working on issue #42” and “I finished issue #42”.
+Editing a line protects it. Turning learning off leaves enabled preferences in effect.
+The settings folder stores preferences, history, suggestions and fingerprints for matching new input in the open chat.
 
 ### When you upgrade
 
@@ -781,6 +973,7 @@ and work in your other chats. A message sent by voice joins a running reply, and
   another local voice. Your choice for Codex comes back with Codex, unless you pick another voice.
 - **Model.** The button in the overlay and **Settings → Chat** change the same choice, which also counts for tasks in Claude Code and is apart from the one for Codex. With
   **Default**, Claude Code's own settings decide.
+- **Multiple accounts.** Each folder `%USERPROFILE%\.claude-<name>` (for example `.claude-work`) appears automatically as **Claude Code (`<name>`)** (`claude@<name>`) alongside your default **Claude Code** (`claude`). Sign in once for that folder in a terminal—for example `$env:CLAUDE_CONFIG_DIR="$HOME\.claude-work"; claude auth login` in PowerShell—so its sign-in, chats, model choice and usage limits stay completely separate from your default `.claude` folder. Skyreach starts each account's processes using only that account's configuration folder, without passing ambient Claude or Anthropic credentials across accounts. You can choose an account explicitly for the main chat, for a project task or for a scheduled task. Work that has begun keeps its account across follow-ups, usage-limit resumes and restarts. New project tasks use all accounts, each by its own quota. A Claude task that waits in the queue gets its account when its turn comes: the one that was set if it has enough quota, and otherwise another Claude Code account that has. If the limit only shows right after the start, before any work was done, the task starts on another Claude Code account in the same place. If no account has enough, it waits for the first reset. The task list says that the account is still open, and later which one was used and why. Turn off **Prefer quota likely to go unused before reset** to keep the account that was set. The main chat never switches to an additional Claude Code account by itself, and Skyreach shows an error without falling back if the folder of a chosen account is missing or not signed in.
 - **Chats that are open elsewhere.** If a chat is also open in a terminal, Skyreach continues in a copy with the same history. If it is
   still replying there, wait for it to finish.
 - **Each message starts Claude Code anew**, which takes a second or two. Skyreach sets no time limit for a reply. A new message interrupts it.

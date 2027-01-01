@@ -28,7 +28,7 @@ internal sealed class AntigravityTurn(IAntigravityListener listener)
     /// <summary>Antigravity writes what went wrong as if it were the answer.</summary>
     private const char Warning = '⚠';
     private const string ToolPrefix = "mcp_skyreach_";
-    private readonly HashSet<string> _calls = [];
+    private readonly HashSet<string> _calls = [], _earlier = [];
     private readonly StringBuilder _text = new();
     private string _message = "";
     // What was being written when the user added a message belongs to the answer before it.
@@ -56,6 +56,7 @@ internal sealed class AntigravityTurn(IAntigravityListener listener)
         _skipUnnamed = _writing && _message.Length == 0;
         _writing = false;
         _trailing |= presented;
+        _earlier.UnionWith(_calls);
         _calls.Clear();
     }
 
@@ -153,8 +154,12 @@ internal sealed class AntigravityTurn(IAntigravityListener listener)
 
     private void Finished(JsonElement update)
     {
-        if (update.Str("status") is not ("completed" or "failed") || !_calls.Remove(update.Str("toolCallId"))) return;
-        if (Output(update) is var (tool, text)) listener.Output(update.Str("toolCallId"), tool, text);
+        if (update.Str("status") is not ("completed" or "failed")) return;
+        var id = update.Str("toolCallId");
+        var current = _calls.Remove(id);
+        if (!current && !_earlier.Remove(id)) return;
+        if (Output(update) is var (tool, text) && (current || tool == "show_transcript" && CodexPresentation.Addressed(text) != null))
+            listener.Output(id, tool, text);
     }
 
     /// <summary>What a call told Skyreach, if Skyreach took it.</summary>

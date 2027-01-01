@@ -51,6 +51,7 @@ public sealed partial class SettingsViewModel
             }
 
             if ((int)Math.Round(CompactAt * 1000) != S.CompactChatAt) CompactAt = S.CompactChatAt / 1000d;
+            AllowSideChats = S.AllowSideChats;
             PcControl = S.PcControl;
             if (AgentTasks != S.AgentTasks)
             {
@@ -58,6 +59,7 @@ public sealed partial class SettingsViewModel
                 ShowSchedules();
             }
             PreferQuota = S.PreferQuota;
+            ApproveSafeCommands = S.ApproveSafeCommands;
             TaskConfirmation = Same(TaskConfirmation, S.TaskConfirmation, TaskConfirmations);
             TaskCountdownSeconds = S.TaskCountdownSeconds;
             if (!_shownModels.SequenceEqual(SavedModels))
@@ -66,7 +68,7 @@ public sealed partial class SettingsViewModel
                 foreach (var picker in Pickers) picker.Show();
             }
             BuiltInGuide = S.BuiltInGuide;
-            LearnPreferences = S.LearnPreferences;
+            if (LearnPreferences != S.LearnPreferences) LoadGuide();
 
             FreeMicHeadphones = S.FreeMicHeadphones;
             if ((int)Math.Round(FreeMicMinLevel) != S.FreeMicMinLevel) FreeMicMinLevel = S.FreeMicMinLevel;
@@ -77,7 +79,7 @@ public sealed partial class SettingsViewModel
                 if (SpeechModel == null) LoadSpeechModels();
             }
             if (SpeechSource?.Value != _host.SpeechDownloadSource) SpeechSource = SpeechSources.FirstOrDefault(c => c.Value == _host.SpeechDownloadSource);
-            if (Microphone?.Value != S.SttInputDevice) Microphone = Microphones.FirstOrDefault(m => m.Value == S.SttInputDevice) ?? Microphones[0];
+            if (_measuring && _measuredDevice != _host.RecordingInput) MicrophoneWatch.Refresh();
 
             if (WindowsVoice?.Value != _host.WindowsVoice?.Id) WindowsVoice = WindowsVoices.FirstOrDefault(v => v.Value == _host.WindowsVoice?.Id);
             if (KokoroSpeakerIndex != S.KokoroSpeaker) KokoroSpeakerIndex = S.KokoroSpeaker;
