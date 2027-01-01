@@ -1004,6 +1004,148 @@ public partial class CodexAppServerTests
     };
     private static readonly object Noise = Tool("i", "ignore_utterance", "Noise");
     private static object Answer(string text) => new { type = "agentMessage", id = "a", text };
+    private static object RejectedIgnore(bool invalid) => new
+    {
+        type = "mcpToolCall", id = "i", server = "skyreach", tool = CodexPresentation.IgnoreTool, status = "completed",
+        arguments = invalid ? (object)new { } : new { text = "Noise" },
+        result = new
+        {
+            isError = true,
+            content = new[] { new { type = "text", text = invalid ? "Invalid tool arguments." : "This message was meant for you. Answer it." } }
+        }
+    };
+
+    [Theory]
+    [InlineData("stream", "accepted")]
+    [InlineData("stream", "invalid")]
+    [InlineData("stream", "refused")]
+    [InlineData("items", "accepted")]
+    [InlineData("items", "invalid")]
+    [InlineData("items", "refused")]
+    [InlineData("whole", "accepted")]
+    [InlineData("whole", "invalid")]
+    [InlineData("whole", "refused")]
+    public async Task BareIgnoreMarkerStaysOutOfRepliesAndReload(string transport, string receipt)
+    {
+        var turns = new List<object>();
+        Server? server = null;
+        var stream = transport == "stream";
+        var marker = CodexPresentation.IgnoreTool;
+        var ignored = 0;
+        var failed = false;
+        object[] items = [];
+        object Save(string id)
+        {
+            var turn = new { id, status = failed ? "failed" : "completed", error = failed ? new { message = "Synthetic transport error." } : null, items };
+            turns.Insert(0, turn);
+            return turn;
+        }
+        server = new Server((method, data) =>
+        {
+            switch (method)
+            {
+                case "thread/read": return new { thread = Thread(turns.AsEnumerable().Reverse().ToArray()) };
+                case "thread/turns/list" when transport != "whole": return new { data = turns.ToArray() };
+                case "thread/items/list": return new { data = items.Skip(1).Select(item => new { item }) };
+                case "thread/loaded/list": return new { data = new[] { "t1" } };
+                case "thread/queue/list": return new { data = new[] { new { id = "q1" } } };
+                case "thread/queue/add":
+                    var input = Assert.Single(data.Items("input"));
+                    var text = MessageStamp.Remove(input.Str("text"));
+                    failed = text == "Backend error";
+                    var user = new { type = "userMessage", id = "u", clientId = data.Str("clientUserMessageId"), content = new[] { input } };
+                    var answer = text switch
+                    {
+                        "Next question" => "The answer is seven.",
+                        "Explain the tool" => $"{marker} drops background speech.",
+                        "Say just the name" => marker,
+                        "Real refusal" => "I can't do that.",
+                        "Tool details" => $"{marker} needs a reason.",
+                        _ => marker
+                    };
+                    var tool = receipt == "accepted" || text == "Second noise" ? Noise : RejectedIgnore(receipt == "invalid");
+                    items = failed || text is "First noise" or "Second noise" or "Real refusal" or "Tool details"
+                        ? [user, tool, Answer(answer)] : [user, Answer(answer)];
+                    if (!stream) Save(data.Str("clientUserMessageId"));
+                    return Queued(data.Str("clientUserMessageId"), data);
+                case "thread/queue/start":
+                    var turnId = $"turn{turns.Count + 1}";
+                    var turn = Save(turnId);
+                    foreach (var item in items.Skip(1))
+                    {
+                        var json = Json(item);
+                        if (json.Str("type") == "agentMessage")
+                            foreach (var delta in json.Str("text").Chunk(6))
+                                server!.Notify("item/agentMessage/delta", new { threadId = "t1", turnId, itemId = json.Str("id"), delta = new string(delta) });
+                        server!.Notify("item/completed", new { threadId = "t1", turnId, item });
+                    }
+                    server!.Notify("turn/completed", new { threadId = "t1", turn });
+                    return new { turn = new { id = turnId } };
+                case "thread/revert": throw new CodexAppServerException("History is read only.", refused: true);
+                default: return null;
+            }
+        });
+        await using (var chat = new CodexAppServerBackend(_ => Task.FromResult<ICodexAppServer>(server)) { EnablePresentation = true, RestoreChat = "t1" })
+        {
+            var opened = new TaskCompletionSource<ChatSession>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var done = System.Threading.Channels.Channel.CreateUnbounded<(bool Ok, string Message)>();
+            var shown = new ConcurrentQueue<string>();
+            var voice = new ConcurrentQueue<string>();
+            var native = new ConcurrentQueue<string>();
+            chat.SessionChanged += s => { if (s != null) opened.TrySetResult(s); };
+            chat.ResponseFinished += (ok, message) => done.Writer.TryWrite((ok, message));
+            chat.ResponseChanged += (_, text) => { if (text.Length > 0) shown.Enqueue(text); };
+            chat.InterimReply += message => shown.Enqueue(message.Text);
+            chat.LocalVoiceUpdated += (text, _) => { if (text.Length > 0) voice.Enqueue(text); };
+            chat.SpeechLineReady += (text, _) => voice.Enqueue(text);
+            chat.NativeReplyReady += text => { if (text.Length > 0) native.Enqueue(text); };
+            chat.UtteranceIgnored += () => ignored++;
+            chat.Start();
+            var session = await opened.Task.WaitAsync(Timeout);
+            async Task Send(string text, bool mic, string? expected, string? error = null)
+            {
+                shown.Clear();
+                voice.Clear();
+                native.Clear();
+                chat.RequestSend(new(session.Id, text, [], FreeMic: mic) { Stamp = new(DateTimeOffset.Now, mic ? MessageInput.Mic : MessageInput.Typed) });
+                var result = await done.Reader.ReadAsync().AsTask().WaitAsync(Timeout);
+                Assert.Equal(error == null, result.Ok);
+                if (error != null) Assert.Contains(error, result.Message);
+                if (expected == null)
+                {
+                    Assert.Empty(shown);
+                    Assert.Empty(voice);
+                    Assert.Empty(native);
+                }
+                else
+                {
+                    Assert.Equal(expected, shown.Last());
+                    Assert.NotEmpty(voice);
+                    Assert.Equal(expected, Assert.Single(native));
+                }
+            }
+
+            await Send("First noise", true, null);
+            Assert.Equal(receipt == "accepted" ? 1 : 0, ignored);
+            await Send("Second noise", true, null);
+            Assert.Equal(receipt == "accepted" ? 2 : 1, ignored);
+            await Send("Next question", true, "The answer is seven.");
+            await Send("Explain the tool", true, $"{marker} drops background speech.");
+            await Send("Say just the name", false, marker);
+            if (receipt != "accepted")
+            {
+                await Send("Real refusal", true, "I can't do that.");
+                await Send("Tool details", true, $"{marker} needs a reason.");
+                await Send("Backend error", true, null, "Synthetic transport error.");
+            }
+        }
+
+        var (reloaded, loaded) = await ConnectAsync(server, "t1");
+        await using var cleanup = reloaded;
+        var expectedAnswers = new List<string> { "The answer is seven.", $"{marker} drops background speech.", marker };
+        if (receipt != "accepted") expectedAnswers.AddRange(["I can't do that.", $"{marker} needs a reason."]);
+        Assert.Equal(expectedAnswers, loaded.History!.Where(m => m.Role == "assistant").Select(m => m.Text));
+    }
 
     [Fact]
     public void IgnoredSpeechIsNotShownAgain()
@@ -1022,9 +1164,11 @@ public partial class CodexAppServerTests
         Assert.Equal(("", true), Read(Said("1"), Said("2"), Noise, Answer("Ignored.")));
         Assert.False(CodexThreads.OnlyIgnored(Json(new { id = "turn1", status = "completed", items = new[] { Said("1"), Said("2"), Noise, Answer("Ignored.") } }), certain: true));
         Assert.Equal(("Typed|Paris", false), Read(Said("1", "Typed"), Said("2"), Noise, Answer("Paris")));
+        Assert.Equal(("Typed", false), Read(Said("1", "Typed"), Said("2"), Noise, Answer(CodexPresentation.IgnoreTool)));
         // During a task only the noise goes.
         Assert.Equal(("Do it|Done", false), Read(Said("1", "Do it"), new { type = "commandExecution", id = "c" }, Said("2"), Noise, Answer("Done")));
         Assert.Equal(("Really|Yes", false), Read(Said("1"), Noise, Said("2", "Really"), Answer("Yes")));
+        Assert.Equal(("Say the tool name|ignore_utterance", false), Read(Said("1"), Noise, Said("2", "Say the tool name"), Answer(CodexPresentation.IgnoreTool)));
         Assert.Equal(("Hi|Hello", false), Read(Said("1", "Hi"), Answer("Hello")));
         Assert.False(Read(Said("1"), Answer("Hello")).Only);
     }
@@ -1187,9 +1331,10 @@ public partial class CodexAppServerTests
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)] // Typed.
-    public async Task ACommentOnIgnoredSpeechIsNeitherShownNorRead(bool freeMic)
+    [InlineData(true, false)]
+    [InlineData(false, false)] // Typed.
+    [InlineData(false, true)] // A bare marker is never the answer to the earlier typed message.
+    public async Task ACommentOnIgnoredSpeechIsNeitherShownNorRead(bool freeMic, bool bareMarker)
     {
         Server? server = null;
         void Item(object item) => server!.Notify("item/completed", new { threadId = "t1", turnId = "turn1", item });
@@ -1223,10 +1368,10 @@ public partial class CodexAppServerTests
         Assert.True(await chat.SteerAsync(new(session.Id, "Three", [], FreeMic: true)));
         Item(Noise);
         Item(Tool("j", "ignore_utterance", "Noise"));
-        Item(Answer("Ignored."));
+        Item(Answer(bareMarker ? CodexPresentation.IgnoreTool : "Ignored."));
         server.Notify("turn/completed", new { threadId = "t1", turn = new { id = "turn1", status = "completed" } });
         Assert.True(await done.Task.WaitAsync(Timeout));
-        Assert.Equal(freeMic ? [] : ["shown: Ignored.", "voice: Ignored.", "native: Ignored."], output);
+        Assert.Equal(freeMic || bareMarker ? [] : ["shown: Ignored.", "voice: Ignored.", "native: Ignored."], output.Where(x => x != "native: "));
         Assert.Equal(freeMic ? 3 : 2, ignored);
     }
 

@@ -89,6 +89,7 @@ public class PresentationTests
         // Only speech from an open microphone may be dropped.
         Assert.True((await Call("ignore_utterance", new { text = "Not for me" })).Bool("isError"));
         host.CanIgnore = true;
+        Assert.True((await Call("ignore_utterance", new { })).Bool("isError"));
         foreach (var name in CodexPresentation.Tools.Keys)
         {
             var result = await Call(name, new { text = "你好" });

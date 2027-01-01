@@ -36,10 +36,16 @@ internal sealed partial record MessageStamp(DateTimeOffset Sent, MessageInput In
     // Remove exactly one, even when the user's first words are another copy of the tag.
     internal string Add(string text) => Tag + "\u2063" + (text.Length == 0 ? "" : " " + text);
 
-    [GeneratedRegex(@"^\[(?:[0-9]{4}-[0-9]{2}-[0-9]{2} )?[0-9]{2}:[0-9]{2}(?: [+-][0-9]{2}:[0-9]{2})?(?: \+[0-9]+m)?(?:(?: voice| mic)(?: #([0-9]{8}))?)?\]\u2063 ?")]
+    [GeneratedRegex(@"^\[(?:[0-9]{4}-[0-9]{2}-[0-9]{2} )?[0-9]{2}:[0-9]{2}(?: [+-][0-9]{2}:[0-9]{2})?(?: \+[0-9]+m)?(?: (?<input>voice|mic)(?: #(?<id>[0-9]{8}))?)?\]\u2063 ?")]
     private static partial Regex Prefix();
 
-    internal static string? ReadVoiceId(string text) => Prefix().Match(text).Groups[1] is { Success: true } id ? id.Value : null;
+    internal static string? ReadVoiceId(string text) => Prefix().Match(text).Groups["id"] is { Success: true } id ? id.Value : null;
+    internal static MessageInput? ReadInput(string text) => Prefix().Match(text) is { Success: true } stamp ? stamp.Groups["input"].Value switch
+    {
+        "mic" => MessageInput.Mic,
+        "voice" => MessageInput.Voice,
+        _ => MessageInput.Typed
+    } : null;
 
     internal static string Remove(string text) => Prefix().Replace(text, "", 1);
 }

@@ -1856,8 +1856,9 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IVoiceCorrections
 
     internal const string PausedElsewhere = "The app that has this chat open paused it. Resume the chat there to send your message.";
 
-    private async Task<TurnResult> StreamTurnAsync(string threadId, string turnId, CancellationToken token)
+    private async Task<TurnResult> StreamTurnAsync(string threadId, string turnId, CancellationToken token, bool savedMic = false)
     {
+        var mic = savedMic || _onlyFreeMic;
         if (turnId.Length > 0) _ownTurn = new(threadId, turnId);
         _following = false;
         var tokens = new CodexTokens();
@@ -1876,6 +1877,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IVoiceCorrections
         var finals = new HashSet<string>();
         var previews = new Dictionary<string, string>();
         var order = new List<string>();
+        var withheld = new HashSet<string>();
+        var micIgnoreAttempt = false;
         using var builds = TrackBuilds?.Invoke();
         var working = new HashSet<string>();
         var delegated = false;
@@ -1923,9 +1926,11 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IVoiceCorrections
                 }
                 if (method is "item/started" or "item/completed")
                 {
-                    NoteWork(data.Prop("item"), data, method == "item/completed", DateTime.UtcNow);
-                    NoteOrder(data.Prop("item"));
-                    tokens.Item(data.Prop("item"));
+                    var updated = data.Prop("item");
+                    micIgnoreAttempt |= mic && CodexPresentation.IsIgnoreAttempt(updated);
+                    NoteWork(updated, data, method == "item/completed", DateTime.UtcNow);
+                    NoteOrder(updated);
+                    tokens.Item(updated);
                 }
                 switch (method)
                 {
@@ -1948,6 +1953,9 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IVoiceCorrections
                     case SteeredEvent when _steered.TryDequeue(out var steered):
                         earlier.UnionWith(started);
                         order.Clear();
+                        withheld.Clear();
+                        mic = steered.Request.FreeMic;
+                        micIgnoreAttempt = false;
                         AnswerRestarted?.Invoke(steered.Request);
                         _scope.Join(steered.Request.FreeMic);
                         ExpectReply(steered.Request.Text, steered.RawAudio);
@@ -1971,34 +1979,49 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IVoiceCorrections
                         if (_presentation != null && commentary.Contains(item))
                         {
                             previews[item] = previews.GetValueOrDefault(item, "") + data.Str("delta");
-                            _presentation.Preview(previews[item]);
+                            if (!micIgnoreAttempt || !CodexThreads.IsIgnoreMarker(previews[item], streaming: true))
+                                _presentation.Preview(previews[item]);
                             break;
                         }
                         if (!replies.ContainsKey(item)) order.Add(item);
                         replies[item] = replies.GetValueOrDefault(item, "") + data.Str("delta");
-                        Publish(string.Join("\n\n", order.Select(id => replies[id])), streaming: true);
+                        if (micIgnoreAttempt && CodexThreads.IsIgnoreMarker(replies[item], streaming: true))
+                        {
+                            withheld.Add(item);
+                            break;
+                        }
+                        withheld.Remove(item);
+                        Publish(string.Join("\n\n", order.Where(id => !withheld.Contains(id)).Select(id => replies[id])), streaming: true);
                         break;
                     case "item/completed" when data.Prop("item").Str("type") == "agentMessage":
                         var done = data.Prop("item");
-                        if (!completed.Add(done.Str("id"))) break;
-                        if (done.Str("phase") == "commentary") commentary.Add(done.Str("id"));
+                        var doneId = done.Str("id");
+                        if (!completed.Add(doneId)) break;
+                        withheld.Remove(doneId);
+                        if (micIgnoreAttempt && CodexThreads.IsIgnoreMarker(done.Str("text")))
+                        {
+                            replies.Remove(doneId);
+                            order.Remove(doneId);
+                            break;
+                        }
+                        if (done.Str("phase") == "commentary") commentary.Add(doneId);
                         else if (done.Str("phase") == "final_answer")
                         {
-                            finals.Add(done.Str("id"));
+                            finals.Add(doneId);
                             TaskAnswer?.Invoke(done.Str("text"));
                         }
-                        if (commentary.Contains(done.Str("id"))) SpeakEarly(done.Str("text"));
+                        if (commentary.Contains(doneId)) SpeakEarly(done.Str("text"));
                         else _canSpeakEarly = false;
-                        if (_presentation != null && commentary.Contains(done.Str("id")))
+                        if (_presentation != null && commentary.Contains(doneId))
                         {
-                            replies.Remove(done.Str("id"));
-                            order.Remove(done.Str("id"));
+                            replies.Remove(doneId);
+                            order.Remove(doneId);
                             _presentation.Preview(done.Str("text"), complete: true);
                             break;
                         }
-                        if (!replies.ContainsKey(done.Str("id"))) order.Add(done.Str("id"));
-                        replies[done.Str("id")] = done.Str("text");
-                        Publish(string.Join("\n\n", order.Select(id => replies[id])));
+                        if (!replies.ContainsKey(doneId)) order.Add(doneId);
+                        replies[doneId] = done.Str("text");
+                        Publish(string.Join("\n\n", order.Where(id => !withheld.Contains(id)).Select(id => replies[id])));
                         break;
                     case "error" when data.Bool("willRetry"):
                         _steps.CodexRetries(data.Prop("error"));
@@ -2010,7 +2033,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IVoiceCorrections
                         // An answer that was ready before a message was added is a response of its own.
                         if (_taskSteered && order.Where(finals.Contains).ToList() is { Count: > 1 } several)
                             return new TurnResult(true, CodexThreads.TurnError(data.Prop("turn")), string.Join("\n\n", several.Select(id => replies[id])), Failure: failure);
-                        var answer = order.LastOrDefault(id => !commentary.Contains(id) && !string.IsNullOrWhiteSpace(replies[id]));
+                        var answer = order.LastOrDefault(id => !withheld.Contains(id) && !commentary.Contains(id) && !string.IsNullOrWhiteSpace(replies[id]));
                         return new TurnResult(true, CodexThreads.TurnError(data.Prop("turn")), answer == null ? "" : replies[answer], Failure: failure);
                 }
             }
@@ -2051,7 +2074,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IVoiceCorrections
                 NoteWork(item, entry, seen: seen);
                 NoteOrder(item);
                 _presentation?.Receive(item);
-                if (item.Str("type") == "agentMessage") replies[id] = item;
+                if (item.Str("type") is "agentMessage" or "userMessage" || CodexPresentation.IsIgnoreAttempt(item)) replies[id] = item;
             }
             cursor = page.Str("nextCursor") is { Length: > 0 } next ? next : null;
         } while (cursor != null);
@@ -2063,7 +2086,9 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IVoiceCorrections
         var turnId = turn.Str("id");
         var replies = new Dictionary<string, JsonElement>();
         // Skip the prompt and its images, already received in the summary.
-        var lastItem = turn.Items("items").FirstOrDefault(i => i.Str("type") == "userMessage").Str("id");
+        var prompt = turn.Items("items").FirstOrDefault(i => i.Str("type") == "userMessage");
+        var lastItem = prompt.Str("id");
+        if (lastItem.Length > 0) replies[lastItem] = prompt;
         var useItems = !_legacyHistory;
         var shown = "";
         var preview = "";
@@ -2087,7 +2112,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IVoiceCorrections
                 {
                     // Skyreach runs it after all, and answers approval requests itself.
                     _quiet?.Clear();
-                    return await StreamTurnAsync(threadId, turnId, token);
+                    return await StreamTurnAsync(threadId, turnId, token, savedMic: CodexThreads.IsMicInput(prompt));
                 }
             }
 
@@ -2346,6 +2371,17 @@ internal static class CodexThreads
     private static bool HasAudio(JsonElement item) =>
         item.Items("content").Any(c => c.Str("type") is "audio" or "localAudio");
 
+    internal static bool IsMicInput(JsonElement item)
+    {
+        var text = item.Items("content").FirstOrDefault(c => c.Str("type") == "text").Str("text");
+        return MessageStamp.ReadInput(text) switch
+        {
+            MessageInput.Mic => true,
+            null => HasAudio(item),
+            _ => false
+        };
+    }
+
     public static string UserText(JsonElement item) => UserWords(item.Items("content"));
 
     internal static string UserWords(IEnumerable<JsonElement> content) => Input(content).Text;
@@ -2381,9 +2417,30 @@ internal static class CodexThreads
     public static string ReplyText(JsonElement turn, bool includeProgress = true) =>
         string.Join("\n\n", ReplyParts(turn.Items("items"), includeProgress));
 
-    public static IEnumerable<string> ReplyParts(IEnumerable<JsonElement> items, bool includeProgress) =>
-        items.Where(i => i.Str("type") == "agentMessage" && (includeProgress || i.Str("phase") != "commentary"))
-            .Select(i => i.Str("text").Trim()).Where(t => t.Length > 0);
+    public static IEnumerable<string> ReplyParts(IEnumerable<JsonElement> items, bool includeProgress)
+    {
+        var mic = false;
+        var ignoreAttempt = false;
+        foreach (var item in items)
+        {
+            if (item.Str("type") == "userMessage")
+            {
+                mic = IsMicInput(item);
+                ignoreAttempt = false;
+            }
+            else if (mic && CodexPresentation.IsIgnoreAttempt(item)) ignoreAttempt = true;
+            else if (item.Str("type") == "agentMessage" && (includeProgress || item.Str("phase") != "commentary"))
+            {
+                var text = item.Str("text").Trim();
+                if (text.Length > 0 && (!ignoreAttempt || !IsIgnoreMarker(text))) yield return text;
+            }
+        }
+    }
+
+    // Hold a possible marker until a later delta or the completed message establishes what it is.
+    internal static bool IsIgnoreMarker(string text, bool streaming = false) => streaming
+        ? CodexPresentation.IgnoreTool.AsSpan().StartsWith(text.AsSpan().Trim(), StringComparison.Ordinal)
+        : text.AsSpan().Trim().SequenceEqual(CodexPresentation.IgnoreTool);
 
     /// <summary>The turn that carries Skyreach's message: by its client ID, else a later turn with the same text.</summary>
     public static JsonElement? FindTurn(IReadOnlyList<JsonElement> turns, string clientId, string text, string before, bool hasAudio = false)

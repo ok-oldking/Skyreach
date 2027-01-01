@@ -39,8 +39,8 @@ public sealed class CodexPresentation(Action<ChatMessage> display, Action<string
 
         The user can leave the microphone on. A message can then be speech that was not meant for you, such as talk with
         someone else, a phone call or a TV. It can also be noise that was heard as random words or fragments with no meaning.
-        When either is clear, call ignore_utterance before anything else, then end the
-        turn without other tools. If it is refused, or you are unsure, answer normally.
+        When either is clear, call ignore_utterance with a short reason in text before anything else.
+        After acceptance, end the turn without any further output. If it is refused, or you are unsure, answer normally.
         Never tell the user that you ignored something. Skyreach neither shows nor reads a final message that only follows
         ignore_utterance, so answer a message that was meant for you with speak or display_message.
         Short replies that fit the chat, and questions with a misheard word that you can still understand, are meant for you.
@@ -142,7 +142,10 @@ public sealed class CodexPresentation(Action<ChatMessage> display, Action<string
     internal static bool IsCorrection(string tool, JsonElement args) =>
         tool == "show_transcript" && Text(tool, args) is { } text && Addressed(text) != null;
 
-    internal static bool IsIgnore(JsonElement item) => item.Str("tool") == IgnoreTool && Read(item) != null;
+    internal static bool IsIgnoreAttempt(JsonElement item) => item.Str("type") == "mcpToolCall"
+        && item.Str("server") == "skyreach" && item.Str("tool") == IgnoreTool;
+
+    internal static bool IsIgnore(JsonElement item) => IsIgnoreAttempt(item) && Read(item) != null;
 
     private static string? Saved(IEnumerable<JsonElement> items, string tool) =>
         items.Where(i => i.Str("tool") == tool).Select(Read).LastOrDefault(t => t != null);
