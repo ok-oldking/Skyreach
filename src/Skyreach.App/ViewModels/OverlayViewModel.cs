@@ -487,7 +487,10 @@ public sealed partial class OverlayViewModel : ObservableObject
         // For a chat that already exists, this comes after its session.
         chat.ChatOpened += id => Post(() => OnChatNamed(id));
         if (chat is IApiUsageSource api)
-            api.UsageReported += (id, usage, key) => Post(() => ReportUsage(id, usage, key));
+            api.UsageReported += (id, usage, key) => Post(() =>
+            {
+                if (ReferenceEquals(_host.Chat, chat)) ReportUsage(id, usage, key);
+            });
         else if (chat is IContextCompactionSource source)
             source.ContextCompacted += id => Post(() =>
             {
@@ -1445,6 +1448,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         if (success && HasAnswer) NoteReply(early: false);
         _lastRequest = null;
         (_lastReply, _compactionTried) = (DateTime.UtcNow, false);
+        Lines.FinishUsage(_host.Provider.App, _chatId);
         Lines.Use(_host.Provider.App, _chatId);
         EndScheduledRun(success ? null : message);
         IsReplyPending = false;

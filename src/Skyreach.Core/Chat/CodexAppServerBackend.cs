@@ -1927,7 +1927,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IVoiceCorrections
                     // Opening a chat can repeat the count of its last turn, before this one has an ID.
                     case "thread/tokenUsage/updated" when turnId.Length > 0 && eventTurn == turnId:
                         tokens.Report(data.Prop("tokenUsage"));
-                        var reading = usage.Codex(data.Prop("tokenUsage"));
+                        var reading = usage.Codex(data.Prop("tokenUsage"), turnId);
                         UsageReported?.Invoke(threadId, reading, null);
                         break;
                     case "thread/settings/updated" when data.Prop("threadSettings") is var settings:

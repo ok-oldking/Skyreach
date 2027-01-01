@@ -37,16 +37,19 @@ public sealed partial class OverlayViewModel
     {
         if (chat != _chatId || chat.Length == 0 || _compacting) return;
         _chatUsage = usage;
+        if (boundary == null) Lines.Report(_host.Provider.App, chat, usage);
         if (boundary != null) Lines.Compact(_host.Provider.App, chat, boundary);
         if (!_factsAreMadeUp) ShowChatFacts(DateTime.UtcNow);
     }
 
-    internal static UsageFacts WithUsage(UsageFacts facts, ApiUsage? usage)
+    internal static UsageFacts WithUsage(UsageFacts facts, ApiUsage? usage, bool main = false)
     {
         if (usage == null) return facts;
         List<UsageFact> items = [.. facts.Items];
         if (usage.Context is { } context)
             items.Add(new(T("Context tokens"), usage.Window is { } window ? $"{context:N0} / {window:N0}" : $"{context:N0}"));
+        if (usage.Average is { } average)
+            items.Add(new(T(main ? "Session average cache hit" : "Task average cache hit"), $"{average * 100:0.##}%"));
         if (usage.CacheHit is { } hit) items.Add(new(T("Last request cache hit"), $"{hit * 100:0.##}%"));
         if (usage.Compactions is { } count) items.Add(new(T("Compactions"), count.ToString()));
         return facts with { Items = items };
@@ -133,7 +136,12 @@ public sealed partial class OverlayViewModel
         var reported = History.Select(m => m.Task).Append(PromptTask).OfType<TaskReport>().Where(r => !r.IsHere).Select(r => r.Id).Where(id => id.Length > 0);
         var facts = Facts(_log.Stats((_chatUse?.Ids ?? [_chatId]).Append(_chatId).Distinct().Select(KeyOf).ToList(), _chatUse, reported, now));
         var part = Lines.Get(_line)?.Parts.LastOrDefault(p => p.App == _host.Provider.App && p.Chat == _chatId);
-        facts = WithUsage(facts, (_chatUsage ?? new()) with { Compactions = part?.CompactionIds?.Length });
+        facts = WithUsage(facts, (_chatUsage ?? new()) with
+        {
+            Compactions = part?.CompactionIds?.Length,
+            Average = part?.AwaitingUsage == false ? part.Cache?.Average : null,
+            CacheHit = part != null ? part.LastHit : _chatUsage?.CacheHit
+        }, main: true);
         // Nothing moves in an open tip unless a number changed.
         if (facts.Text != ChatFacts?.Text) ChatFacts = facts;
     }

@@ -178,7 +178,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         public volatile TokenUse? Tokens;
         public volatile ApiUsage? FinalUsage;
         public ApiUsage? Usage => FinalUsage ?? (Followed || Relay?.Usage is not { } value ? null :
-            SentBefore || Rejoined || Recoveries > 0 || ResumeCount > 0 || Spent != null ? value with { Compactions = null } : value);
+            SentBefore || Rejoined || Recoveries > 0 || ResumeCount > 0 || Spent != null ? value with { Compactions = null, Average = null } : value);
         public volatile bool RanHere;
         /// <summary>The user's choice for this task, or null to leave the chat's model alone.</summary>
         public bool Pc;

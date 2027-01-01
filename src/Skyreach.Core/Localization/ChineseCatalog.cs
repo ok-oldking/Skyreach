@@ -698,6 +698,8 @@ public static class ChineseCatalog
         ["Usage limit · {0} · resumes at {1}"] = "额度已用完 · {0} · {1} 恢复",
         ["This task"] = "此任务",
         ["Context tokens"] = "上下文 Token 数",
+        ["Session average cache hit"] = "会话平均缓存命中率",
+        ["Task average cache hit"] = "本任务平均缓存命中率",
         ["Last request cache hit"] = "最近一次请求缓存命中率",
         ["Compactions"] = "压缩次数",
         ["Tokens used"] = "token 用量",

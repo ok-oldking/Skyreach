@@ -7,6 +7,60 @@ public sealed class ApiUsageTests
 {
     private static JsonElement Row(object data) => JsonSerializer.SerializeToElement(data);
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void WeightedCacheSurvivesCompactionAndReplayButNotGaps(bool codex)
+    {
+        ApiUsage Read(ApiUsageTracker tracker, string id, long input, long read, long total) => codex
+            ? tracker.Codex(Row(new { total = new { inputTokens = total }, last = new { inputTokens = input, cachedInputTokens = read } }), id)
+            : tracker.Claude(Row(new { type = "assistant", message = new { id, usage = new { input_tokens = 0,
+                cache_creation_input_tokens = input - read, cache_read_input_tokens = read } } }), out _)!;
+        var task = new ApiUsageTracker();
+        var parallel = new ApiUsageTracker();
+        var first = Read(task, "a", 1000, 0, 1000);
+        Assert.Equal(0m, first.Average);
+        Assert.Equal(0m, task.Compact("cut")!.Average);
+        var last = Read(task, "b", 9000, 9000, 10000);
+        Assert.Equal(.90m, last.Average);
+        Assert.Equal(1m, last.CacheHit);
+        Assert.Equal(last, Read(task, "a", 1000, 0, 1000));
+        Assert.Equal(1m, Read(parallel, "b", 9000, 9000, 10000).Average);
+        Assert.Null(Read(new(false), "partial", 1000, 0, 1000).Average);
+        Assert.Null(Read(new(), "empty", 0, 0, 0).Average);
+        Assert.Null(Read(task, "b", 9000, 1, 10000).Average);
+        var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".json");
+        try
+        {
+            var ledger = new ConversationLedger(path);
+            var line = ledger.Open(null, "work", "session", "start", false, true);
+            ledger.Report("work", "session", first);
+            ledger.Compact("work", "session", "cut");
+            ledger = new(path);
+            ledger.Report("work", "session", last);
+            ledger.Report("work", "session", first);
+            ledger.Open(line, "personal", "session", "switched", true);
+            ledger.Report("personal", "session", last);
+            var parts = new ConversationLedger(path).Get(line)!.Parts;
+            Assert.Equal(.90m, parts[0].Cache!.Average);
+            Assert.Equal(1m, parts[0].LastHit);
+            Assert.Null(parts[1].Cache);
+            if (codex)
+            {
+                ledger.Open(line, "third", "new", "start", false, true);
+                ledger.Report("third", "new", last);
+                Assert.Null(ledger.Get(line)!.Parts[2].Cache);
+                Assert.Equal(1m, ledger.Get(line)!.Parts[2].LastHit);
+            }
+            Assert.Equal(1m, parts[1].LastHit);
+            ledger.Use("work", "session", DateTimeOffset.UtcNow);
+            ledger.FinishUsage("work", "session");
+            ledger.Report("work", "session", last);
+            Assert.Null(ledger.Get(line)!.Parts[0].Cache);
+        }
+        finally { File.Delete(path); }
+    }
+
     [Fact]
     public void CodexLastIsIndependentOfCumulativeBilling()
     {
