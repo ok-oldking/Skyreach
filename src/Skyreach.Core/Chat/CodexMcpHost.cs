@@ -116,6 +116,8 @@ public sealed class CodexMcpHost : IAsyncDisposable
             if (value == null)
             {
                 RequestAccess = null;
+                StartAdmin = null;
+                Interlocked.Exchange(ref _admin, null)?.Dispose();
                 Volatile.Read(ref _turn).Cancel();
             }
             if (previous is TaskAccess access && previous != value) access.Dispose();
@@ -130,7 +132,12 @@ public sealed class CodexMcpHost : IAsyncDisposable
     /// <summary>Set while the user lets this chat give work to other chats.</summary>
     internal bool RequiresDesktop { get; set; }
     internal volatile Func<string, CancellationToken, Task<ToolResult>>? RequestAccess;
-    internal bool TaskAvailable => Desktop is TaskAccess { Closed: false } || !RequiresDesktop && (Lookup != null || RequestAccess != null);
+    /// <summary>Set for a task whose project has a launcher that Skyreach may start as administrator. See <see cref="AdminMcp"/>.</summary>
+    internal volatile Func<JsonElement, CancellationToken, Task<ToolResult>>? StartAdmin;
+    /// <summary>Ends with this task's access: what it waits for, and the server that was started for it.</summary>
+    internal IDisposable? Admin { set => Interlocked.Exchange(ref _admin, value)?.Dispose(); }
+    private IDisposable? _admin;
+    internal bool TaskAvailable => Desktop is TaskAccess { Closed: false } || !RequiresDesktop && (Lookup != null || RequestAccess != null || StartAdmin != null);
     internal ProjectLookup? Lookup { get; set; }
     internal IAgentTools? Agents { get => _agents; set => _agents = value; }
     private volatile IAgentTools? _agents;
@@ -172,7 +179,9 @@ public sealed class CodexMcpHost : IAsyncDisposable
     }
 
     /// <summary>The tools that wait behind more_tools now.</summary>
-    internal IReadOnlyList<OnDemandTools.Group> Groups() => Desktop switch
+    internal IReadOnlyList<OnDemandTools.Group> Groups() => StartAdmin == null ? OtherGroups() : [.. OtherGroups(), AdminMcp.Group];
+
+    private IReadOnlyList<OnDemandTools.Group> OtherGroups() => Desktop switch
     {
         TaskAccess access => access.Closed ? [] : [access.Group],
         null when RequestAccess != null => [TaskAccess.Ask],
@@ -212,7 +221,7 @@ public sealed class CodexMcpHost : IAsyncDisposable
                 url = Url, required = projectTask, bearer_token_env_var = TokenVariable,
                 enabled_tools = names,
                 tools = names.ToDictionary(name => name, _ => new { approval_mode = "approve" }),
-                tool_timeout_sec = Lookup != null || RequestAccess != null ? 120 : Desktop != null ? DesktopTools.TimeoutSeconds : Agents != null || History != null ? AgentTools.TimeoutSeconds : 10
+                tool_timeout_sec = Lookup != null || RequestAccess != null || StartAdmin != null ? 120 : Desktop != null ? DesktopTools.TimeoutSeconds : Agents != null || History != null ? AgentTools.TimeoutSeconds : 10
             }
         };
         return config;
@@ -282,7 +291,7 @@ public sealed class CodexMcpHost : IAsyncDisposable
             if (id.ValueKind == JsonValueKind.Undefined) { response.StatusCode = 202; return; }
             var args = json.Prop("params");
             var called = json.Str("method") == "tools/call" ? OnDemandTools.Unwrap(args.Str("name"), args.Prop("arguments")).Tool : "";
-            if (Lookup != null && called == ProjectLookup.Tool || called == TaskAccess.Request && RequestAccess != null) limit.CancelAfter(TimeSpan.FromSeconds(110));
+            if (Lookup != null && called == ProjectLookup.Tool || called == TaskAccess.Request && RequestAccess != null || called == AdminMcp.Tool && StartAdmin != null) limit.CancelAfter(TimeSpan.FromSeconds(110));
             if (Desktop != null && (DesktopTools.All.ContainsKey(called) || called is TaskAccess.Click or TaskAccess.InspectTab))
                 limit.CancelAfter(DesktopLimit + TimeSpan.FromSeconds(5));
             if (Agents != null && AgentTools.All.ContainsKey(called) || History != null && HistoryTools.All.ContainsKey(called))
@@ -340,6 +349,11 @@ public sealed class CodexMcpHost : IAsyncDisposable
         {
             using var turn = CancellationTokenSource.CreateLinkedTokenSource(token, _turn.Token);
             answer = await request(args.Str("reason"), turn.Token);
+        }
+        else if (bound && parameters.Str("name") == OnDemandTools.Use && name == AdminMcp.Tool && StartAdmin is { } start)
+        {
+            using var turn = CancellationTokenSource.CreateLinkedTokenSource(token, _turn.Token);
+            answer = await start(args, turn.Token);
         }
         else if (bound && Desktop is { } desktop && (desktop is TaskAccess access
             ? parameters.Str("name") == OnDemandTools.Use && access.Group.Tools.ContainsKey(name) : DesktopTools.All.ContainsKey(name)))

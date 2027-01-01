@@ -72,7 +72,7 @@ local paths needs another way to get files.
 `ClaudeCodeBackend` has every interface above except `IAudioChat` and `ICodexVoiceChat`.
 
 - `ClaudeCli.ChatCommand` starts `claude -p` with stream JSON for each message, `--resume` for a saved chat and `bypassPermissions`.
-  `CliProcess` gives it normal rights, also when Skyreach runs as administrator. A process that reports another permission mode is stopped.
+  `CliProcess` gives it normal rights, also when Skyreach runs as administrator. `AdminMcp` is the only way to start something with more. A process that reports another permission mode is stopped.
 - `ClaudeTurn` turns the stream into the events of the overlay. `ClaudeTranscript` reads the history from Claude Code's own file.
 - `CodexMcpHost.BindProcess` gives each process its own key for Skyreach's tools. The key ends with the turn. Codex sends its thread ID instead.
 - A message that joins a running reply goes to the input of the same process.

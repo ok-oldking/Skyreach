@@ -283,7 +283,8 @@ that still waited in Skyreach are lost when it closes.
 for its own chats and tasks only and does not change the settings of Codex, Claude Code or Antigravity. Rules of your
 organization still apply: if they do not allow it, Skyreach does not start the work or tells you what is limited. The programs
 always run with your normal rights, also when Skyreach runs as administrator. If Windows cannot start them that way, Skyreach does
-not start them. A command that needs administrator rights therefore fails, and the agent tells you.
+not start them. A command that needs administrator rights therefore fails, and the agent tells you. The one exception is
+[a game's MCP server that you approve](#start-a-games-mcp-server-as-administrator).
 
 Free mic keeps listening during playback, even when the playback reference is unavailable. In addition to echo cancellation
 and noise suppression, Skyreach compares microphone audio with available speaker audio to filter out matching echoes.
@@ -466,6 +467,22 @@ it is using. Turning the setting off ends it at once. Turning it on applies from
   seen again.
 - Apps that run as administrator can only be controlled when Skyreach runs as administrator too.
 - Skyreach's own windows are off limits. To explain them, the agent has [a picture of its own](#control-skyreach-from-the-chat). A chat that another app is running does not get these tools.
+
+#### Start a game's MCP server as administrator
+
+Some game projects, such as OK-WW, have a `launch_mcp.py` that starts an MCP server for testing. When the game runs as administrator,
+the server has to as well. If Skyreach itself runs as administrator, a Codex or Claude Code task in such a project can ask for that. You
+see the exact command, folder, game and reason, and press **Approve once** or **Deny** within five minutes. Your voice can only refuse.
+
+- While the server runs, the task can run any code as administrator through it, and it can change the code in its folder. Approve only
+  if you trust the task with the whole PC. Everything else that the task runs keeps your normal rights.
+- Each start needs its own approval. After a refusal or no answer, the task cannot ask again in the same run.
+- Skyreach starts only the launcher in the task's own folder, and only for a game that has administrator rights. It then checks
+  the rights of the server itself. If anything fails, it ends what it started.
+- Skyreach ends the server when the task ends or is stopped, when you turn off PC control, and when it closes. It leaves a server alone that already ran.
+- This needs **Let Codex control this PC** to be on. Scheduled tasks cannot ask.
+- If Skyreach does not run as administrator, the launcher asks Windows for the rights itself, as in any terminal. Your Windows
+  settings then decide whether you are asked. Skyreach does not change them.
 
 #### Controls for a single task
 

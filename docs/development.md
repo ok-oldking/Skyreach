@@ -37,6 +37,16 @@ test to another agent, which then really answers. The checks with real agents tu
 
 Release builds and GitHub Actions run `Skyreach.Tests` only. `Skyreach.App.Tests` runs on a developer's computer and in Skyreach's merge check.
 
+### Administrator rights of agents
+
+`CliProcess` gives agents a copy of Skyreach's token without administrator rights. Windows still counts that copy as a full token
+(`TokenElevationTypeFull`), so `runas` in a task reports success without elevating. Do not replace it with the user's linked token: where UAC
+asks nothing, every command of an agent could then become administrator unseen. `AdminMcp` starts a project's `launch_mcp.py` instead, after the user
+approved it. It relies on the launcher's last line, `Verified PID <pid> at http://127.0.0.1:<port>/mcp admin=True game=<pid> config=<module:attribute>`.
+
+The tests simulate an elevated Skyreach. Run `AdminMcpTests` and `CliProcessTests` in an elevated terminal too, because only there do they see a
+server that really has administrator rights.
+
 ### Reading the log of a phone microphone
 
 A release build writes one line per event. A debug build also writes the `Debug` lines with details (`Log.MinimumLevel`). Neither
