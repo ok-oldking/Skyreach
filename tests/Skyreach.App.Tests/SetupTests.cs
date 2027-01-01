@@ -472,7 +472,8 @@ public partial class CompanionOverlayTests
                     Assert.Contains(language == "zh" ? "“你可以干什么？”" : "“What can you do?”", texts);
                     Assert.Contains(setup.Instruction, texts);
                     // The key is there only for those who hold it.
-                    Assert.Equal(!freeMic, texts.Contains(host.Settings.HotkeyTalk));
+                    Assert.Equal(!freeMic, texts.Contains(language == "zh" ? "右 Alt" : "Right Alt"));
+                    Assert.Equal("Right Alt", host.Settings.HotkeyTalk);
                     Assert.Equal(!freeMic, shown.Any(v => v is Button { Name: "TalkButton" }));
                     Assert.Single(shown.OfType<LevelWave>());
                     if (language == "zh") Assert.All(texts, t => Assert.True(t.Any(c => c >= 0x2E80) || t == setup.TalkKey || t == host.Dictation.InputDevices()[0], t));

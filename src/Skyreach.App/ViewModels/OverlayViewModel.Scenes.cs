@@ -1,5 +1,6 @@
 using CommunityToolkit.Mvvm.Input;
 using Skyreach.App.Services;
+using Skyreach.Core.Localization;
 using static Skyreach.Core.Localization.Localizer;
 
 namespace Skyreach.App.ViewModels;
@@ -22,7 +23,7 @@ public sealed partial class OverlayViewModel
     public string MicLabel => OfflineIPhone ? T("iPhone not connected")
         : StopVisible ? T("Free mic")
         : AudioOwner?.State == "starting" ? T("Starting…")
-        : Settings.HotkeyTalk.Length > 0 ? T("Hold {0} to talk", Settings.HotkeyTalk) : T("Hold to talk");
+        : Settings.HotkeyTalk.Length > 0 ? HotkeyLabel.Sentence(T("Hold {0} to talk", HotkeyLabel.Of(Settings.HotkeyTalk)), Settings.HotkeyTalk) : T("Hold to talk");
     /// <summary>What free mic does right now, and what a click does.</summary>
     public string MicTip
     {

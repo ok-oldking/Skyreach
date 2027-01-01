@@ -15,6 +15,7 @@ using Skyreach.App.ViewModels;
 using Skyreach.Core.Chat;
 using Skyreach.Core.Diagnostics;
 using Skyreach.Core.Platform;
+using Skyreach.Core.Localization;
 using static Skyreach.Core.Localization.Localizer;
 
 namespace Skyreach.App.Views;
@@ -1137,7 +1138,7 @@ public partial class OverlayWindow : Window
         }, DispatcherPriority.Background);
     }
 
-    private static string KeyLabel(string key) => key.Length > 0 ? key : T("Not set");
+    private static string KeyLabel(string key) => key.Length > 0 ? HotkeyLabel.Of(key) : T("Not set");
 
     private void UpdateKeycaps()
     {

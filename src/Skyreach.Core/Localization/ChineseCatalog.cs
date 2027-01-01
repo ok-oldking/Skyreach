@@ -1040,6 +1040,8 @@ public static class ChineseCatalog
         ["Some notes could not be saved. Check the notes in Settings."] = "部分笔记未能保存，请在设置中查看笔记。",
         ["Project rules are pending for the next matching task. They are separate from shared notes."] = "项目规则已单独暂存，将在对应项目的后续任务中核对，尚未写入项目。",
         ["Restore default shortcuts"] = "恢复默认快捷键",
+        ["Left {0}"] = "左 {0}",
+        ["Right {0}"] = "右 {0}",
         ["Right Alt to talk, Right Ctrl for free mic"] = "右 Alt 说话，右 Ctrl 开关自由麦克风",
 
         ["Reconnect"] = "重新连接",

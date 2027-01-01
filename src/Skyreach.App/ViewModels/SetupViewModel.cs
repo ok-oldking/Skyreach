@@ -159,8 +159,8 @@ public sealed partial class SetupViewModel : ObservableObject
     /// <summary>There is no choice about it here. Someone who had turned it off keeps it off, and is not told that it is on.</summary>
     public bool AgentTasks => S.AgentTasks;
     [ObservableProperty] private bool _learnPreferences;
-    public string FreeMicHelp => T("The microphone stays open, so you can just speak. Each time you pause, your words are sent to {0}. It opens once you agree. If you turn this off, hold {1} to talk.",
-        AgentName, S.HotkeyTalk);
+    public string FreeMicHelp => HotkeyLabel.Sentence(T("The microphone stays open, so you can just speak. Each time you pause, your words are sent to {0}. It opens once you agree. If you turn this off, hold {1} to talk.",
+        AgentName, TalkKey), S.HotkeyTalk);
 
     private void Agree()
     {
@@ -355,7 +355,7 @@ public sealed partial class SetupViewModel : ObservableObject
     /// <summary>Free mic is on, so the page listens by itself. Otherwise the user holds the key.</summary>
     public bool ListensFreely => FreeMic;
     public bool HoldsToTalk => !FreeMic;
-    public string TalkKey => S.HotkeyTalk;
+    public string TalkKey => HotkeyLabel.Of(S.HotkeyTalk);
     public bool HasTalkKey => HoldsToTalk && TalkKey.Length > 0;
     public string Instruction => ListensFreely ? T("Free mic is on. Just say, without pressing anything:")
         : HasTalkKey ? T("Hold this key, say the question, then release the key to send it:")
@@ -377,7 +377,7 @@ public sealed partial class SetupViewModel : ObservableObject
     public string TestStatus => !OnTest ? "" : _chat.Dictation switch
     {
         DictationPhase.Starting => T("Starting the microphone…"),
-        DictationPhase.Listening => _byButton ? T("Listening… say it, then press the button again.") : T("Listening… say it, then release {0}.", TalkKey),
+        DictationPhase.Listening => _byButton ? T("Listening… say it, then press the button again.") : HotkeyLabel.Sentence(T("Listening… say it, then release {0}.", TalkKey), S.HotkeyTalk),
         DictationPhase.Finishing => _host.UsesDirectAudio ? T("Preparing audio…") : T("Transcribing…"),
         DictationPhase.Cancelling => T("Cancelling…"),
         _ when IsSending => T("Sending your question to {0}…", AgentName),
