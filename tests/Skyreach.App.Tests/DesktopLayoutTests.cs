@@ -221,7 +221,22 @@ public partial class CompanionOverlayTests
                     var dot = Assert.Single(card.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Ellipse>(), d => d.Classes.Contains("task"));
                     var item = (TaskItem)card.DataContext!;
                     Assert.Equal(item.QueuedOnDesktop, dot.Classes.Contains("queued"));
-                    Assert.Equal(item.QueuedOnDesktop, dot.Stroke != null);
+                    Assert.Null(dot.Stroke);
+                    Assert.Equal(new Size(8, 8), dot.Bounds.Size);
+                    var fill = Assert.IsAssignableFrom<ISolidColorBrush>(dot.Fill).Color;
+                    if (item.NeedsUser) Assert.Same(Application.Current!.FindResource("WarningBrush"), dot.Fill);
+                    else if (item.QueuedOnDesktop)
+                    {
+                        Assert.Equal(Color.FromRgb(fill.R, fill.R, fill.R), fill);
+                        Assert.InRange((int)fill.R, 100, 210);
+                        Assert.Equal(1, dot.Opacity);
+                        Assert.DoesNotContain("working", dot.Classes);
+                    }
+                    else Assert.Same(Application.Current!.FindResource("AccentBrush"), dot.Fill);
+                    var details = card.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("task"));
+                    Assert.Equal(8, On(details, card).Left - On(dot, card).Right, 1);
+                    Assert.Equal(item.AccessibleName, AutomationProperties.GetName(details));
+                    if (item.Movable) Assert.Equal(Localizer.T("Drag to reorder within this project"), AutomationProperties.GetHelpText(details));
                     Assert.Contains(item.Project, item.AccessibleName);
                 }
                 return visible;

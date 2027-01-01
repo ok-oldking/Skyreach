@@ -3,6 +3,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.VisualTree;
 using Skyreach.App.ViewModels;
 using Skyreach.App.Views;
@@ -162,27 +163,25 @@ public partial class CompanionOverlayTests
             Assert.Equal([first, second], vm.ActiveTasks.Select(t => t.Id));
             Assert.Contains("+ Added · Share the fixture", vm.ActiveTasks[0].Notes);
             var list = window.FindControl<ItemsControl>("ActiveTaskItems")!;
-            var handles = list.GetVisualDescendants().OfType<Border>().Where(b => b.Classes.Contains("queueHandle") && b.IsEffectivelyVisible).ToList();
-            Assert.Equal(2, handles.Count);
+            var cards = list.GetVisualDescendants().OfType<Border>().Where(b => b.Classes.Contains("task") && b.IsEffectivelyVisible).ToList();
+            Assert.Equal(2, cards.Count);
             var scroller = window.FindControl<ScrollViewer>("ActiveTaskList")!;
-            // A single expanded draft can fill the viewport. Drag to the edge and scroll
-            // until the next card's handle is in reach, keeping the pointer captured.
-            Point End() => handles[1].TranslatePoint(new Point(8, handles[1].Bounds.Height / 2 + 8), window)!.Value;
-            var from = handles[0].TranslatePoint(new Point(8, 12), window)!.Value;
+            // One expanded draft can fill the viewport. Keep dragging until the lower half of the next one is in reach.
+            Point End() => On(cards[1], window).Center + new Vector(0, 8);
+            var dot = cards[0].GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Ellipse>().Single(d => d.Classes.Contains("task"));
+            var from = On(dot, window).Center;
             var edge = scroller.TranslatePoint(new Point(20, scroller.Bounds.Height - 5), window)!.Value;
-            var hit = window.InputHitTest(from) as Visual;
-            var diagnostic = $"{from} to {End()}, hit {hit}, viewport {scroller.Bounds} at {scroller.TranslatePoint(default, window)}, handles {handles[0].Bounds} {handles[1].Bounds}";
-            Assert.True(hit?.GetSelfAndVisualAncestors().Contains(handles[0]) == true, diagnostic);
+            Assert.Same(dot, window.InputHitTest(from));
             window.MouseDown(from, MouseButton.Left);
-            for (int i = 0; i < 10 && End().Y > edge.Y - 16; i++)
+            for (int i = 0; i <= scroller.Extent.Height / 12 && End().Y > edge.Y - 16; i++)
             {
                 window.MouseMove(edge.WithX(edge.X + i), RawInputModifiers.LeftMouseButton);
                 await Drawn();
             }
             var to = End();
-            Assert.True(to.Y <= edge.Y, diagnostic);
+            Assert.True(to.Y <= edge.Y, $"{to} beyond {edge} at {scroller.Offset}");
             window.MouseMove(to, RawInputModifiers.LeftMouseButton);
-            Assert.True(list.GetVisualDescendants().OfType<Border>().Any(b => b.Classes.Contains("insertAfter")), diagnostic);
+            Assert.Contains("insertAfter", cards[1].Classes);
             window.MouseUp(to, MouseButton.Left);
             await Drawn();
             Assert.Equal([second, first], agents.Snapshot().Select(t => t.Id));
@@ -193,6 +192,161 @@ public partial class CompanionOverlayTests
             vm.ShowTaskCommand.Execute(vm.ActiveTasks[0]);
             Assert.Contains("Check Added", vm.TaskRequest);
             Assert.Equal(0, other.Starts);
+        }
+        finally { window.Close(); }
+    });
+
+    [Fact]
+    public Task TaskCardSurfaceReordersScrolledRowsAndKeepsClicksAndMenus() => Run(async (host, vm, _) =>
+    {
+        using var state = new TempState();
+        var project = state.Directory.CreateSubdirectory("queue").FullName;
+        var other = new UiFakeOther(project);
+        await using var agents = new AgentTasks(_ => Task.FromResult<ICodexAppServer>(new UiDummyCodex()), state.Directory.FullName, other);
+        host.Agents = agents;
+        string prerequisite = "";
+        foreach (var name in new[] { "One", "Two", "Three", "Four", "Five", "Six" })
+        {
+            var result = await agents.AskAsync(AgentTools.Send, JsonSerializer.SerializeToElement(new
+            {
+                project, app = other.App, message = name, summary = name, dispatch = "confirm", after = prerequisite
+            }), true, default);
+            Assert.False(result.Error, result.Text);
+            var draft = agents.Snapshot().Single(t => t.Summary == name);
+            if (name == "One") Assert.True(agents.SetQueuePaused(draft.ProjectKey, true));
+            if (name == "Five") prerequisite = draft.Id;
+            Assert.True(await agents.SendDraftAsync(draft.Id));
+        }
+        await Until(() => agents.Snapshot().All(t => t.Stage == (t.Summary == "Six" ? AgentTaskStage.WaitsForTask : AgentTaskStage.Queued)));
+        host.Settings.ExpandedReplyHeight = 844 - 228 - 88;
+        var window = Overlay(host, vm, 700, "en");
+        try
+        {
+            window.Show();
+            vm.ComposerText = "Keep expanded";
+            (vm.IsContentVisible, vm.IsExpanded) = (true, true);
+            vm.RefreshTasks();
+            await Drawn();
+            var scroll = window.FindControl<ScrollViewer>("ActiveTaskList")!;
+            var origin = window.Position;
+            Border Card(string name) => scroll.GetVisualDescendants().OfType<Border>()
+                .Single(b => b.Classes.Contains("task") && b.DataContext is TaskItem t && t.Summary == name);
+            Point Text(string name, string style) => On(Card(name).GetVisualDescendants().OfType<TextBlock>()
+                .Single(t => t.Classes.Contains(style)), window).Center;
+            Point Action(string name, string style) => On(Card(name).GetVisualDescendants().OfType<Button>()
+                .Single(b => b.Classes.Contains(style) && b.IsEffectivelyVisible), window).Center;
+            async Task Drag(Point start, Point end, string? marker, bool back = false)
+            {
+                Assert.True(On(scroll, window).Contains(start) && On(scroll, window).Contains(end), $"{start} -> {end} outside {On(scroll, window)}");
+                window.MouseDown(start, MouseButton.Left);
+                window.MouseMove(end, RawInputModifiers.LeftMouseButton);
+                await Drawn();
+                if (marker != null) Assert.Contains(marker, Card("Five").Classes);
+                else Assert.DoesNotContain(Card("Five").Classes, c => c is "insertBefore" or "insertAfter");
+                if (back) window.MouseMove(start, RawInputModifiers.LeftMouseButton);
+                window.MouseUp(back ? start : end, MouseButton.Left);
+                await Drawn();
+                Assert.Equal(origin, window.Position);
+                Assert.Null(vm.OpenTask);
+                Assert.DoesNotContain(scroll.GetVisualDescendants().OfType<Border>(), b => b.Classes.Contains("insertBefore") || b.Classes.Contains("insertAfter"));
+            }
+            void Order(string a, string b)
+            {
+                string[] names = ["One", "Two", "Three", a, b, "Six"];
+                Assert.Equal(names, agents.Snapshot().Select(t => t.Summary));
+                Assert.Equal(names, vm.VisibleTasks.Select(t => t.Summary));
+            }
+
+            var first = Text("One", "taskTitle");
+            window.MouseDown(first, MouseButton.Left);
+            window.MouseWheel(first, new Vector(0, -1));
+            await Drawn();
+            Assert.True(scroll.Offset.Y > 0);
+            window.MouseUp(first, MouseButton.Left);
+            Assert.Null(vm.OpenTask);
+            scroll.ScrollToEnd();
+            await Drawn();
+            Look(window, "drag-scrolled");
+            Assert.True(scroll.Offset.Y > 0);
+            var body = Text("Five", "taskState");
+            window.MouseDown(Text("Four", "taskTitle"), MouseButton.Left);
+            window.MouseMove(body, RawInputModifiers.LeftMouseButton);
+            Assert.Contains("insertAfter", Card("Five").Classes);
+            window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+            window.KeyReleaseQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+            Assert.DoesNotContain("insertAfter", Card("Five").Classes);
+            window.MouseUp(body, MouseButton.Left);
+            Order("Four", "Five");
+            // A return to the pressed title after a drag must not count as a click.
+            await Drag(Text("Four", "taskTitle"), Text("Five", "taskState"), "insertAfter", back: true);
+            await Drag(Action("Four", "stopTask"), Text("Five", "taskState"), null);
+            Order("Four", "Five");
+            // Releasing over a control at the midpoint must neither click it nor change sides when the marker appears.
+            var drop = Action("Five", "stopTask").WithY(On(Card("Five"), window).Center.Y);
+            Assert.Contains(((Visual)window.InputHitTest(drop)!).GetSelfAndVisualAncestors(), v => v is Button b && b.Classes.Contains("stopTask"));
+            await Drag(Text("Four", "taskTitle"), drop, "insertAfter");
+            Order("Five", "Four");
+            await Drag(Text("Four", "taskState"), Text("Five", "taskTitle"), "insertBefore");
+            Order("Four", "Five");
+            var padding = On(Card("Four"), window).TopLeft + new Vector(4, 12);
+            Assert.Same(Card("Four"), window.InputHitTest(padding));
+            await Drag(padding, Text("Five", "taskState"), "insertAfter");
+            Order("Five", "Four");
+
+            // Even a valid drop target cannot put Six before its prerequisite.
+            await Drag(Text("Six", "taskTitle"), Text("Five", "taskTitle"), "insertBefore");
+            Assert.Contains("keep prerequisites first", vm.Status);
+            Order("Five", "Four");
+
+            var title = Text("Four", "taskTitle");
+            var menu = new List<MenuItem>();
+            using var loaded = Control.LoadedEvent.AddClassHandler<MenuItem>((item, _) => menu.Add(item));
+            window.MouseDown(title, MouseButton.Right);
+            window.MouseUp(title, MouseButton.Right);
+            await Drawn();
+            Assert.Contains(menu, i => i.Header as string == "Move down");
+            menu.Single(i => i.Header as string == "Move up").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            await Drawn();
+            Order("Four", "Five");
+            Assert.Null(vm.OpenTask);
+            Assert.Equal(0, other.Starts);
+        }
+        finally { window.Close(); }
+    });
+
+    [Fact]
+    public Task TaskCardSurfaceRejectsOtherProjectsAndFixedRowsButAllowsClicks() => Run(async (host, vm, _) =>
+    {
+        var window = Overlay(host, vm, 520, "en");
+        try
+        {
+            window.Show();
+            vm.ComposerText = "Keep expanded";
+            (vm.IsContentVisible, vm.IsExpanded) = (true, true);
+            vm.ReadTask = _ => new AgentTaskContent("Details", "", false, false);
+            var row = Task_("a", AgentTaskStage.Queued, "First") with { ProjectKey = "web", Movable = true };
+            vm.ShowTaskList([row, row with { Id = "b", ProjectKey = "desktop" }, row with { Id = "c", Movable = false }], Now);
+            await Drawn();
+            var list = window.FindControl<ItemsControl>("ActiveTaskItems")!;
+            var cards = list.GetVisualDescendants().OfType<Border>().Where(b => b.Classes.Contains("task"))
+                .ToDictionary(b => ((TaskItem)b.DataContext!).Id);
+            Point Title(string id) => On(cards[id].GetVisualDescendants().OfType<TextBlock>().Single(t => t.Classes.Contains("taskTitle")), window).Center;
+            foreach (var (from, to) in new[] { ("a", "b"), ("a", "c"), ("c", "a") })
+            {
+                window.MouseDown(Title(from), MouseButton.Left);
+                window.MouseMove(Title(to), RawInputModifiers.LeftMouseButton);
+                Assert.DoesNotContain("insertBefore", cards[to].Classes);
+                Assert.DoesNotContain("insertAfter", cards[to].Classes);
+                window.MouseUp(Title(to), MouseButton.Left);
+                Assert.Null(vm.OpenTask);
+                Assert.Equal(["a", "b", "c"], Ids(vm.VisibleTasks));
+            }
+            var at = Title("a");
+            var nearby = at + new Vector(2, 1);
+            window.MouseDown(at, MouseButton.Left);
+            window.MouseMove(nearby, RawInputModifiers.LeftMouseButton);
+            window.MouseUp(nearby, MouseButton.Left);
+            Assert.Equal("a", vm.OpenTask?.Id);
         }
         finally { window.Close(); }
     });

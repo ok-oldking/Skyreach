@@ -135,15 +135,9 @@
               Classes.routine="{Binding !IsAttention}" Classes.failed="{Binding HasFailed}">
         <StackPanel>
         <c:TaskCardPanel>
-          <StackPanel Spacing="3" Orientation="Horizontal" VerticalAlignment="Center">
-            <Ellipse Classes="task" Margin="0" VerticalAlignment="Center" Classes.queued="{Binding QueuedOnDesktop}" Classes.running="{Binding !QueuedOnDesktop}" Classes.working="{Binding IsWorking}" />
-            <Border Classes="queueHandle" Background="Transparent" Cursor="SizeAll" IsVisible="{Binding Movable}"
-                    Width="20" MinHeight="24" ToolTip.Tip="{l:Tr 'Drag to reorder within this project'}">
-              <PathIcon Width="10" Height="16" Foreground="{StaticResource MutedTextBrush}"
-                        Data="M0 0h3v3h-3z M6 0h3v3h-3z M0 6h3v3h-3z M6 6h3v3h-3z M0 12h3v3h-3z M6 12h3v3h-3z" />
-            </Border>
-          </StackPanel>
-          <Button Classes="task" IsHitTestVisible="{Binding !IsSearch}" Focusable="{Binding !IsSearch}" ToolTip.Tip="{Binding Tip}" AutomationProperties.Name="{Binding AccessibleName}"
+          <Ellipse Classes="task" Margin="0" VerticalAlignment="Center" Classes.queued="{Binding QueuedOnDesktop}" Classes.running="{Binding IsRunning}"
+                   Classes.working="{Binding IsWorking}" Classes.needsUser="{Binding NeedsUser}" Classes.failed="{Binding HasFailed}" />
+          <Button Classes="task" Classes.movable="{Binding Movable}" IsHitTestVisible="{Binding !IsSearch}" Focusable="{Binding !IsSearch}" ToolTip.Tip="{Binding Tip}" AutomationProperties.Name="{Binding AccessibleName}"
                   Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).ShowTaskCommand}" CommandParameter="{Binding}">
             <StackPanel Spacing="1" VerticalAlignment="Center">
               <TextBlock Classes="taskTitle" Text="{Binding Summary}" MaxLines="1" TextWrapping="NoWrap" FontWeight="SemiBold" />
@@ -239,14 +233,9 @@
             <ColumnDefinition Width="Auto" />
           </Grid.ColumnDefinitions>
           <!-- As high as the first line of the title, so the dot is beside the middle of that line, however long the title is. -->
-          <Border Grid.RowSpan="3" Classes="queueHandle" Background="Transparent" Cursor="SizeAll" IsVisible="{Binding Movable}"
-                  Width="20" MinHeight="24" ToolTip.Tip="{l:Tr 'Drag to reorder within this project'}">
-            <PathIcon Width="10" Height="16" Foreground="{StaticResource MutedTextBrush}"
-                      Data="M0 0h3v3h-3z M6 0h3v3h-3z M0 6h3v3h-3z M6 6h3v3h-3z M0 12h3v3h-3z M6 12h3v3h-3z" />
-          </Border>
-          <Panel VerticalAlignment="Top" IsVisible="{Binding !Movable}">
+          <Panel VerticalAlignment="Top">
             <TextBlock Classes="taskTitle" Text=" " AutomationProperties.AccessibilityView="Raw" />
-            <Ellipse Classes="task" Margin="0" VerticalAlignment="Center" Classes.running="{Binding IsRunning}" Classes.working="{Binding IsWorking}" Classes.needsUser="{Binding NeedsUser}"
+            <Ellipse Classes="task" Margin="0" VerticalAlignment="Center" Classes.queued="{Binding QueuedOnDesktop}" Classes.running="{Binding IsRunning}" Classes.working="{Binding IsWorking}" Classes.needsUser="{Binding NeedsUser}"
                      Classes.pendingDispatch="{Binding IsPendingDispatch}" Classes.waiting="{Binding WaitsForOutside}" Classes.done="{Binding IsDone}" Classes.failed="{Binding HasFailed}" />
           </Panel>
           <Button Grid.Column="1" Classes="task" VerticalAlignment="Top" ToolTip.Tip="{Binding Tip}" AutomationProperties.Name="{Binding AccessibleName}"
@@ -723,6 +712,9 @@
     <Style Selector="Border.task.compact Button.task">
       <Setter Property="VerticalContentAlignment" Value="Center" />
     </Style>
+    <Style Selector="Button.task.movable">
+      <Setter Property="AutomationProperties.HelpText" Value="{l:Tr 'Drag to reorder within this project'}" />
+    </Style>
     <!-- At the right end of the projects, always with its words. The class is needed to come before the width of the other icon buttons. -->
     <Style Selector="Border.task.insertBefore, Border.task.insertAfter">
       <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
@@ -784,13 +776,11 @@
       <Setter Property="VerticalAlignment" Value="Top" />
       <Setter Property="Fill" Value="{StaticResource MutedTextBrush}" />
     </Style>
-    <Style Selector="Ellipse.task.queued">
-      <Setter Property="Stroke" Value="{StaticResource MutedTextBrush}" />
-      <Setter Property="StrokeThickness" Value="1.5" />
-      <Setter Property="Fill" Value="Transparent" />
-    </Style>
     <Style Selector="Ellipse.task.running, Ellipse.task.pendingDispatch, Ellipse.task.waiting">
       <Setter Property="Fill" Value="{StaticResource AccentBrush}" />
+    </Style>
+    <Style Selector="Ellipse.task.queued">
+      <Setter Property="Fill" Value="#A0A0A0" />
     </Style>
     <!-- Only while the agent works. Without the class the dot is at once as it was. -->
     <Style Selector="Ellipse.task.working">

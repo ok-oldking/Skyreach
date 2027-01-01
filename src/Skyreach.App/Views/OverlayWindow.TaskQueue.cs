@@ -105,7 +105,7 @@ public partial class OverlayWindow
 
     private void EnableTaskReordering()
     {
-        string? source = null;
+        (IPointer Pointer, TaskItem Item, Point Start)? press = null;
         Border? marker = null;
         bool after = false;
 
@@ -117,52 +117,85 @@ public partial class OverlayWindow
             marker?.Classes.Add(after ? "insertAfter" : "insertBefore");
         }
 
-        void Locate(PointerEventArgs e)
+        void Locate(PointerEventArgs e, TaskItem source, bool scroll)
         {
             var position = e.GetPosition(ActiveTaskList);
-            if (!new Rect(ActiveTaskList.Bounds.Size).Contains(position)) { Mark(null); return; }
-            var dy = position.Y < 16 ? -12 : position.Y > ActiveTaskList.Bounds.Height - 16 ? 12 : 0;
-            if (dy != 0) ActiveTaskList.Offset += new Vector(0, dy);
-            foreach (var card in ActiveTaskItems.GetVisualDescendants().OfType<Border>())
+            if (!_vm.IsExpanded || !source.Movable || !_vm.PresentedTasks.Contains(source) ||
+                !new Rect(ActiveTaskList.Bounds.Size).Contains(position))
             {
-                if (!card.Classes.Contains("task") || !card.IsEffectivelyVisible ||
-                    card.DataContext is not TaskItem { Movable: true } item || item.Id == source || item.ProjectKey != _vm.VisibleTasks.FirstOrDefault(t => t.Id == source)?.ProjectKey) continue;
-                var point = e.GetPosition(card);
-                if (!new Rect(card.Bounds.Size).Contains(point)) continue;
-                // The actions can wrap below the handle. Its centre remains the drop boundary.
-                var handle = card.GetVisualDescendants().OfType<Border>().FirstOrDefault(b => b.Classes.Contains("queueHandle"));
-                Mark(card, handle == null ? point.Y >= card.Bounds.Height / 2 : e.GetPosition(handle).Y >= handle.Bounds.Height / 2);
+                Mark(null);
                 return;
             }
-            Mark(null);
+            // Hit-test the scrolled viewport, including its clip and scrollbar, independently of capture.
+            var hit = ActiveTaskList.InputHitTest(position) as Visual;
+            var card = hit?.GetSelfAndVisualAncestors().OfType<Border>().FirstOrDefault(b => b.Classes.Contains("task"));
+            // The marker trades two pixels of margin for a border. The content stays still.
+            if (card is { Child: { } content, DataContext: TaskItem { Movable: true } item } &&
+                item != source && item.ProjectKey == source.ProjectKey)
+                Mark(card, e.GetPosition(content).Y >= content.Bounds.Height / 2);
+            else Mark(null);
+            if (!scroll) return;
+            var dy = position.Y < 16 ? -12 : position.Y > ActiveTaskList.Bounds.Height - 16 ? 12 : 0;
+            if (dy != 0) ActiveTaskList.Offset += new Vector(0, dy);
         }
 
-        ActiveTaskItems.PointerPressed += (_, e) =>
+        // Observe the details button before it handles the press. Leave clicks, touch scrolling,
+        // long presses and the card's other controls to their normal handlers.
+        ActiveTaskItems.AddHandler(PointerPressedEvent, (_, e) =>
         {
-            if (!_vm.IsExpanded || !e.GetCurrentPoint(ActiveTaskItems).Properties.IsLeftButtonPressed ||
-                e.Source is not Visual visual || visual.GetSelfAndVisualAncestors().OfType<Border>()
-                    .FirstOrDefault(b => b.Classes.Contains("queueHandle"))?.DataContext is not TaskItem { Movable: true } item) return;
-            source = item.Id;
-            e.Pointer.Capture(ActiveTaskItems);
+            if (!_vm.IsExpanded || e.Pointer.Type != PointerType.Mouse ||
+                e.GetCurrentPoint(ActiveTaskItems).Properties.PointerUpdateKind != PointerUpdateKind.LeftButtonPressed ||
+                e.Source is not Visual visual) return;
+            foreach (var part in visual.GetSelfAndVisualAncestors())
+            {
+                if (part is Button button && !button.Classes.Contains("task") ||
+                    part is ComboBox or TextBox or SelectableTextBlock or ScrollViewer or Controls.UsageRing) return;
+                if (part is not Border card || !card.Classes.Contains("task")) continue;
+                if (card.DataContext is TaskItem { Movable: true } item)
+                    press = (e.Pointer, item, e.GetPosition(ActiveTaskList));
+                return;
+            }
+        }, RoutingStrategies.Tunnel);
+        ActiveTaskItems.AddHandler(PointerMovedEvent, (_, e) =>
+        {
+            if (press is not { } down || down.Pointer != e.Pointer ||
+                !e.GetCurrentPoint(ActiveTaskItems).Properties.IsLeftButtonPressed) return;
+            if (e.Pointer.Captured != ActiveTaskItems)
+            {
+                Vector delta = e.GetPosition(ActiveTaskList) - down.Start;
+                if (delta.Length < 5) return;
+                // Taking capture cancels the button's pending click even when we return to the title.
+                e.Pointer.Capture(ActiveTaskItems);
+            }
+            Locate(e, down.Item, scroll: true);
             e.Handled = true;
-        };
-        ActiveTaskItems.PointerMoved += (_, e) =>
+        }, RoutingStrategies.Tunnel);
+        ActiveTaskItems.AddHandler(PointerReleasedEvent, (_, e) =>
         {
-            if (source != null && e.Pointer.Captured == ActiveTaskItems) Locate(e);
-        };
-        ActiveTaskItems.PointerReleased += (_, e) =>
-        {
-            if (source is not { } id || e.Pointer.Captured != ActiveTaskItems) return;
-            Locate(e);
+            if (press is not { } down || down.Pointer != e.Pointer) return;
+            press = null;
+            if (e.Pointer.Captured != ActiveTaskItems) return;
+            Locate(e, down.Item, scroll: false);
             var target = (marker?.DataContext as TaskItem)?.Id;
             var below = after;
             e.Pointer.Capture(null);
             e.Handled = true;
-            if (target != null) _vm.MoveTask(id, target, below);
-        };
-        ActiveTaskItems.PointerCaptureLost += (_, _) =>
+            if (target != null) _vm.MoveTask(down.Item.Id, target, below);
+        }, RoutingStrategies.Tunnel);
+        ActiveTaskList.AddHandler(PointerWheelChangedEvent, (_, e) =>
         {
-            source = null;
+            if (press?.Pointer == e.Pointer && e.Pointer.Captured != ActiveTaskItems)
+                e.Pointer.Capture(null);
+        }, RoutingStrategies.Tunnel);
+        AddHandler(KeyDownEvent, (_, e) =>
+        {
+            if (e.Key != Key.Escape || press is not { } down) return;
+            down.Pointer.Capture(null);
+            e.Handled = true;
+        }, RoutingStrategies.Tunnel);
+        ActiveTaskItems.PointerCaptureLost += (_, e) =>
+        {
+            if (press?.Pointer == e.Pointer) press = null;
             Mark(null);
         };
     }
