@@ -1,6 +1,12 @@
 using System.Text.Json;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Headless;
+using Avalonia.Input;
+using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Styling;
 using Avalonia.VisualTree;
 using Skyreach.App.ViewModels;
 using Skyreach.App.Views;
@@ -12,6 +18,101 @@ namespace Skyreach.App.Tests;
 /// <summary>Settings UI, MCP settings control, rendered Draft / PendingDispatch task cards, and EN/ZH localization.</summary>
 public partial class CompanionOverlayTests
 {
+    [Fact]
+    public Task DraftEditorScrollsAndTracksThemeWithDropdownOpen() => Run(async (host, vm, _) =>
+    {
+        using var state = new TempState();
+        var agent = new UiFakeOther(state.Directory.FullName)
+        {
+            Catalog = ClaudeModels(Model_("opus", "Opus", "low", "high"))
+        };
+        await using var agents = new AgentTasks(_ => Task.FromResult<ICodexAppServer>(new UiDummyCodex()), state.Directory.FullName, agent);
+        host.Agents = agents;
+        var window = new OverlayWindow(host, vm) { KeepPosition = true, Width = 520, RequestedThemeVariant = ThemeVariant.Dark };
+        static void Capture(Control control, string name)
+        {
+            if (Environment.GetEnvironmentVariable("SKYREACH_LOOK") is not { Length: > 0 } folder) return;
+            using var frame = new RenderTargetBitmap(PixelSize.FromSize(control.Bounds.Size, 1));
+            frame.Render(control);
+            frame.Save(Path.Combine(folder, name + ".png"), PngBitmapEncoderOptions.Default);
+        }
+        try
+        {
+            window.Show();
+            vm.ShowTaskList([Task_("draft", AgentTaskStage.Draft, "Review changes", app: agent.App) with
+            {
+                ChatId = "", CanSend = true, Effective = new("opus", "high"), ProposedModel = true,
+                Notes = string.Join("\n", Enumerable.Range(1, 24).Select(i => $"Review step {i}"))
+            }], Now);
+            await Drawn();
+            var edit = window.FindControl<ItemsControl>("ActiveTaskItems")!.GetVisualDescendants().OfType<Button>().Single(b => b.Content as string == "Edit");
+            var flyout = Assert.IsType<Flyout>(edit.Flyout);
+            flyout.ShowAt(edit);
+            await Drawn();
+            var scroll = Assert.IsType<ScrollViewer>(flyout.Content);
+            var card = scroll.FindAncestorOfType<FlyoutPresenter>()!;
+            var boxes = scroll.GetVisualDescendants().OfType<ComboBox>().ToArray();
+            Assert.Equal(2, boxes.Length);
+            Assert.True(boxes[0].Bounds.Width > boxes[1].Bounds.Width);
+            boxes[0].IsDropDownOpen = true;
+            await Drawn();
+            var selected = (ComboBoxItem)boxes[0].ContainerFromIndex(boxes[0].SelectedIndex)!;
+            var hover = (ComboBoxItem)boxes[0].ContainerFromIndex(1)!;
+            var top = TopLevel.GetTopLevel(hover)!;
+            var popup = selected.GetVisualAncestors().OfType<Border>().Single(b => b.Name == "PopupBorder");
+            var notes = scroll.GetVisualDescendants().OfType<SelectableTextBlock>().Single();
+            static Border ItemSurface(ComboBoxItem item) =>
+                item.GetVisualDescendants().OfType<Border>().Single(b => b.Name == "LayoutRoot");
+            static bool Light(IBrush? brush) => Assert.IsAssignableFrom<ISolidColorBrush>(brush).Color.G > 128;
+            top.MouseMove(hover.TranslatePoint(new Rect(hover.Bounds.Size).Center, top)!.Value);
+            foreach (var variant in new[] { ThemeVariant.Dark, ThemeVariant.Light, ThemeVariant.Dark })
+            {
+                window.RequestedThemeVariant = variant;
+                await Drawn();
+                Capture(card, $"editor-{variant}");
+                Capture(top, $"dropdown-{variant}");
+                Assert.Equal(variant, card.ActualThemeVariant);
+                Assert.Equal(variant, selected.ActualThemeVariant);
+                Assert.True(selected.IsSelected && hover.IsPointerOver);
+                var dark = variant == ThemeVariant.Dark;
+                Assert.Equal(!dark, Light(card.Background));
+                Assert.Same(card.Background, popup.Background);
+                Assert.Equal(dark, Light(notes.Foreground));
+                Assert.Equal(dark, Light(selected.Foreground));
+                Assert.Equal(dark, Light(hover.Foreground));
+                Assert.All(boxes, box =>
+                {
+                    Assert.Same(card.FindResource(variant, "ComboBoxBackground"), box.Background);
+                    Assert.Equal(dark, Light(box.Foreground));
+                });
+                Assert.Same(card.FindResource(variant, "ComboBoxItemBackgroundSelected"), ItemSurface(selected).Background);
+                Assert.Same(card.FindResource(variant, "ComboBoxItemBackgroundPointerOver"), ItemSurface(hover).Background);
+                Assert.NotEqual(ItemSurface(hover).Background, ItemSurface(selected).Background);
+            }
+            boxes[0].IsDropDownOpen = false;
+            scroll.MaxHeight = 160;
+            await Drawn();
+            Assert.Contains(scroll.GetVisualDescendants().OfType<ScrollBar>(), b => b.IsEffectivelyVisible);
+            Assert.True(scroll.Extent.Height > 24 * 16);
+            Assert.True(scroll.Focus(NavigationMethod.Tab));
+            var root = TopLevel.GetTopLevel(scroll)!;
+            root.KeyPress(Key.PageDown, RawInputModifiers.None, PhysicalKey.PageDown, null);
+            root.KeyRelease(Key.PageDown, RawInputModifiers.None, PhysicalKey.PageDown, null);
+            await Drawn();
+            Assert.True(scroll.Offset.Y > 0);
+            var before = scroll.Offset.Y;
+            root.MouseWheel(scroll.TranslatePoint(new Point(80, 60), root)!.Value, new Vector(0, -1));
+            await Drawn();
+            Assert.True(scroll.Offset.Y > before);
+            scroll.ScrollToEnd();
+            await Drawn();
+            Capture(card, "editor-end");
+            Assert.InRange(scroll.Extent.Height - scroll.Viewport.Height - scroll.Offset.Y, -1, 1);
+            flyout.Hide();
+        }
+        finally { window.Close(); }
+    });
+
     [Fact]
     public Task TaskConfirmationSettingControlsPolicyAndSyncsWithSettingsWindow() => Run(async (host, vm, _) =>
     {
@@ -244,7 +345,11 @@ public partial class CompanionOverlayTests
             Directory.CreateDirectory(state);
             try
             {
-                var other = new UiFakeOther(project);
+                var other = new UiFakeOther(project)
+                {
+                    Catalog = ClaudeModels(Model_("opus", "Opus", "low", "high")),
+                    Active = new(TaskCreationOptions.RunContinuationsAsynchronously)
+                };
                 await using var agents = new AgentTasks(_ => Task.FromResult<ICodexAppServer>(new UiDummyCodex()), state, other)
                 {
                     ConfirmationMode = TaskConfirmation.Smart,
@@ -286,13 +391,28 @@ public partial class CompanionOverlayTests
                 Assert.Equal("✓ Claude Code", card.AgentChoices.Single(c => c.Value == "claude").Label);
                 Assert.DoesNotContain("tier:economy", card.ModelSummary);
                 Assert.DoesNotContain("87%", card.Notes);
+                Assert.True(agents.ChangeDraftModel(card.Id, "claude", new("opus", "high")));
+                vm.RefreshTasks();
+                Assert.Contains("Proposed opus · High", card.Metadata);
 
                 // Click Send on the card -> launches directly in C#, ZERO main-chat LLM messages!
                 await vm.SendDraftCommand.ExecuteAsync(card);
-                await Until(() => other.Starts == 1);
+                await Until(() => agents.Snapshot().Single().Stage == AgentTaskStage.Working);
+                Assert.Equal(1, other.Starts);
                 vm.RefreshTasks();
                 Assert.Equal(("Needs you 0", "Queue 0"), (vm.NeedsTitle, vm.QueueTitle));
-                Assert.True(vm.IsNeedsYouTab && vm.EmptyTab);
+                Assert.True(vm.IsRunningTab);
+                Assert.Empty(card.ModelSummary);
+                other.ReportModel!(new("Sonnet", "low"));
+                vm.RefreshTasks();
+                Assert.Equal("Sonnet · Low", card.ModelSummary);
+                Assert.DoesNotContain("Proposed", card.Caption);
+                other.Active.SetResult(new(true, null, "Done", ""));
+                await Until(() => agents.Snapshot().Single().Ended != null);
+                vm.RefreshTasks();
+                Assert.True(vm.IsCompletedTab);
+                Assert.Contains("Sonnet · Low", card.Caption);
+                Assert.Same(card, Assert.Single(vm.VisibleTasks));
                 Assert.Single(vm.Tasks, t => t.Id == card.Id);
                 Assert.Empty(chat.Sent);
                 Assert.False(vm.IsReplyPending);
@@ -326,6 +446,7 @@ public partial class CompanionOverlayTests
         public Task<AgentModels> ModelsAsync(CancellationToken token) =>
             Task.FromResult(Catalog ?? throw new AgentError(Skyreach.Core.Chat.Dsh.DshCli.NoModels));
         public int Starts;
+        public Action<ModelUse>? ReportModel;
         public TaskCompletionSource<RelayResult>? Active;
         public string Project => project;
         public Task<List<OtherChat>> ChatsAsync(CancellationToken token) => Task.FromResult<List<OtherChat>>([new(App, "c1", "Chat", project, DateTime.UtcNow)]);
@@ -345,7 +466,7 @@ public partial class CompanionOverlayTests
             public string Written => "";
             public TokenUse? Tokens => null;
             public ModelRun? Run { get; set; }
-            public event Action<ModelUse>? Used { add { } remove { } }
+            public event Action<ModelUse>? Used;
             public event Action<string>? Note { add { } remove { } }
             public event Action? RunsHere;
             public event Action<string, string>? Placed;
@@ -353,6 +474,7 @@ public partial class CompanionOverlayTests
 
             public Task<RelayResult> StartAsync(string folder, string title, string id, string message, CancellationToken token)
             {
+                owner.ReportModel = Used;
                 Interlocked.Increment(ref owner.Starts);
                 RunsHere?.Invoke();
                 Placed?.Invoke($"c-{id}", id);

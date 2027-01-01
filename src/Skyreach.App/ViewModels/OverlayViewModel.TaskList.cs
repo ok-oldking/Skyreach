@@ -159,7 +159,7 @@ public sealed partial class OverlayViewModel
     // Attention and the pet-to-panel grace period can keep the small view visible
     // after an exit. Task updates alone must never open its list.
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowTasks))] private bool _overSmallView;
-    public bool ShowTasks => IsExpanded ? !HasOpenTask : OverSmallView && (TaskNeedsUser || HasPendingDispatch);
+    public bool ShowTasks => IsExpanded ? !HasOpenTask && (HasTasks || EmptyQueues.Count > 0) : OverSmallView && (TaskNeedsUser || HasPendingDispatch);
     private int _taskTicks;
 
     partial void OnIsExpandedChanged(bool value)
@@ -303,15 +303,17 @@ public sealed partial class OverlayViewModel
         if (task.Schedule.Length > 0) state = T("Scheduled") + " · " + state;
         if (task.Continues.Count > 0) state += " · " + T("continued");
         item.UpdatePicker(_host.Agents, task);
-        var model = task.Effective.Model.Length > 0 ? task.Effective.Model : T("Default");
-        var effort = task.Effective.Effort.Length > 0 ? AgentModelPicker.Level(task.Effective.Effort) : T("Default");
-        item.ModelSummary = $"{model} · {effort}";
         var waits = task.Stage is AgentTaskStage.WaitsForTask or AgentTaskStage.WaitsForReset or AgentTaskStage.Queued;
-        // One that waits only tells what was chosen for it.
-        var chosen = isDraftStage || task.Here ? "" : !waits ? item.ModelSummary : string.Join(" · ", new[]
-        {
-            AgentModels.Tier(task.Effective.Model) is { } tier ? AgentModelPicker.TierName(tier) : task.Effective.Model, task.Effective.Effort.Length > 0 ? effort : ""
-        }.Where(t => t.Length > 0));
+        // Effective can fall back to the requested settings independently for each field.
+        // After dispatch, only show what the agent has confirmed.
+        var planned = isDraftStage || waits;
+        var model = planned || !task.ProposedModel ? task.Effective.Model : "";
+        var effort = planned || !task.ProposedEffort ? AgentModelPicker.Level(task.Effective.Effort) : "";
+        var name = AgentModels.Tier(model) is { } tier ? AgentModelPicker.TierName(tier) : model;
+        item.ModelSummary = isDraftStage
+            ? $"{(model.Length > 0 ? model : T("Default"))} · {(effort.Length > 0 ? effort : T("Default"))}"
+            : string.Join(" · ", new[] { name, effort }.Where(t => t.Length > 0));
+        var chosen = isDraftStage || task.Here ? "" : item.ModelSummary;
         var branch = task.IsUsualBranch ? "" : task.Branch;
         var where = string.Join(" · ", new[] { task.AppName, chosen, task.Project, branch, isDraftStage && task.ChatId.Length > 0 && task.Title.Length > 0 ? Shorten(task.Title) : "" }.Where(t => t.Length > 0));
         item.BranchDetail = branch.Length > 0 ? "" : task.ChoosesBranch ? T("Auto-select at start") : task.Branch;
@@ -419,14 +421,8 @@ public sealed partial class OverlayViewModel
         };
         if (item.Tab == TaskTab.Queue && held && !task.BlockedByPause)
             reason = T("Queue paused") + " · " + reason;
-        var name = AgentModels.Tier(task.Effective.Model) is { } level ? AgentModelPicker.TierName(level) : task.Effective.Model;
-        var thinking = AgentModelPicker.Level(task.Effective.Effort);
-        var proposed = isDraftStage || waits && task.NeverSent;
-        var proposedModel = name.Length > 0 && (task.ProposedModel || proposed);
-        if (proposedModel) name = T("Proposed {0}", name);
-        if (thinking.Length > 0 && (task.ProposedEffort || proposed) && !proposedModel)
-            thinking = T("Proposed {0}", thinking);
-        item.Metadata = string.Join(" · ", new[] { item.Tab == TaskTab.Queue ? "" : task.Project, name, thinking }
+        if (isDraftStage && task.ProposedModel && name.Length > 0) name = T("Proposed {0}", name);
+        item.Metadata = string.Join(" · ", new[] { item.Tab == TaskTab.Queue ? "" : task.Project, name, effort }
             .Where(s => !string.IsNullOrWhiteSpace(s)));
         item.InlineTime = item.CardTime.Length == 0 || item.Metadata.Length == 0 ? item.CardTime : " · " + item.CardTime;
         item.CardNote = reason.Length == 0 ? "" : (item.Metadata.Length + item.CardTime.Length == 0 ? "" : " · ") + reason.ReplaceLineEndings(" ");

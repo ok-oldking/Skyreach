@@ -609,14 +609,14 @@ public partial class OverlayWindow : Window
     private Size? _pinned;
     /// <summary>The height from the last run, for a view that is still pinned.</summary>
     private double _savedHeight;
-    private const double RootMargins = 20, DefaultHeight = 600, MinExpanded = 400, MaxExpanded = 860;
+    private const double RootMargins = 20, DefaultHeight = 600, MinExpanded = 400;
     // The existing setting stores the conversation portion, excluding the surrounding controls.
     private const double ViewChrome = 228;
     private double _automaticHeight = DefaultHeight;
     private double? _dragHeight;
 
-    internal static double ExpandedHeight(double requested, double available) =>
-        Math.Min(Math.Max(0, available), Math.Clamp(requested > 0 ? requested : DefaultHeight, MinExpanded, MaxExpanded));
+    internal static double ExpandedHeight(double requested, double available = double.PositiveInfinity) =>
+        Math.Min(Math.Max(0, available), Math.Max(requested > 0 ? requested : DefaultHeight, MinExpanded));
 
     private void FollowPin()
     {
@@ -626,13 +626,13 @@ public partial class OverlayWindow : Window
         {
             UpdateLayout();
             var height = _savedHeight > 0 ? _savedHeight + RootMargins : Root.Bounds.Height + RootMargins;
-            _pinned = new Size(Width, ExpandedHeight(height, MaxExpanded) - RootMargins);
+            _pinned = new Size(Width, ExpandedHeight(height) - RootMargins);
             FitPinned();
         }
         else
         {
             _pinned = null;
-            Root.Height = double.NaN;
+            Root.MaxHeight = double.PositiveInfinity;
         }
         _savedHeight = 0;
         FitConversation();
@@ -665,7 +665,7 @@ public partial class OverlayWindow : Window
         PanelContent.Fills = _vm.IsExpanded;
         if (!_vm.IsExpanded)
         {
-            Root.Height = double.NaN;
+            Root.MaxHeight = double.PositiveInfinity;
             return;
         }
 
@@ -676,7 +676,7 @@ public partial class OverlayWindow : Window
         var saved = _host.Settings.ExpandedReplyHeight;
         var requested = _pinned is { } size ? size.Height + RootMargins :
             _dragHeight ?? (saved > 0 ? saved + ViewChrome : _automaticHeight);
-        var available = MaxExpanded;
+        var available = double.PositiveInfinity;
         if (!KeepPosition && _placed && ScreenAt(PetHome().Center) is { } screen)
         {
             available = Math.Floor(screen.WorkingArea.Height / DesktopScaling);
@@ -684,7 +684,8 @@ public partial class OverlayWindow : Window
                 available = Math.Min(available, Math.Max(MinExpanded, Math.Floor(HeightFrom(_petOnTop, screen) / DesktopScaling)));
         }
         PanelContent.TotalHeight = ExpandedHeight(requested, available);
-        Root.Height = Math.Max(0, PanelContent.TotalHeight - RootMargins);
+        // OverlayContent fills this space, but SizeToContent can offer less than the work area.
+        Root.MaxHeight = Math.Max(0, PanelContent.TotalHeight - RootMargins);
     }
 
     /// <summary>In the small view, show the latest rows: the words being heard, or the reply while it streams.</summary>
@@ -749,13 +750,13 @@ public partial class OverlayWindow : Window
             if (vertical && e.ClickCount == 2)
             {
                 _host.Store.Update(s => s.ExpandedReplyHeight = 0);
-                if (_pinned is { } pinned) _pinned = pinned.WithHeight(ExpandedHeight(_automaticHeight, MaxExpanded) - RootMargins);
+                if (_pinned is { } pinned) _pinned = pinned.WithHeight(ExpandedHeight(_automaticHeight) - RootMargins);
                 FitConversation();
                 e.Handled = true;
                 return;
             }
             _resizeStart = new ResizeDrag(this.PointToScreen(e.GetPosition(this)), Bounds.Width,
-                Root.Height, horizontal, vertical);
+                Root.Bounds.Height, horizontal, vertical);
             e.Pointer.Capture(grip);
             e.Handled = true;
         };
@@ -769,14 +770,14 @@ public partial class OverlayWindow : Window
             var height = drag.Height + (_petOnTop ? at.Y - drag.Start.Y : drag.Start.Y - at.Y) / DesktopScaling;
             if (_pinned is { } pinned)
             {
-                if (drag.Vertical) pinned = pinned.WithHeight(ExpandedHeight(height + RootMargins, MaxExpanded) - RootMargins);
+                if (drag.Vertical) pinned = pinned.WithHeight(ExpandedHeight(height + RootMargins) - RootMargins);
                 if (drag.Horizontal) pinned = pinned.WithWidth(Width);
                 _pinned = pinned;
                 FitPinned();
             }
             else if (drag.Vertical)
             {
-                _dragHeight = ExpandedHeight(height + RootMargins, MaxExpanded);
+                _dragHeight = ExpandedHeight(height + RootMargins);
                 FitConversation();
             }
         };

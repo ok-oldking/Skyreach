@@ -20,6 +20,10 @@ public sealed partial class OverlayViewModel
     public bool IsNeedsYouTab => SelectedTab == TaskTab.NeedsYou;
     public bool IsQueueTab => SelectedTab == TaskTab.Queue;
     public bool IsCompletedTab => SelectedTab == TaskTab.Completed;
+    [ObservableProperty] private int _runningCount;
+    [ObservableProperty] private int _needsCount;
+    [ObservableProperty] private int _queueCount;
+    [ObservableProperty] private int _completedCount;
     [ObservableProperty] private string _runningTitle = T("Running") + " 0";
     [ObservableProperty] private string _needsTitle = T("Needs you") + " 0";
     [ObservableProperty] private string _queueTitle = T("Queue") + " 0";
@@ -28,6 +32,7 @@ public sealed partial class OverlayViewModel
     [ObservableProperty] private bool _canClearTasks;
     [ObservableProperty] private bool _canClearProblems;
     [ObservableProperty] private bool _emptyTab;
+    [ObservableProperty] private bool _showTaskTabs;
     [ObservableProperty] private bool _showProjects;
     [ObservableProperty] private bool _showEmptyQueues;
     [ObservableProperty] private bool _showQueueStrip;
@@ -81,10 +86,14 @@ public sealed partial class OverlayViewModel
                 ProjectComparer.Equals(p.Key, _selectedProject), held, held || available.Contains(p.Key));
         }).ToList();
         if (!QueueProjects.SequenceEqual(projects)) QueueProjects = projects;
-        RunningTitle = $"{T("Running")} {ActiveTasks.Count(t => t.Tab == TaskTab.Running)}";
-        NeedsTitle = $"{T("Needs you")} {ActiveTasks.Count(t => t.Tab == TaskTab.NeedsYou)}";
-        QueueTitle = $"{T("Queue")} {queued.Count}";
-        CompletedTitle = $"{T("Completed")} {EndedTasks.Count}";
+        RunningCount = ActiveTasks.Count(t => t.Tab == TaskTab.Running);
+        NeedsCount = ActiveTasks.Count(t => t.Tab == TaskTab.NeedsYou);
+        QueueCount = queued.Count;
+        CompletedCount = EndedTasks.Count;
+        RunningTitle = $"{T("Running")} {RunningCount}";
+        NeedsTitle = $"{T("Needs you")} {NeedsCount}";
+        QueueTitle = $"{T("Queue")} {QueueCount}";
+        CompletedTitle = $"{T("Completed")} {CompletedCount}";
 
         var draft = ActiveTasks.Any(t => t.IsDraft);
         if (!draft || !_hadDraft) _revealDraft = draft;
@@ -104,6 +113,7 @@ public sealed partial class OverlayViewModel
     [RelayCommand]
     private void SelectTab(TaskTab tab)
     {
+        if (!HasRows(tab)) return;
         _revealDraft = false;
         SelectedTab = tab;
     }
@@ -130,14 +140,28 @@ public sealed partial class OverlayViewModel
         SelectProject(QueueProjects[(index + (direction == "next" ? 1 : -1) + QueueProjects.Count) % QueueProjects.Count].Key);
     }
 
+    private bool HasRows(TaskTab tab) => tab switch
+    {
+        TaskTab.Running => RunningCount > 0,
+        TaskTab.NeedsYou => NeedsCount > 0,
+        TaskTab.Queue => QueueCount > 0,
+        _ => CompletedCount > 0
+    };
+
     private void UpdateVisibleTasks()
     {
+        if (HasTasks && !HasRows(SelectedTab))
+        {
+            SelectedTab = Enum.GetValues<TaskTab>().First(HasRows);
+            return;
+        }
         var selection = QueueProjects.FirstOrDefault(p => p.Selected);
-        var queue = IsExpanded && IsQueueTab;
-        ShowEmptyQueues = queue && EmptyQueues.Count > 0;
-        ShowProjects = queue && selection != null;
+        ShowTaskTabs = IsExpanded && HasTasks;
+        // A manual pause can outlast the last row. Leave Resume outside the hidden tab.
+        ShowEmptyQueues = IsExpanded && (IsQueueTab || QueueCount == 0) && EmptyQueues.Count > 0;
+        ShowProjects = IsExpanded && IsQueueTab && selection != null;
         ShowQueueStrip = ShowEmptyQueues || ShowProjects;
-        ShowQueueAction = selection?.CanPause == true;
+        ShowQueueAction = ShowProjects && selection?.CanPause == true;
         QueueAction = T(selection?.Held == true ? "Resume queue" : "Pause queue");
         CanClearTasks = IsExpanded && IsCompletedTab && FinishedTasks.Count() > 1;
         CanClearProblems = IsExpanded && SelectedTab == TaskTab.NeedsYou && ActiveTasks.Count(t => t.IsAttention && t.CanDismiss) > 1;

@@ -197,10 +197,10 @@ public partial class CompanionOverlayTests
         var grip = s.Window.FindControl<Border>("TopGrip")!;
         var from = grip.TranslatePoint(new Point(40, 4), s.Window)!.Value;
         Assert.InRange(from.Y, top ? s.Window.Bounds.Height - 30 : 0, top ? s.Window.Bounds.Height : 30);
-        var height = s.Window.FindControl<Grid>("Root")!.Height;
+        var height = s.Window.FindControl<Grid>("Root")!.Bounds.Height;
         s.Window.MouseDown(from, MouseButton.Left);
         s.Window.MouseMove(new Point(from.X, from.Y + (top ? -40 : 40)));
-        Assert.Equal(height - 40, s.Window.FindControl<Grid>("Root")!.Height, 1.0);
+        Assert.Equal(height - 40, s.Window.FindControl<Grid>("Root")!.MaxHeight, 1.0);
         s.Window.MouseUp(new Point(from.X, from.Y + (top ? -40 : 40)), MouseButton.Left);
         await Drawn();
         Assert.Equal(pet, s.PetAt);

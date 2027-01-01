@@ -186,6 +186,7 @@ public partial class CompanionOverlayTests
     [Fact]
     public Task EveryPinnedHeightSettlesWithAllOfItsParts() => OnStage(async s =>
     {
+        s.Window.RequestedThemeVariant = Avalonia.Styling.ThemeVariant.Dark;
         (s.Vm.Prompt, s.Vm.ReplyText) = ("Question", Lines(60));
         s.Vm.ComposerText = string.Join("\n", Enumerable.Repeat("Draft", 12));
         for (var i = 1; i <= 9; i++) s.Vm.Attachments.Add(new(AttachmentKind.Text, $"Pasted text {i}", Text: "Words"));
@@ -212,7 +213,11 @@ public partial class CompanionOverlayTests
             await Drawn();
             Assert.True(layouts < 10, $"{s.Rect.Height} high: {layouts} layouts without a change");
         }
-        Assert.Equal(Enumerable.Range(0, 24).Select(i => Math.Min(860, heights[0] + 27 * i)), heights);
+        // The headless platform limits auto-sized windows to 1080 even on its taller screen.
+        var limit = Math.Min(s.Screen.Height, 1080);
+        Assert.Equal(Enumerable.Range(0, 24).Select(i => Math.Min(limit, heights[0] + 27 * i)), heights);
+        Assert.True(heights[^1] > 860);
+        Picture(s.Window, "tall-pinned");
     });
 
     [Fact]
@@ -279,14 +284,15 @@ public partial class CompanionOverlayTests
     {
         Assert.Equal(600, OverlayWindow.ExpandedHeight(0, 1080));
         Assert.Equal(400, OverlayWindow.ExpandedHeight(220, 1080));
-        Assert.Equal(860, OverlayWindow.ExpandedHeight(1080, 1080));
+        Assert.Equal(1440, OverlayWindow.ExpandedHeight(1440, 2160));
+        Assert.Equal(1080, OverlayWindow.ExpandedHeight(1800, 1080));
         Assert.Equal(340, OverlayWindow.ExpandedHeight(600, 680 / 2.0));
         s.Window.ShowFull();
         s.Window.Width = 520;
         s.Vm.ShowTaskList(Working(10), Now);
         await Drawn();
         var list = s.Window.FindControl<ScrollViewer>("ActiveTaskList")!;
-        var tabs = s.Window.FindControl<Grid>("TaskTabs")!;
+        var tabs = s.Window.FindControl<Panel>("TaskTabs")!;
         foreach (var (height, cap) in new[] { (400, 2), (519, 2), (520, 3), (639, 3), (640, 4), (759, 4), (760, 5), (860, 5) })
         {
             s.Host.Settings.ExpandedReplyHeight = height - 228;
@@ -296,12 +302,9 @@ public partial class CompanionOverlayTests
             Assert.Equal(cap, TaskRows.Cap(height));
             Assert.True(Math.Abs(list.Extent.Height * cap / 10 - list.Viewport.Height) <= 1,
                 $"{height}: {cap} rows, extent {list.Extent}, viewport {list.Viewport}, tasks {Part(s, "TaskArea")}, chat {Part(s, "Conversation")}, composer {Part(s, "Composer")}");
-            Assert.Equal(4, tabs.Children.Count);
-            Assert.All(tabs.Children.Cast<Button>(), b =>
-            {
-                Assert.True(b.IsEffectivelyVisible && b.Bounds.Width > 60 && b.Bounds.Right <= tabs.Bounds.Width + 0.5);
-                Assert.False(string.IsNullOrWhiteSpace(Avalonia.Automation.AutomationProperties.GetName(b)));
-            });
+            var tab = Assert.Single(tabs.Children.Cast<Button>(), b => b.IsEffectivelyVisible);
+            Assert.True(tab.Bounds.Width > 60 && tab.Bounds.Right <= tabs.Bounds.Width + 0.5);
+            Assert.Equal("Running 10", Avalonia.Automation.AutomationProperties.GetName(tab));
             AllIsReachable(s, height.ToString());
         }
 
@@ -395,6 +398,7 @@ public partial class CompanionOverlayTests
         vm.SelectedTab = TaskTab.Running;
         vm.ShowTaskList([], Now);
         await Drawn();
-        Assert.True(s.Window.FindControl<Control>("TaskTabs")!.IsEffectivelyVisible && vm.EmptyTab);
+        Assert.False(s.Window.FindControl<Control>("TaskTabs")!.IsEffectivelyVisible);
+        Assert.True(vm.EmptyTab);
     });
 }

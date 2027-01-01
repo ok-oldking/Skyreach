@@ -44,7 +44,7 @@ public partial class CompanionOverlayTests
             Assert.All(vm.VisibleTasks, t => Assert.True(t.IsDraft && t.CanStop && t.CanSend));
             Picture(window, "drafts");
             vm.SelectTabCommand.Execute(TaskTab.Queue);
-            Assert.True(vm.EmptyTab && !vm.ShowQueueStrip);
+            Assert.True(vm.IsNeedsYouTab && !vm.ShowQueueStrip);
             Assert.True(agents.SetQueuePaused(a.ProjectKey, true));
             Assert.True(agents.SetQueuePaused(b.ProjectKey, true));
             vm.RefreshTasks();
@@ -80,13 +80,18 @@ public partial class CompanionOverlayTests
             Assert.True(await agents.StopTaskAsync(a.Id));
             vm.RefreshTasks();
             Assert.Equal("Queue 0", vm.QueueTitle);
-            Assert.True(vm.EmptyTab && !vm.ShowProjects && vm.ShowEmptyQueues);
+            Assert.True(vm.IsCompletedTab && !vm.ShowProjects && vm.ShowEmptyQueues);
             Assert.Empty(vm.QueueProjects);
             await Drawn();
             Picture(window, "paused-empty");
             Assert.True(window.FindControl<Button>("EmptyQueueAction")!.IsEffectivelyVisible);
+            vm.ClearTasksCommand.Execute(null);
+            await Drawn();
+            Assert.False(window.FindControl<Control>("TaskTabs")!.IsEffectivelyVisible);
+            Assert.True(window.FindControl<Button>("EmptyQueueAction")!.IsEffectivelyVisible);
+            Picture(window, "paused-no-tabs");
             vm.ResumeEmptyQueueCommand.Execute(a.ProjectKey);
-            Assert.False(vm.ShowQueueStrip);
+            Assert.False(vm.ShowQueueStrip || vm.ShowTasks);
             Assert.Equal("Queue 0", vm.QueueTitle);
             Assert.Equal(0, first.Starts + second.Starts);
         }
@@ -128,7 +133,7 @@ public partial class CompanionOverlayTests
                 Assert.Equal(("Running 0", "Needs you 1", "Queue 0", "Completed 2"),
                     (vm.RunningTitle, vm.NeedsTitle, vm.QueueTitle, vm.CompletedTitle));
                 Assert.Empty(vm.QueueProjects);
-                Assert.True(vm.EmptyTab && !vm.ShowQueueStrip && !vm.ShowQueueAction);
+                Assert.True(vm.IsNeedsYouTab && !vm.ShowQueueStrip && !vm.ShowQueueAction);
                 Assert.Equal(decision.Id, Assert.Single(vm.ActiveTasks).Id);
                 vm.SelectedTab = TaskTab.Completed;
                 Assert.False(vm.CanClearTasks);
@@ -188,7 +193,7 @@ public partial class CompanionOverlayTests
                 Assert.False(settle.Error, settle.Text);
                 vm.RefreshTasks();
                 Assert.Empty(vm.QueueProjects);
-                Assert.Empty(vm.VisibleTasks);
+                Assert.Equal(decision.Id, Assert.Single(vm.VisibleTasks).Id);
                 Assert.Equal("Queue 0", vm.QueueTitle);
                 Assert.Equal("Needs you 1", vm.NeedsTitle);
                 Assert.Equal(0, other.Starts);
@@ -232,7 +237,7 @@ public partial class CompanionOverlayTests
         Assert.Same(row, Assert.Single(vm.VisibleTasks));
         Assert.False(vm.CanClearTasks);
         vm.SelectedTab = TaskTab.Queue;
-        Assert.True(vm.EmptyTab && vm.ShowEmptyQueues && !vm.ShowProjects && !vm.ShowQueueAction);
+        Assert.True(vm.IsCompletedTab && vm.ShowEmptyQueues && !vm.ShowProjects && !vm.ShowQueueAction);
         vm.ResumeEmptyQueueCommand.Execute(Assert.Single(vm.EmptyQueues).Value);
         Assert.False(vm.ShowQueueStrip);
         Assert.Equal(("Queue 0", "Completed 1"), (vm.QueueTitle, vm.CompletedTitle));
@@ -362,7 +367,7 @@ public partial class CompanionOverlayTests
             window.MouseUp(point, MouseButton.Left);
             await Drawn();
             Assert.Null(vm.OpenTask);
-            Assert.True(vm.IsNeedsYouTab && vm.EmptyTab);
+            Assert.True(vm.EmptyTab && !vm.ShowTasks);
             Assert.Equal(("Needs you 0", "Queue 0", "Running 0"), (vm.NeedsTitle, vm.QueueTitle, vm.RunningTitle));
             Assert.Equal(0, other.Starts);
         }

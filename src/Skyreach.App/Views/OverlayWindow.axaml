@@ -65,10 +65,10 @@
             <ContentControl.ContentTemplate>
               <DataTemplate x:DataType="vm:AgentModelPicker">
                 <StackPanel Spacing="4">
-                  <Grid ColumnDefinitions="*,6,120,6,Auto">
-                    <ComboBox HorizontalAlignment="Stretch" ItemsSource="{Binding Models}" SelectedItem="{Binding Model}" AutomationProperties.Name="{Binding ModelLabel}" />
-                    <ComboBox Grid.Column="2" HorizontalAlignment="Stretch" ItemsSource="{Binding Efforts}" SelectedItem="{Binding Effort}" IsEnabled="{Binding HasEfforts}" AutomationProperties.Name="{Binding EffortLabel}" />
-                    <Button Grid.Column="4" Classes="refreshModels" Content="{l:Tr 'Refresh'}" IsEnabled="{Binding !Busy}" Command="{Binding RefreshCommand}" />
+                  <Grid RowDefinitions="Auto,Auto" ColumnDefinitions="*,120,Auto" ColumnSpacing="6">
+                    <ComboBox Classes="draftModel" HorizontalAlignment="Stretch" ItemsSource="{Binding Models}" SelectedItem="{Binding Model}" AutomationProperties.Name="{Binding ModelLabel}" />
+                    <ComboBox Classes="draftEffort" HorizontalAlignment="Stretch" ItemsSource="{Binding Efforts}" SelectedItem="{Binding Effort}" IsEnabled="{Binding HasEfforts}" AutomationProperties.Name="{Binding EffortLabel}" />
+                    <Button Grid.Column="2" Classes="refreshModels" Content="{l:Tr 'Refresh'}" IsEnabled="{Binding !Busy}" Command="{Binding RefreshCommand}" />
                   </Grid>
                   <TextBlock Text="{Binding Status}" IsVisible="{Binding !!Status.Length}" TextWrapping="Wrap" FontSize="12" />
                 </StackPanel>
@@ -76,8 +76,8 @@
             </ContentControl.ContentTemplate>
           </ContentControl>
         </StackPanel>
-        <SelectableTextBlock Text="{Binding Notes}" FontSize="12" LineHeight="17" TextWrapping="Wrap" MaxLines="6" Margin="0,4,8,0"
-                           Foreground="{StaticResource TextBrush}" Opacity="0.9" IsVisible="{Binding Notes, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+        <SelectableTextBlock Classes="draftNotes" Text="{Binding Notes}" FontSize="12" LineHeight="17" TextWrapping="Wrap" Margin="0,4,8,0"
+                           Opacity="0.9" IsVisible="{Binding Notes, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
       </StackPanel>
     </DataTemplate>
     <DataTemplate x:Key="TaskActions" x:DataType="vm:TaskItem">
@@ -146,8 +146,9 @@
           <WrapPanel Classes="taskControls" ItemSpacing="4" LineSpacing="4" VerticalAlignment="Center">
             <Button Classes="chip" Content="{l:Tr 'Edit'}" IsVisible="{Binding CanSend}">
               <Button.Flyout>
-                <Flyout Opened="DraftEditorOpened" Closed="DraftEditorClosed">
-                  <ScrollViewer MaxHeight="280" HorizontalScrollBarVisibility="Disabled" Width="310">
+                <Flyout FlyoutPresenterClasses="draftEditor" Opened="DraftEditorOpened" Closed="DraftEditorClosed">
+                  <ScrollViewer MaxHeight="280" Width="320" HorizontalScrollBarVisibility="Disabled"
+                                VerticalScrollBarVisibility="Auto" AllowAutoHide="False" Focusable="True">
                     <ContentControl Content="{Binding}" ContentTemplate="{StaticResource DraftOptions}" HorizontalContentAlignment="Stretch" />
                   </ScrollViewer>
                 </Flyout>
@@ -580,10 +581,64 @@
     <Style Selector="Border.task.draft, Border.task.pendingDispatch">
       <Setter Property="Background" Value="{StaticResource SurfaceHoverBrush}" />
     </Style>
-    <Style Selector="Border.task ComboBox, Border.task Button.refreshModels">
+    <Style Selector="Border.task:not(.compact) ComboBox.draftEffort">
+      <Setter Property="Grid.Column" Value="1" />
+    </Style>
+    <Style Selector="Border.task:not(.compact) SelectableTextBlock.draftNotes">
+      <Setter Property="MaxLines" Value="6" />
+      <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
+    </Style>
+    <Style Selector="Border.task:not(.compact) ComboBox, Border.task:not(.compact) Button.refreshModels">
       <Setter Property="Background" Value="{StaticResource SurfaceHoverBrush}" />
       <Setter Property="BorderBrush" Value="{StaticResource PanelBorderBrush}" />
       <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
+    </Style>
+    <Style Selector="FlyoutPresenter.draftEditor">
+      <Style.Resources>
+        <ResourceDictionary>
+          <ResourceDictionary.ThemeDictionaries>
+            <ResourceDictionary x:Key="Dark">
+              <SolidColorBrush x:Key="ComboBoxDropDownBackground" Color="#101A3D" />
+              <SolidColorBrush x:Key="ComboBoxDropDownBorderBrush" Color="#364B83" />
+              <SolidColorBrush x:Key="ComboBoxBackground" Color="#1B2B54" />
+              <SolidColorBrush x:Key="ComboBoxBackgroundPointerOver" Color="#283F70" />
+              <SolidColorBrush x:Key="ComboBoxForeground" Color="#F2F5FF" />
+              <SolidColorBrush x:Key="ComboBoxItemBackgroundPointerOver" Color="#283F70" />
+              <SolidColorBrush x:Key="ComboBoxItemBackgroundSelected" Color="#204968" />
+              <SolidColorBrush x:Key="ComboBoxItemBackgroundSelectedPointerOver" Color="#28597B" />
+              <SolidColorBrush x:Key="ComboBoxItemPillFill" Color="#4CC9F0" />
+            </ResourceDictionary>
+            <ResourceDictionary x:Key="Light">
+              <SolidColorBrush x:Key="ComboBoxItemBackgroundSelected" Color="#DCEBFA" />
+              <SolidColorBrush x:Key="ComboBoxItemBackgroundSelectedPointerOver" Color="#CDE1F7" />
+            </ResourceDictionary>
+          </ResourceDictionary.ThemeDictionaries>
+        </ResourceDictionary>
+      </Style.Resources>
+      <Setter Property="Background" Value="{DynamicResource ComboBoxDropDownBackground}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource ComboBoxDropDownBorderBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource ComboBoxForeground}" />
+      <Setter Property="Padding" Value="12" />
+      <Setter Property="CornerRadius" Value="12" />
+    </Style>
+    <Style Selector="FlyoutPresenter.draftEditor ComboBox.draftModel">
+      <Setter Property="Grid.ColumnSpan" Value="3" />
+      <Setter Property="Margin" Value="0,0,0,6" />
+    </Style>
+    <Style Selector="FlyoutPresenter.draftEditor ComboBox.draftEffort">
+      <Setter Property="Grid.ColumnSpan" Value="2" />
+      <Setter Property="Grid.Row" Value="1" />
+    </Style>
+    <Style Selector="FlyoutPresenter.draftEditor Button.refreshModels">
+      <Setter Property="Grid.Row" Value="1" />
+    </Style>
+    <Style Selector="FlyoutPresenter.draftEditor Button.chip, FlyoutPresenter.draftEditor Button.refreshModels">
+      <Setter Property="Background" Value="{DynamicResource ComboBoxBackground}" />
+      <Setter Property="Foreground" Value="{DynamicResource ComboBoxForeground}" />
+    </Style>
+    <Style Selector="FlyoutPresenter.draftEditor Button:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource ComboBoxBackgroundPointerOver}" />
+      <Setter Property="Foreground" Value="{DynamicResource ComboBoxForeground}" />
     </Style>
     <Style Selector="Border.task.compact">
       <Setter Property="Padding" Value="10,7,6,7" />
@@ -1134,24 +1189,24 @@
         <!-- All tasks: at the top of the full view, and below the words in the small one. -->
         <ScrollViewer x:Name="TaskArea" Classes="part" Classes.full="{Binding IsExpanded}" IsVisible="{Binding ShowTasks}">
         <c:ShrinkStack x:Name="TaskList" Classes.full="{Binding IsExpanded}" Spacing="4" IsVisible="{Binding ShowTasks}">
-          <Grid x:Name="TaskTabs" ColumnDefinitions="*,1.12*,*,1.18*" ColumnSpacing="2" IsVisible="{Binding IsExpanded}">
-            <Button Grid.Column="0" Classes="taskTab" Classes.selected="{Binding IsRunningTab}" Command="{Binding SelectTabCommand}"
+          <UniformGrid x:Name="TaskTabs" Rows="1" IsVisible="{Binding ShowTaskTabs}">
+            <Button IsVisible="{Binding !!RunningCount}" Classes="taskTab" Classes.selected="{Binding IsRunningTab}" Command="{Binding SelectTabCommand}"
                     CommandParameter="{x:Static vm:TaskTab.Running}" AutomationProperties.Name="{Binding RunningTitle}">
               <Viewbox StretchDirection="DownOnly"><TextBlock Text="{Binding RunningTitle}" FontFeatures="tnum" /></Viewbox>
             </Button>
-            <Button Grid.Column="1" Classes="taskTab" Classes.selected="{Binding IsNeedsYouTab}" Command="{Binding SelectTabCommand}"
+            <Button IsVisible="{Binding !!NeedsCount}" Classes="taskTab" Classes.selected="{Binding IsNeedsYouTab}" Command="{Binding SelectTabCommand}"
                     CommandParameter="{x:Static vm:TaskTab.NeedsYou}" AutomationProperties.Name="{Binding NeedsTitle}">
               <Viewbox StretchDirection="DownOnly"><TextBlock Text="{Binding NeedsTitle}" FontFeatures="tnum" /></Viewbox>
             </Button>
-            <Button Grid.Column="2" Classes="taskTab" Classes.selected="{Binding IsQueueTab}" Command="{Binding SelectTabCommand}"
+            <Button IsVisible="{Binding !!QueueCount}" Classes="taskTab" Classes.selected="{Binding IsQueueTab}" Command="{Binding SelectTabCommand}"
                     CommandParameter="{x:Static vm:TaskTab.Queue}" AutomationProperties.Name="{Binding QueueTitle}">
               <Viewbox StretchDirection="DownOnly"><TextBlock Text="{Binding QueueTitle}" FontFeatures="tnum" /></Viewbox>
             </Button>
-            <Button Grid.Column="3" Classes="taskTab" Classes.selected="{Binding IsCompletedTab}" Command="{Binding SelectTabCommand}"
+            <Button IsVisible="{Binding !!CompletedCount}" Classes="taskTab" Classes.selected="{Binding IsCompletedTab}" Command="{Binding SelectTabCommand}"
                     CommandParameter="{x:Static vm:TaskTab.Completed}" AutomationProperties.Name="{Binding CompletedTitle}">
               <Viewbox StretchDirection="DownOnly"><TextBlock Text="{Binding CompletedTitle}" FontFeatures="tnum" /></Viewbox>
             </Button>
-          </Grid>
+          </UniformGrid>
           <Grid ColumnDefinitions="*,Auto,Auto" IsVisible="{Binding ShowQueueStrip}">
             <ScrollViewer x:Name="ProjectScroller" IsVisible="{Binding ShowProjects}" HorizontalScrollBarVisibility="Auto"
                           VerticalScrollBarVisibility="Disabled" PointerWheelChanged="ScrollProjects" KeyDown="ProjectKeyDown">

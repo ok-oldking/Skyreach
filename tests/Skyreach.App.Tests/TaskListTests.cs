@@ -66,9 +66,9 @@ public partial class CompanionOverlayTests
         // The agent can continue its open work, but it has no dispatch slot.
         vm.IsExpanded = true;
         vm.ShowTaskList([Pending("agent"), Pending("optional")], Now);
-        Assert.True(vm.HasTasks && vm.ShowTasks && vm.EmptyTab);
+        Assert.True(vm.HasTasks && vm.ShowTasks && vm.IsCompletedTab);
         vm.SelectedTab = TaskTab.Queue;
-        Assert.True(vm.EmptyTab && !vm.ShowQueueStrip);
+        Assert.True(vm.IsCompletedTab && !vm.ShowQueueStrip);
         Assert.Equal("Queue 0", vm.QueueTitle);
         vm.SelectedTab = TaskTab.Completed;
         Assert.Equal("agent", Assert.Single(vm.VisibleTasks).Id);
@@ -359,11 +359,11 @@ public partial class CompanionOverlayTests
             vm.CloseTaskCommand.Execute(null);
             Assert.True(vm.IsNeedsYouTab);
             vm.ShowTaskList([run, queued], Now);
-            Assert.True(vm.EmptyTab && vm.IsNeedsYouTab);
-            vm.SelectTabCommand.Execute(TaskTab.Completed);
+            Assert.True(vm.IsRunningTab);
+            vm.SelectTabCommand.Execute(TaskTab.Queue);
             vm.ComposerText = "Still typing";
             vm.ShowTaskList([run, draft, queued], Now);
-            Assert.True(vm.IsCompletedTab);
+            Assert.True(vm.IsQueueTab);
             vm.ComposerText = "";
             Assert.True(vm.IsNeedsYouTab);
             vm.SelectTabCommand.Execute(TaskTab.Running);
@@ -377,9 +377,10 @@ public partial class CompanionOverlayTests
             vm.EditingDraft = false;
             vm.RevealDraftWhenReady();
             Assert.True(vm.IsNeedsYouTab);
+            vm.ShowTaskList([run, draft, queued], Now);
             vm.SelectTabCommand.Execute(TaskTab.Queue);
             vm.ShowTaskList([run, draft, draft with { Id = "additional" }], Now);
-            Assert.True(vm.IsQueueTab && vm.EmptyTab);
+            Assert.True(vm.IsRunningTab && !vm.EmptyTab);
             Assert.Equal("Needs you 2", vm.NeedsTitle);
             Assert.Equal(height, window.Bounds.Height);
             (string, string, string, string) Titles() => (vm.RunningTitle, vm.NeedsTitle, vm.QueueTitle, vm.CompletedTitle);
@@ -1116,7 +1117,7 @@ public partial class CompanionOverlayTests
             }
             chat.ScrollToEnd();
             await Look("none");
-            Assert.True(tasks.IsVisible && tabs.IsEffectivelyVisible && vm.EmptyTab);
+            Assert.False(tasks.IsVisible || tabs.IsEffectivelyVisible);
             var header = window.FindControl<Control>("Header")!;
             var initialHeight = window.Bounds.Height;
 
@@ -1398,7 +1399,7 @@ public partial class CompanionOverlayTests
             window.FindControl<Control>("TaskTranscript")!.Focus();
             window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
             await Settle();
-            Assert.Equal((false, true, false), (vm.HasOpenTask, vm.IsRunningTab, details.IsEffectivelyVisible));
+            Assert.Equal((false, true, false), (vm.HasOpenTask, vm.IsCompletedTab, details.IsEffectivelyVisible));
             Assert.Equal(400, window.Bounds.Height);
 
             // What is no longer in the list has no details.

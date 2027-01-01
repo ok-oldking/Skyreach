@@ -55,13 +55,93 @@ public partial class CompanionOverlayTests
             Assert.True(Enumerable.Range(1, 3).Any(i => Math.Abs(heights.Take(i).Sum() - viewport) <= 1),
                 $"Viewport {viewport}, cards {string.Join(", ", heights)}");
             Assert.All(lines, row => Assert.True(row.Children.Last().Bounds.Right <= row.Bounds.Right + 1));
-            vm.ShowTaskList([run with { Stage = AgentTaskStage.Draft, CanSend = true }], Now);
+            vm.ShowTaskList([run with { Stage = AgentTaskStage.Draft, CanSend = true, ProposedModel = true }], Now);
             Assert.StartsWith("web · Proposed Sonnet · High · Awaiting confirmation", Assert.Single(vm.VisibleTasks).Caption);
             vm.ShowTaskList([run with { Stage = AgentTaskStage.Queued, Blocked = "Waiting for files", NeverSent = true }], Now);
             vm.SelectedTab = TaskTab.Queue;
-            Assert.Equal("Proposed Sonnet · High · Waiting for files", Assert.Single(vm.VisibleTasks).Caption);
+            Assert.Equal("Sonnet · High · Waiting for files", Assert.Single(vm.VisibleTasks).Caption);
         }
         finally { window.Close(); }
+    });
+
+    [Fact]
+    public Task TaskTabsFollowNonemptyGroupsAndProjects() => Run(async (host, vm, _) =>
+    {
+        var window = new OverlayWindow(host, vm) { KeepPosition = true, Width = 520 };
+        try
+        {
+            window.Show();
+            var strip = window.FindControl<Panel>("TaskTabs")!;
+            async Task Show(string name, AgentTaskView[] rows, TaskTab? selected, params string[] titles)
+            {
+                vm.ShowTaskList(rows, Now);
+                await Drawn();
+                var tabs = strip.Children.OfType<Button>().Where(b => b.IsEffectivelyVisible).ToArray();
+                Assert.Equal(titles, tabs.Select(b => Avalonia.Automation.AutomationProperties.GetName(b)));
+                Assert.Equal(selected, tabs.SingleOrDefault(b => b.Classes.Contains("selected"))?.CommandParameter);
+                Assert.Equal(selected != null, strip.IsEffectivelyVisible);
+                if (selected != null)
+                {
+                    Assert.NotEmpty(vm.VisibleTasks);
+                    Assert.InRange(tabs.Sum(t => t.Bounds.Width), strip.Bounds.Width - 2, strip.Bounds.Width + 2);
+                }
+                else Assert.Empty(vm.VisibleTasks);
+                Picture(window, "tabs-" + name);
+            }
+            var run = Task_("run", AgentTaskStage.Working, "Build desktop");
+            var first = Task_("one", AgentTaskStage.Queued, "Run checks") with { ProjectKey = "one", Project = "desktop" };
+            var second = first with { Id = "two", ProjectKey = "two", Project = "web" };
+            var done = Task_("done", AgentTaskStage.Completed, "Prepare report", ended: true);
+            await Show("none", [], null);
+            await Show("two", [run, done], TaskTab.Running, "Running 1", "Completed 1");
+            await Show("queue", [first, second, done], TaskTab.Queue, "Queue 2", "Completed 1");
+            vm.SelectProjectCommand.Execute(second.ProjectKey);
+            await Show("removed", [first, done], TaskTab.Queue, "Queue 1", "Completed 1");
+            Assert.Equal(first.ProjectKey, Assert.Single(vm.QueueProjects).Key);
+            await Show("restored", [run, first, second, done], TaskTab.Queue, "Running 1", "Queue 2", "Completed 1");
+            Assert.Equal(2, vm.QueueProjects.Count);
+            Assert.Equal(first.Id, Assert.Single(vm.VisibleTasks).Id);
+            await Show("completed", [done], TaskTab.Completed, "Completed 1");
+            await Show("cleared", [], null);
+            await Show("draft", [run, Task_("draft", AgentTaskStage.Draft, "Check release")], TaskTab.NeedsYou, "Running 1", "Needs you 1");
+        }
+        finally { window.Close(); }
+    });
+
+    [Fact]
+    public Task ProposedModelIsOnlyShownOnDraftsAndReportedFieldsReplaceOverrides() => Run((_, vm, _) =>
+    {
+        vm.IsExpanded = true;
+        var draft = Task_("same", AgentTaskStage.Draft) with
+        {
+            Overrides = new("requested", "high"), Effective = new("requested", "high"),
+            ProposedModel = true, ProposedEffort = true, NeverSent = true
+        };
+        vm.ShowTaskList([draft], Now);
+        var row = Assert.Single(vm.VisibleTasks);
+        Assert.Equal("web · Proposed requested · High", row.Metadata);
+        void Check(AgentTaskView task, string metadata)
+        {
+            vm.ShowTaskList([task], Now);
+            Assert.Same(row, Assert.Single(vm.VisibleTasks));
+            Assert.Equal(metadata, row.Metadata);
+        }
+        Check(draft with { Stage = AgentTaskStage.PendingDispatch }, "web · Proposed requested · High");
+        Check(draft with { Effective = new("", "high") }, "web · High");
+        Check(draft with { Stage = AgentTaskStage.Queued }, "requested · High");
+        var run = draft with { Stage = AgentTaskStage.Working, NeverSent = false };
+        Check(run, "web");
+        Assert.DoesNotContain("requested", row.FullState);
+        Assert.Empty(row.ModelSummary);
+        Check(run with { Effective = new("requested", "low"), ProposedEffort = false }, "web · Low");
+        Check(run with { Effective = new("actual", "high"), ProposedModel = false }, "web · actual");
+        var actual = run with { Effective = new("actual", "low"), ProposedModel = false, ProposedEffort = false };
+        Check(actual, "web · actual · Low");
+        Assert.Contains("actual · Low", row.FullState);
+        Check(run with { Stage = AgentTaskStage.NeedsUser }, "web");
+        Check(actual with { Stage = AgentTaskStage.Completed, Ended = Now }, "web · actual · Low");
+        Check(run with { Stage = AgentTaskStage.Unresolved, Ended = Now, Work = new("agent", 1, [new(1, "agent", "Review")], null) }, "web");
+        return Task.CompletedTask;
     });
 
     [Fact]
@@ -100,18 +180,20 @@ public partial class CompanionOverlayTests
         Assert.Empty(vm.EndedTasks);
         vm.ShowTaskList([attempt with { Stage = AgentTaskStage.Working, StillOpen = "Wait for release" }], Now);
         Assert.Empty(vm.QueueProjects);
-        Assert.True(vm.EmptyTab);
+        Assert.True(vm.IsRunningTab);
+        Assert.Equal(attempt.Id, Assert.Single(vm.VisibleTasks).Id);
         // A report can still hold other work until reviewed, without being queued itself.
         vm.ShowTaskList([prior with { PausedProject = true, CanResumeProject = true },
             attempt with { Stage = AgentTaskStage.Stopped, Ended = Now }], Now);
-        Assert.True(vm.EmptyTab && !vm.ShowQueueStrip);
+        Assert.True(vm.IsCompletedTab && !vm.ShowQueueStrip);
         Assert.Equal([prior.Id, attempt.Id], Ids(vm.EndedTasks));
         Assert.True(vm.EndedTasks[0].CanResumeProject);
         Assert.Contains("Follow-up · Wait for release", vm.EndedTasks[0].Caption);
         Assert.Equal("Completed 2", vm.CompletedTitle);
         vm.ShowTaskList([done], Now);
         Assert.Empty(vm.QueueProjects);
-        Assert.True(vm.EmptyTab && !vm.ShowQueueStrip);
+        Assert.Equal(done.Id, Assert.Single(vm.VisibleTasks).Id);
+        Assert.False(vm.ShowQueueStrip);
         return Task.CompletedTask;
     });
 
@@ -155,6 +237,7 @@ public partial class CompanionOverlayTests
             await Drawn();
             vm.IsExpanded = true;
             vm.ShowTaskList([
+                Task_("ask", AgentTaskStage.NeedsUser, "选择平台"),
                 Task_("first", AgentTaskStage.Queued, "修复登录页") with { ProjectKey = "web", Project = "网站" },
                 Task_("second", AgentTaskStage.Queued, "排查刷新问题") with { ProjectKey = "desktop", Project = "桌面应用" },
                 Task_("open", AgentTaskStage.Unresolved, "核对测试结果", ended: true) with
@@ -165,7 +248,7 @@ public partial class CompanionOverlayTests
             vm.SelectedTab = TaskTab.Completed;
             await Drawn();
             Assert.Contains("待跟进", Assert.Single(vm.VisibleTasks).Caption);
-            var tabs = window.FindControl<Grid>("TaskTabs")!.Children.OfType<Button>().ToArray();
+            var tabs = window.FindControl<Panel>("TaskTabs")!.Children.OfType<Button>().ToArray();
             Border Part(Button tab, string name) => tab.GetVisualDescendants().OfType<Border>().Single(b => b.Name == name);
             async Task Hover(Button tab)
             {
@@ -213,7 +296,7 @@ public partial class CompanionOverlayTests
             var b = Queued("b", "two") with { BlockedByPause = true, CanResumeProject = true, Blocked = "Queue paused by X" };
             var more = Enumerable.Range(3, 12).Select(i => Queued($"q{i}", $"p{i}")).ToArray();
             vm.ShowTaskList([a, b, .. more], Now);
-            Assert.True(vm.IsRunningTab && vm.EmptyTab && !vm.ShowProjects);
+            Assert.True(vm.IsQueueTab && vm.ShowProjects);
             vm.SelectTabCommand.Execute(TaskTab.Queue);
             Assert.Equal("Queue 14", vm.QueueTitle);
             Assert.Equal("a", Assert.Single(vm.VisibleTasks).Id);
@@ -382,15 +465,13 @@ public partial class CompanionOverlayTests
     public Task TheTaskAreaFitsAtEveryWidth(int width, string language) => Run(async (host, vm, _) =>
     {
         Skyreach.Core.Localization.Localizer.Instance.SetLanguage(language);
-        var window = new OverlayWindow(host, vm) { Width = width };
+        // Keep this layout fixture expanded regardless of foreground or cursor changes.
+        var window = new OverlayWindow(host, vm) { Width = width, KeepPosition = true };
         try
         {
             window.Show();
             await Drawn(); // The new language refreshes the list once.
-            var screen = window.Screens.Primary!.WorkingArea;
-            window.Position = new PixelPoint(100, screen.Bottom - (int)window.Bounds.Height - 20);
-            vm.ComposerText = "Draft"; // Keeps the full view open without the mouse.
-            (vm.IsContentVisible, vm.IsExpanded, window.Width) = (true, true, width);
+            window.Width = width;
             var zh = language == "zh";
             string S(string chinese, string english) => zh ? chinese : english;
             vm.ShowTaskList([
@@ -437,6 +518,8 @@ public partial class CompanionOverlayTests
                 vm.SelectedTab = tab;
                 await Drawn();
                 window.UpdateLayout(); // On a busy computer the cards of this tab may not be there yet.
+                Assert.True(vm.IsExpanded && list.IsEffectivelyVisible);
+                Assert.NotEmpty(vm.VisibleTasks);
                 Assert.All(vm.VisibleTasks, item =>
                 {
                     var card = Card(item.Id);
@@ -450,7 +533,6 @@ public partial class CompanionOverlayTests
         finally
         {
             Skyreach.Core.Localization.Localizer.Instance.SetLanguage("en");
-            vm.ComposerText = "";
             vm.ShowTaskList([], Now);
             window.Close();
         }
