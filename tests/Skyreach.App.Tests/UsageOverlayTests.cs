@@ -17,6 +17,24 @@ namespace Skyreach.App.Tests;
 public partial class CompanionOverlayTests
 {
     [Fact]
+    public Task ApiRowsAreScopedToTheOpenSessionAndOmitUnknowns() => Run((_, vm, _) =>
+    {
+        vm.OnChatNamed("current");
+        vm.ReportUsage("current", new(42, 100, 0, 9), null);
+        Assert.Equal(["42 / 100", "0%"], vm.ChatFacts!.Items.Skip(5).Select(f => f.Value));
+        vm.ReportUsage("other", new(80, 100, 1), null);
+        Assert.Equal("0%", vm.ChatFacts!.Items.Last().Value);
+        vm.OnChatLeft();
+        Assert.Null(vm.ChatFacts);
+        vm.OnChatNamed("other");
+        vm.ReportUsage("other", new(), null);
+        Assert.Equal(5, vm.ChatFacts!.Items.Count);
+        Assert.Equal("Codex · High", OverlayViewModel.TaskHeading("Codex", "", "High"));
+        Assert.Empty(OverlayViewModel.TaskHeading("", ""));
+        return Task.CompletedTask;
+    });
+
+    [Fact]
     public Task TheTokensOfATaskAreInTheTipOfItsRing() => Run(async (host, vm, _) =>
     {
         var window = new OverlayWindow(host, vm) { KeepPosition = true };
@@ -24,12 +42,14 @@ public partial class CompanionOverlayTests
         {
             window.Show();
             vm.ShowTaskList([
-                Task_("a", AgentTaskStage.Working) with { Tokens = new(21_000, 160_000, 3_400, AtLeast: true) },
-                Task_("b", AgentTaskStage.Completed, ended: true) with { Tokens = new(240_000, 2_100_000, 31_000, AtLeast: true) },
+                Task_("a", AgentTaskStage.Working) with { Tokens = new(21_000, 160_000, 3_400, AtLeast: true), Usage = new(50, 100, .25m, 0) },
+                Task_("b", AgentTaskStage.Completed, ended: true) with { Tokens = new(240_000, 2_100_000, 31_000, AtLeast: true), Usage = new(0, null, null, 1) },
                 Task_("c", AgentTaskStage.Completed, ended: true),
                 Task_("d", AgentTaskStage.Working),
                 Task_("e", AgentTaskStage.Failed, ended: true) with { NeverSent = true }
             ], Now);
+            Assert.Equal(["50 / 100", "25%", "0"], vm.Tasks[0].Facts!.Items.Skip(1).Select(f => f.Value));
+            Assert.Equal(["0", "1"], vm.Tasks[1].Facts!.Items.Skip(1).Select(f => f.Value));
             // While it runs, every count is only what there is so far.
             Assert.Equal(["184k", "≥2.4M", "–", "", ""], vm.Tasks.Select(t => t.Tokens));
             Assert.Contains("240k new input · 2.1M from cache · 31k output", vm.Tasks[1].Facts!.Note);
@@ -42,7 +62,7 @@ public partial class CompanionOverlayTests
                 // The entry stays clean. The number is in the tip of its ring. What failed is first, then the active tasks.
                 var list = window.FindControl<StackPanel>("TaskList")!.GetVisualDescendants().ToList();
                 Assert.DoesNotContain(list.OfType<TextBlock>(), t => t.IsEffectivelyVisible && t.Text is "184k" or "≥2.4M" or "–");
-                Assert.Equal(vm.VisibleTasks.Select(t => t.Facts?.Items.FirstOrDefault()?.Value), list.OfType<UsageRing>().Select(r => r.Facts?.Items.FirstOrDefault()?.Value));
+                Assert.Equal(vm.VisibleTasks.Select(t => t.Facts?.Text), list.OfType<UsageRing>().Select(r => r.Facts?.Text));
             }
             // The details have no other place for the number, and say nothing about an unknown one.
             Assert.EndsWith(" · 184k", vm.Tasks[0].FullState);

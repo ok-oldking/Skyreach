@@ -86,6 +86,7 @@ public sealed record AgentTaskView(string Id, string App, string AppName, string
     public string StillOpen { get; init; } = "";
     /// <summary>What the work has used so far, with the interrupted tasks before it. Null when no agent told.</summary>
     public TokenUse? Tokens { get; init; }
+    public ApiUsage? Usage { get; init; }
     /// <summary>The same without the interrupted tasks.</summary>
     public TokenUse? OwnTokens { get; init; }
     /// <summary>How long the agents worked on it, with the interrupted tasks before it and without any wait in a queue. Null while it runs, and when a part of it is not known.</summary>
@@ -190,6 +191,11 @@ public sealed partial class AgentTasks
     {
         var notes = texts.Where(s => s.Length > 0 && !result.Contains(s, StringComparison.Ordinal)).Distinct().ToArray();
         return notes.Length == 0 ? result : result + "\n\n" + Localization.Localizer.T("Completion notes") + "\n" + string.Join("\n", notes);
+    }
+
+    public ApiUsage? UsageOf(string id)
+    {
+        lock (_gate) return _tasks.FirstOrDefault(t => t.Id == id)?.Usage;
     }
 
     // A report in conversation history predates any later review.
@@ -301,7 +307,7 @@ public sealed partial class AgentTasks
             ? Paused(first) && Front(first.Id) is not { Ended: null } ? Localization.Localizer.T("Queue paused by {0} · {1}", (Front(first.Id) ?? first).Label, PauseReason(first))
                 : Localization.Localizer.T("Waiting for {0}", (Front(first.Id) ?? first).Label)
             : task.Ticket?.Blocker is { } owner ? Localization.Localizer.T("Waiting for {0}", owner.Label) : "",
-        Tokens = Tokens(task), OwnTokens = task.Used, NeverSent = task.Delivery == Delivery.NotSent, Ran = Ran(task), Clock = ClockOf(task), InQueue = InQueue(task),
+        Usage = task.Usage, Tokens = Tokens(task), OwnTokens = task.Used, NeverSent = task.Delivery == Delivery.NotSent, Ran = Ran(task), Clock = ClockOf(task), InQueue = InQueue(task),
         Schedule = task.Scheduled?.Schedule ?? "", Here = task.Here != null, Step = StepOf(task),
         MergeActions = task.Ended == null ? [] : _merges.All.Where(m => m.NeedsUser && !m.Dismissed && IsAuto(m)
             && MergeOwner(m) == task).Select(ActionFor).ToArray(),

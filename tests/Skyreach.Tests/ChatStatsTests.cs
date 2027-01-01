@@ -51,7 +51,7 @@ public sealed class ChatStatsTests : IDisposable
         log.Active("codex:a", Span(0, 1));
         log.Tasks("codex:a", [Task_("t1", AgentTaskStage.Working, 1), Task_("w", AgentTaskStage.WaitsForTask, 1)], At(2));
         // The user goes on in another chat. The task stays with the one that gave it.
-        log.Tasks("codex:b", [Task_("t1", AgentTaskStage.Completed, 1, 11, new(100, 800, 100)), Task_("w", AgentTaskStage.Working, 1), Task_("t2", AgentTaskStage.Working, 11)], At(11));
+        log.Tasks("codex:b", [Task_("t1", AgentTaskStage.Completed, 1, 11, new(100, 800, 100)) with { Usage = new(73, 100, 0, 2) }, Task_("w", AgentTaskStage.Working, 1), Task_("t2", AgentTaskStage.Working, 11)], At(11));
         ChatUse use = new(new(1_000, 8_000, 1_000), [Span(0.5, 2)], ["a"]);
         var stats = log.Stats(["codex:a"], use, ["t1"], At(21));
         Assert.Equal(new TokenUse(1_100, 8_800, 1_100), stats.Tokens);
@@ -70,6 +70,8 @@ public sealed class ChatStatsTests : IDisposable
 
         var again = new ChatLog(_root, At(100));
         Assert.Equal(new TokenUse(100, 800, 100), again.TokensOf("t1"));
+        Assert.Equal(new ApiUsage(73, 100, 0, 2), again.FinalUsageOf("t1"));
+        Assert.Null(again.FinalUsageOf("w"));
         // Nobody knows what became of the second one, so it counts until it was last seen.
         Assert.Equal(11, again.Stats(["codex:a"], use, ["t1"], At(100)).Active.TotalMinutes);
         // A copy of the chat has the part of the first one too.

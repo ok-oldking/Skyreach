@@ -75,6 +75,7 @@ public sealed record ChatProject(string Id, string Name, string Source)
 public sealed record ChatSession(string Id, string ProviderId, IReadOnlyList<ChatMessage>? History = null, string? Label = null,
     string? Title = null, ChatProject? Project = null)
 {
+    public bool IsNew { get; init; }
     /// <summary>All that the user said in this chat, when the provider knows more than <see cref="History"/> shows. Without reports.</summary>
     public IReadOnlyList<string>? Said { get; init; }
 }

@@ -446,6 +446,8 @@ internal static class ClaudeCli
 /// <summary>Further messages for a turn that Skyreach runs. It takes them until the answer is there.</summary>
 internal sealed class ClaudeInput
 {
+    public ApiUsageTracker Usage { get; } = new();
+    public bool Reused { get; init; }
     public Action<string>? TurnResult { get; init; }
 
     /// <summary>The tools that Claude Code did not run because of permissions, once the turn has ended.</summary>
@@ -574,6 +576,7 @@ internal sealed class ClaudeInput
 internal sealed class ClaudeTurnOrder(string message)
 {
     private bool _queued, _begun;
+    public bool Begun => _begun;
 
     /// <summary>True for the result of a turn that came before the message. The one for the message is still to come.</summary>
     public bool IsEarlier(JsonElement row)
@@ -683,6 +686,8 @@ internal sealed partial class ClaudeStream(string id, Action sent, Action<string
             _text.Clear();
             return;
         }
+        if (input != null && (!input.Reused || _order.Begun) && row.Str("session_id") == id)
+            input.Usage.Claude(row, out _);
         Tokens.Accept(row);
         Observe(row);
         if (row.Str("type") == "system" && row.Str("subtype") == "api_retry") return;

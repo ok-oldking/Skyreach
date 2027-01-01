@@ -1,5 +1,4 @@
 using System.Collections.ObjectModel;
-using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using static Skyreach.Core.Localization.Localizer;
@@ -178,7 +177,7 @@ public sealed partial class OverlayViewModel
         var local = finish.ToLocalTime();
         var days = (now.ToLocalTime().Date - local.Date).Days;
         if (days == 1) return T("Yesterday");
-        if (days != 0) return local.ToString("d", CultureInfo.CurrentCulture);
+        if (days > 1) return T("{0} days ago", days);
         var elapsed = now - finish;
         if (elapsed.TotalMinutes < 1) return T("Just now");
         return elapsed.TotalHours < 1 ? T("{0} min ago", (int)elapsed.TotalMinutes) : T("{0} hr ago", (int)elapsed.TotalHours);

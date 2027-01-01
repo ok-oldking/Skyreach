@@ -485,7 +485,9 @@ public sealed partial class OverlayViewModel : ObservableObject
         chat.SessionChanged += session => Post(() => OnChatSessionChanged(session));
         // For a chat that already exists, this comes after its session.
         chat.ChatOpened += id => Post(() => OnChatNamed(id));
-        if (chat is IContextCompactionSource source)
+        if (chat is IApiUsageSource api)
+            api.UsageReported += (id, usage, key) => Post(() => ReportUsage(id, usage, key));
+        else if (chat is IContextCompactionSource source)
             source.ContextCompacted += id => Post(() =>
             {
                 if (!_compacting && id == _chatId) Lines.Compact(_host.Provider.App, id);

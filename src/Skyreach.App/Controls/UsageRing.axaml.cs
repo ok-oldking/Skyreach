@@ -81,6 +81,18 @@ public partial class UsageRing : UserControl
         Ring.PointerExited += (_, _) => { _opens.Stop(); Watch(); };
         SheetBody.PointerEntered += (_, _) => Watch();
         SheetBody.PointerExited += (_, _) => Watch();
+        Ring.Focusable = true;
+        Ring.GotFocus += (_, e) =>
+        {
+            if (e.NavigationMethod != NavigationMethod.Tab) return;
+            if (HasPopup) { Open(); _byKeyboard = true; }
+            else ToolTip.SetIsOpen(Ring, true);
+        };
+        Ring.LostFocus += (_, _) =>
+        {
+            if (!HasPopup) ToolTip.SetIsOpen(Ring, false);
+            else Dispatcher.UIThread.Post(() => { if (_byKeyboard && !SheetBody.IsKeyboardFocusWithin) Close(); }, DispatcherPriority.Background);
+        };
         Ring.KeyDown += (_, e) =>
         {
             if (!HasPopup || e.Source != Ring || e.Key is not (Key.Enter or Key.Space or Key.Down)) return;
@@ -138,7 +150,7 @@ public partial class UsageRing : UserControl
         if (!IsOpen) return;
         var back = _byKeyboard && SheetBody.IsKeyboardFocusWithin;
         Sheet.IsOpen = false;
-        if (back) Ring.Focus(NavigationMethod.Tab);
+        if (back) Ring.Focus();
     }
 
     private void Watch()
@@ -193,7 +205,6 @@ public partial class UsageRing : UserControl
         if (popup) SheetBody.Child = Tip;
         else TipHost.Content = Tip;
         ToolTip.SetTip(Ring, popup ? null : TipHost);
-        Ring.Focusable = popup;
         Avalonia.Automation.AutomationProperties.SetControlTypeOverride(Ring, popup ? Avalonia.Automation.Peers.AutomationControlType.Button : Avalonia.Automation.Peers.AutomationControlType.Image);
         if (!popup || !Ring.IsPointerOver) return;
         Open();

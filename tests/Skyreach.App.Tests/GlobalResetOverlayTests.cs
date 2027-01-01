@@ -294,7 +294,7 @@ public partial class CompanionOverlayTests
             // As usual while the site has not answered: a tip that only shows.
             Move(ring.PointToScreen(new Point(15, 15)));
             await Shown(() => ToolTip.GetIsOpen(ring) && usage.Agent!.Rows.Count == 2);
-            Assert.Equal((false, false), (usage.IsOpen, ring.Focusable));
+            Assert.Equal((false, true), (usage.IsOpen, ring.Focusable));
             // The announcement comes while it is open, so a popup with the link takes its place.
             answer.SetResult(ResetSite.Says(ResetSite.At(now.AddHours(23.99))));
             await Shown(() => usage.IsOpen);
@@ -361,7 +361,9 @@ public partial class CompanionOverlayTests
             host.GlobalResets = new(new HttpClient(new ResetSite(ResetSite.Without("nothing", now))));
             vm.LookAtUsageCommand.Execute(vm.UsageAgents);
             await Shown(() => usage.Agent!.GlobalReset == null);
-            Assert.False(ring.Focusable);
+            Assert.True(ring.Focus(NavigationMethod.Tab));
+            await Shown(() => ToolTip.GetIsOpen(ring));
+            Assert.False(usage.IsOpen);
             var tip = Assert.IsType<ToolTip>(ToolTip.GetTip(ring));
             Move(ring.PointToScreen(new Point(15, 15)));
             await Shown(() => ToolTip.GetIsOpen(ring));

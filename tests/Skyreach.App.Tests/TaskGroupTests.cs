@@ -274,7 +274,7 @@ public partial class CompanionOverlayTests
         {
             (finish.AddSeconds(59), "Just now"), (noon, "5 min ago"),
             (finish.AddHours(2), "2 hr ago"), (noon.AddHours(12), "Yesterday"),
-            (noon.AddHours(36), finish.ToLocalTime().ToString("d"))
+            (noon.AddHours(36), "2 days ago")
         })
         {
             vm.ShowTaskList([done], now);
@@ -590,7 +590,9 @@ public partial class CompanionOverlayTests
                         Assert.InRange(b.TranslatePoint(default, card)!.Value.X + b.Bounds.Width, 0, card.Bounds.Width + 0.5));
                 });
             }
-            Border Card(string id) => list.GetVisualDescendants().OfType<Border>().Single(b => b.Classes.Contains("task") && b.DataContext is TaskItem t && t.Id == id);
+            Control Card(string id) => vm.SelectedTab == TaskTab.Completed
+                ? list.GetVisualDescendants().OfType<TaskReportCard>().Single(r => r.Task?.Id == id).FindAncestorOfType<Grid>()!
+                : list.GetVisualDescendants().OfType<Border>().Single(b => b.Classes.Contains("task") && b.DataContext is TaskItem t && t.Id == id);
         }
         finally
         {

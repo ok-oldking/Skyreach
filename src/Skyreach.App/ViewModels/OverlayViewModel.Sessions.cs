@@ -78,7 +78,8 @@ public sealed partial class OverlayViewModel
 
     /// <summary>The open session has its ID now.</summary>
     private void NameLine() => ShowLine(Lines.Open(_line, _host.Provider.App, _chatId,
-        _handover is not { } from ? "copied" : from.Provider == _host.Provider.Id ? "new_session" : "switched", used: Session?.History is { Count: > 0 }));
+        _handover is not { } from ? "copied" : from.Provider == _host.Provider.Id ? "new_session" : "switched", used: Session?.History is { Count: > 0 },
+        trackCompactions: Session?.IsNew == true && _host.Chat is IApiUsageSource));
 
     private string Note(IReadOnlyList<ChatMessage> messages) =>
         HandoverNote.Compose(messages, _host.Agents.Snapshot(), _host.Chat is IToolChat ? Lines.Get(_line)?.Parts.LastOrDefault(p => p.Used)?.Number ?? 0 : 0);
@@ -401,6 +402,7 @@ public sealed partial class OverlayViewModel
         if (done)
         {
             _plan.Done(chat.ContextTokens);
+            _chatUsage = null;
             Lines.Compact(_host.Provider.App, _chatId);
         }
         Log.Info($"Shortened the chat between replies: {done}, tokens before={before} after={chat.ContextTokens}");

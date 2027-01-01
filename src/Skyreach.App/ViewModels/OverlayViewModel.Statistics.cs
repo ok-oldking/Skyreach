@@ -18,7 +18,7 @@ public sealed record UsageFacts(string Title, IReadOnlyList<UsageFact> Items, st
     public string Text => string.Join("\n", [Title, .. Items.Select(i => $"{i.Label}: {i.Value} {i.Cost}".TrimEnd()), Note]);
 }
 
-/// <summary>What the conversation used and how long it was active. Everything comes from files on this computer and from Skyreach's own clock, never from a model.</summary>
+/// <summary>What the conversation used and how long it was active. API readings are independent of historical token and cost totals.</summary>
 public sealed partial class OverlayViewModel
 {
     private static readonly TimeSpan StatsEvery = TimeSpan.FromSeconds(10);
@@ -31,13 +31,33 @@ public sealed partial class OverlayViewModel
     private readonly List<ActiveSpan> _unnamed = [];
     private DateTime? _activeSince;
     private ChatUse? _chatUse;
+    private ApiUsage? _chatUsage;
+
+    internal void ReportUsage(string chat, ApiUsage usage, string? boundary)
+    {
+        if (chat != _chatId || chat.Length == 0 || _compacting) return;
+        _chatUsage = usage;
+        if (boundary != null) Lines.Compact(_host.Provider.App, chat, boundary);
+        if (!_factsAreMadeUp) ShowChatFacts(DateTime.UtcNow);
+    }
+
+    internal static UsageFacts WithUsage(UsageFacts facts, ApiUsage? usage)
+    {
+        if (usage == null) return facts;
+        List<UsageFact> items = [.. facts.Items];
+        if (usage.Context is { } context)
+            items.Add(new(T("Context tokens"), usage.Window is { } window ? $"{context:N0} / {window:N0}" : $"{context:N0}"));
+        if (usage.CacheHit is { } hit) items.Add(new(T("Last request cache hit"), $"{hit * 100:0.##}%"));
+        if (usage.Compactions is { } count) items.Add(new(T("Compactions"), count.ToString()));
+        return facts with { Items = items };
+    }
     private DateTime _chatUseAsked;
     private bool _readingChatUse, _factsAreMadeUp;
 
     [ObservableProperty] private UsageFacts? _chatFacts;
     /// <summary>For the card of a task that ended.</summary>
-    public Func<TaskReport, UsageFacts?> ReportFacts => report => (report.IsHere ? TaskFacts(null, T(CountsHere), ended: true) : TaskFacts(_log.TokensOf(report.Id) ?? MadeUpTokens?.Invoke(report),
-        _log.Knows(report.Id) ? T("{0} did not tell how many tokens this task used.", report.App) : T("This task is from before Skyreach kept its count."), ended: true)) with { Title = TaskHeading(report.App, report.Model, AgentModelPicker.Level(report.Effort)) };
+    public Func<TaskReport, UsageFacts?> ReportFacts => report => WithUsage(report.IsHere ? TaskFacts(null, T(CountsHere), ended: true) : TaskFacts(_log.TokensOf(report.Id) ?? MadeUpTokens?.Invoke(report),
+        _log.Knows(report.Id) ? T("{0} did not tell how many tokens this task used.", report.App) : T("This task is from before Skyreach kept its count."), ended: true), report.IsHere ? null : _host.Agents.UsageOf(report.Id) ?? _log.FinalUsageOf(report.Id)) with { Title = TaskHeading(report.App, report.Model, AgentModelPicker.Level(report.Effort)) };
 
     internal static string TaskHeading(params string[] fields) => string.Join(" · ", fields.Where(s => !string.IsNullOrWhiteSpace(s)).Distinct(StringComparer.CurrentCultureIgnoreCase));
 
@@ -50,6 +70,8 @@ public sealed partial class OverlayViewModel
     {
         if (id == _chatId) return;
         _chatId = id;
+        _chatUsage = null;
+        if (!_factsAreMadeUp) ChatFacts = null;
         (_chatUse, _chatUseAsked) = (null, default);
         foreach (var span in _unnamed) _log.Active(ChatKey, span);
         _unnamed.Clear();
@@ -64,6 +86,7 @@ public sealed partial class OverlayViewModel
     {
         _unnamedHuman = null;
         _chatId = "";
+        _chatUsage = null;
         (_chatUse, _chatUseAsked, _activeSince) = (null, default, null);
         _unnamed.Clear();
         if (!_factsAreMadeUp) ChatFacts = null;
@@ -109,6 +132,8 @@ public sealed partial class OverlayViewModel
         }
         var reported = History.Select(m => m.Task).Append(PromptTask).OfType<TaskReport>().Where(r => !r.IsHere).Select(r => r.Id).Where(id => id.Length > 0);
         var facts = Facts(_log.Stats((_chatUse?.Ids ?? [_chatId]).Append(_chatId).Distinct().Select(KeyOf).ToList(), _chatUse, reported, now));
+        var part = Lines.Get(_line)?.Parts.LastOrDefault(p => p.App == _host.Provider.App && p.Chat == _chatId);
+        facts = WithUsage(facts, (_chatUsage ?? new()) with { Compactions = part?.CompactionIds?.Length });
         // Nothing moves in an open tip unless a number changed.
         if (facts.Text != ChatFacts?.Text) ChatFacts = facts;
     }

@@ -269,7 +269,7 @@ internal sealed class ClaudeTasks : IOtherAgent
             if (!owner.AccountExists) return new(false, ClaudeAccounts.Missing(owner.App), "");
             var info = ClaudeCli.WorkCommand(Exe(), folder, id, newTitle, Run, owner._account);
             Log.Info($"{owner.Name} task new={newTitle != null} model={Run?.Label ?? "default"}");
-            var input = _input = new ClaudeInput { TurnResult = text => TurnResult?.Invoke(text) };
+            var input = _input = new ClaudeInput { Reused = newTitle == null, TurnResult = text => TurnResult?.Invoke(text) };
             if (LookupHost is { } host)
             {
                 info.ArgumentList.Add("--mcp-config");
@@ -385,6 +385,7 @@ internal sealed class ClaudeTasks : IOtherAgent
         public IReadOnlyList<AgentTaskStep> Steps => (_input?.Steps ?? _reader?.Steps)?.Latest ?? [];
         private volatile string? _chat;
         private volatile TokenUse? _tokens;
+        public ApiUsage? Usage => _input?.Usage.Latest;
         public TokenUse? Tokens => _tokens ?? (_input?.Tokens ?? _reader?.Tokens)?.Use;
 
         private async Task<RelayResult> FollowAsync(ClaudeSession session, ClaudeFollower reader, CancellationToken token)

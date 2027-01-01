@@ -21,6 +21,7 @@ internal interface IClaudeListener
     /// <summary>The number of things that run in the background changed.</summary>
     void BackgroundChanged();
     void Compacted(string chat);
+    void ReportUsage(string chat, ApiUsage usage, string? key) { }
     /// <summary>The process begins another turn.</summary>
     void Begins();
     /// <summary>Claude writes again after a complete answer: to a message that was added, or by itself about something that ran in the background.</summary>
@@ -96,10 +97,13 @@ internal sealed class ClaudeTurn(string id, IClaudeListener listener, string sen
         return Finished && _background == 0;
     }
 
+    private readonly ApiUsageTracker _usage = new();
+
     private void Read(JsonElement row)
     {
         if (row.Str("session_id") is { Length: > 0 } session && session != id) throw new ClaudeError(ClaudeCodeBackend.Changed);
         if (_order.IsEarlier(row)) return;
+        if (_usage.Claude(row, out var key) is { } usage) listener.ReportUsage(id, usage, key);
         Context = ContextOf(row) ?? Context;
         CacheLasts = CacheLife.OfClaude(row) ?? CacheLasts;
         // A subagent works for the answer, but does not write it.

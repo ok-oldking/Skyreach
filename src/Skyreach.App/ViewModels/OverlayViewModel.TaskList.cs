@@ -84,6 +84,8 @@ public sealed partial class TaskItem(string id) : ObservableObject
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(FullState))] private string _tokens = "";
     /// <summary>The same for the tip of the ring. The entry itself does not show the number.</summary>
     [ObservableProperty] private UsageFacts? _facts;
+    internal UsageFacts? BaseFacts;
+    internal ApiUsage? Reading;
     internal const string NoTokens = "–";
     /// <summary>The branch, for the details only. The entry shows just an unusual one.</summary>
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(FullState))] private string _branchDetail = "";
@@ -223,7 +225,15 @@ public sealed partial class OverlayViewModel
         else if (IsExpanded)
         {
             foreach (var task in ActiveTasks)
-                if (task.IsRunning) FillStep(task, _host.Agents.StepOf(task.Id), DateTime.UtcNow);
+                if (task.IsRunning)
+                {
+                    FillStep(task, _host.Agents.StepOf(task.Id), DateTime.UtcNow);
+                    if (task.BaseFacts is { } facts && _host.Agents.UsageOf(task.Id) is { } reading && reading != task.Reading)
+                    {
+                        task.Reading = reading;
+                        task.Facts = WithUsage(facts, reading);
+                    }
+                }
             RefreshOpenTask();
         }
     }
@@ -396,6 +406,8 @@ public sealed partial class OverlayViewModel
         var heading = TaskHeading(task.AppName, name, effort);
         if (facts != null) facts = facts with { Title = heading };
         else if (heading.Length > 0) facts = new(heading, [], "");
+        (item.BaseFacts, item.Reading) = (facts, task.Usage);
+        if (facts != null) facts = WithUsage(facts, task.Usage);
         if (facts?.Text != item.Facts?.Text) item.Facts = facts;
         item.Usage = UsageOf(task.App);
         List<string> details = [];

@@ -43,7 +43,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
     /// </summary>
     internal sealed record Interrupted(string Id, string App, string Chat, DateTime Created, DateTime EndedAt, string Ended, string Problem, string Summary, string Title, string Folder,
         string Message, string Written, string? Continues, TokenUse? Tokens = null, RunOf? Scheduled = null, Delivery Delivery = Delivery.Active, string? ClientId = null, string? OldChat = null, string? MovedFrom = null, ModelChoice? Overrides = null, ModelUse? Actual = null, bool Pc = false, bool Read = false, WorkPlace? Place = null, string? Attention = null, bool Waiting = false, string? ResolvedBy = null, string? SupersededBy = null, bool? Done = null, string? ResumesAction = null, string? PublicRun = null, string? Reminder = null, string? Evidence = null, DateTime? SettledAt = null, WorkLog? Work = null, bool Dismissed = false, Development? Development = null, bool HoldMerge = false, string? Repairs = null,
-        TimeSpan? Worked = null, TimeSpan? InQueue = null, bool Hidden = false, List<AgentTaskStep>? Decisions = null, string? OptimizationKey = null, string? InvestigationId = null);
+        TimeSpan? Worked = null, TimeSpan? InQueue = null, bool Hidden = false, List<AgentTaskStep>? Decisions = null, string? OptimizationKey = null, string? InvestigationId = null, ApiUsage? Usage = null);
     internal sealed record SavedAddition(string Summary, Delivery State);
     internal const string Codex = "codex", Claude = "claude", Gone = "The chat no longer exists.", TurnGone = "This turn is no longer in the chat.",
         TooLong = "The task took too long.", AppClosed = "The app that ran this was closed before it finished.",
@@ -176,6 +176,9 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         public volatile bool MoveTold;
         /// <summary>What it used, once it has ended. Until then its relay tells.</summary>
         public volatile TokenUse? Tokens;
+        public volatile ApiUsage? FinalUsage;
+        public ApiUsage? Usage => FinalUsage ?? (Followed || Relay?.Usage is not { } value ? null :
+            SentBefore || Rejoined || Recoveries > 0 || ResumeCount > 0 || Spent != null ? value with { Compactions = null } : value);
         public volatile bool RanHere;
         /// <summary>The user's choice for this task, or null to leave the chat's model alone.</summary>
         public bool Pc;
@@ -422,7 +425,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         var past = interrupted.Select(i => new AgentTask(i.App, i.Id, i.Chat, i.ClientId ?? "", i.Created)
         {
             OptimizationKey = i.OptimizationKey, InvestigationId = i.InvestigationId, Development = i.Development, Repairs = i.Repairs ?? "", HoldMerge = i.HoldMerge, Work = i.Work, Dismissed = i.Dismissed, Attention = i.Attention, Waiting = i.Waiting, PublicRun = i.PublicRun, ResolvedBy = i.ResolvedBy, SupersededBy = i.SupersededBy, Reminder = i.Reminder, Evidence = i.Evidence, SettledAt = i.SettledAt, Done = i.Done, Result = i.Ended == "completed" ? i.Written : "",
-            Pc = i.Pc, Read = i.Read, Place = i.Place, Summary = i.Summary, Title = i.Title, Folder = i.Folder, Message = i.Message, Written = i.Written, Tokens = i.Tokens, Problem = i.Problem, Ended = i.Ended, EndedAt = i.EndedAt,
+            Pc = i.Pc, Read = i.Read, Place = i.Place, Summary = i.Summary, Title = i.Title, Folder = i.Folder, Message = i.Message, Written = i.Written, Tokens = i.Tokens, FinalUsage = i.Usage, Problem = i.Problem, Ended = i.Ended, EndedAt = i.EndedAt,
             Overrides = i.Overrides ?? new(), Actual = i.Actual, Delivery = i.Delivery, Reported = true, Past = true, Worked = i.Worked, InQueue = i.InQueue, Hidden = i.Hidden, Scheduled = i.Scheduled, OldChat = i.OldChat, MovedFrom = i.MovedFrom, MoveTold = true
         }.With([], i.Decisions)).ToList();
         var tasks = saved
@@ -1911,6 +1914,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             if (result.Error != null) (task.Prompt, task.PromptAnswer) = (null, null);
         }
         if (await TryHoldForLimitResetAsync(task, result)) return;
+        task.FinalUsage = task.Usage;
         bool report, looks;
         List<AgentTask> next;
         lock (_gate)
@@ -2017,7 +2021,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         if (string.Join(' ', interrupted.Select(t => $"{t.Id}:{t.Delivery}:{IsDone(Newest(t.Id)!)}:{StaysOpen(t)}:{t.ResolvedBy}:{t.SupersededBy}:{t.Done}:{t.ResumesAction?.Id}:{Arrived(t)?.Id}:{t.Work?.Revision}:{t.Dismissed}:{t.Hidden}:{t.Development?.Released}:{t.Repairs}")) is var ids && ids != _savedInterrupted)
         {
             if (!SavedFile.Write(_interruptedPath, interrupted.Select(t => new Interrupted(t.Id, t.App, t.Chat, t.Created, t.EndedAt!.Value, t.Ended!, t.Problem ?? "", t.Summary, t.Title, t.Folder,
-                HasTexts(t) ? t.Message : "", HasTexts(t) ? Written(t.Written ?? "", t.Result) : "", Arrived(t)?.Id, t.Tokens, t.Scheduled, t.Delivery, Optional(t.ClientId), t.OldChat, t.MovedFrom, t.Overrides.IsDefault ? null : t.Overrides, t.Actual, t.Pc, t.Read, t.Place, StaysOpen(t) ? t.Attention : null, StaysOpen(t) && t.Waiting, t.ResolvedBy, t.SupersededBy, t.Done, t.ResumesAction?.Id, t.PublicRun, t.Reminder, t.Evidence, t.SettledAt, t.Work, t.Dismissed, t.Development, t.HoldMerge, Optional(t.Repairs), OwnTime(t), t.InQueue, t.Hidden, t.Decisions.Count == 0 ? null : DecisionsOf(t), t.OptimizationKey, t.InvestigationId)).ToList())) return false;
+                HasTexts(t) ? t.Message : "", HasTexts(t) ? Written(t.Written ?? "", t.Result) : "", Arrived(t)?.Id, t.Tokens, t.Scheduled, t.Delivery, Optional(t.ClientId), t.OldChat, t.MovedFrom, t.Overrides.IsDefault ? null : t.Overrides, t.Actual, t.Pc, t.Read, t.Place, StaysOpen(t) ? t.Attention : null, StaysOpen(t) && t.Waiting, t.ResolvedBy, t.SupersededBy, t.Done, t.ResumesAction?.Id, t.PublicRun, t.Reminder, t.Evidence, t.SettledAt, t.Work, t.Dismissed, t.Development, t.HoldMerge, Optional(t.Repairs), OwnTime(t), t.InQueue, t.Hidden, t.Decisions.Count == 0 ? null : DecisionsOf(t), t.OptimizationKey, t.InvestigationId, t.FinalUsage)).ToList())) return false;
             _savedInterrupted = ids;
         }
         return true;

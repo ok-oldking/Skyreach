@@ -10,6 +10,7 @@ namespace Skyreach.Core.Chat;
 public sealed record ConversationPart(int Number, string App, string Chat, DateTime From, string Reason, bool Used = false, DateTime? To = null, DateTime? Compacted = null)
 {
     public DateTimeOffset? LastHuman { get; init; }
+    public string[]? CompactionIds { get; init; }
     public bool NeedsDate { get; init; } = true;
 }
 
@@ -51,7 +52,7 @@ public sealed class ConversationLedger
     /// <param name="conversation">The conversation that goes on in this chat, or null when a new one starts.</param>
     /// <param name="used">It already has messages.</param>
     /// <returns>The ID of its conversation.</returns>
-    public string Open(string? conversation, string app, string chat, string reason, bool used)
+    public string Open(string? conversation, string app, string chat, string reason, bool used, bool trackCompactions = false)
     {
         lock (_gate)
         {
@@ -62,7 +63,7 @@ public sealed class ConversationLedger
             }
             var at = _lines.FindIndex(l => l.Id == conversation);
             var line = at >= 0 ? _lines[at] : new(Guid.NewGuid().ToString("N"), []);
-            line = line with { Parts = [.. line.Parts, new(line.Parts.Count + 1, app, chat, DateTime.UtcNow, line.Parts.Count == 0 ? "start" : reason, used)] };
+            line = line with { Parts = [.. line.Parts, new(line.Parts.Count + 1, app, chat, DateTime.UtcNow, line.Parts.Count == 0 ? "start" : reason, used) { CompactionIds = trackCompactions && !used ? [] : null }] };
             if (at >= 0) _lines[at] = line;
             else _lines.Add(line);
             while (_lines.Count > Most) _lines.Remove(_lines.Where(l => l != line).MinBy(l => l.Last)!);
@@ -80,7 +81,16 @@ public sealed class ConversationLedger
     });
 
     /// <summary>The agent shortened the chat, so it no longer knows all of it. Its record still has everything.</summary>
-    public void Compact(string app, string chat) => Change(app, chat, p => p with { Compacted = DateTime.UtcNow, NeedsDate = true });
+    public void Compact(string app, string chat, string? eventId = null) => Change(app, chat, p =>
+    {
+        if (eventId != null && p.CompactionIds?.Contains(eventId) == true) return p;
+        return p with
+        {
+            Compacted = DateTime.UtcNow, NeedsDate = true,
+            CompactionIds = p.CompactionIds == null || eventId == "" ? null :
+                [.. p.CompactionIds, eventId ?? Guid.NewGuid().ToString("N")]
+        };
+    });
 
     private void Change(string app, string chat, Func<ConversationPart, ConversationPart> change)
     {

@@ -12,7 +12,7 @@ namespace Skyreach.Core.Chat;
 /// with it. It only uses chats in Skyreach's own folder.
 /// </summary>
 public sealed class ClaudeCodeBackend : ILocalChatBackend, IVoiceCorrections, IModelChoiceChat, ISteeringChat, IRecoveringChat, IEarlySpeechChat, IInterimReplyChat, IToolChat,
-    IProactiveChat, IReviewingChat, ICompactingChat, IBackgroundWorkChat, IClaudeListener, IContextCompactionSource
+    IProactiveChat, IReviewingChat, ICompactingChat, IBackgroundWorkChat, IClaudeListener, IContextCompactionSource, IApiUsageSource
 {
     public const string Id = "claude-code";
     internal const string Name = "Claude Code";
@@ -158,7 +158,7 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IVoiceCorrections, IM
         var label = $"{AccountName} · {project.Name}";
         ConnectionChanged?.Invoke(true);
         StatusChanged?.Invoke(label);
-        SessionChanged?.Invoke(new ChatSession(session, Id, history, label, chat?.Title, project));
+        SessionChanged?.Invoke(new ChatSession(session, Id, history, label, chat?.Title, project) { IsNew = chat == null });
         ShowModel();
         if (chat != null) ChatOpened?.Invoke(chat.Id);
     }
@@ -1027,6 +1027,8 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IVoiceCorrections, IM
 
     // What the turn reports
 
+    public event Action<string, ApiUsage, string?>? UsageReported;
+    void IClaudeListener.ReportUsage(string chat, ApiUsage usage, string? key) => UsageReported?.Invoke(chat, usage, key);
     public event Action<string>? ContextCompacted;
     void IClaudeListener.Compacted(string chat) => ContextCompacted?.Invoke(chat);
 

@@ -13,7 +13,7 @@ namespace Skyreach.Core.Chat;
 /// shows them live. When no app picks a message up, Skyreach runs it in its own app server.
 /// </summary>
 public sealed class CodexAppServerBackend : ILocalChatBackend, IVoiceCorrections, IModelChoiceChat, ISteeringChat, IRecoveringChat, IAudioChat, IEarlySpeechChat, IInterimReplyChat, ITranscriptChat,
-    ICodexVoiceChat, IToolChat, IProactiveChat, IReviewingChat, ICompactingChat, IAgentRelay, IContextCompactionSource
+    ICodexVoiceChat, IToolChat, IProactiveChat, IReviewingChat, ICompactingChat, IAgentRelay, IContextCompactionSource, IApiUsageSource
 {
     public const string Id = "codex-app";
     public string ProviderId => Id;
@@ -612,6 +612,9 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IVoiceCorrections
     // The length of the chat
 
     private readonly CompactionRun _compaction;
+    public event Action<string, ApiUsage, string?>? UsageReported;
+    private volatile ApiUsageTracker? _usage;
+    ApiUsage? IAgentRelay.Usage => _usage?.Latest;
     public event Action<string>? ContextCompacted;
     private volatile int _context;
     private volatile string _measured = "";
@@ -961,7 +964,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IVoiceCorrections
         var label = $"Codex · {project.Name}";
         ConnectionChanged?.Invoke(true);
         StatusChanged?.Invoke(label);
-        SessionChanged?.Invoke(new ChatSession(session, Id, history, label, conversation.Title, project));
+        SessionChanged?.Invoke(new ChatSession(session, Id, history, label, conversation.Title, project) { IsNew = conversation.Fresh || conversation.ThreadId == null });
         ShowModel(session);
     }
 
@@ -1859,6 +1862,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IVoiceCorrections
         _following = false;
         var tokens = new CodexTokens();
         if (_runsOn is { } runs && runs.Thread == threadId) tokens.Cost.Set(runs.Model, runs.Tier);
+        var usage = _usage = new ApiUsageTracker(complete: _tokens == null && turnId.Length > 0);
         _tokens = tokens;
         Delivered?.Invoke(Delivery.Active);
         if (_open is { RanHere: false } open && open.Thread == threadId) SetOpen(open with { RanHere = true });
@@ -1923,6 +1927,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IVoiceCorrections
                     // Opening a chat can repeat the count of its last turn, before this one has an ID.
                     case "thread/tokenUsage/updated" when turnId.Length > 0 && eventTurn == turnId:
                         tokens.Report(data.Prop("tokenUsage"));
+                        var reading = usage.Codex(data.Prop("tokenUsage"));
+                        UsageReported?.Invoke(threadId, reading, null);
                         break;
                     case "thread/settings/updated" when data.Prop("threadSettings") is var settings:
                         tokens.Cost.Set(settings.Str("model"), settings.Str("serviceTier"));
@@ -1949,6 +1955,9 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IVoiceCorrections
                         break;
                     case "item/completed" when data.Prop("item").Str("type") == "contextCompaction":
                     case "thread/compacted":
+                        var compactId = data.Prop("item").Str("id");
+                        var key = eventTurn == turnId && eventTurn.Length > 0 && compactId.Length > 0 ? eventTurn + "/" + compactId : "";
+                        if (usage.Compact(key) is { } compacted) UsageReported?.Invoke(threadId, compacted, key);
                         ContextCompacted?.Invoke(threadId);
                         break;
                     case "item/agentMessage/delta":
