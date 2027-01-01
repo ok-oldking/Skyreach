@@ -40,17 +40,23 @@ public partial class OverlayWindow
         _vm.RevealDraftWhenReady();
     }
 
-    private void OnEmptyQueues(object? sender, RoutedEventArgs e)
+    // The button that was pressed goes away. The keyboard goes on with the harmless answer, and after it back to Stop.
+    private void OnAskStop(object? sender, RoutedEventArgs e) => FocusBeside(sender, "keepRunning");
+    private void OnKeepRunning(object? sender, RoutedEventArgs e) => FocusBeside(sender, "askStop");
+
+    private void OnStopQuestionKeyDown(object? sender, KeyEventArgs e)
     {
-        if (sender is not Button button) return;
-        new MenuFlyout
-        {
-            Placement = PlacementMode.BottomEdgeAlignedRight,
-            ItemsSource = _vm.EmptyQueues.Select(p => new MenuItem
-            {
-                Header = p.Label, Command = _vm.ResumeEmptyQueueCommand, CommandParameter = p.Value
-            }).ToList()
-        }.ShowAt(button);
+        if (e.Key != Key.Escape || sender is not Control { DataContext: TaskItem task }) return;
+        e.Handled = true;
+        FocusBeside(sender, "askStop");
+        _vm.KeepRunningCommand.Execute(task);
+    }
+
+    private static void FocusBeside(object? sender, string name)
+    {
+        if (sender is not Control control || control.FindAncestorOfType<WrapPanel>() is not { } actions) return;
+        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+            actions.GetVisualDescendants().OfType<Button>().FirstOrDefault(b => b.Classes.Contains(name) && b.IsEffectivelyVisible)?.Focus());
     }
 
     private void ScrollProjects(object? sender, PointerWheelEventArgs e)

@@ -13,6 +13,7 @@ public partial class SettingsWindow : Window
     public SettingsWindow()
     {
         InitializeComponent();
+        SizeChanged += (_, e) => FollowWidth(e.NewSize.Width);
         // Allow 268 for the frame, 16 for the gap and at least 172 for the instructions.
         PairingPanel.SizeChanged += (_, e) => DockPanel.SetDock(PairingFrame, e.NewSize.Width < 456 ? Dock.Top : Dock.Left);
         // Only scroll horizontally when even the stacked layout cannot fit with its padding.
@@ -25,6 +26,21 @@ public partial class SettingsWindow : Window
             if (PairingFrame.IsEffectivelyVisible && (e.ExtentDelta.Y > 0 || e.ViewportDelta.Y < 0))
                 PairingFrame.BringIntoView();
         };
+    }
+
+    /// <summary>The pages are listed beside the page, or above it when the window is as narrow as a phone.</summary>
+    private void FollowWidth(double width)
+    {
+        var narrow = width < 600;
+        if (narrow == Classes.Contains("narrow")) return;
+        Classes.Set("narrow", narrow);
+        Controls.NarrowRow.SetIsNarrow(this, narrow);
+        NavBack.IsVisible = !narrow;
+        Shell.ColumnDefinitions = new(narrow ? "*" : "214,*");
+        Shell.RowDefinitions = new(narrow ? "40,Auto,*" : "40,*");
+        Grid.SetColumnSpan(TitleBar, narrow ? 1 : 2);
+        Grid.SetRow(PageView, narrow ? 2 : 1);
+        Grid.SetColumn(PageView, narrow ? 0 : 1);
     }
 
     protected override void OnOpened(EventArgs e)

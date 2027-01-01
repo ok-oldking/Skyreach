@@ -464,7 +464,7 @@ public partial class CompanionOverlayTests
     public Task AShakingHandDoesNotFlipTheDraggedView() => OnStage(async s =>
     {
         await OpenLongView(s);
-        s.Window.Width = s.Window.MinWidth;
+        s.Window.Width = 520;
         await Drawn();
         var (limit, y) = (s.Screen.Width * 3 / 4, s.Screen.Height - 200);
         var sides = new List<bool>();
@@ -483,7 +483,7 @@ public partial class CompanionOverlayTests
     public Task TheNewPictureIsThereBeforeTheWindowJumps() => OnStage(async s =>
     {
         await OpenLongView(s);
-        s.Window.Width = s.Window.MinWidth;
+        s.Window.Width = 520;
         await Drawn();
         var y = s.Screen.Height - 200;
         var order = new List<string>();

@@ -48,7 +48,9 @@ public partial class CompanionOverlayTests
                 dsh.Catalog = null;
                 await picker.RefreshAsync();
                 Assert.Empty(picker.Models);
-                Assert.Contains("Sign in", picker.Status);
+                // The picker above the one for side chats tells it for both.
+                if (picker == card.SideModel) Assert.Equal("", picker.Status);
+                else Assert.Contains("Sign in", picker.Status);
                 dsh.Catalog = models;
                 await picker.RefreshAsync();
                 Assert.Equal(("a", "max"), (picker.Model!.Value, picker.Effort!.Value));

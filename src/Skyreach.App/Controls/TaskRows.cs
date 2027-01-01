@@ -15,6 +15,7 @@ public sealed class TaskRows : ScrollViewer
         if (change.Property == ExtentProperty && _limit != int.MaxValue) InvalidateMeasure();
     }
 
+    private const double Title = 56;
     internal static int Cap(double height) => height switch { < 520 => 2, < 640 => 3, < 760 => 4, _ => 5 };
     private int _limit = int.MaxValue;
     internal int RowLimit
@@ -33,11 +34,18 @@ public sealed class TaskRows : ScrollViewer
         var size = base.MeasureOverride(availableSize);
         if (_limit == int.MaxValue || Content is not ItemsControl items) return size;
         double rows = 0;
-        for (var i = 0; i < Math.Min(_limit, items.ItemCount); i++)
+        var most = Math.Min(_limit, items.ItemCount);
+        for (var i = 0; i < most; i++)
         {
             if (items.ContainerFromIndex(i) is not { } item) break;
             var next = rows + item.DesiredSize.Height;
-            if (next > Math.Min(size.Height, availableSize.Height) + 0.01) break;
+            var room = Math.Min(size.Height, availableSize.Height);
+            if (next > room + 0.01)
+            {
+                // A tall one, such as a draft, shows at least its title when that fits.
+                if (room - rows >= Title) return size;
+                break;
+            }
             rows = next;
         }
         return rows > 0 && rows < size.Height ? base.MeasureOverride(availableSize.WithHeight(rows)) : size;
@@ -71,21 +79,30 @@ public sealed class TaskTabStrip : Panel
 }
 
 /// <summary>Lay out the second line at its natural width, trimming long names before the
-/// clock and leaving room for a blocker. The clock follows the text even on wide cards.</summary>
+/// clock and leaving room for a blocker. The clock follows the text even on wide cards.
+/// When it is crowded, the clock goes before a stall or a reason loses its words.</summary>
 public sealed class TaskCardLine : Panel
 {
+    private bool _clock = true;
+
     protected override Size MeasureOverride(Size availableSize)
     {
-        foreach (var child in Children) child.Measure(availableSize);
-        var (project, fields, time, note) = (Children[0], Children[1], Children[2], Children[3]);
-        var room = Math.Max(0, availableSize.Width - time.DesiredSize.Width);
+        foreach (var child in Children) child.Measure(availableSize.WithWidth(double.PositiveInfinity));
+        var (project, fields, time, alert, note) = (Children[0], Children[1], Children[2], Children[3], Children[4]);
+        _clock = alert.DesiredSize.Width + note.DesiredSize.Width <= 0 || Children.Sum(c => c.DesiredSize.Width) <= availableSize.Width;
+        // It keeps its place in the tree, so that the next measure can bring it back.
+        time.Opacity = _clock ? 1 : 0;
+        time.Measure(availableSize);
+        alert.Measure(availableSize);
+        var clock = _clock ? time.DesiredSize.Width : 0;
+        var room = Math.Max(0, availableSize.Width - clock - alert.DesiredSize.Width);
         var limit = Math.Max(0, room - Math.Min(note.DesiredSize.Width, room * 0.6));
-        // Trim the project first so a long folder name cannot push the running account off the card.
-        var reserve = Math.Min(fields.DesiredSize.Width, Math.Min(150, limit * 0.8));
+        // A long folder name cannot push the running account off the card. Beside a stall or a reason, both only stay recognizable.
+        var reserve = Math.Min(fields.DesiredSize.Width, Math.Min(150, limit * (_clock ? 0.8 : 0.55)));
         project.Measure(availableSize.WithWidth(Math.Max(0, limit - reserve)));
         fields.Measure(availableSize.WithWidth(Math.Max(0, limit - project.DesiredSize.Width)));
         note.Measure(availableSize.WithWidth(Math.Max(0, room - project.DesiredSize.Width - fields.DesiredSize.Width)));
-        return new Size(Children.Sum(c => c.DesiredSize.Width), Children.Max(c => c.DesiredSize.Height));
+        return new Size(Children.Sum(c => c.DesiredSize.Width) - (_clock ? 0 : time.DesiredSize.Width), Children.Max(c => c.DesiredSize.Height));
     }
 
     protected override Size ArrangeOverride(Size finalSize)
@@ -94,16 +111,18 @@ public sealed class TaskCardLine : Panel
         foreach (var child in Children)
         {
             child.Arrange(new Rect(left, 0, child.DesiredSize.Width, finalSize.Height));
-            left += child.DesiredSize.Width;
+            if (_clock || child != Children[2]) left += child.DesiredSize.Width;
         }
         return finalSize;
     }
 }
 
-/// <summary>Marker, two lines of text, actions, ring and arrow. Only wrap actions when the title would disappear.</summary>
+/// <summary>Marker, two lines of text, actions, ring and arrow. Only wrap actions when the title would disappear, or on a card
+/// as narrow as on a phone when they would cut the text.</summary>
 public sealed class TaskCardPanel : Panel
 {
-    private const double Gap = 8;
+    private const double Gap = 8, Phone = 345, OneIcon = 40;
+    private bool _narrow;
     private bool _wrap;
     private double _line;
 
@@ -111,17 +130,24 @@ public sealed class TaskCardPanel : Panel
     {
         var space = availableSize.WithHeight(double.PositiveInfinity);
         foreach (var i in new[] { 0, 2, 3 }) Children[i].Measure(space);
+        _narrow = availableSize.Width < Phone;
         var room = availableSize.Width - Children[0].DesiredSize.Width - Gap - LinksWidth;
         // Leave the selected account and the timer readable before dispatch.
         var minText = DataContext is ViewModels.TaskItem { CanSend: true } ? 280 : DataContext is ViewModels.TaskItem { IsRunning: true } ? 156 : 78;
         _wrap = ActionsWidth > 0 && room - ActionsWidth < minText;
+        if (!_wrap && _narrow && ActionsWidth > OneIcon)
+        {
+            Children[1].Measure(Size.Infinity);
+            _wrap = Children[1].DesiredSize.Width > room - ActionsWidth;
+        }
         Children[1].Measure(space.WithWidth(Math.Max(0, room - (_wrap ? 0 : ActionsWidth))));
         _line = Children.Where((_, i) => !_wrap || i != 2).Max(c => c.DesiredSize.Height);
         return new Size(availableSize.Width, _line + (_wrap ? Children[2].DesiredSize.Height + 4 : 0));
     }
 
     private double ActionsWidth => Children[2].DesiredSize.Width is > 0 and var w ? w + Gap : 0;
-    private double LinksWidth => Math.Max(56, Children[3].DesiredSize.Width) + Gap;
+    // Cards with and without a ring line up, unless the room is needed for the text.
+    private double LinksWidth => Math.Max(_narrow ? 0 : 56, Children[3].DesiredSize.Width) + Gap;
 
     protected override Size ArrangeOverride(Size finalSize)
     {

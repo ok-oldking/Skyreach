@@ -16,6 +16,7 @@ public sealed class AudioIcon : TemplatedControl
     private static readonly Dictionary<AudioIconKind, Geometry> Shapes = new()
     {
         [AudioIconKind.Microphone] = Geometry.Parse("M9 6a3 3 0 0 1 6 0v5a3 3 0 0 1-6 0z M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"),
+        [AudioIconKind.PcMic] = Geometry.Parse("M11.5 15.5H4a2 2 0 0 1-2-2V5.5a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2v2.5M5.5 20h6M8.5 15.5v4.5 M15.8 12.3a1.8 1.8 0 0 1 3.6 0v2.4a1.8 1.8 0 0 1-3.6 0z M13.6 15a4 4 0 0 0 8 0M17.6 19v2.2"),
         [AudioIconKind.PhoneMic] = Geometry.Parse("M12 21H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v3M8 18h2 M15.8 12.3a1.8 1.8 0 0 1 3.6 0v2.4a1.8 1.8 0 0 1-3.6 0z M13.6 15a4 4 0 0 0 8 0M17.6 19v2.2"),
         [AudioIconKind.Cable] = Geometry.Parse("M9 3v5M15 3v5M6.5 8h11v3.5a5.5 5.5 0 0 1-11 0zM12 17v4"),
         [AudioIconKind.Speaker] = Geometry.Parse(Speaker + "M15.5 9a4.2 4.2 0 0 1 0 6M18.3 6.5a8 8 0 0 1 0 11"),

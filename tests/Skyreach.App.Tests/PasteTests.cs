@@ -262,6 +262,8 @@ public partial class CompanionOverlayTests
                 await Task.Delay(20);
             }
         }
+        // The ring is there once its limits are known.
+        vm.ShowMadeUpUsage([new("codex", [new("", 300, 40, DateTime.UtcNow.AddHours(2))], DateTime.UtcNow)]);
         card.BringIntoView();
         await Settle();
         // The icon is in the middle of the card.

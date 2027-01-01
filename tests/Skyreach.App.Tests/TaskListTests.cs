@@ -55,7 +55,6 @@ public partial class CompanionOverlayTests
         Assert.Equal(["user"], Ids(vm.ActiveTasks));
         Assert.Equal(["done"], Ids(vm.EndedTasks));
         Assert.Equal("Completed 1", vm.CompletedTitle);
-        Assert.False(vm.CanClearTasks);
         Assert.Contains("f5d778f7", vm.Tasks.Single(t => t.Id == "handling").Detail);
         // What is not in the list is not done either, and its details still have it.
         Assert.All(vm.Tasks.Where(t => t.Id is not ("user" or "done")), item => Assert.Equal((false, false, true), (item.IsDone, item.NeedsUser, item.Tracked)));
@@ -100,7 +99,9 @@ public partial class CompanionOverlayTests
         Assert.Equal((false, false, false, true), (desktop.CanStop, desktop.CanRetry, desktop.CanDismiss, desktop.NeedsUser));
         Assert.StartsWith("等“准备发布”完成后开始", waiting.State);
         Assert.Equal((true, "取消"), (waiting.CanStop, waiting.StopLabel));
+        // Only work that has begun is asked about before it stops.
         Assert.Equal((true, "停止"), (own.CanStop, own.StopLabel));
+        Assert.Equal((true, false, false, true), (waiting.StopsNow, waiting.OffersStop, own.StopsNow, own.OffersStop));
         Assert.StartsWith("未送达", failed.State);
         Assert.Contains("1 小时 10 分钟", failed.State);
         Assert.Equal("消息未送达。 连接中断。请检查网络后重新发送。", failed.Detail);

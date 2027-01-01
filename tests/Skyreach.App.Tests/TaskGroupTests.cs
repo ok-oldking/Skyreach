@@ -233,9 +233,9 @@ public partial class CompanionOverlayTests
         var actual = run with { Effective = new("actual", "low"), ProposedModel = false, ProposedEffort = false };
         Check(actual, "web · Codex · actual · Low");
         Assert.Contains("actual · Low", row.FullState);
-        Check(run with { Stage = AgentTaskStage.NeedsUser }, "web");
+        Check(run with { Stage = AgentTaskStage.NeedsUser }, "web · Codex");
         Check(actual with { Stage = AgentTaskStage.Completed, Ended = Now }, "web");
-        Check(run with { Stage = AgentTaskStage.Unresolved, Ended = Now, Work = new("user", 1, [new(1, "user", "Review")], null) }, "web");
+        Check(run with { Stage = AgentTaskStage.Unresolved, Ended = Now, Work = new("user", 1, [new(1, "user", "Review")], null) }, "web · Codex");
         return Task.CompletedTask;
     });
 
@@ -266,7 +266,6 @@ public partial class CompanionOverlayTests
         Assert.Equal(Ids(vm.Tasks).Order(), visible.Order());
         Assert.Equal([prior.Id, done.Id], Ids(vm.EndedTasks));
         Assert.Equal("1. Your action · Choose", vm.Tasks.Single(t => t.Id == user.Id).Detail);
-        Assert.True(vm.CanClearTasks);
         Assert.Equal("p", Assert.Single(vm.QueueProjects).Key);
         vm.SelectedTab = TaskTab.Queue;
         Assert.Equal(["merge", "wait"], Ids(vm.VisibleTasks));
@@ -281,14 +280,14 @@ public partial class CompanionOverlayTests
         // A report can still hold other work until reviewed, without being queued itself.
         vm.ShowTaskList([prior with { PausedProject = true, CanResumeProject = true },
             attempt with { Stage = AgentTaskStage.Stopped, Ended = Now }], Now);
-        Assert.True(vm.IsNeedsYouTab && !vm.ShowQueueStrip);
+        Assert.True(vm.IsNeedsYouTab && !vm.ShowProjects);
         Assert.True(Assert.Single(vm.VisibleTasks).CanResumeProject);
         Assert.Equal([attempt.Id], Ids(vm.EndedTasks));
         Assert.Equal("Completed 1", vm.CompletedTitle);
         vm.ShowTaskList([done], Now);
         Assert.Empty(vm.QueueProjects);
         Assert.Equal(done.Id, Assert.Single(vm.VisibleTasks).Id);
-        Assert.False(vm.ShowQueueStrip);
+        Assert.False(vm.ShowProjects);
         return Task.CompletedTask;
     });
 
@@ -465,7 +464,7 @@ public partial class CompanionOverlayTests
     });
 
     [Fact]
-    public Task AllProblemsStayReachableAndClearingTheFinishedOnesKeepsThem() => Run(async (host, vm, _) =>
+    public Task AllProblemsStayReachableAndEndedCardsAreOnlyRemovedOneByOne() => Run(async (host, vm, _) =>
     {
         var window = new OverlayWindow(host, vm) { KeepPosition = true };
         try
@@ -480,33 +479,30 @@ public partial class CompanionOverlayTests
             await Drawn();
             Assert.Equal(["ask", "p1", "p2", "p3", "p4", "p5"], Ids(vm.VisibleTasks));
             Assert.Equal("Needs you 6", vm.NeedsTitle);
-            Assert.True(vm.CanClearProblems);
-            Assert.False(vm.CanClearTasks);
-            var clear = window.FindControl<Button>("ClearFinished")!;
-            var problems = window.FindControl<Button>("ClearProblems")!;
+            // No tab offers to remove several at once.
+            void OnlyOneByOne()
+            {
+                var area = window.FindControl<Control>("TaskList")!;
+                Assert.DoesNotContain(area.GetVisualDescendants().OfType<Button>(), b => b.Command == vm.ClearTasksCommand);
+                var strip = window.FindControl<Panel>("TaskTabs")!;
+                Assert.Equal(area.Bounds.Width, strip.Bounds.Width, 1);
+                Assert.All(strip.Children, c => Assert.Contains("taskTab", c.Classes));
+            }
+            OnlyOneByOne();
             var divider = window.FindControl<Border>("TaskDivider")!;
             var list = window.FindControl<ScrollViewer>("ActiveTaskList")!;
-            var tabs = window.FindControl<Panel>("TaskTabs")!;
-            Assert.True(problems.IsEffectivelyVisible && !clear.IsEffectivelyVisible);
             var y = divider.TranslatePoint(default, window)!.Value.Y;
             list.ScrollToEnd();
             await Drawn();
             Assert.True(list.Offset.Y > 0);
             Assert.Equal(y, divider.TranslatePoint(default, window)!.Value.Y);
-            Assert.True(problems.Focus(NavigationMethod.Tab));
-            Assert.True(problems.TranslatePoint(default, tabs)!.Value.X >= tabs.Bounds.Width);
             vm.SelectedTab = TaskTab.Completed;
             await Drawn();
-            Assert.True(clear.IsEffectivelyVisible && !problems.IsEffectivelyVisible);
-            Assert.True(clear.Focus(NavigationMethod.Tab));
-            Assert.True(vm.CanClearTasks);
-            Assert.False(vm.CanClearProblems);
+            OnlyOneByOne();
+            Assert.Equal(["ok", "off"], Ids(vm.VisibleTasks));
+            Assert.Equal(2, list.GetVisualDescendants().OfType<Button>().Count(b => b.IsEffectivelyVisible && b.Command == vm.DismissTaskCommand));
             vm.SelectedTab = TaskTab.NeedsYou;
-            // What it removes is only what is finished, never something that still needs the user.
-            Assert.Equal(["ok", "off"], Ids(vm.EndedTasks));
-            // Clearing issues is only offered when several ended.
             vm.ShowTaskList(tasks[..3], Now);
-            Assert.True(vm.CanClearProblems);
             // The small view only shows what asks now, without counts of what it does not show.
             vm.IsExpanded = false;
             Assert.Equal(["ask"], Ids(vm.ActiveTasks.Where(t => t.IsShown)));
@@ -633,16 +629,14 @@ public partial class CompanionOverlayTests
                 window.UpdateLayout(); // On a busy computer the cards of this tab may not be there yet.
                 Assert.True(vm.IsExpanded && list.IsEffectivelyVisible);
                 var strip = window.FindControl<Panel>("TaskTabs")!;
-                foreach (var (page, action) in new[] { (TaskTab.Queue, "QueueAction"), (TaskTab.Completed, "ClearFinished") })
+                var button = window.FindControl<Button>("QueueAction")!;
+                Assert.Equal(tab == TaskTab.Queue, button.IsEffectivelyVisible);
+                if (tab == TaskTab.Queue)
                 {
-                    var button = window.FindControl<Button>(action)!;
-                    Assert.Equal(tab == page, button.IsEffectivelyVisible);
-                    if (page != tab) continue;
-                    var label = strip.GetVisualDescendants().OfType<Button>().Single(b => b.CommandParameter is TaskTab target && target == page);
-                    var group = label.FindAncestorOfType<Grid>()!;
-                    Assert.Contains(group, button.GetVisualAncestors());
-                    Assert.True(label.Bounds.Width > 45 && button.Bounds.Width >= 24);
-                    Assert.True(label.Bounds.Right <= button.TranslatePoint(default, group)!.Value.X);
+                    var project = window.FindControl<ItemsControl>("ProjectTabs")!.GetVisualDescendants().OfType<Button>().Last();
+                    var (left, right) = (project.TranslatePoint(default, window)!.Value, button.TranslatePoint(default, window)!.Value);
+                    Assert.True(left.X + project.Bounds.Width <= right.X && Math.Abs(left.Y - right.Y) < 4 && button.Bounds.Width >= 30);
+                    Assert.True(right.Y >= strip.TranslatePoint(new Point(0, strip.Bounds.Height), window)!.Value.Y);
                     Assert.InRange(button.TranslatePoint(default, strip)!.Value.X + button.Bounds.Width, 1, strip.Bounds.Width + 1);
                     Assert.True(button.Focus(NavigationMethod.Tab));
                 }

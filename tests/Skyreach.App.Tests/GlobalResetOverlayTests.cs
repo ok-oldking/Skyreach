@@ -26,6 +26,13 @@ public partial class CompanionOverlayTests
         await Drawn();
     }
 
+    /// <summary>A ring comes up with its first reading, which the open view asks for by itself.</summary>
+    private static async Task FirstReading(OverlayViewModel vm, UsageRing ring)
+    {
+        vm.KeepRingsFresh(DateTime.UtcNow);
+        await Shown(() => ring.GetVisualDescendants().OfType<Border>().First(b => b.Classes.Contains("usage")).IsEffectivelyVisible);
+    }
+
     /// <summary>What a ring and its tip say.</summary>
     private static (string Rows, string Note, string Ring, double Used, GlobalReset? Reset) Says(UsageAgent agent) => (string.Join("\n", agent.Rows), agent.Note, agent.RingTip, agent.RingUsed, agent.GlobalReset);
 
@@ -204,6 +211,7 @@ public partial class CompanionOverlayTests
                 window.Width = width;
                 vm.ShowMadeUpFacts(new(new(1_240_000, 8_600_000, 96_000) { Cost = 17.21m }, null, TimeSpan.FromHours(2), false));
                 await Drawn();
+                await FirstReading(vm, header);
                 var ring = header.GetVisualDescendants().OfType<Border>().First(b => b.Classes.Contains("usage"));
                 window.MouseMove(ring.TranslatePoint(new Point(15, 15), window)!.Value);
                 await Shown(() => header.IsOpen && vm.UsageAgents[0].GlobalReset != null && vm.UsageAgents.All(a => (a.App == "dsh" || a.Rows.Count > 0) && !a.IsReading));
@@ -282,6 +290,7 @@ public partial class CompanionOverlayTests
             var usages = window.FindControl<StackPanel>("TaskList")!.GetVisualDescendants().OfType<UsageRing>().Where(r => r.IsEffectivelyVisible).ToList();
             Assert.Equal(["Codex", "Claude Code"], usages.Select(r => r.Agent!.Name));
             var usage = usages[0];
+            await FirstReading(vm, usage);
             Border Ring(UsageRing of) => of.GetVisualDescendants().OfType<Border>().First(b => b.Classes.Contains("usage"));
             var ring = Ring(usage);
             void Move(PixelPoint to)

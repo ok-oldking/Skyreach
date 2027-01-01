@@ -20,7 +20,8 @@ public sealed partial class AgentModelPicker(string app, string name, AgentTasks
     [ObservableProperty] private Choice? _model;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(HasEfforts))] private IReadOnlyList<Choice> _efforts = [];
     [ObservableProperty] private Choice? _effort;
-    public bool ShowRefresh { get; init; } = true;
+    /// <summary>The one for side chats shows the list of the picker above it, which reads it again for both.</summary>
+    public bool ShowRefresh { get; init; } = !side;
     public bool HasEfforts => Efforts.Count > 1;
     [ObservableProperty] private bool _busy;
     [ObservableProperty] private string _status = "";
@@ -133,7 +134,9 @@ public sealed partial class AgentModelPicker(string app, string name, AgentTasks
             var missing = _list != null && (choice.Model.Length > 0 ? selected == null : !_list.DefaultAvailable);
             var unfit = _list != null && !missing && (choice.Effort.Length > 0 && !fitting!.Contains(choice.Effort) || choice.Effort.Length == 0 && _list.Find(choice.Model)?.NeedsEffort == true);
             Failed = _unread || missing || unfit;
-            Status = Busy && _list == null ? T("Loading models…")
+            // Why the list is missing is told once, by the picker above it.
+            Status = side && _list == null ? ""
+                : Busy && _list == null ? T("Loading models…")
                 : _error.Length > 0 ? T(_error)
                 : IsDsh && (missing || unfit) ? T(DshCli.Model)
                 : draft && (missing || unfit) ? T("{0} (not available)", missing ? choice.Model : Effort.Label)

@@ -337,7 +337,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     public bool ShowPromptBubble => HasPrompt && !PromptIsReport;
     public bool ShowPromptReport => Prompt.Length > 0 && PromptIsReport;
     public bool HasReplyText => Caption.Length > 0;
-    public string ConnectionLabel => IsConnected ? T("Connected") : T("Not connected");
+    public string ConnectionLabel => IsConnected ? T("Connected") : T("Offline");
 
     public string ComposerHint => Dictation switch
     {

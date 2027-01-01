@@ -28,15 +28,10 @@ public sealed partial class OverlayViewModel
     [ObservableProperty] private string _queueTitle = T("Queue") + " 0";
     [ObservableProperty] private string _completedTitle = T("Completed") + " 0";
     [ObservableProperty] private IReadOnlyList<QueueProject> _queueProjects = [];
-    [ObservableProperty] private bool _canClearTasks;
-    [ObservableProperty] private bool _canClearProblems;
     [ObservableProperty] private bool _emptyTab;
     [ObservableProperty] private bool _showTaskTabs;
     [ObservableProperty] private bool _hasQueueTab;
     [ObservableProperty] private bool _showProjects;
-    [ObservableProperty] private bool _showEmptyQueues;
-    [ObservableProperty] private bool _showQueueStrip;
-    public IReadOnlyList<Choice> EmptyQueues { get; private set; } = [];
     public event Action? FirstDraftShown;
     public bool EditingDraft { get; set; }
 
@@ -44,7 +39,10 @@ public sealed partial class OverlayViewModel
     private IReadOnlyDictionary<string, string> _manualPauses = new Dictionary<string, string>();
     private string? _selectedProject;
     private bool _hadDraft, _revealDraft;
+    /// <summary>What the button beside the projects does. With several projects it names the selected one.</summary>
     [ObservableProperty] private string _queueAction = "";
+    /// <summary>The same with the project in any case, for the tip and for screen readers.</summary>
+    [ObservableProperty] private string _queueActionTip = "";
     [ObservableProperty] private bool _queueHeld;
     [ObservableProperty] private bool _showQueueAction;
 
@@ -53,12 +51,6 @@ public sealed partial class OverlayViewModel
     {
         if (QueueProjects.FirstOrDefault(p => p.Selected && p.CanPause) is not { } project) return;
         SetQueuePaused(project.Key, !project.Held);
-    }
-
-    [RelayCommand]
-    private void ResumeEmptyQueue(string key)
-    {
-        if (EmptyQueues.Any(p => ProjectComparer.Equals(p.Value, key))) SetQueuePaused(key, false);
     }
 
     private void SetQueuePaused(string key, bool paused)
@@ -72,9 +64,8 @@ public sealed partial class OverlayViewModel
         var queued = ActiveTasks.Where(t => t.Tab == TaskTab.Queue).ToList();
         var names = new Dictionary<string, string>(ProjectComparer);
         foreach (var item in queued) names.TryAdd(item.ProjectKey, item.Project);
-        EmptyQueues = _manualPauses.Where(p => !names.ContainsKey(p.Key))
-            .Select(p => new Choice(p.Key, T("Resume {0}", _manualPauses.Any(other =>
-                !ProjectComparer.Equals(p.Key, other.Key) && ProjectComparer.Equals(p.Value, other.Value)) ? p.Key : p.Value))).ToList();
+        // A paused project stays here without tasks, or nothing could resume it.
+        foreach (var (key, name) in _manualPauses) names.TryAdd(key, name);
         if (_selectedProject == null || !names.ContainsKey(_selectedProject)) _selectedProject = names.Keys.FirstOrDefault();
         var duplicates = names.Values.GroupBy(n => n, ProjectComparer).Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet(ProjectComparer);
         var paused = ActiveTasks.Where(t => t.Paused).Select(t => t.ProjectKey).ToHashSet(ProjectComparer);
@@ -83,14 +74,14 @@ public sealed partial class OverlayViewModel
         {
             var name = duplicates.Contains(p.Value) ? $"{index + 1} · {p.Value}" : p.Value;
             var held = _manualPauses.ContainsKey(p.Key);
-            return new QueueProject(p.Key, (held || paused.Contains(p.Key) ? "Ⅱ " : "") + name,
+            return new QueueProject(p.Key, (held || paused.Contains(p.Key) ? PausedMark : "") + name,
                 ProjectComparer.Equals(p.Key, _selectedProject), held, held || available.Contains(p.Key));
         }).ToList();
         if (!QueueProjects.SequenceEqual(projects)) QueueProjects = projects;
         RunningCount = ActiveTasks.Count(t => t.Tab == TaskTab.Running);
         NeedsCount = ActiveTasks.Count(t => t.Tab == TaskTab.NeedsYou);
         QueueCount = queued.Count;
-        HasQueueTab = QueueCount > 0 || EmptyQueues.Count > 0;
+        HasQueueTab = projects.Count > 0;
         CompletedCount = EndedTasks.Count;
         RunningTitle = $"{T("Running")} {RunningCount}";
         NeedsTitle = $"{T("Needs you")} {NeedsCount}";
@@ -150,6 +141,8 @@ public sealed partial class OverlayViewModel
         _ => CompletedCount > 0
     };
 
+    private void PlaceDrafts() => DraftsFillChat = ShowTasks && IsExpanded && !HasConversation && VisibleTasks.Any(t => t.CanSend);
+
     private void UpdateVisibleTasks()
     {
         if ((HasTasks || HasQueueTab) && !HasRows(SelectedTab))
@@ -159,20 +152,29 @@ public sealed partial class OverlayViewModel
         }
         var selection = QueueProjects.FirstOrDefault(p => p.Selected);
         ShowTaskTabs = IsExpanded && (HasTasks || HasQueueTab);
-        ShowEmptyQueues = IsExpanded && IsQueueTab && EmptyQueues.Count > 0;
         ShowProjects = IsExpanded && IsQueueTab && selection != null;
-        ShowQueueStrip = ShowEmptyQueues || ShowProjects;
         ShowQueueAction = ShowProjects && selection?.CanPause == true;
         QueueHeld = selection?.Held == true;
-        QueueAction = T(QueueHeld ? "Resume queue" : "Pause queue");
-        CanClearTasks = IsExpanded && IsCompletedTab && FinishedTasks.Count() > 1;
-        CanClearProblems = IsExpanded && SelectedTab == TaskTab.NeedsYou && ActiveTasks.Count(t => t.IsAttention && t.CanDismiss) > 1;
+        var name = selection == null ? "" : QueueName(selection);
+        QueueAction = QueueProjects.Count > 1 ? T(QueueHeld ? "Resume {0}" : "Pause {0}", name) : T(QueueHeld ? "Resume queue" : "Pause queue");
+        QueueActionTip = T(QueueHeld ? "Resume the queue of {0}" : "Pause the queue of {0}", name);
         foreach (var item in ActiveTasks.Concat(EndedTasks))
+        {
             item.IsShown = IsExpanded ? item.Tab == SelectedTab && (SelectedTab != TaskTab.Queue || ProjectComparer.Equals(item.ProjectKey, _selectedProject))
                 : item.ShowInMini;
+            // Nobody confirms a question from the last time by accident.
+            if (!item.IsShown) item.AskingStop = false;
+        }
         Arrange(VisibleTasks, ActiveTasks.Concat(EndedTasks).Where(t => t.IsShown).ToList());
         EmptyTab = IsExpanded && VisibleTasks.Count == 0;
+        PlaceDrafts();
     }
+
+    private static string QueueName(QueueProject project) => project.Label.StartsWith(PausedMark, StringComparison.Ordinal) ? project.Label[PausedMark.Length..] : project.Label;
+    private const string PausedMark = "Ⅱ ";
+
+    /// <summary>Drafts that wait for the user take the room of a conversation that has not begun.</summary>
+    [ObservableProperty] private bool _draftsFillChat;
 
     internal static string CompletionTime(DateTime? ended, DateTime now)
     {

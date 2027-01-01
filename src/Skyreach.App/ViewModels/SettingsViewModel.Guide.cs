@@ -30,21 +30,30 @@ public sealed partial class SettingsViewModel
     private bool _taking;
     public IEnumerable<PreferenceRow> ManualNotes => _rows.Where(r => !r.Automatic);
     public IEnumerable<PreferenceRow> AutomaticNotes => _rows.Where(r => r.Automatic);
+    public bool HasAutomaticNotes => AutomaticNotes.Any();
     [ObservableProperty] private IReadOnlyList<SuggestionItem> _suggestions = [];
     [ObservableProperty] private string _dailyChanges = "";
     [ObservableProperty] private string _softwareName = "";
     [ObservableProperty] private string _mainPersona = "";
     [ObservableProperty] [NotifyCanExecuteChangedFor(nameof(SaveGuideCommand), nameof(DiscardGuideCommand))]
+    [NotifyPropertyChangedFor(nameof(ShowGuideBar), nameof(GuideBarText))]
     private bool _guideEdited;
+    /// <summary>The bar below the page is there while something can be saved or there is news about it.</summary>
+    public bool ShowGuideBar => GuideEdited || GuideStatus.Length > 0;
+    public string GuideBarText => GuideStatus.Length > 0 ? GuideStatus : T("You have unsaved changes.");
 
     partial void OnSoftwareNameChanged(string value) => Edited();
     partial void OnMainPersonaChanged(string value) => Edited();
     private void Edited()
     {
-        if (!_taking) GuideEdited = true;
+        if (_taking) return;
+        GuideEdited = true;
+        // What was saved before is no news any more.
+        if (GuideStatus == T(GuideSaved)) GuideStatus = "";
     }
 
-    [ObservableProperty] private string _guideStatus = "";
+    private const string GuideSaved = "Saved. It applies from your next message.";
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowGuideBar), nameof(GuideBarText))] private string _guideStatus = "";
     [ObservableProperty] private string _reviewStatus = "";
     [ObservableProperty] private bool _builtInGuide;
     [ObservableProperty] private bool _learnPreferences;
@@ -90,6 +99,7 @@ public sealed partial class SettingsViewModel
     {
         // Never replace an unsaved draft after an external edit.
         if (!GuideEdited) TakeGuide();
+        OnPropertyChanged(nameof(GuideBarText));
         GuideStatus = _host.Guide.Failed ? T("Skyreach could not read or write AGENTS.md. Check whether another program has it open.") : "";
         ReviewStatus = !S.LearnPreferences ? T("Learning is off. Enabled preferences still apply.") : _host.Guide.LastReview switch
         {
@@ -153,6 +163,7 @@ public sealed partial class SettingsViewModel
     {
         OnPropertyChanged(nameof(ManualNotes));
         OnPropertyChanged(nameof(AutomaticNotes));
+        OnPropertyChanged(nameof(HasAutomaticNotes));
         Edited();
     }
 
@@ -177,7 +188,7 @@ public sealed partial class SettingsViewModel
         {
             GuideEdited = false;
             ShowGuide();
-            GuideStatus = T("Saved. It applies from your next message.");
+            GuideStatus = T(GuideSaved);
         }
         else GuideStatus = T("Nothing saved. Check for conflicting changes or invalid values.");
     }

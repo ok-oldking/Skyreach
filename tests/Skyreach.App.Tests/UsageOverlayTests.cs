@@ -415,6 +415,7 @@ public partial class CompanionOverlayTests
             {
                 window.Width = width;
                 await Drawn();
+                await FirstReading(vm, window.FindControl<UsageRing>("ChatUsageRing")!);
                 var ring = window.FindControl<UsageRing>("ChatUsageRing")!.GetVisualDescendants().OfType<Border>().First(b => b.Classes.Contains("usage"));
                 window.MouseMove(ring.TranslatePoint(new Point(15, 15), window)!.Value);
                 var header = window.FindControl<UsageRing>("ChatUsageRing")!;
@@ -454,7 +455,7 @@ public partial class CompanionOverlayTests
     [InlineData("slow")] // The mouse needs longer than the popup lingers.
     public Task ThePopupOfTheHeaderStaysWhileTheMouseMovesIntoIt(string way) => Run(async (host, vm, _) =>
     {
-        host.Limits = new(new[] { "codex", "claude", "antigravity" }.ToDictionary(a => a, _ => (Func<CancellationToken, Task<IReadOnlyList<UsageLimit>>>)(_ => Task.FromResult<IReadOnlyList<UsageLimit>>([]))));
+        host.Limits = new(new[] { "codex", "claude", "antigravity" }.ToDictionary(a => a, _ => (Func<CancellationToken, Task<IReadOnlyList<UsageLimit>>>)(_ => Task.FromResult<IReadOnlyList<UsageLimit>>([new("", 300, 70, DateTime.UtcNow.AddHours(2))]))));
         PixelPoint mouse = default;
         var window = new OverlayWindow(host, vm) { KeepPosition = true, CursorSource = () => (mouse.X, mouse.Y) };
         try
@@ -463,6 +464,7 @@ public partial class CompanionOverlayTests
             vm.IsExpanded = true;
             await Drawn();
             var header = window.FindControl<UsageRing>("ChatUsageRing")!;
+            await FirstReading(vm, header);
             var ring = header.GetVisualDescendants().OfType<Border>().First(b => b.Classes.Contains("usage"));
             void Move(PixelPoint to)
             {
@@ -534,7 +536,7 @@ public partial class CompanionOverlayTests
             await Run(async (host, vm, _) =>
             {
                 host.Limits = new(vm.UsageAgents.ToDictionary(a => a.App,
-                    _ => (Func<CancellationToken, Task<IReadOnlyList<UsageLimit>>>)(_ => Task.FromResult<IReadOnlyList<UsageLimit>>([]))));
+                    _ => (Func<CancellationToken, Task<IReadOnlyList<UsageLimit>>>)(_ => Task.FromResult<IReadOnlyList<UsageLimit>>([new("", 300, 70, DateTime.UtcNow.AddHours(2))]))));
                 var original = vm.UsageAgents.Select(a => a.App).ToArray();
                 var window = new OverlayWindow(host, vm) { KeepPosition = true };
                 try
@@ -542,6 +544,8 @@ public partial class CompanionOverlayTests
                     window.Show();
                     await Drawn();
                     var header = window.FindControl<UsageRing>("ChatUsageRing")!;
+                    vm.IsExpanded = true;
+                    await FirstReading(vm, header);
                     header.Open();
                     await Drawn();
                     foreach (var app in new[] { "codex@personal", "antigravity", "codex" })
@@ -563,7 +567,7 @@ public partial class CompanionOverlayTests
     [Fact]
     public Task AnotherAgentTakesOverFromThePopupOfTheHeader() => Run(async (host, vm, _) =>
     {
-        host.Limits = new(new[] { "codex", "claude", "antigravity" }.ToDictionary(a => a, _ => (Func<CancellationToken, Task<IReadOnlyList<UsageLimit>>>)(_ => Task.FromResult<IReadOnlyList<UsageLimit>>([]))));
+        host.Limits = new(new[] { "codex", "claude", "antigravity" }.ToDictionary(a => a, _ => (Func<CancellationToken, Task<IReadOnlyList<UsageLimit>>>)(_ => Task.FromResult<IReadOnlyList<UsageLimit>>([new("", 300, 70, DateTime.UtcNow.AddHours(2))]))));
         var window = new OverlayWindow(host, vm) { KeepPosition = true };
         try
         {
@@ -571,6 +575,7 @@ public partial class CompanionOverlayTests
             vm.IsExpanded = true;
             await Drawn();
             var header = window.FindControl<UsageRing>("ChatUsageRing")!;
+            await FirstReading(vm, header);
             var ring = header.GetVisualDescendants().OfType<Border>().First(b => b.Classes.Contains("usage"));
             Button[] Buttons() => header.Body.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible).ToArray();
             string[] Offered() => Buttons().Select(b => ((UsageAgent)b.DataContext!).Name).ToArray();

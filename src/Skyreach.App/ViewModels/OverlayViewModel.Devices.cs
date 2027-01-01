@@ -3,7 +3,8 @@ using static Skyreach.Core.Localization.Localizer;
 
 namespace Skyreach.App.ViewModels;
 
-public enum AudioIconKind { Microphone, PhoneMic, Cable, Speaker, Headphones, PhoneSpeaker, Muted }
+/// <summary><see cref="Microphone"/> alone is the mode hold to talk. A device always shows what it is a part of.</summary>
+public enum AudioIconKind { Microphone, PcMic, PhoneMic, Cable, Speaker, Headphones, PhoneSpeaker, Muted }
 
 public sealed record AudioDevice(string Name, AudioIconKind Icon, bool Disconnected = false)
 {
@@ -21,7 +22,7 @@ public sealed record AudioDevice(string Name, AudioIconKind Icon, bool Disconnec
 
     internal static AudioDevice Input(string name, bool missing = false) =>
         new(name.Length == 0 ? T("System default") : name,
-            name.Contains("cable", StringComparison.OrdinalIgnoreCase) ? AudioIconKind.Cable : AudioIconKind.Microphone, missing);
+            name.Contains("cable", StringComparison.OrdinalIgnoreCase) ? AudioIconKind.Cable : AudioIconKind.PcMic, missing);
 
     internal static AudioDevice Output(string name, bool missing = false)
     {

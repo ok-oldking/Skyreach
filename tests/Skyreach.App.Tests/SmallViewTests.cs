@@ -275,28 +275,28 @@ public partial class CompanionOverlayTests
     [Theory]
     [InlineData(700)]
     [InlineData(520)]
-    public Task TopRightHeaderHasStandaloneIconTogglesWithoutMoreMenuOrWatchingNotes(int width) => Run(async (host, vm, _) =>
+    public Task TopRightHeaderKeepsWhatIsUsedOftenAndHasTheRestInAMenu(int width) => Run(async (host, vm, _) =>
     {
         var window = new OverlayWindow(host, vm) { KeepPosition = true, Width = width };
         try
         {
             window.Show();
             await Drawn();
-            Assert.Null(window.FindControl<Button>("MoreButton"));
             Assert.Null(window.FindControl<MenuItem>("EarlierChats"));
             Assert.Null(window.FindControl<TextBox>("NotesInput"));
 
             var header = window.FindControl<Grid>("Header")!;
             var agent = window.FindControl<Button>("AgentButton")!;
             var pin = window.FindControl<ToggleButton>("PinButton")!;
-            var autoHide = window.FindControl<ToggleButton>("AutoHideButton")!;
-            var lockPos = window.FindControl<ToggleButton>("LockButton")!;
+            var more = window.FindControl<Button>("MoreButton")!;
+            var autoHide = window.FindControl<MenuItem>("AutoHideItem")!;
+            var lockPos = window.FindControl<MenuItem>("LockItem")!;
             var settings = window.FindControl<Button>("SettingsButton")!;
             var close = window.FindControl<Button>("CloseButton")!;
 
             vm.ModelLabel = "GPT-5 · Thinking";
             await Drawn();
-            var rightButtons = new Button[] { pin, autoHide, lockPos, settings, close };
+            var rightButtons = new Button[] { pin, more, settings, close };
             Assert.All(rightButtons, b => Assert.True(b.IsEffectivelyVisible));
             Assert.True(agent.Bounds.Width >= 120, $"AgentButton width too narrow: {agent.Bounds.Width}");
 
@@ -311,26 +311,25 @@ public partial class CompanionOverlayTests
                     <= rightButtons[i].TranslatePoint(default, header)!.Value.X);
 
             // Check English tooltips & accessible names, then Chinese localization.
-            Assert.Equal(("Keep expanded", "Hide the overlay when idle", "Lock position"),
-                ((string)ToolTip.GetTip(pin)!, (string)ToolTip.GetTip(autoHide)!, (string)ToolTip.GetTip(lockPos)!));
-            Assert.Equal(("Keep expanded", "Hide the overlay when idle", "Lock position"),
-                (AutomationProperties.GetName(pin), AutomationProperties.GetName(autoHide), AutomationProperties.GetName(lockPos)));
+            (string, string, string, string) Words() => ((string)ToolTip.GetTip(pin)!, (string)ToolTip.GetTip(more)!, (string)autoHide.Header!, (string)lockPos.Header!);
+            Assert.Equal(("Keep expanded", "More window options", "Hide the overlay when idle", "Lock position"), Words());
+            Assert.Equal(("Keep expanded", "More window options"), (AutomationProperties.GetName(pin), AutomationProperties.GetName(more)));
 
             Skyreach.Core.Localization.Localizer.Instance.SetLanguage("zh");
             await Drawn();
-            Assert.Equal(("固定展开", "空闲时隐藏悬浮窗", "锁定位置"),
-                ((string)ToolTip.GetTip(pin)!, (string)ToolTip.GetTip(autoHide)!, (string)ToolTip.GetTip(lockPos)!));
-            Assert.Equal(("固定展开", "空闲时隐藏悬浮窗", "锁定位置"),
-                (AutomationProperties.GetName(pin), AutomationProperties.GetName(autoHide), AutomationProperties.GetName(lockPos)));
+            Assert.Equal(("固定展开", "更多窗口选项", "空闲时隐藏悬浮窗", "锁定位置"), Words());
+            Assert.Equal(("固定展开", "更多窗口选项"), (AutomationProperties.GetName(pin), AutomationProperties.GetName(more)));
             Skyreach.Core.Localization.Localizer.Instance.SetLanguage("en");
             await Drawn();
 
-            // Clicking each standalone toggle updates ViewModel, settings, and visual state.
+            // Clicking each of them updates ViewModel, settings, and visual state.
             void Click(Control control)
             {
-                var at = control.TranslatePoint(new Point(control.Bounds.Width / 2, control.Bounds.Height / 2), window)!.Value;
-                window.MouseDown(at, MouseButton.Left);
-                window.MouseUp(at, MouseButton.Left);
+                var top = TopLevel.GetTopLevel(control)!;
+                var at = control.TranslatePoint(new Point(control.Bounds.Width / 2, control.Bounds.Height / 2), top)!.Value;
+                top.MouseMove(at);
+                top.MouseDown(at, MouseButton.Left);
+                top.MouseUp(at, MouseButton.Left);
             }
 
             Assert.False(vm.KeepExpanded);
@@ -339,16 +338,23 @@ public partial class CompanionOverlayTests
             Assert.True(vm.KeepExpanded && pin.IsChecked == true);
 
             Assert.False(vm.AutoHide);
+            // The full view stays while the menu is open.
+            vm.KeepExpanded = false;
+            Click(more);
+            await Drawn();
+            Assert.True(more.Flyout!.IsOpen && window.KeepFullView());
             Click(autoHide);
             await Drawn();
-            Assert.True(vm.AutoHide && autoHide.IsChecked == true && host.Settings.AutoHide);
+            // The choice closes the menu.
+            Assert.True(vm.AutoHide && host.Settings.AutoHide && !more.Flyout.IsOpen);
 
             Assert.False(vm.IsLocked);
-            Assert.Single(lockPos.GetVisualDescendants().OfType<PathIcon>(), i => i.IsVisible);
+            if (!more.Flyout.IsOpen) Click(more);
+            await Drawn();
+            Assert.True(autoHide.IsChecked);
             Click(lockPos);
             await Drawn();
-            Assert.True(vm.IsLocked && lockPos.IsChecked == true && host.Settings.WindowLocked);
-            Assert.Single(lockPos.GetVisualDescendants().OfType<PathIcon>(), i => i.IsVisible);
+            Assert.True(vm.IsLocked && host.Settings.WindowLocked && vm.AutoHide);
         }
         finally
         {
@@ -401,8 +407,12 @@ public partial class CompanionOverlayTests
                 Assert.True(window.IsVisible);
                 Assert.Equal(pinned, vm.IsExpanded);
                 var pin = window.FindControl<ToggleButton>("PinButton")!;
-                var idle = window.FindControl<ToggleButton>("AutoHideButton")!;
-                var position = window.FindControl<ToggleButton>("LockButton")!;
+                var more = window.FindControl<Button>("MoreButton")!;
+                var idle = window.FindControl<MenuItem>("AutoHideItem")!;
+                var position = window.FindControl<MenuItem>("LockItem")!;
+                if (!pinned) window.ShowFull();
+                more.Flyout!.ShowAt(more);
+                await Drawn();
                 Assert.Equal(pinned, pin.IsChecked);
                 Assert.Equal(autoHide, idle.IsChecked);
                 Assert.Equal(locked, position.IsChecked);

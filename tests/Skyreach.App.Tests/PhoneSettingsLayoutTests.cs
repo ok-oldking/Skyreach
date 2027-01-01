@@ -43,6 +43,8 @@ public partial class CompanionOverlayTests
             window.ShowPage("phone");
             window.Show();
             window.SetRenderScaling(scale);
+            // The test platform keeps the pixels, so the window got smaller.
+            (window.Width, window.Height) = (920, 800);
             var box = window.PairingCodeBox;
             var page = window.PhoneScroll;
             var image = page.GetVisualDescendants().OfType<Image>().Single(i => i.Source == qr);
@@ -72,11 +74,12 @@ public partial class CompanionOverlayTests
                 CheckQrModules(frame, image.TranslatePoint(default, window)!.Value, image.Bounds.Width, scale, code);
             }
 
-            Assert.Equal((920d, 800d, 760d, 760d), (window.Width, window.Height, window.MinWidth, window.MinHeight));
+            Assert.Equal((920d, 800d, 360d, 480d), (window.Width, window.Height, window.MinWidth, window.MinHeight));
             CheckPage();
             settings.PhoneRows = [new("example", "Test phone", "Not connected · Paired 12/24/2026 · DEMO", false)];
-            window.Width = window.MinWidth;
-            window.Height = window.MinHeight;
+            window.Width = 760;
+            Layout();
+            window.Height = 760;
             CheckPage();
             Look(window, $"phone-min-{language}-{scale}");
 

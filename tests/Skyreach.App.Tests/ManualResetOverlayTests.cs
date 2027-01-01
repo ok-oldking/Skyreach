@@ -239,6 +239,7 @@ public partial class CompanionOverlayTests
                 root.MouseDown(at, MouseButton.Left);
                 root.MouseUp(at, MouseButton.Left);
             }
+            await FirstReading(vm, header);
             header.Open();
             await Shown(() => header.IsOpen && codex is { IsReading: false, CanUseReset: true });
             // Only the account that has some, with every text in full.

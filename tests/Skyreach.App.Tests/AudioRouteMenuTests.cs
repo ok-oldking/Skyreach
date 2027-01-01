@@ -226,7 +226,7 @@ public partial class CompanionOverlayTests
             await Drawn();
             Assert.Equal(width, window.Bounds.Width);
             Assert.Empty(picker.GetVisualDescendants().OfType<TextBlock>());
-            Assert.Equal(AudioIconKind.Microphone, vm.RecordingDevice.Icon);
+            Assert.Equal(AudioIconKind.PcMic, vm.RecordingDevice.Icon);
             var positions = Positions();
             microphone.Level = -20;
             vm.BeginTalk();

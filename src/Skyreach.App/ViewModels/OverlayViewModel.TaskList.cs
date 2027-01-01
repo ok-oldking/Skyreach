@@ -180,7 +180,9 @@ public sealed partial class TaskItem(string id) : ObservableObject
     /// <summary>What its agent does now, such as "Bash: dotnet test". Empty when nothing tells.</summary>
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(Line), nameof(Tip))] private string _step = "";
     /// <summary>How long nothing has come from its agent, once that is long.</summary>
-    [ObservableProperty] private string _stalled = "";
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CardAlert), nameof(Tip))] private string _stalled = "";
+    /// <summary>The same as a part of the second line.</summary>
+    public string CardAlert => Stalled.Length == 0 ? "" : " · " + Stalled;
     /// <summary>The user has to act or decide: it asks, waits to be sent, or ended without being settled. Everything else is routine and takes little room.</summary>
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(Line), nameof(ShowDetail), nameof(Remark))] private bool _isAttention;
     /// <summary>The small view only has room for what waits for the user now.</summary>
@@ -199,8 +201,10 @@ public sealed partial class TaskItem(string id) : ObservableObject
     private string _cardTime = "";
     [ObservableProperty, NotifyPropertyChangedFor(nameof(CardNote))]
     private string _cardReason = "";
+    /// <summary>The reason is something for the user, so it is no quiet part of the line.</summary>
+    [ObservableProperty] private bool _reasonStands;
     // Keep the complete caption. Only the visible row shares its account label with the picker.
-    public string Caption => string.Join(" · ", new[] { Metadata, CardTime, CardReason }.Where(s => s.Length > 0));
+    public string Caption => string.Join(" · ", new[] { Metadata, CardTime, Stalled, CardReason }.Where(s => s.Length > 0));
     [ObservableProperty, NotifyPropertyChangedFor(nameof(InlineFields))]
     private string _runningProject = "";
     public string InlineFields => RunningProject.Length > 0 && InlineMetadata.StartsWith(RunningProject + " · ", StringComparison.Ordinal)
@@ -221,7 +225,7 @@ public sealed partial class TaskItem(string id) : ObservableObject
     /// <summary>The same in one quiet line, for an entry that needs nothing. The stage of one that waits for its limit says it already.</summary>
     public string Remark => IsAttention || IsWaitingForReset ? "" : Detail.ReplaceLineEndings(" · ");
     /// <summary>All of it, because the entry can be cut.</summary>
-    public string Tip => string.Join("\n", new[] { Summary, State, Step, Detail }.Where(t => t.Length > 0));
+    public string Tip => string.Join("\n", new[] { Summary, State, Step, Stalled, Detail }.Where(t => t.Length > 0));
     [ObservableProperty] private bool _isRunning;
     /// <summary>The agent works on it right now. A running task can also still be on its way, or be looked for after a restart.</summary>
     [ObservableProperty] private bool _isWorking;
@@ -233,7 +237,15 @@ public sealed partial class TaskItem(string id) : ObservableObject
     [ObservableProperty] private bool _waitsForOutside;
     [ObservableProperty] private bool _isDone;
     [ObservableProperty] private bool _hasFailed;
-    [ObservableProperty] private bool _canStop;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(StopsNow), nameof(OffersStop))] private bool _canStop;
+    /// <summary>Its agent has begun, so stopping it loses work and the card asks once more.</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(StopsNow), nameof(OffersStop))] private bool _hasBegun;
+    /// <summary>The card asks whether to stop it.</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(OffersStop))] private bool _askingStop;
+    public bool StopsNow => CanStop && !HasBegun;
+    public bool OffersStop => CanStop && HasBegun && !AskingStop;
+    partial void OnCanStopChanged(bool value) { if (!value) AskingStop = false; }
+    partial void OnHasBegunChanged(bool value) { if (!value) AskingStop = false; }
     [ObservableProperty] private bool _canRetry;
     [ObservableProperty] private bool _movable;
     [ObservableProperty] private bool _canResumeProject;
@@ -280,7 +292,7 @@ public sealed partial class OverlayViewModel
     // Attention and the pet-to-panel grace period can keep the small view visible
     // after an exit. Task updates alone must never open its list.
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowTasks))] private bool _overSmallView;
-    public bool ShowTasks => IsExpanded ? !HasOpenTask && (HasTasks || EmptyQueues.Count > 0) : OverSmallView && ActiveTasks.Any(t => t.ShowInMini);
+    public bool ShowTasks => IsExpanded ? !HasOpenTask && (HasTasks || HasQueueTab) : OverSmallView && ActiveTasks.Any(t => t.ShowInMini);
     private int _taskTicks;
 
     partial void OnIsExpandedChanged(bool value)
@@ -569,6 +581,7 @@ public sealed partial class OverlayViewModel
         {
             TaskTab.Queue => task.Blocked.Length > 0 ? task.Blocked : state,
             TaskTab.NeedsYou when quotaBlock => state + " · " + blocked,
+            TaskTab.NeedsYou when !isDraftStage => WhatIsNeeded(task, state, now),
             TaskTab.NeedsYou => state,
             // Nothing else tells that it is on its way.
             TaskTab.Running when task.Stage == AgentTaskStage.Sending => state,
@@ -589,10 +602,14 @@ public sealed partial class OverlayViewModel
             AgentTaskStage.Stopped => "stopped", _ => "no longer followed"
         }, task.Summary, task.AppName, task.Project, "", "", task.Problem, false)
         { Ended = task.Ended, Model = name, Effort = task.ProposedEffort ? "" : task.Effective.Effort };
+        // What the user should do needs the room more than the model, which the ring and the details tell.
+        var asksUser = item.Tab == TaskTab.NeedsYou && !isDraftStage && !quotaBlock;
+        item.ReasonStands = asksUser;
         string Metadata(string account) => quotaBlock ? state : item.Finished != null ? task.Project : string.Join(" · ", new[]
         {
             item.Tab == TaskTab.Queue ? "" : task.Project,
-            isDraftStage || item.Tab == TaskTab.Queue || item.Tab == TaskTab.Running && !task.Here ? account : "", name, effort
+            isDraftStage || item.Tab == TaskTab.Queue || asksUser || item.Tab == TaskTab.Running && !task.Here ? account : "",
+            asksUser ? "" : name, asksUser ? "" : effort
         }
             .Where(s => !string.IsNullOrWhiteSpace(s)).Distinct(StringComparer.CurrentCultureIgnoreCase));
         item.Metadata = Metadata(task.AppName);
@@ -616,7 +633,38 @@ public sealed partial class OverlayViewModel
         (item.IsScheduled, item.CanRun) = (task.Schedule.Length > 0, task.Stage == AgentTaskStage.Missed);
         item.CanDismiss = task.Ended != null;
         item.DismissTip = task.PausedProject ? T("Remove from the list. The queue stays paused.") : T("Remove from the list");
-        item.StopLabel = task.Followed ? T("Stop following") : task.Stage is AgentTaskStage.Draft or AgentTaskStage.PendingDispatch or AgentTaskStage.WaitsForTask or AgentTaskStage.WaitsForReset ? T("Cancel") : T("Stop");
+        item.HasBegun = !task.Followed && !isDraftStage && !waits;
+        item.StopLabel = task.Followed ? T("Stop following") : item.HasBegun ? T("Stop") : T("Cancel");
+    }
+
+    /// <summary>What the user can do about a task or why it stands still, in its own words when it has any. Otherwise how it goes.</summary>
+    private static string WhatIsNeeded(AgentTaskView task, string state, DateTime now)
+    {
+        string With(string text) => text.Length == 0 ? state : state + " · " + text;
+        string Alone(string text) => text.Length == 0 ? state : task.PausedProject ? T("Queue paused") + " · " + text : text;
+        if (task.MergeActions.Length > 0) return Alone(T("A merge needs your decision"));
+        if (task.Work is { Criteria.Length: > 0 } work)
+        {
+            var open = work.Criteria.Where(c => c.Text.Length > 0).OrderBy(c => c.Owner != "user").ToList();
+            return open.Count == 0 ? state : Alone(open.Count > 1 ? T("{0} (+{1} more)", open[0].Text, open.Count - 1) : open[0].Text);
+        }
+        switch (task.Stage)
+        {
+            case AgentTaskStage.NeedsUser or AgentTaskStage.Unresolved when task.Attention.Length > 0:
+                return Alone(task.Attention);
+            case AgentTaskStage.NeedsUser when task.Note.Length > 0:
+                return Alone(UserErrors.Explain(task.Note, task.AppName));
+            case AgentTaskStage.Missed:
+                return With(T("was due {0}", When(new DateTimeOffset(task.Since, TimeSpan.Zero), now)));
+            case AgentTaskStage.Failed or AgentTaskStage.Unconfirmed or AgentTaskStage.Unverified when task.Problem.Length > 0:
+                return With(UserErrors.Explain(task.Problem, task.AppName));
+        }
+        return task.Ended != null ? state : task.Changes.LastOrDefault(c => c.State is Delivery.NotSent or Delivery.Unconfirmed) switch
+        {
+            { State: Delivery.NotSent, Text: var text } => T("Correction not in effect: {0}", text),
+            { Text: var text } => T("Not certain whether the correction arrived: {0}", text),
+            _ => state
+        };
     }
 
     /// <summary>In one text, such as "184k · $0.42".</summary>
@@ -686,6 +734,16 @@ public sealed partial class OverlayViewModel
         if (await _host.Agents.StartParallelAsync(task.Id) is { } problem) ShowError(problem);
         RefreshTasks();
     }
+
+    /// <summary>The first click on Stop. Only the confirmation beside it runs <see cref="StopTaskCommand"/>.</summary>
+    [RelayCommand]
+    private void AskStop(TaskItem task)
+    {
+        foreach (var other in Tasks) other.AskingStop = other == task && task is { CanStop: true, HasBegun: true };
+    }
+
+    [RelayCommand]
+    private void KeepRunning(TaskItem task) => task.AskingStop = false;
 
     [RelayCommand(AllowConcurrentExecutions = true)]
     private async Task StopTaskAsync(TaskItem task)
@@ -764,10 +822,6 @@ public sealed partial class OverlayViewModel
     /// <summary>Clearing history must leave pending follow-ups open.</summary>
     [RelayCommand]
     private void ClearTasks() => DismissAll(FinishedTasks);
-
-    /// <summary>The user has looked at what ended without being settled. What goes on is not touched.</summary>
-    [RelayCommand]
-    private void ClearProblems() => DismissAll(ActiveTasks.Where(t => t is { IsAttention: true, CanDismiss: true }));
 
     internal static string ReviewedLabel(TaskReport report) => report.Disposition switch
     {

@@ -103,7 +103,7 @@ public partial class CompanionOverlayTests
         phone.CheckInput();
         Assert.Equal(PhoneSpeech.Closed, phone.InputProblem);
         Assert.False(vm.HearsUser || vm.FreeMicLive);
-        Assert.True(vm.FreeMicSelected && vm.StatusIsError && vm.ListeningState == "waiting" && vm.SmallMicWaits);
+        Assert.True(vm.FreeMicSelected && vm.StatusIsError && vm.ListeningState == "waiting" && vm.MicWaits);
         Assert.Contains("iPhone microphone is closed", vm.Status);
         Assert.Contains("iPhone microphone is closed", vm.MicTip);
         vm.DismissStatusCommand.Execute(null);

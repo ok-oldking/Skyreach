@@ -8,7 +8,7 @@
         x:Class="Skyreach.App.Views.OverlayWindow"
         x:DataType="vm:OverlayViewModel"
         Title="{l:Tr 'Skyreach'}" Icon="/Assets/skyreach.ico"
-        Width="700" MinWidth="520" MaxWidth="1400"
+        Width="700" MinWidth="360" MaxWidth="1400"
         SizeToContent="Height"
         WindowDecorations="None"
         Background="Transparent"
@@ -34,11 +34,14 @@
     <SolidColorBrush x:Key="MenuFlyoutSubItemChevronForegroundSubMenuOpened" Color="#4CC9F0" />
     <CornerRadius x:Key="OverlayCornerRadius">12</CornerRadius>
     <DataTemplate x:Key="RecordingButtonContent" x:DataType="vm:OverlayViewModel">
-      <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-        <c:LevelWave Width="52" Height="20" Heard="True" Levels="{Binding RecordingLevels}" Shift="{Binding RecordingShift}" />
-        <TextBlock Text="{Binding RecordingLabel}" FontSize="13" VerticalAlignment="Center" />
-        <TextBlock Text="{Binding ElapsedTime}" FontFeatures="tnum" FontSize="13" VerticalAlignment="Center" />
-      </StackPanel>
+      <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6" VerticalAlignment="Center">
+        <!-- It gets smaller before the words are cut. -->
+        <Viewbox StretchDirection="DownOnly" VerticalAlignment="Center">
+          <c:LevelWave Width="52" Height="20" Heard="True" Levels="{Binding RecordingLevels}" Shift="{Binding RecordingShift}" />
+        </Viewbox>
+        <TextBlock Grid.Column="1" Text="{Binding RecordingLabel}" FontSize="13" VerticalAlignment="Center" />
+        <TextBlock Grid.Column="2" Text="{Binding ElapsedTime}" FontFeatures="tnum" FontSize="13" VerticalAlignment="Center" />
+      </Grid>
     </DataTemplate>
     <!-- What the agent says before its answer, a little fainter because the answer takes its place. -->
     <DataTemplate x:Key="InterimReply" x:DataType="chat:ChatMessage">
@@ -102,8 +105,17 @@
                 Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).ResumeProjectCommand}" CommandParameter="{Binding}" />
         <Button Classes="chip" Content="{l:Tr 'Retry'}" IsVisible="{Binding CanRetry}" ToolTip.Tip="{l:Tr 'It never arrived, so it can be sent again'}"
                 Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).RetryTaskCommand}" CommandParameter="{Binding}" />
-        <Button Classes="chip" Content="{Binding StopLabel}" IsVisible="{Binding CanStop}"
+        <Button Classes="chip stopTask" Content="{Binding StopLabel}" IsVisible="{Binding StopsNow}"
                 Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).StopTaskCommand}" CommandParameter="{Binding}" />
+        <!-- Work that has begun is only stopped by a second click. The harmless answer comes where the first one was. -->
+        <Button Classes="chip askStop" Content="{Binding StopLabel}" IsVisible="{Binding OffersStop}" Click="OnAskStop"
+                Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).AskStopCommand}" CommandParameter="{Binding}" />
+        <StackPanel Classes="stopQuestion" Orientation="Horizontal" Spacing="4" IsVisible="{Binding AskingStop}" KeyDown="OnStopQuestionKeyDown">
+          <Button Classes="chip confirmStop" Content="{l:Tr 'Confirm stop'}" ToolTip.Tip="{l:Tr 'Stop this task now. What it has done so far stays.'}"
+                  Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).StopTaskCommand}" CommandParameter="{Binding}" />
+          <Button Classes="chip keepRunning" Content="{l:Tr 'Keep running'}" Click="OnKeepRunning"
+                  Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).KeepRunningCommand}" CommandParameter="{Binding}" />
+        </StackPanel>
         <Button Classes="icon" IsVisible="{Binding CanDismiss}" ToolTip.Tip="{Binding DismissTip}" AutomationProperties.Name="{l:Tr 'Remove from the list'}"
                 Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).DismissTaskCommand}" CommandParameter="{Binding}">
           <PathIcon Data="{StaticResource IconClose}" Width="10" Height="10" />
@@ -152,7 +164,9 @@
                   <TextBlock Classes="caption taskState" Text="{Binding InlineFields}" MaxLines="1" TextWrapping="NoWrap" />
                   <TextBlock Classes="caption inlineTime" Text="{Binding InlineTime}" FontFeatures="tnum" MaxLines="1" TextWrapping="NoWrap"
                              ToolTip.Tip="{Binding FinishedAt}" TextTrimming="CharacterEllipsis" />
-                  <TextBlock Classes="caption cardNote" Text="{Binding CardNote}" FontFeatures="tnum" MaxLines="1" TextWrapping="NoWrap"
+                  <TextBlock Classes="caption cardAlert" Text="{Binding CardAlert}" FontFeatures="tnum" MaxLines="1" TextWrapping="NoWrap"
+                             TextTrimming="CharacterEllipsis" />
+                  <TextBlock Classes="caption cardNote" Classes.stands="{Binding ReasonStands}" Text="{Binding CardNote}" FontFeatures="tnum" MaxLines="1" TextWrapping="NoWrap"
                              TextTrimming="CharacterEllipsis" />
                 </c:TaskCardLine>
               </Grid>
@@ -584,6 +598,14 @@
       <Setter Property="FontSize" Value="11" />
       <Setter Property="Opacity" Value="0.8" />
     </Style>
+    <Style Selector="TextBlock.cardAlert, TextBlock.cardNote.stands">
+      <Setter Property="Foreground" Value="{StaticResource WarningBrush}" />
+    </Style>
+    <Style Selector="Button.chip.confirmStop">
+      <Setter Property="Foreground" Value="{StaticResource DangerBrush}" />
+      <Setter Property="BorderBrush" Value="{StaticResource DangerBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+    </Style>
     <Style Selector="TextBlock.taskStep.stalled">
       <Setter Property="Foreground" Value="{StaticResource WarningBrush}" />
       <Setter Property="Opacity" Value="1" />
@@ -709,14 +731,18 @@
     <Style Selector="Border.task.compact Button.task">
       <Setter Property="VerticalContentAlignment" Value="Center" />
     </Style>
-    <Style Selector="Grid#TaskHeader Button.taskAction TextBlock.actionLabel">
+    <!-- Beside the projects. Without room for the words, its symbol stays as large to click. -->
+    <Style Selector="Button#QueueAction">
+      <Setter Property="Width" Value="NaN" />
+      <Setter Property="Height" Value="26" />
+      <Setter Property="MinWidth" Value="32" />
+      <Setter Property="Padding" Value="8,0" />
+      <Setter Property="Background" Value="{StaticResource SurfaceHoverBrush}" />
+    </Style>
+    <Style Selector="DockPanel#QueueRow TextBlock.actionLabel">
       <Setter Property="IsVisible" Value="False" />
     </Style>
-    <Style Selector="Grid#TaskHeader.wide Button.taskAction">
-      <Setter Property="Width" Value="NaN" />
-      <Setter Property="Padding" Value="6,0" />
-    </Style>
-    <Style Selector="Grid#TaskHeader.wide Button.taskAction TextBlock.actionLabel">
+    <Style Selector="DockPanel#QueueRow.wide TextBlock.actionLabel">
       <Setter Property="IsVisible" Value="True" />
     </Style>
     <Style Selector="Button.taskTab">
@@ -928,6 +954,11 @@
       <Setter Property="BorderBrush" Value="{StaticResource AccentDeepBrush}" />
       <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
     </Style>
+    <!-- The same color as the label of the small view and the line that tells why. -->
+    <Style Selector="Button.record.waiting">
+      <Setter Property="BorderBrush" Value="{StaticResource WarningBrush}" />
+      <Setter Property="Foreground" Value="{StaticResource WarningBrush}" />
+    </Style>
     <Style Selector="Button.record.hearing">
       <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
       <Setter Property="Background" Value="{StaticResource AudioSelectedBrush}" />
@@ -985,8 +1016,13 @@
 
         <Grid x:Name="Header" Grid.Row="0" Height="34" Background="Transparent"
               IsVisible="{Binding IsExpanded}" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
-            <Ellipse Classes="connection" Classes.connected="{Binding IsConnected}" Width="8" Height="8" Margin="4,0,0,0"
-                     ToolTip.Tip="{Binding ConnectionStatus}" AutomationProperties.Name="{Binding ConnectionLabel}" />
+            <!-- A red dot alone does not tell what is wrong. -->
+            <StackPanel x:Name="Connection" Orientation="Horizontal" Spacing="6" Margin="4,0,0,0" Background="Transparent" VerticalAlignment="Center" ToolTip.Tip="{Binding ConnectionStatus}">
+              <Ellipse Classes="connection" Classes.connected="{Binding IsConnected}" Width="8" Height="8" VerticalAlignment="Center"
+                       AutomationProperties.Name="{Binding ConnectionLabel}" />
+              <TextBlock x:Name="Disconnected" Text="{Binding ConnectionLabel}" FontSize="12" Foreground="{StaticResource DangerBrush}" VerticalAlignment="Center"
+                         AutomationProperties.LiveSetting="Polite" IsVisible="{Binding !IsConnected}" />
+            </StackPanel>
             <!-- The conversation goes on when the agent changes, so there is nothing else to choose here. -->
             <Button Grid.Column="1" x:Name="AgentButton" Classes="chip" IsEnabled="{Binding CanNavigate}"
                     HorizontalAlignment="Left" HorizontalContentAlignment="Stretch" Padding="10,0"
@@ -1005,17 +1041,18 @@
                             ToolTip.Tip="{l:Tr 'Keep expanded'}">
                 <PathIcon Data="{StaticResource IconPin}" />
               </ToggleButton>
-              <ToggleButton x:Name="AutoHideButton" Classes="icon" IsChecked="{Binding AutoHide, Mode=TwoWay}"
-                            ToolTip.Tip="{l:Tr 'Hide the overlay when idle'}">
-                <PathIcon Data="{StaticResource IconEyeOff}" />
-              </ToggleButton>
-              <ToggleButton x:Name="LockButton" Classes="icon" IsChecked="{Binding IsLocked, Mode=TwoWay}"
-                            ToolTip.Tip="{l:Tr 'Lock position'}">
-                <Panel>
-                  <PathIcon Data="{StaticResource IconLock}" IsVisible="{Binding IsLocked}" />
-                  <PathIcon Data="{StaticResource IconLockOpen}" IsVisible="{Binding !IsLocked}" />
-                </Panel>
-              </ToggleButton>
+              <!-- What is set once and rarely changed. -->
+              <Button x:Name="MoreButton" Classes="icon" ToolTip.Tip="{l:Tr 'More window options'}" AutomationProperties.Name="{l:Tr 'More window options'}">
+                <PathIcon Data="{StaticResource IconMore}" />
+                <Button.Flyout>
+                  <MenuFlyout Placement="BottomEdgeAlignedRight">
+                    <!-- In the place of the button, which a narrow header has no room for. -->
+                    <MenuItem x:Name="PinItem" ToggleType="CheckBox" IsVisible="{Binding !#PinButton.IsVisible}" IsChecked="{Binding KeepExpanded, Mode=TwoWay}" Header="{l:Tr 'Keep expanded'}" />
+                    <MenuItem x:Name="AutoHideItem" ToggleType="CheckBox" IsChecked="{Binding AutoHide, Mode=TwoWay}" Header="{l:Tr 'Hide the overlay when idle'}" />
+                    <MenuItem x:Name="LockItem" ToggleType="CheckBox" IsChecked="{Binding IsLocked, Mode=TwoWay}" Header="{l:Tr 'Lock position'}" />
+                  </MenuFlyout>
+                </Button.Flyout>
+              </Button>
               <Button x:Name="SettingsButton" Classes="icon" Command="{Binding OpenSettingsCommand}" ToolTip.Tip="{l:Tr 'Settings'}">
                 <PathIcon Data="{StaticResource IconGear}" />
               </Button>
@@ -1030,7 +1067,7 @@
         <!-- Small view: a few subtitle rows of the reply, following the voice. -->
         <StackPanel x:Name="SmallView" Grid.Row="2" Spacing="6" IsVisible="{Binding IsSmallView}">
           <!-- Free mic, or that it records, as a label above the words that it is about. Why it waits is below them. -->
-          <Border x:Name="SmallFreeMic" Classes="freeMic" Classes.hearing="{Binding IsTakingSpeech}" Classes.waiting="{Binding SmallMicWaits}" IsVisible="{Binding ShowFreeMicStatus}">
+          <Border x:Name="SmallFreeMic" Classes="freeMic" Classes.hearing="{Binding IsTakingSpeech}" Classes.waiting="{Binding MicWaits}" IsVisible="{Binding ShowFreeMicStatus}">
             <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="6">
               <c:FreeMicGlyph Live="{Binding FreeMicLive}" ReducedMotion="{Binding ReducedMotion}" Width="20" Height="16" VerticalAlignment="Center" />
               <TextBlock x:Name="SmallMicText" Grid.Column="1" Text="{Binding SmallMicLabel}" AutomationProperties.LiveSetting="Polite" FontSize="13" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
@@ -1066,6 +1103,7 @@
               <MultiBinding Converter="{x:Static BoolConverters.And}">
                 <Binding Path="!HasConversation" />
                 <Binding Path="!HasOpenTask" />
+                <Binding Path="!DraftsFillChat" />
               </MultiBinding>
             </ScrollViewer.IsVisible>
           <StackPanel Spacing="14" Margin="6,14,6,16">
@@ -1106,11 +1144,11 @@
                 </Button>
                 <StackPanel Grid.Column="1" x:Name="TaskTitle" ToolTip.Tip="{Binding OpenTask.FinishedAt}" Spacing="1" VerticalAlignment="Center" Background="Transparent">
                   <TextBlock Text="{Binding OpenTask.Summary}" FontWeight="SemiBold" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
-                  <StackPanel Orientation="Horizontal" Spacing="6">
+                  <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
                     <Ellipse Classes="task" Margin="0" VerticalAlignment="Center" Classes.running="{Binding OpenTask.IsRunning}" Classes.working="{Binding OpenTask.IsWorking}" Classes.needsUser="{Binding OpenTask.NeedsUser}"
                              Classes.waiting="{Binding OpenTask.WaitsForOutside}" Classes.done="{Binding OpenTask.IsDone}" Classes.failed="{Binding OpenTask.HasFailed}" />
-                    <TextBlock Classes="caption" Text="{Binding OpenTask.FullState}" ToolTip.Tip="{Binding OpenTask.Facts.Note}" />
-                  </StackPanel>
+                    <TextBlock Grid.Column="1" x:Name="TaskStateText" Classes="caption" Text="{Binding OpenTask.FullState}" ToolTip.Tip="{Binding OpenTask.Facts.Note}" TextWrapping="Wrap" />
+                  </Grid>
                 </StackPanel>
                 <Button Grid.Column="2" x:Name="TaskRequestButton" Classes="icon" Classes.open="{Binding TaskRequestOpen}" VerticalAlignment="Top" Command="{Binding ToggleTaskRequestCommand}"
                         IsVisible="{Binding HasTaskRequest}" ToolTip.Tip="{Binding TaskRequestTip}" AutomationProperties.Name="{Binding TaskRequestTip}">
@@ -1268,7 +1306,6 @@
         <!-- All tasks: at the top of the full view, and below the words in the small one. -->
         <ScrollViewer x:Name="TaskArea" Classes="part" Classes.full="{Binding IsExpanded}" IsVisible="{Binding ShowTasks}">
         <c:ShrinkStack x:Name="TaskList" Classes.full="{Binding IsExpanded}" Spacing="4" IsVisible="{Binding ShowTasks}">
-          <Grid x:Name="TaskHeader" ColumnDefinitions="*,Auto" ColumnSpacing="4" IsVisible="{Binding IsExpanded}">
           <c:TaskTabStrip x:Name="TaskTabs" IsVisible="{Binding ShowTaskTabs}">
             <Button IsVisible="{Binding !!RunningCount}" Classes="taskTab" Classes.selected="{Binding IsRunningTab}" Command="{Binding SelectTabCommand}"
                     CommandParameter="{x:Static vm:TaskTab.Running}" AutomationProperties.Name="{Binding RunningTitle}">
@@ -1278,63 +1315,28 @@
                     CommandParameter="{x:Static vm:TaskTab.NeedsYou}" AutomationProperties.Name="{Binding NeedsTitle}">
               <Viewbox StretchDirection="DownOnly"><TextBlock Text="{Binding NeedsTitle}" FontFeatures="tnum" /></Viewbox>
             </Button>
-            <Grid x:Name="QueueTab" ColumnDefinitions="*,Auto" IsVisible="{Binding HasQueueTab}">
-              <Border Grid.ColumnSpan="2" CornerRadius="8" Background="{StaticResource SurfaceHoverBrush}" IsVisible="{Binding ShowQueueStrip}" />
-              <Button Classes="taskTab" Classes.selected="{Binding IsQueueTab}" Command="{Binding SelectTabCommand}"
-                      CommandParameter="{x:Static vm:TaskTab.Queue}" AutomationProperties.Name="{Binding QueueTitle}">
-                <Viewbox StretchDirection="DownOnly"><TextBlock Text="{Binding QueueTitle}" FontFeatures="tnum" /></Viewbox>
-              </Button>
-              <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                <Button x:Name="QueueAction" Classes="icon taskAction" IsVisible="{Binding ShowQueueAction}" Command="{Binding ToggleQueueCommand}"
-                        ToolTip.Tip="{Binding QueueAction}" AutomationProperties.Name="{Binding QueueAction}">
-                  <StackPanel Orientation="Horizontal" Spacing="4">
-                    <Panel>
-                      <PathIcon IsVisible="{Binding !QueueHeld}" Data="M2 2h4v12H2z M10 2h4v12h-4z" />
-                      <PathIcon IsVisible="{Binding QueueHeld}" Data="M3 1L15 8 3 15Z" />
-                    </Panel>
-                    <TextBlock Classes="actionLabel" Text="{Binding QueueAction}" FontSize="12" VerticalAlignment="Center" />
-                  </StackPanel>
-                </Button>
-                <Button Classes="icon taskAction" x:Name="EmptyQueueAction" IsVisible="{Binding ShowEmptyQueues}" Click="OnEmptyQueues"
-                        ToolTip.Tip="{l:Tr 'Resume empty queue'}" AutomationProperties.Name="{l:Tr 'Resume empty queue'}">
-                  <StackPanel Orientation="Horizontal" Spacing="4">
-                    <PathIcon Data="M2 2L12 8 2 14Z M14 2h2v12h-2z" />
-                    <Panel IsVisible="{Binding !ShowQueueAction}">
-                      <TextBlock Classes="actionLabel" Text="{l:Tr 'Resume queue'}" FontSize="12" VerticalAlignment="Center" />
-                    </Panel>
-                  </StackPanel>
-                </Button>
-              </StackPanel>
-            </Grid>
-            <Grid x:Name="CompletedTab" ColumnDefinitions="*,Auto" IsVisible="{Binding !!CompletedCount}">
-              <Border Grid.ColumnSpan="2" CornerRadius="8" Background="{StaticResource SurfaceHoverBrush}" IsVisible="{Binding CanClearTasks}" />
-              <Button Classes="taskTab" Classes.selected="{Binding IsCompletedTab}" Command="{Binding SelectTabCommand}"
-                      CommandParameter="{x:Static vm:TaskTab.Completed}" AutomationProperties.Name="{Binding CompletedTitle}">
-                <Viewbox StretchDirection="DownOnly"><TextBlock Text="{Binding CompletedTitle}" FontFeatures="tnum" /></Viewbox>
-              </Button>
-              <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                <Button x:Name="ClearFinished" Classes="icon taskAction" IsVisible="{Binding CanClearTasks}" Command="{Binding ClearTasksCommand}"
-                        ToolTip.Tip="{l:Tr 'Clear finished'}" AutomationProperties.Name="{l:Tr 'Clear finished'}">
-                  <StackPanel Orientation="Horizontal" Spacing="4">
-                    <PathIcon Data="M1 2h14v2H1z M1 7h9v2H1z M1 12h6v2H1z M8 12l1.4 -1.4 2 2 4 -4 1.4 1.4 -5.4 5.4z" />
-                    <TextBlock Classes="actionLabel" Text="{l:Tr 'Clear finished'}" FontSize="12" VerticalAlignment="Center" />
-                  </StackPanel>
-                </Button>
-              </StackPanel>
-            </Grid>
+            <Button x:Name="QueueTab" IsVisible="{Binding HasQueueTab}" Classes="taskTab" Classes.selected="{Binding IsQueueTab}" Command="{Binding SelectTabCommand}"
+                    CommandParameter="{x:Static vm:TaskTab.Queue}" AutomationProperties.Name="{Binding QueueTitle}">
+              <Viewbox StretchDirection="DownOnly"><TextBlock Text="{Binding QueueTitle}" FontFeatures="tnum" /></Viewbox>
+            </Button>
+            <Button x:Name="CompletedTab" IsVisible="{Binding !!CompletedCount}" Classes="taskTab" Classes.selected="{Binding IsCompletedTab}" Command="{Binding SelectTabCommand}"
+                    CommandParameter="{x:Static vm:TaskTab.Completed}" AutomationProperties.Name="{Binding CompletedTitle}">
+              <Viewbox StretchDirection="DownOnly"><TextBlock Text="{Binding CompletedTitle}" FontFeatures="tnum" /></Viewbox>
+            </Button>
           </c:TaskTabStrip>
-          <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-            <Button x:Name="ClearProblems" Classes="icon taskAction" IsVisible="{Binding CanClearProblems}" AutomationProperties.Name="{l:Tr 'Remove ended'}"
-                    ToolTip.Tip="{l:Tr 'Remove the ended ones from the list. Their chats stay.'}" Command="{Binding ClearProblemsCommand}">
-              <StackPanel Orientation="Horizontal" Spacing="4">
-              <PathIcon Data="M1 2h14v2H1z M1 7h9v2H1z M1 12h6v2H1z M9 12l1.4 -1.4 2 2 2 -2 1.4 1.4 -3.4 3.4z" />
-                <TextBlock Classes="actionLabel" Text="{l:Tr 'Remove ended'}" FontSize="12" VerticalAlignment="Center" />
+          <!-- The projects, and right after them the one button for the selected project. It keeps its place while they scroll. -->
+          <DockPanel x:Name="QueueRow" HorizontalAlignment="Left" HorizontalSpacing="6" IsVisible="{Binding ShowProjects}">
+            <Button x:Name="QueueAction" DockPanel.Dock="Right" Classes="icon" VerticalAlignment="Top" IsVisible="{Binding ShowQueueAction}" Command="{Binding ToggleQueueCommand}"
+                    ToolTip.Tip="{Binding QueueActionTip}" AutomationProperties.Name="{Binding QueueActionTip}">
+              <StackPanel Orientation="Horizontal" Spacing="5">
+                <Panel>
+                  <PathIcon IsVisible="{Binding !QueueHeld}" Width="12" Height="12" Data="M2 2h4v12H2z M10 2h4v12h-4z" />
+                  <PathIcon IsVisible="{Binding QueueHeld}" Width="12" Height="12" Data="M3 1L15 8 3 15Z" />
+                </Panel>
+                <TextBlock Classes="actionLabel" Text="{Binding QueueAction}" FontSize="12" MaxWidth="170" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
               </StackPanel>
             </Button>
-          </StackPanel>
-          </Grid>
-          <Grid IsVisible="{Binding ShowProjects}">
-            <ScrollViewer x:Name="ProjectScroller" IsVisible="{Binding ShowProjects}" HorizontalScrollBarVisibility="Auto"
+            <ScrollViewer x:Name="ProjectScroller" HorizontalScrollBarVisibility="Auto"
                           VerticalScrollBarVisibility="Disabled" PointerWheelChanged="ScrollProjects" KeyDown="ProjectKeyDown">
               <ItemsControl x:Name="ProjectTabs" ItemsSource="{Binding QueueProjects}">
                 <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="4" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
@@ -1348,7 +1350,7 @@
                 </ItemsControl.ItemTemplate>
               </ItemsControl>
             </ScrollViewer>
-          </Grid>
+          </DockPanel>
           <TextBlock Classes="caption" HorizontalAlignment="Center" Margin="0,3" IsVisible="{Binding EmptyTab}" Text="{l:Tr 'No tasks'}" />
           <c:TaskRows x:Name="ActiveTaskList" c:ShrinkStack.Least="0" IsVisible="{Binding !EmptyTab}" HorizontalScrollBarVisibility="Disabled">
             <ItemsControl x:Name="ActiveTaskItems" ItemsSource="{Binding VisibleTasks}" ItemTemplate="{StaticResource TaskEntry}" />
@@ -1456,7 +1458,7 @@
             <!-- The mic button takes the room that the others leave. -->
             <Grid x:Name="ComposerTools" HorizontalAlignment="Right" Grid.Column="2" ColumnDefinitions="*,Auto" ColumnSpacing="4" VerticalAlignment="Bottom" Margin="0,0,0,5">
               <!-- Free mic or hold to talk. A click only changes the mode. -->
-              <Button x:Name="Mic" Classes="chip record" Classes.active="{Binding StopVisible}" Classes.hearing="{Binding IsTakingSpeech}"
+              <Button x:Name="Mic" Classes="chip record" Classes.active="{Binding StopVisible}" Classes.hearing="{Binding IsTakingSpeech}" Classes.waiting="{Binding MicWaits}"
                       Command="{Binding SwitchMicModeCommand}" ToolTip.Tip="{Binding MicTip}" AutomationProperties.Name="{Binding MicName}">
                 <Panel>
                   <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6" IsVisible="{Binding !IsTakingSpeech}">

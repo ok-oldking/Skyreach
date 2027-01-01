@@ -133,9 +133,10 @@ public sealed partial class OverlayViewModel
 
     /// <summary>Free mic can hear the user now.</summary>
     public bool FreeMicLive => StopVisible && ListeningState is "listening" or "hearing" or "transcribing";
-    /// <summary>The label of the small view: the mode, or that the user is being recorded.</summary>
-    public string SmallMicLabel => IsTakingSpeech ? RecordingLabel : OfflineIPhone ? T("iPhone not connected") : T("Free mic");
-    public bool SmallMicWaits => FreeMicWaiting || OfflineIPhone || PhoneMicProblem.Length > 0;
+    /// <summary>The label of the small view: that the user is being recorded, or what the microphone button of the full view says.</summary>
+    public string SmallMicLabel => IsTakingSpeech ? RecordingLabel : MicLabel;
+    /// <summary>It is on, but cannot hear the user. Both views show that in the same color.</summary>
+    public bool MicWaits => !IsTakingSpeech && (FreeMicWaiting || OfflineIPhone || PhoneMicProblem.Length > 0);
     /// <summary>Also for the microphone of a phone, whose states do not pass through <see cref="FreeMicOn"/> and dictation.</summary>
     public bool ShowFreeMicStatus => (FreeMicOn || AudioOwner?.FreeMicOn == true || IsTakingSpeech || FreeMicSelected && OfflineIPhone) && !IsDictating;
 
@@ -156,7 +157,11 @@ public sealed partial class OverlayViewModel
         {
             switch (e.PropertyName)
             {
-                case nameof(HasConversation) or nameof(ShowFreeMicStatus) or nameof(HasReplyText) or nameof(SubtitlePrompt): OnPropertyChanged(nameof(ShowSmallHint)); break;
+                case nameof(HasConversation):
+                    OnPropertyChanged(nameof(ShowSmallHint));
+                    PlaceDrafts();
+                    break;
+                case nameof(ShowFreeMicStatus) or nameof(HasReplyText) or nameof(SubtitlePrompt): OnPropertyChanged(nameof(ShowSmallHint)); break;
                 case nameof(Activity) or nameof(HasOpenTask):
                     OnPropertyChanged(nameof(ConversationActivity));
                     OnPropertyChanged(nameof(RowActivity));

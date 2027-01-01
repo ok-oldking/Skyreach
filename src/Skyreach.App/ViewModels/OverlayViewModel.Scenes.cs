@@ -73,7 +73,7 @@ public sealed partial class OverlayViewModel
         OnPropertyChanged(nameof(MicTip));
         OnPropertyChanged(nameof(MicName));
         OnPropertyChanged(nameof(SmallMicLabel));
-        OnPropertyChanged(nameof(SmallMicWaits));
+        OnPropertyChanged(nameof(MicWaits));
         OnPropertyChanged(nameof(ShowFreeMicStatus));
         OnPropertyChanged(nameof(FreeMicLive));
     }

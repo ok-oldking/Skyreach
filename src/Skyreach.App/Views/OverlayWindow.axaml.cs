@@ -85,7 +85,9 @@ public partial class OverlayWindow : Window
         DataContext = vm;
         vm.OwnWindows = OwnHandles;
         MinimizeButton.Click += (_, _) => MinimizeOverlay();
-        TaskHeader.SizeChanged += (_, e) => TaskHeader.Classes.Set("wide", e.NewSize.Width >= 500);
+        TaskList.SizeChanged += (_, e) => QueueRow.Classes.Set("wide", e.NewSize.Width >= 440);
+        // On a phone-sized panel the name of the agent needs the room.
+        Header.SizeChanged += (_, e) => PinButton.IsVisible = e.NewSize.Width >= 380;
         vm.RevealRequested += Reveal;
         vm.HideRequested += Hide;
         vm.HistoryChanged += () =>
@@ -126,6 +128,8 @@ public partial class OverlayWindow : Window
         AddHandler(PointerPressedEvent, (_, e) =>
         {
             var button = e.GetCurrentPoint(this).Properties.PointerUpdateKind;
+            // The second click of a double click on Stop must not reach what comes up in its place, such as the confirmation.
+            if (e.ClickCount > 1 && vm.VisibleTasks.Any(t => t.AskingStop) && e.Source is Visual pressed && TaskList.IsVisualAncestorOf(pressed)) e.Handled = true;
             if (button == PointerUpdateKind.XButton1Pressed && GoBack(e.Source) || button == PointerUpdateKind.XButton2Pressed && GoForward(e.Source)) e.Handled = true;
         }, RoutingStrategies.Tunnel);
         vm.PropertyChanged += (_, e) =>
@@ -191,9 +195,10 @@ public partial class OverlayWindow : Window
         Mic.AddHandler(PointerPressedEvent, (_, _) => Mic.MinWidth = Mic.Bounds.Width, RoutingStrategies.Tunnel);
         Mic.PointerCaptureLost += (_, _) => Mic.ClearValue(MinWidthProperty);
         SetPetHeight(host.Settings.PetHeight);
-        MinWidth = MinimumViewWidth;
         Pet.PointerWheelChanged += ZoomPet;
         ShowSide(right: false, top: false, always: true);
+        PropertyChanged += (_, e) => { if (e.Property == WidthProperty) FollowWidth(); };
+        vm.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(OverlayViewModel.IsContentVisible)) FollowWidth(); };
         // A click on the small view opens the full one, also when the mouse did not move. Its buttons take their own clicks.
         Panel.PointerPressed += (_, e) =>
         {
@@ -201,6 +206,7 @@ public partial class OverlayWindow : Window
             e.Handled = true;
             SetView(expanded: true, content: true);
         };
+        vm.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(OverlayViewModel.DraftsFillChat)) PanelContent.TasksFirst = vm.DraftsFillChat; };
         Input.GotFocus += (_, _) => Transcript.ClearSelection();
         Input.TemplateApplied += (_, e) =>
         {
@@ -343,6 +349,7 @@ public partial class OverlayWindow : Window
         _autoHideTimer.Stop();
         Controls.UsageRing.Current?.Close();
         ModelMenu.Hide();
+        MoreButton.Flyout?.Hide();
         _audioMenu.Close();
         MicrophonePicker.Flyout?.Hide();
         foreach (var box in this.GetVisualDescendants().OfType<ComboBox>().Where(b => b.IsDropDownOpen).ToList())
@@ -589,7 +596,7 @@ public partial class OverlayWindow : Window
 
     /// <summary>Keep the full view while pinned, while a menu or the usage popup is open, or while a message is being written.</summary>
     internal bool KeepFullView() =>
-        _vm.KeepExpanded || _vm.EditingDraft || _vm.VisibleTasks.Any(t => t.EditingAssignment) || ModelMenu.IsOpen || _audioMenu.IsOpen || MicrophonePicker.Flyout?.IsOpen == true
+        _vm.KeepExpanded || _vm.EditingDraft || _vm.VisibleTasks.Any(t => t.EditingAssignment) || ModelMenu.IsOpen || MoreButton.Flyout?.IsOpen == true || _audioMenu.IsOpen || MicrophonePicker.Flyout?.IsOpen == true
         || Controls.UsageRing.Current != null || ImageViewerWindow.IsOpen
         || _vm.HasRecording || _vm.HasAttachments || _vm.ComposerText.Trim().Length > 0;
 
@@ -670,8 +677,11 @@ public partial class OverlayWindow : Window
             FitPinned();
             return;
         }
-        MinWidth = MinimumViewWidth;
-        Width = _openedWidth = Math.Clamp(Math.Min(_contentWidth > 0 ? _contentWidth : 700, WidestView(MinWidth)), MinWidth, MaxWidth);
+        MinWidth = NarrowestView;
+        var chosen = Math.Min(_contentWidth > 0 ? _contentWidth : 700, ScreenWidth);
+        // Near the edge of the screen it gets narrower, but the pet only changes its place beside it for a width that was chosen.
+        var least = chosen < NarrowView ? NarrowestView : BesideWidth;
+        Width = _openedWidth = Math.Clamp(Math.Min(chosen, WidestView(least)), least, MaxWidth);
     }
 
     /// <summary>The size of the pinned view, without the margins around it: what it had when it was pinned, or what the user chose since.
@@ -712,12 +722,10 @@ public partial class OverlayWindow : Window
     private void FitPinned()
     {
         if (_pinned is not { } size) return;
-        var width = size.Width;
-        if (!KeepPosition && _placed && ScreenAt(PetHome().Center) is { } screen)
-            width = Math.Min(width, screen.Bounds.Width / DesktopScaling);
+        var width = Math.Min(size.Width, ScreenWidth);
         _contentWidth = ChosenWidth;
-        MinWidth = MinimumViewWidth;
-        Width = _openedWidth = Math.Clamp(width, MinWidth, MaxWidth);
+        MinWidth = NarrowestView;
+        Width = _openedWidth = Math.Clamp(width, width < NarrowView ? NarrowestView : BesideWidth, MaxWidth);
         FitConversation();
     }
 
@@ -745,7 +753,7 @@ public partial class OverlayWindow : Window
             _automaticHeight = Math.Max(DefaultHeight, (_vm.HasConversation ? Transcript.DesiredSize.Height : 0) + ViewChrome);
         var saved = _host.Settings.ExpandedReplyHeight;
         var requested = _pinned is { } size ? size.Height + RootMargins :
-            _dragHeight ?? (saved > 0 ? saved + ViewChrome : _automaticHeight);
+            _dragHeight ?? (saved > 0 ? saved + ViewChrome : _automaticHeight) + PetRow;
         var available = double.PositiveInfinity;
         if (!KeepPosition && _placed && ScreenAt(PetHome().Center) is { } screen)
         {
@@ -753,9 +761,9 @@ public partial class OverlayWindow : Window
             if (_pinned == null)
                 available = Math.Min(available, Math.Max(MinExpanded, Math.Floor(HeightFrom(_petOnTop, screen) / DesktopScaling)));
         }
-        PanelContent.TotalHeight = ExpandedHeight(requested, available);
+        PanelContent.TotalHeight = ExpandedHeight(requested - PetRow, available - PetRow);
         // OverlayContent fills this space, but SizeToContent can offer less than the work area.
-        Root.MaxHeight = Math.Max(0, PanelContent.TotalHeight - RootMargins);
+        Root.MaxHeight = Math.Max(0, PanelContent.TotalHeight + PetRow - RootMargins);
     }
 
     /// <summary>In the small view, show the latest rows: the words being heard, or the reply while it streams.</summary>
@@ -820,7 +828,7 @@ public partial class OverlayWindow : Window
             if (vertical && e.ClickCount == 2)
             {
                 _host.Store.Update(s => s.ExpandedReplyHeight = 0);
-                if (_pinned is { } pinned) _pinned = pinned.WithHeight(ExpandedHeight(_automaticHeight) - RootMargins);
+                if (_pinned is { } pinned) _pinned = pinned.WithHeight(ExpandedHeight(_automaticHeight) + PetRow - RootMargins);
                 FitConversation();
                 e.Handled = true;
                 return;
@@ -835,7 +843,10 @@ public partial class OverlayWindow : Window
             if (_resizeStart is not { } drag) return;
             var at = this.PointToScreen(e.GetPosition(this));
             if (drag.Horizontal)
-                Width = Math.Clamp(drag.Width + (_petOnRight ? drag.Start.X - at.X : at.X - drag.Start.X) / DesktopScaling, MinWidth, WidestView(drag.Width));
+            {
+                var wanted = Math.Clamp(drag.Width + (_petOnRight ? drag.Start.X - at.X : at.X - drag.Start.X) / DesktopScaling, MinWidth, WidestView(drag.Width));
+                Width = wanted < NarrowView ? wanted : Math.Max(wanted, BesideWidth);
+            }
             // Dragging away from the pet makes it taller; the edge at the pet stays where it is.
             var height = drag.Height + (_petOnTop ? at.Y - drag.Start.Y : drag.Start.Y - at.Y) / DesktopScaling;
             if (_pinned is { } pinned)
@@ -1226,13 +1237,32 @@ public partial class OverlayWindow : Window
     // The pet has a place on the screen, and the views open beside it, to the side and up or down where there is room. They only move
     // the pet when they fit nowhere, and it is back at its place when they close.
 
-    // Keep at least the conversation space of the original 520-wide view with a 92-wide pet.
-    private double MinimumViewWidth => 520 + Math.Max(0, Pet.Width - 92);
+    // A view as wide as a phone is the narrowest one. Below the second width the pet stands under or over the panel, which then has all of the width.
+    private const double NarrowestView = 360, NarrowView = 520;
+    // Beside the pet, keep at least the conversation space of a 520-wide view with a 92-wide pet.
+    private double BesideWidth => NarrowView + Math.Max(0, Pet.Width - 92);
+
+    private bool _petInRow;
+    /// <summary>How much of the height the pet takes from the panel. It reaches a little over its edge.</summary>
+    private double PetRow => _petInRow ? Pet.Height - 12 : 0;
+
+    private double ScreenWidth => !KeepPosition && _placed && ScreenAt(PetHome().Center) is { } screen ? screen.Bounds.Width / DesktopScaling : double.PositiveInfinity;
+
+    /// <summary>Moves the panel beside the pet, or above or below it. The pet keeps its corner of the window.</summary>
+    private void FollowWidth()
+    {
+        var inRow = _vm.IsContentVisible && Width < BesideWidth;
+        if (inRow == _petInRow) return;
+        _petInRow = inRow;
+        ShowSide(_petOnRight, _petOnTop, always: true);
+        FitConversation();
+    }
 
     private void SetPetHeight(int height)
     {
         Pet.Height = Math.Clamp(height, 70, 320);
         Pet.Width = Math.Round(Pet.Height * 0.92);
+        if (_petInRow) ShowSide(_petOnRight, _petOnTop, always: true);
     }
 
     private void ZoomPet(object? sender, PointerWheelEventArgs e)
@@ -1367,13 +1397,18 @@ public partial class OverlayWindow : Window
         Grid.SetColumn(Pet, right ? 1 : 0);
         Pet.VerticalAlignment = top ? Avalonia.Layout.VerticalAlignment.Top : Avalonia.Layout.VerticalAlignment.Bottom;
         Pet.Margin = right ? new Thickness(-14, 0, 0, -6) : new Thickness(0, 0, -14, -6);
-        foreach (var part in new Control[] { Panel, TopGrip, CornerGrip, ResizeGrip }) Grid.SetColumn(part, right ? 0 : 1);
+        foreach (var part in new Control[] { Panel, TopGrip, CornerGrip, ResizeGrip })
+        {
+            Grid.SetColumn(part, right || _petInRow ? 0 : 1);
+            Grid.SetColumnSpan(part, _petInRow ? 2 : 1);
+        }
+        Panel.Margin = _petInRow ? new Thickness(right ? 0 : 4, top ? PetRow : 8, right ? 4 : 0, top ? 0 : PetRow) : new Thickness(0, 8, 0, 0);
         Panel.Classes.Set("petOnRight", right);
         CornerGrip.HorizontalAlignment = ResizeGrip.HorizontalAlignment = outer;
         TopGrip.VerticalAlignment = CornerGrip.VerticalAlignment = edge;
         TopGrip.Margin = top ? new Thickness(24, 0, 24, -4) : new Thickness(24, 4, 24, 0);
         CornerGrip.Margin = new Thickness(right ? -4 : 0, top ? 0 : 4, right ? 0 : -4, top ? -4 : 0);
-        ResizeGrip.Margin = new Thickness(right ? -4 : 0, top ? 20 : 30, right ? 0 : -4, 20);
+        ResizeGrip.Margin = new Thickness(right ? -4 : 0, top ? 20 + PetRow : 30, right ? 0 : -4, top ? 20 : 20 + PetRow);
         CornerGrip.Cursor = new Cursor((right, top) switch
         {
             (false, false) => StandardCursorType.TopRightCorner,

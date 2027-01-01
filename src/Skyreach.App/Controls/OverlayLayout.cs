@@ -65,9 +65,13 @@ public sealed class OverlayContent : Grid
     public static readonly StyledProperty<bool> FillsProperty = AvaloniaProperty.Register<OverlayContent, bool>(nameof(Fills));
     public bool Fills { get => GetValue(FillsProperty); set => SetValue(FillsProperty, value); }
 
+    /// <summary>No conversation has begun, so the tasks can have its room.</summary>
+    public static readonly StyledProperty<bool> TasksFirstProperty = AvaloniaProperty.Register<OverlayContent, bool>(nameof(TasksFirst));
+    public bool TasksFirst { get => GetValue(TasksFirstProperty); set => SetValue(TasksFirstProperty, value); }
+
     static OverlayContent()
     {
-        AffectsMeasure<OverlayContent>(FillsProperty);
+        AffectsMeasure<OverlayContent>(FillsProperty, TasksFirstProperty);
         AffectsArrange<OverlayContent>(FillsProperty);
     }
 
@@ -100,7 +104,7 @@ public sealed class OverlayContent : Grid
         rest -= Take(5, Math.Max(rest - 164, 132));
         rest -= Take(4, Math.Max(0, rest - 154));
         if (Rows != null) Rows.RowLimit = TaskRows.Cap(TotalHeight);
-        var room = Math.Max(0, rest - Math.Clamp(rest - 152, 42, 126));
+        var room = Math.Max(0, rest - (TasksFirst ? 0 : Math.Clamp(rest - 152, 42, 126)));
         Tasks?.SetLimit(Math.Max(0, room - Tasks.Margin.Top - Tasks.Margin.Bottom), this);
         rest -= Take(1, room);
         Take(2, _rest = Math.Max(0, rest));

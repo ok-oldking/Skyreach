@@ -18,7 +18,7 @@ namespace Skyreach.App.Controls;
 /// </summary>
 public partial class UsageRing : UserControl
 {
-    /// <summary>Without one, there is nothing to see.</summary>
+    /// <summary>Without one, or while its limits are not known, there is nothing to see.</summary>
     public static readonly StyledProperty<UsageAgent?> AgentProperty = AvaloniaProperty.Register<UsageRing, UsageAgent?>(nameof(Agent));
     public static readonly StyledProperty<IReadOnlyList<UsageAgent>?> AllProperty = AvaloniaProperty.Register<UsageRing, IReadOnlyList<UsageAgent>?>(nameof(All));
     public static readonly StyledProperty<ICommand?> LookingProperty = AvaloniaProperty.Register<UsageRing, ICommand?>(nameof(Looking));
@@ -42,6 +42,7 @@ public partial class UsageRing : UserControl
 
     private static readonly StyledProperty<GlobalReset?> GlobalResetProperty = AvaloniaProperty.Register<UsageRing, GlobalReset?>("GlobalReset");
     private static readonly StyledProperty<bool> OffersResetProperty = AvaloniaProperty.Register<UsageRing, bool>("OffersReset");
+    private static readonly StyledProperty<double> UsedProperty = AvaloniaProperty.Register<UsageRing, double>("Used", double.NaN);
     /// <summary>Where the mouse is on the screen, also while it is over neither the ring nor the popup. Set on the window for all its rings.</summary>
     internal static readonly AttachedProperty<Func<(int X, int Y)?>?> MouseProperty =
         AvaloniaProperty.RegisterAttached<UsageRing, Control, Func<(int X, int Y)?>?>("Mouse", inherits: true);
@@ -68,12 +69,14 @@ public partial class UsageRing : UserControl
         InitializeComponent();
         Bind(GlobalResetProperty, CompiledBinding.Create((UsageRing r) => r.Agent!.GlobalReset, this));
         Bind(OffersResetProperty, CompiledBinding.Create((UsageRing r) => r.Agent!.OffersReset, this));
+        Bind(UsedProperty, CompiledBinding.Create((UsageRing r) => r.Agent!.RingUsed, this));
         ToolTip.AddToolTipOpeningHandler(Ring, (_, _) => Looking?.Execute(Shown));
         // It also closes by itself, when the ring goes away.
         Sheet.Closed += (_, _) =>
         {
             _byKeyboard = SheetBody.Focusable = false;
             if (Current == this) Current = null;
+            ShowRing();
         };
         _opens.Tick += (_, _) => { Open(); Watch(); };
         _watches.Tick += (_, _) => CheckMouse();
@@ -131,6 +134,10 @@ public partial class UsageRing : UserControl
             else FocusButton();
         });
     }
+
+    /// <summary>An empty ring would look like a limit that nobody has used. It comes once something is known or can be done.</summary>
+    private void ShowRing() => Ring.IsVisible = Agent != null &&
+        (IsOpen || !double.IsNaN(GetValue(UsedProperty)) || GetValue(OffersResetProperty) || GetValue(GlobalResetProperty) != null);
 
     internal void Open()
     {
@@ -230,9 +237,10 @@ public partial class UsageRing : UserControl
         // The time of a global reset has more words.
         if (change.Property == AllProperty || change.Property == GlobalResetProperty) Tip.Width = All != null ? 440 : GetValue(GlobalResetProperty) != null ? 350 : 320;
         if (change.Property == TakeOverProperty || change.Property == GlobalResetProperty || change.Property == OffersResetProperty) ChooseTip();
+        if (change.Property == UsedProperty || change.Property == GlobalResetProperty || change.Property == OffersResetProperty) ShowRing();
         if (change.Property != AgentProperty && change.Property != AllProperty) return;
         Ring.DataContext = Agent;
-        Ring.IsVisible = Agent != null;
+        ShowRing();
         Accounts.ItemTemplate = (IDataTemplate)Resources[All == null ? "OneAccount" : "EveryAccount"]!;
         Accounts.ItemsSource = Shown;
         // Reordering replaces the focused button even when the switch came from outside the popup.

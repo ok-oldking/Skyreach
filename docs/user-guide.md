@@ -44,6 +44,12 @@ right of one anywhere else, upwards, or downwards near the top of the screen. Th
 side on the way where it has to. Otherwise an open view keeps its side until it closes. Where a view does not fit beside the pet, such as on a
 small screen, the pet makes room while the view is open and goes back afterwards.
 
+Drag the edges away from the pet to resize the full view, down to the width of a phone (360). Below a width of 520, the pet stands under the panel, or
+over it near the top of the screen, and the panel has all of the width. The settings window also gets that narrow, and then lists its pages as symbols at the top.
+
+The **⋯** menu of the header has **Hide the overlay when idle** and **Lock position**, and in a narrow view also **Keep expanded**, which otherwise is the pin.
+**Offline** in red means that the agent of the chat is not connected. Point at it to see why.
+
 Point at the pet to open the small view, and move on to that view to open the full one. A click on the pet opens the full view directly. The
 small view also opens by itself while something is going on, such as a reply or an error. The pet has no tooltip.
 
@@ -564,7 +570,7 @@ The next way is tried only when one is unreachable or does not answer. A refusal
 
 ### Give work to your Codex, Claude Code and Antigravity chats
 
-This is on by default. To turn it off, say so in the chat. If it is off, also from an earlier version, it stays off until you choose **Settings → Other chats → Turn on** or ask for it.
+This is on by default. To turn it off, say so in the chat. If it is off, also from an earlier version, it stays off until you choose **Settings → Tasks → Turn on** or ask for it.
 Ask in your own words, by
 text or voice: “In the website project, fix the login page”, “Ask the bot project which tests fail” or “Create a project
 for a recipe app and set it up”. You do not need the exact name. Say “Claude”, “Codex” or “Antigravity” (or a named account such as `claude@work` or `codex@work`) to choose the app. Otherwise the
@@ -608,20 +614,20 @@ Skyreach starts a new chat with a note about the latest work and says so. A task
 Claude Code and Codex repeat a request themselves when the API of the provider fails for a moment, and the task list shows that. If such a turn still ends with an error that the provider calls temporary, Skyreach goes on in the same chat
 after 30 seconds, 2 minutes and 4 minutes, at most three times for a task. The task keeps its account and its place in the queue. Skyreach does not go on by itself when it is not certain how far a command or background work got, and then says so.
 
-**The task list.** The full view shows the tabs that have tasks above the conversation. Scroll the cards below the tabs. Actions for the selected tab are at the right of the tabs.
+**The task list.** The full view shows the tabs that have tasks above the conversation. Scroll the cards below the tabs. While no conversation has begun, drafts also use its room.
 
-- **Running** shows the agent and account doing the work, the project and the elapsed time. The timer pauses when the task waits for you.
-- **Needs you** shows questions, approvals, drafts, missed schedules and work that needs attention. Status icons and the text explain why. Removing an ended entry leaves any queue pause in place.
-- **Queue** shows the selected project's waiting tasks. Pause or resume the project in the selected **Queue** tab. The tab stays available while an empty project queue is paused.
-- **Completed** shows the same results as the conversation. Use × to the left of the ring to dismiss one or **Clear finished** in the selected tab to dismiss the listed results. The conversations remain available.
+- **Running** shows the agent and account doing the work, the project and the elapsed time. The timer pauses when the task waits for you. When nothing new has come for a while, it says for how long.
+- **Needs you** shows questions, approvals, drafts, missed schedules and work that needs attention. Each card says what is needed, such as the question or the next open point. Removing an ended entry leaves any queue pause in place.
+- **Queue** shows the selected project's waiting tasks. The button right after the project names pauses or resumes the queue of the selected project only. A paused project stays there without tasks, so that you can resume it.
+- **Completed** shows the same results as the conversation. Use × to the left of the ring to dismiss one. The conversations remain available.
 
 What a task left open closes by itself once it is settled, also when that happens in another chat: when a task that goes on with it is done, when a later task of the same project names it with the evidence that it checked,
 or when a public GitHub run, pull request or release that the task waited for is there. The chat can also close it after a check, or when you say that it is done. If only a part is settled, or nobody checked it, it stays open.
 The result, and what settled it, stay in the history.
 
-An entry only offers what the app allows: stop the task, or try again after a message that was certainly not delivered. Click a task to replace the list and conversation with its details. They stay open when you leave the full view and come back. Use the mouse Back button, Left Arrow or Backspace to return, and the mouse Forward button or Right Arrow to open the last details again. Text editing and configured shortcuts take precedence. The small view only shows what asks you now.
+An entry only offers what the app allows: cancel a task that has not begun, stop one that runs, which asks once more on the card, or try again after a message that was certainly not delivered. Click a task to replace the list and conversation with its details. They stay open when you leave the full view and come back. Use the mouse Back button, Left Arrow or Backspace to return, and the mouse Forward button or Right Arrow to open the last details again. Text editing and configured shortcuts take precedence. The small view only shows what asks you now.
 
-Point at the ring on an entry to see how many tokens the task used, with its new input, input from the cache and output, and what they would cost at API prices. The card of a finished task in the conversation has the same ring. Every model call counts,
+A ring shows once the limits of its agent are known. Point at the ring on an entry to see how many tokens the task used, with its new input, input from the cache and output, and what they would cost at API prices. The card of a finished task in the conversation has the same ring. Every model call counts,
 so most of a large number is usually the same context read from the cache again. Only this task counts, not what its chat did before. “≥” means that some of the work is missing from the count, such as a Codex or
 Antigravity subagent or work that was cut off, and “–” that the agent did not tell, or that the task is from before Skyreach kept its count. While a task runs, the number is what it used so far.
 No agent tells which part of your subscription a single task took, so Skyreach does not show or guess that.
@@ -770,7 +776,7 @@ unless you name another folder.
   programs run with your normal rights, never as administrator. What the settings of an app or your organization still refuse stays
   refused. The result names it, and Skyreach does not look for a way around it.
 - **Commands that need your approval.** If your settings or organization make a Codex task ask before a command, the request appears in the conversation, and you have five minutes to decide with the buttons, by voice or with
-  `/approve` and `/deny`. **Settings → Other chats → Approve safe task commands automatically** lets Skyreach approve harmless ones without you. It is off by default. You can also ask the chat to turn it on, and it then asks you first.
+  `/approve` and `/deny`. **Settings → Tasks → Approve safe task commands automatically** lets Skyreach approve harmless ones without you. It is off by default. You can also ask the chat to turn it on, and it then asks you first.
   - **What it approves:** reading, listing and searching files of the project, looking at the Git state, creating a folder, and `git add` and `git commit`. A check on your PC has to recognize every part of the command, and the main chat has to
     find it clearly low risk and part of what you asked for. Each approval is for one command, once.
   - Skyreach checks first and only shows a request when you need to decide. This includes cleanup with `Remove-Item` when Skyreach saw the same task create a fresh temporary build directory and can verify it again. A folder name alone never qualifies.
@@ -802,7 +808,7 @@ unless you name another folder.
   app keeps the model set there, and the result says so. A chat that Skyreach ran with another model stays on it afterwards.
 - Codex reads the titles and recent messages of your other chats for this, also those of Claude Code. A result from another chat can never send a
   further task by itself.
-- **Confirming tasks.** **Settings → Other chats → Confirm tasks before sending** decides whether a task waits for you. With **Smart**, Skyreach goes by risk and clarity, and not by size:
+- **Confirming tasks.** **Settings → Tasks → Confirm tasks before sending** decides whether a task waits for you. With **Smart**, Skyreach goes by risk and clarity, and not by size:
   - A task that is risky, unclear or misses something essential waits until you send it.
   - A safe task that more details would clearly improve is sent after 120 seconds.
   - A clear and safe task is sent after 30 seconds, also a large one. You can make this longer there or by voice, up to 300 seconds.
@@ -820,7 +826,7 @@ unless you name another folder.
   in the same project with the draft and task requirements. Add any context it needs to the request. The previous chat
   history stays private. Check the new target's model and thinking level before sending. The card explains when the task
   must stay with its original target.
-- **Merging completed tasks.** If you request parallel edits or a separate preview, Skyreach can give a task its own worktree and branch. **Settings → Other chats → Automatically merge completed tasks** is one switch for
+- **Merging completed tasks.** If you request parallel edits or a separate preview, Skyreach can give a task its own worktree and branch. **Settings → Tasks → Automatically merge completed tasks** is one switch for
   all projects, and it is on unless you turn it off.
   - Independent worktrees can run focused tests while a task edits the main checkout. Ready merges wait for the writer to finish and take priority over the next writer.
     Read-only work can continue. Skyreach combines eligible commits with the latest local target, checking again if it moves. It preserves local edits and never pushes or deletes branches.
@@ -860,7 +866,7 @@ When you quit while schedules are active, Skyreach reminds you, until you tick *
 A run in Skyreach's own chat waits until nobody is talking. A run does not start while the one before it still goes on. After three failures in a row, the schedule is paused, and the report says so. A run is saved before it is sent. If Skyreach
 is closed at that moment, it says that the result is not certain and does not send it again.
 
-**Settings → Other chats → Scheduled tasks** shows each task with its next and last run and the past runs. You can run it now, pause, edit or delete it there. To give it to another project, chat or agent, ask in the chat. The result of a task
+**Settings → Tasks → Scheduled tasks** shows each task with its next and last run and the past runs. You can run it now, pause, edit or delete it there. To give it to another project, chat or agent, ask in the chat. The result of a task
 can never create, change or start a schedule.
 
 **The instructions are Markdown files.** What a task should do is in a file of its own in `%APPDATA%\Skyreach\schedules`, such as `daily-review.md`. **Open instructions (.md)** opens it in your editor. The first heading is the name, and everything below

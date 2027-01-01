@@ -32,7 +32,7 @@ public sealed partial class OverlayViewModel
 
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(FreeMicTip), nameof(MicTip))] private string _freeMicStatus = "";
     /// <summary>Free mic is on, but does not listen at the moment.</summary>
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(SpeakFreely), nameof(ComposerHint), nameof(FreeMicLive), nameof(SmallMicWaits))] private bool _freeMicWaiting;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(SpeakFreely), nameof(ComposerHint), nameof(FreeMicLive), nameof(MicWaits))] private bool _freeMicWaiting;
     /// <summary>The user can talk without holding a key.</summary>
     public bool SpeakFreely => FreeMicOn && !FreeMicWaiting;
     /// <summary>What free mic does right now, or how to start it.</summary>
