@@ -49,7 +49,7 @@ public sealed partial class AgentTasks
         return await OutsiderAsync(top, token) is { } outsider ? $"Another chat uses this checkout: {outsider}." : null;
     }
 
-    /// <summary>A writer that waits for its usage limit, or is about to go on after it. It still owns the folder with its half-done work.</summary>
+    /// <summary>A writer waiting for its usage limit or resuming after it. Merges also respect paused writers.</summary>
     private AgentTask? HeldWriter(string top, AgentTask? except = null)
     {
         lock (_gate)

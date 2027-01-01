@@ -249,7 +249,7 @@ public sealed partial class AgentTasks
     /// <summary>Its changes are in a worktree that the project does not have yet.</summary>
     private static bool IsApart(AgentTask task) => task is { Read: false, Followed: false, Integrates: "", Place.IsOwn: true };
     private string? Apart(AgentTask task) => MergeOf(task) is { } merge && IsApart(task) && IsAuto(merge)
-        ? $"This task worked in its own worktree {merge.Top} on branch {merge.Branch}. Skyreach merges its commits into the local {merge.Target} by itself after the main writer finishes, so do not integrate or merge them. State: {merge.State.ToString().ToLowerInvariant()}. {merge.Text}".TrimEnd()
+        ? $"This task worked in its own worktree {merge.Top} on branch {merge.Branch}. Skyreach merges its commits into the local {merge.Target} by itself after the main writer finishes, so do not integrate or merge them. State: {merge.State.ToString().ToLowerInvariant()}. {MergeText(merge)}".TrimEnd()
         : IsApart(task)
         ? $"This task worked in its own worktree {task.Place!.Top} on branch {task.Place.Branch}. Its changes are not in the project's folder. When the user wants them there, use integrate_task with id {task.Id}." : null;
 

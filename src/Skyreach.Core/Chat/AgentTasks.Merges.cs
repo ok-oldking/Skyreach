@@ -12,6 +12,7 @@ public sealed record MergeAction(string Id, string Branch, string Reason, bool C
 public sealed partial class AgentTasks
 {
     internal const string MergePrefix = "merge:";
+    private const string FolderBusy = "It waits until the project's folder is free.";
     private const int MostOutput = 3000, MostTurns = 3, MostReturns = 2;
     private static readonly TimeSpan MergedShown = TimeSpan.FromHours(1);
     private readonly BranchMerges _merges;
@@ -298,7 +299,7 @@ public sealed partial class AgentTasks
         if (!ticket.Granted || HeldWriter(merge.ProjectTop) != null)
         {
             if (!ticket.Granted) lock (_pumps) _pumps[merge.Repo].Waiting.Add(ticket.Turn.Task);
-            if (!merge.NeedsUser) Wait(MergeNeed.None, "It waits until the project's folder is free.");
+            if (!merge.NeedsUser) Wait(MergeNeed.None, FolderBusy);
             return;
         }
         if (merge.State == MergeState.Blocked)
@@ -358,10 +359,9 @@ public sealed partial class AgentTasks
         if (!ticket.Granted)
         {
             lock (_pumps) _pumps[whole.Repo].Waiting.Add(ticket.Turn.Task);
-            return Wait("It waits until the project's folder is free.");
+            return Wait(FolderBusy);
         }
-        // A writer that waits for its usage limit, or is about to go on after it, still owns the folder with its half-done work.
-        if (HeldWriter(whole.ProjectTop) != null) return Wait("It waits until the project's folder is free.");
+        if (HeldWriter(whole.ProjectTop) != null) return Wait(FolderBusy);
         if (await BranchMerges.NotReadyAsync(whole, token) is { } early) return Later(early);
         if (await OutsiderAsync(whole.ProjectTop, token) is { } outsider) return Wait("Another chat is working in the project's folder now ({0}).", outsider);
         List<WorkQueue<AgentTask>.Ticket> ours = [];
@@ -650,7 +650,27 @@ public sealed partial class AgentTasks
         (WorkerOf(merge) is { Ended: not null, Dismissed: false, Hidden: false } task &&
             (task.IsOpen || Paused(task) || task.Ended is "failed" or Unverified) ? task : null);
 
-    private string Explain(BranchMerge merge) => !IsAuto(merge) && merge.State != MergeState.Merged ? Localization.Localizer.T(MergeOff) : Told(merge);
+    // The owner and the inspection result can change while the saved wait stays the same.
+    private string? PausedFolderWait(BranchMerge merge, bool localized)
+    {
+        if (merge is not { State: MergeState.Waiting, Need: MergeNeed.None, Reason: FolderBusy }) return null;
+        lock (_gate)
+        {
+            if (HeldWriter(merge.ProjectTop) is not { } writer || !Paused(writer)) return null;
+            var count = Memory.Left.GetValueOrDefault(writer.Id)?.Length;
+            var format = count switch
+            {
+                null => "Paused task {0} holds the main folder. The number of unfinished files is unknown.",
+                1 => "Paused task {0} holds the main folder (1 unfinished file).",
+                _ => "Paused task {0} holds the main folder ({1} unfinished files)."
+            };
+            object[] parts = count is { } n ? [writer.Id, n] : [writer.Id];
+            return localized ? Localization.Localizer.T(format, parts) : string.Format(format, parts);
+        }
+    }
+
+    private string MergeText(BranchMerge merge) => PausedFolderWait(merge, localized: false) ?? merge.Text;
+    private string Explain(BranchMerge merge) => !IsAuto(merge) && merge.State != MergeState.Merged ? Localization.Localizer.T(MergeOff) : PausedFolderWait(merge, localized: true) ?? Told(merge);
     private const string MergeOff = "Automatic merging is off, so this stays on its branch.";
     private static string Told(BranchMerge merge) => merge.Reason.Length == 0 ? "" : Localization.Localizer.T(merge.Reason, [.. merge.Parts]);
 
@@ -721,6 +741,7 @@ public sealed partial class AgentTasks
             {
                 MergeActions = needs ? [ActionFor(merge)] : [],
                 Here = true, NeverSent = true, ProjectFolder = merge.Repo, Attention = needs ? Told(merge) : "",
+                Blocked = PausedFolderWait(merge, localized: true) ?? "",
                 Work = needs ? new("user", 0, [new(1, "user", Told(merge))], null) : null,
                 Step = step, Clock = stage == AgentTaskStage.Working ? new(TimeSpan.Zero, merge.Changed) : null
             };
@@ -748,6 +769,6 @@ public sealed partial class AgentTasks
         .OrderByDescending(m => m.NeedsUser).ThenByDescending(m => m.Changed).Take(10).Select(object (m) => new
         {
             id = m.Id, task = m.Label, branch = m.Branch, into = m.Target, state = m.State.ToString().ToLowerInvariant(), needs = m.Need == MergeNeed.None ? null : m.Need.ToString().ToLowerInvariant(),
-            regression = m.Regression.ToString().ToLowerInvariant(), tested_revision = Optional(m.TestedRevision), taken_over_by = Front(m)?.Id, reason = Optional(IsAuto(m) || m.State == MergeState.Merged ? m.Text : MergeOff), commit = Optional(m.Commit), merge_commit = m.State == MergeState.Merged ? Optional(m.Candidate) : null
+            regression = m.Regression.ToString().ToLowerInvariant(), tested_revision = Optional(m.TestedRevision), taken_over_by = Front(m)?.Id, reason = Optional(IsAuto(m) || m.State == MergeState.Merged ? MergeText(m) : MergeOff), commit = Optional(m.Commit), merge_commit = m.State == MergeState.Merged ? Optional(m.Candidate) : null
         }).ToArray() is { Length: > 0 } rows ? rows : null;
 }

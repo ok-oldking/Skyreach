@@ -351,6 +351,45 @@ public sealed class ParallelQueueTests : ParallelWork
     }
 
     [Fact]
+    public async Task WaitingMergeNamesTheStoppedWriterUntilItsFolderIsReleased()
+    {
+        await using var tasks = Merging();
+        tasks.Start();
+        var writer = await Edit(tasks, "Serial");
+        var serial = await StartedAsync("Serial");
+        var id = await Edit(tasks, "Apart");
+        var run = await ApartAsync(tasks, id, "Apart");
+        var commit = CommitFile(run, "apart.txt", "apart\n");
+        Change(_project, "two", "unfinished");
+        Write(_project, "draft.txt", "draft\n");
+        End(run);
+        await MergeAsync(tasks, id, MergeState.Waiting);
+        var card = AgentTasks.MergePrefix + id;
+        Assert.Empty(View(tasks, card).Blocked);
+
+        serial.Finish("Stopped");
+        var reason = $"Paused task {writer} holds the main folder (2 unfinished files).";
+        await UntilAsync(() => View(tasks, card).Blocked == reason, "the stopped writer's files are counted");
+        Assert.Equal(AgentTaskStage.Stopped, View(tasks, writer).Stage);
+        Assert.True(View(tasks, writer).PausedProject);
+        Assert.Contains(reason, tasks.Read(card)!.Text);
+        var all = Details(await Call(tasks, AgentTools.Status, new { }));
+        var merge = Assert.Single(all.GetProperty("merges").EnumerateArray());
+        Assert.Equal("waiting", merge.Str("state"));
+        Assert.Equal(reason, merge.Str("reason"));
+        var single = Details(await Call(tasks, AgentTools.Status, new { id }));
+        Assert.Equal(reason, single.GetProperty("tasks")[0].GetProperty("merge").Str("reason"));
+        Assert.False(InMain(commit));
+
+        Assert.True(tasks.ResumeProject(writer));
+        await MergeAsync(tasks, id, MergeState.Merged);
+        Assert.True(InMain(commit));
+        Assert.Empty(View(tasks, card).Blocked);
+        Assert.Contains("unfinished", ReadFile(_project, "shared.txt"));
+        Assert.Equal("draft\n", ReadFile(_project, "draft.txt"));
+    }
+
+    [Fact]
     public async Task AWriterThatWaitsForItsUsageLimitKeepsTheFolder()
     {
         await using var tasks = Merging(retry: TimeSpan.FromHours(1));
