@@ -157,7 +157,7 @@ public partial class CompanionOverlayTests
                 // A changed key shows at once.
                 host.Store.Update(s => s.HotkeyTalk = key);
                 await Drawn();
-                var label = key.Length == 0 ? zh ? "按住说话" : "Hold to talk" : zh ? $"按住 {key} 说话" : $"Hold {key} to talk";
+                var label = key.Length == 0 ? zh ? "按住说话" : "Hold to talk" : zh ? key == "Right Alt" ? "按住右 Alt 说话" : $"按住 {key} 说话" : $"Hold {key} to talk";
                 Assert.Equal((label, label), (vm.MicLabel, window.MicModeText.Text));
                 Assert.StartsWith(label, AutomationProperties.GetName(window.Mic));
                 Assert.Contains(zh ? "点击切换到自由麦克风" : "Click to switch to free mic", vm.MicTip);

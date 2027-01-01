@@ -536,7 +536,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         if (_loading) return;
         if (_host.Platform.Hotkeys.Conflict(value, other))
         {
-            var error = T("{0} is already used for “{1}”. One key cannot do both, so the shortcut was not changed.", value, T(otherName));
+            var error = T("{0} is already used for “{1}”. One key cannot do both, so the shortcut was not changed.", HotkeyLabel.Of(value), T(otherName));
             // The box has to take the new text before it can go back to the old one.
             Dispatcher.UIThread.Post(() =>
             {

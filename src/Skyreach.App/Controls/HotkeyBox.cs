@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Skyreach.Core.Localization;
 using static Skyreach.Core.Localization.Localizer;
 
 namespace Skyreach.App.Controls;
@@ -23,6 +24,12 @@ public sealed class HotkeyBox : Button
     {
         MinWidth = 170;
         HorizontalContentAlignment = Avalonia.Layout.HorizontalAlignment.Center;
+        AttachedToVisualTree += (_, _) =>
+        {
+            Instance.LanguageChanged += UpdateContent;
+            UpdateContent();
+        };
+        DetachedFromVisualTree += (_, _) => Instance.LanguageChanged -= UpdateContent;
         UpdateContent();
     }
 
@@ -63,7 +70,7 @@ public sealed class HotkeyBox : Button
     }
 
     private void UpdateContent() =>
-        Content = _recording ? T("Press a key…") : string.IsNullOrEmpty(KeyName) ? T("Not set") : KeyName;
+        Content = _recording ? T("Press a key…") : string.IsNullOrEmpty(KeyName) ? T("Not set") : HotkeyLabel.Of(KeyName);
 
     protected override void OnKeyDown(KeyEventArgs e)
     {

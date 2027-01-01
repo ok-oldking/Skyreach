@@ -236,7 +236,7 @@ public sealed partial class OverlayViewModel
         _freeMicStarting = false;
         RememberFreeMic(true);
         StartFreeMic();
-        AnnounceMicMode(T("Free mic is on. {0} turns it off.", Settings.HotkeyFreeMic.Length > 0 ? Settings.HotkeyFreeMic : T("The microphone button")));
+        AnnounceMicMode(T("Free mic is on. {0} turns it off.", Settings.HotkeyFreeMic.Length > 0 ? HotkeyLabel.Of(Settings.HotkeyFreeMic) : T("The microphone button")));
     }
 
     private void AnnounceMicMode(string message)

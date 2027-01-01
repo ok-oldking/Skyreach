@@ -25,7 +25,7 @@ public partial class CompanionOverlayTests
     }
 
     [Theory]
-    [InlineData("zh", "iPhone 未连接", "自由麦克风", "按住 Right Alt 说话")]
+    [InlineData("zh", "iPhone 未连接", "自由麦克风", "按住右 Alt 说话")]
     [InlineData("en", "iPhone not connected", "Free mic", "Hold Right Alt to talk")]
     public Task TheMicButtonSaysThatTheIPhoneIsNotConnected(string language, string offline, string free, string hold) => Run(async (host, vm, _) =>
     {
