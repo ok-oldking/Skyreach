@@ -612,8 +612,8 @@ after 30 seconds, 2 minutes and 4 minutes, at most three times for a task. The t
 
 - **Running** shows the agent and account doing the work, the project and the elapsed time. The timer pauses when the task waits for you.
 - **Needs you** shows questions, approvals, drafts, missed schedules and work that needs attention. Status icons and the text explain why. Removing an ended entry leaves any queue pause in place.
-- **Queue** shows the selected project's waiting tasks. Pause or resume the project at the top right. A paused empty queue can still be resumed after its tab disappears.
-- **Completed** shows the same results as the conversation. Use × to the left of the ring to dismiss one or **Clear finished** to dismiss the listed results. The conversations remain available.
+- **Queue** shows the selected project's waiting tasks. Pause or resume the project in the selected **Queue** tab. The tab stays available while an empty project queue is paused.
+- **Completed** shows the same results as the conversation. Use × to the left of the ring to dismiss one or **Clear finished** in the selected tab to dismiss the listed results. The conversations remain available.
 
 What a task left open closes by itself once it is settled, also when that happens in another chat: when a task that goes on with it is done, when a later task of the same project names it with the evidence that it checked,
 or when a public GitHub run, pull request or release that the task waited for is there. The chat can also close it after a check, or when you say that it is done. If only a part is settled, or nobody checked it, it stays open.

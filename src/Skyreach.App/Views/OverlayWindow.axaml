@@ -1306,7 +1306,7 @@
         <ScrollViewer x:Name="TaskArea" Classes="part" Classes.full="{Binding IsExpanded}" IsVisible="{Binding ShowTasks}">
         <c:ShrinkStack x:Name="TaskList" Classes.full="{Binding IsExpanded}" Spacing="4" IsVisible="{Binding ShowTasks}">
           <Grid x:Name="TaskHeader" ColumnDefinitions="*,Auto" ColumnSpacing="4" IsVisible="{Binding IsExpanded}">
-          <UniformGrid x:Name="TaskTabs" Rows="1" IsVisible="{Binding ShowTaskTabs}">
+          <c:TaskTabStrip x:Name="TaskTabs" IsVisible="{Binding ShowTaskTabs}">
             <Button IsVisible="{Binding !!RunningCount}" Classes="taskTab" Classes.selected="{Binding IsRunningTab}" Command="{Binding SelectTabCommand}"
                     CommandParameter="{x:Static vm:TaskTab.Running}" AutomationProperties.Name="{Binding RunningTitle}">
               <Viewbox StretchDirection="DownOnly"><TextBlock Text="{Binding RunningTitle}" FontFeatures="tnum" /></Viewbox>
@@ -1315,42 +1315,57 @@
                     CommandParameter="{x:Static vm:TaskTab.NeedsYou}" AutomationProperties.Name="{Binding NeedsTitle}">
               <Viewbox StretchDirection="DownOnly"><TextBlock Text="{Binding NeedsTitle}" FontFeatures="tnum" /></Viewbox>
             </Button>
-            <Button IsVisible="{Binding !!QueueCount}" Classes="taskTab" Classes.selected="{Binding IsQueueTab}" Command="{Binding SelectTabCommand}"
-                    CommandParameter="{x:Static vm:TaskTab.Queue}" AutomationProperties.Name="{Binding QueueTitle}">
-              <Viewbox StretchDirection="DownOnly"><TextBlock Text="{Binding QueueTitle}" FontFeatures="tnum" /></Viewbox>
-            </Button>
-            <Button IsVisible="{Binding !!CompletedCount}" Classes="taskTab" Classes.selected="{Binding IsCompletedTab}" Command="{Binding SelectTabCommand}"
-                    CommandParameter="{x:Static vm:TaskTab.Completed}" AutomationProperties.Name="{Binding CompletedTitle}">
-              <Viewbox StretchDirection="DownOnly"><TextBlock Text="{Binding CompletedTitle}" FontFeatures="tnum" /></Viewbox>
-            </Button>
-          </UniformGrid>
-          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
-            <Button x:Name="QueueAction" Classes="icon taskAction" IsVisible="{Binding ShowQueueAction}" Command="{Binding ToggleQueueCommand}"
-                    ToolTip.Tip="{Binding QueueAction}" AutomationProperties.Name="{Binding QueueAction}">
-              <StackPanel Orientation="Horizontal" Spacing="4">
-              <Panel>
-                <PathIcon IsVisible="{Binding !QueueHeld}" Data="M2 2h4v12H2z M10 2h4v12h-4z" />
-                <PathIcon IsVisible="{Binding QueueHeld}" Data="M3 1L15 8 3 15Z" />
-              </Panel>
-                <TextBlock Classes="actionLabel" Text="{Binding QueueAction}" FontSize="12" VerticalAlignment="Center" />
+            <Grid x:Name="QueueTab" ColumnDefinitions="*,Auto" IsVisible="{Binding HasQueueTab}">
+              <Border Grid.ColumnSpan="2" CornerRadius="8" Background="{StaticResource SurfaceHoverBrush}" IsVisible="{Binding ShowQueueStrip}" />
+              <Button Classes="taskTab" Classes.selected="{Binding IsQueueTab}" Command="{Binding SelectTabCommand}"
+                      CommandParameter="{x:Static vm:TaskTab.Queue}" AutomationProperties.Name="{Binding QueueTitle}">
+                <Viewbox StretchDirection="DownOnly"><TextBlock Text="{Binding QueueTitle}" FontFeatures="tnum" /></Viewbox>
+              </Button>
+              <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button x:Name="QueueAction" Classes="icon taskAction" IsVisible="{Binding ShowQueueAction}" Command="{Binding ToggleQueueCommand}"
+                        ToolTip.Tip="{Binding QueueAction}" AutomationProperties.Name="{Binding QueueAction}">
+                  <StackPanel Orientation="Horizontal" Spacing="4">
+                    <Panel>
+                      <PathIcon IsVisible="{Binding !QueueHeld}" Data="M2 2h4v12H2z M10 2h4v12h-4z" />
+                      <PathIcon IsVisible="{Binding QueueHeld}" Data="M3 1L15 8 3 15Z" />
+                    </Panel>
+                    <TextBlock Classes="actionLabel" Text="{Binding QueueAction}" FontSize="12" VerticalAlignment="Center" />
+                  </StackPanel>
+                </Button>
+                <Button Classes="icon taskAction" x:Name="EmptyQueueAction" IsVisible="{Binding ShowEmptyQueues}" Click="OnEmptyQueues"
+                        ToolTip.Tip="{l:Tr 'Resume empty queue'}" AutomationProperties.Name="{l:Tr 'Resume empty queue'}">
+                  <StackPanel Orientation="Horizontal" Spacing="4">
+                    <PathIcon Data="M2 2L12 8 2 14Z M14 2h2v12h-2z" />
+                    <Panel IsVisible="{Binding !ShowQueueAction}">
+                      <TextBlock Classes="actionLabel" Text="{l:Tr 'Resume queue'}" FontSize="12" VerticalAlignment="Center" />
+                    </Panel>
+                  </StackPanel>
+                </Button>
               </StackPanel>
-            </Button>
-            <Button Classes="icon" x:Name="EmptyQueueAction" IsVisible="{Binding ShowEmptyQueues}" Click="OnEmptyQueues"
-                    ToolTip.Tip="{l:Tr 'Resume empty queue'}" AutomationProperties.Name="{l:Tr 'Resume empty queue'}">
-              <PathIcon Data="M2 2L12 8 2 14Z M14 2h2v12h-2z" />
-            </Button>
+            </Grid>
+            <Grid x:Name="CompletedTab" ColumnDefinitions="*,Auto" IsVisible="{Binding !!CompletedCount}">
+              <Border Grid.ColumnSpan="2" CornerRadius="8" Background="{StaticResource SurfaceHoverBrush}" IsVisible="{Binding CanClearTasks}" />
+              <Button Classes="taskTab" Classes.selected="{Binding IsCompletedTab}" Command="{Binding SelectTabCommand}"
+                      CommandParameter="{x:Static vm:TaskTab.Completed}" AutomationProperties.Name="{Binding CompletedTitle}">
+                <Viewbox StretchDirection="DownOnly"><TextBlock Text="{Binding CompletedTitle}" FontFeatures="tnum" /></Viewbox>
+              </Button>
+              <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button x:Name="ClearFinished" Classes="icon taskAction" IsVisible="{Binding CanClearTasks}" Command="{Binding ClearTasksCommand}"
+                        ToolTip.Tip="{l:Tr 'Clear finished'}" AutomationProperties.Name="{l:Tr 'Clear finished'}">
+                  <StackPanel Orientation="Horizontal" Spacing="4">
+                    <PathIcon Data="M1 2h14v2H1z M1 7h9v2H1z M1 12h6v2H1z M8 12l1.4 -1.4 2 2 4 -4 1.4 1.4 -5.4 5.4z" />
+                    <TextBlock Classes="actionLabel" Text="{l:Tr 'Clear finished'}" FontSize="12" VerticalAlignment="Center" />
+                  </StackPanel>
+                </Button>
+              </StackPanel>
+            </Grid>
+          </c:TaskTabStrip>
+          <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
             <Button x:Name="ClearProblems" Classes="icon taskAction" IsVisible="{Binding CanClearProblems}" AutomationProperties.Name="{l:Tr 'Remove ended'}"
                     ToolTip.Tip="{l:Tr 'Remove the ended ones from the list. Their chats stay.'}" Command="{Binding ClearProblemsCommand}">
               <StackPanel Orientation="Horizontal" Spacing="4">
               <PathIcon Data="M1 2h14v2H1z M1 7h9v2H1z M1 12h6v2H1z M9 12l1.4 -1.4 2 2 2 -2 1.4 1.4 -3.4 3.4z" />
                 <TextBlock Classes="actionLabel" Text="{l:Tr 'Remove ended'}" FontSize="12" VerticalAlignment="Center" />
-              </StackPanel>
-            </Button>
-            <Button x:Name="ClearFinished" Classes="icon taskAction" IsVisible="{Binding CanClearTasks}" Command="{Binding ClearTasksCommand}"
-                    ToolTip.Tip="{l:Tr 'Clear finished'}" AutomationProperties.Name="{l:Tr 'Clear finished'}">
-              <StackPanel Orientation="Horizontal" Spacing="4">
-              <PathIcon Data="M1 2h14v2H1z M1 7h9v2H1z M1 12h6v2H1z M8 12l1.4 -1.4 2 2 4 -4 1.4 1.4 -5.4 5.4z" />
-                <TextBlock Classes="actionLabel" Text="{l:Tr 'Clear finished'}" FontSize="12" VerticalAlignment="Center" />
               </StackPanel>
             </Button>
           </StackPanel>

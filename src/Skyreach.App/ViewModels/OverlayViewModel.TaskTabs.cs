@@ -32,6 +32,7 @@ public sealed partial class OverlayViewModel
     [ObservableProperty] private bool _canClearProblems;
     [ObservableProperty] private bool _emptyTab;
     [ObservableProperty] private bool _showTaskTabs;
+    [ObservableProperty] private bool _hasQueueTab;
     [ObservableProperty] private bool _showProjects;
     [ObservableProperty] private bool _showEmptyQueues;
     [ObservableProperty] private bool _showQueueStrip;
@@ -89,6 +90,7 @@ public sealed partial class OverlayViewModel
         RunningCount = ActiveTasks.Count(t => t.Tab == TaskTab.Running);
         NeedsCount = ActiveTasks.Count(t => t.Tab == TaskTab.NeedsYou);
         QueueCount = queued.Count;
+        HasQueueTab = QueueCount > 0 || EmptyQueues.Count > 0;
         CompletedCount = EndedTasks.Count;
         RunningTitle = $"{T("Running")} {RunningCount}";
         NeedsTitle = $"{T("Needs you")} {NeedsCount}";
@@ -144,21 +146,20 @@ public sealed partial class OverlayViewModel
     {
         TaskTab.Running => RunningCount > 0,
         TaskTab.NeedsYou => NeedsCount > 0,
-        TaskTab.Queue => QueueCount > 0,
+        TaskTab.Queue => HasQueueTab,
         _ => CompletedCount > 0
     };
 
     private void UpdateVisibleTasks()
     {
-        if (HasTasks && !HasRows(SelectedTab))
+        if ((HasTasks || HasQueueTab) && !HasRows(SelectedTab))
         {
             SelectedTab = Enum.GetValues<TaskTab>().First(HasRows);
             return;
         }
         var selection = QueueProjects.FirstOrDefault(p => p.Selected);
-        ShowTaskTabs = IsExpanded && HasTasks;
-        // A manual pause can outlast the last row. Leave Resume outside the hidden tab.
-        ShowEmptyQueues = IsExpanded && (IsQueueTab || QueueCount == 0) && EmptyQueues.Count > 0;
+        ShowTaskTabs = IsExpanded && (HasTasks || HasQueueTab);
+        ShowEmptyQueues = IsExpanded && IsQueueTab && EmptyQueues.Count > 0;
         ShowProjects = IsExpanded && IsQueueTab && selection != null;
         ShowQueueStrip = ShowEmptyQueues || ShowProjects;
         ShowQueueAction = ShowProjects && selection?.CanPause == true;

@@ -302,7 +302,7 @@ public partial class CompanionOverlayTests
             Assert.Equal(cap, TaskRows.Cap(height));
             Assert.True(Math.Abs(list.Extent.Height * cap / 10 - list.Viewport.Height) <= 1,
                 $"{height}: {cap} rows, extent {list.Extent}, viewport {list.Viewport}, tasks {Part(s, "TaskArea")}, chat {Part(s, "Conversation")}, composer {Part(s, "Composer")}");
-            var tab = Assert.Single(tabs.Children.Cast<Button>(), b => b.IsEffectivelyVisible);
+            var tab = Assert.Single(tabs.GetVisualDescendants().OfType<Button>(), b => b.IsEffectivelyVisible && b.Classes.Contains("taskTab"));
             Assert.True(tab.Bounds.Width > 60 && tab.Bounds.Right <= tabs.Bounds.Width + 0.5);
             Assert.Equal("Running 10", Avalonia.Automation.AutomationProperties.GetName(tab));
             AllIsReachable(s, height.ToString());

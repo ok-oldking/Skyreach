@@ -44,6 +44,32 @@ public sealed class TaskRows : ScrollViewer
     }
 }
 
+/// <summary>Each tab gets its label and action width first. Share the remaining space,
+/// shrinking only the labels (inside their Viewboxes) if the strip is crowded.</summary>
+public sealed class TaskTabStrip : Panel
+{
+    protected override Size MeasureOverride(Size availableSize)
+    {
+        foreach (var child in Children) child.Measure(availableSize.WithWidth(double.PositiveInfinity));
+        return new Size(Math.Min(availableSize.Width, Children.Sum(c => c.DesiredSize.Width)), Children.Max(c => c.DesiredSize.Height));
+    }
+
+    protected override Size ArrangeOverride(Size finalSize)
+    {
+        var tabs = Children.Where(c => c.IsVisible).ToArray();
+        if (tabs.Length == 0) return finalSize;
+        var extra = (finalSize.Width - tabs.Sum(c => c.DesiredSize.Width)) / tabs.Length;
+        double left = 0;
+        foreach (var tab in tabs)
+        {
+            var width = Math.Max(0, tab.DesiredSize.Width + extra);
+            tab.Arrange(new Rect(left, 0, width, finalSize.Height));
+            left += width;
+        }
+        return finalSize;
+    }
+}
+
 /// <summary>Lay out the second line at its natural width, trimming long names before the
 /// clock and leaving room for a blocker. The clock follows the text even on wide cards.</summary>
 public sealed class TaskCardLine : Panel

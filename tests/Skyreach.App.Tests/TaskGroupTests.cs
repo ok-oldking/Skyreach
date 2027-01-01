@@ -171,14 +171,14 @@ public partial class CompanionOverlayTests
             {
                 vm.ShowTaskList(rows, Now);
                 await Drawn();
-                var tabs = strip.Children.OfType<Button>().Where(b => b.IsEffectivelyVisible).ToArray();
+                var tabs = strip.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible && b.Classes.Contains("taskTab")).ToArray();
                 Assert.Equal(titles, tabs.Select(b => Avalonia.Automation.AutomationProperties.GetName(b)));
                 Assert.Equal(selected, tabs.SingleOrDefault(b => b.Classes.Contains("selected"))?.CommandParameter);
                 Assert.Equal(selected != null, strip.IsEffectivelyVisible);
                 if (selected != null)
                 {
                     Assert.NotEmpty(vm.VisibleTasks);
-                    Assert.InRange(tabs.Sum(t => t.Bounds.Width), strip.Bounds.Width - 2, strip.Bounds.Width + 2);
+                    Assert.InRange(strip.Children.Where(c => c.IsVisible).Sum(t => t.Bounds.Width), strip.Bounds.Width - 2, strip.Bounds.Width + 2);
                 }
                 else Assert.Empty(vm.VisibleTasks);
                 Picture(window, "tabs-" + name);
@@ -340,7 +340,7 @@ public partial class CompanionOverlayTests
             vm.SelectedTab = TaskTab.Completed;
             await Drawn();
             Assert.True(Assert.Single(vm.VisibleTasks).IsDone);
-            var tabs = window.FindControl<Panel>("TaskTabs")!.Children.OfType<Button>().ToArray();
+            var tabs = window.FindControl<Panel>("TaskTabs")!.GetVisualDescendants().OfType<Button>().Where(b => b.Classes.Contains("taskTab")).ToArray();
             Border Part(Button tab, string name) => tab.GetVisualDescendants().OfType<Border>().Single(b => b.Name == name);
             async Task Hover(Button tab)
             {
@@ -588,11 +588,12 @@ public partial class CompanionOverlayTests
                 Task_("ask", AgentTaskStage.NeedsUser, S("录制演示视频", "Record the demo"), canStop: true, app: "claude") with { AppName = "Claude Code", Attention = S("请收起面板，完成四步，再说“好了”。", "Fold the panel, do the four steps, then say ready.") },
                 Task_("run", AgentTaskStage.Working, S("修复登录页报错，并为会话过期的情况补充测试", "Fix the login page and add tests for an expired session"), canStop: true) with { Step = new("Bash: dotnet test tests/Skyreach.Tests --filter Login", Now.AddMinutes(-7)) },
                 Task_("run2", AgentTaskStage.Working, S("审查 PR", "Review the pull request"), canStop: true, app: "claude@work") with { Project = new string('P', 120), AppName = "Claude Code (work)" },
-                Task_("limit", AgentTaskStage.WaitsForReset, S("重新设计任务展示", "Redesign the task area"), canStop: true, app: "claude") with { AppName = "Claude Code", ResumeAt = Now.AddMinutes(95) },
+                Task_("limit", AgentTaskStage.WaitsForReset, S("重新设计任务展示", "Redesign the task area"), canStop: true, app: "claude") with { ProjectKey = "web", AppName = "Claude Code", ResumeAt = Now.AddMinutes(95) },
                 Task_("next", AgentTaskStage.WaitsForTask, S("准备发布", "Prepare the release"), canStop: true),
                 Task_("bad", AgentTaskStage.Failed, S("统计测试数量", "Count the tests"), problem: "The message was not delivered. stream disconnected before completion", ended: true, canRetry: true),
                 Task_("open", AgentTaskStage.Unresolved, S("更新依赖", "Update the dependencies"), ended: true) with { Attention = S("推送被拒绝", "The push was refused") },
                 Task_("ci", AgentTaskStage.Unresolved, S("发布构建", "Release build"), ended: true) with { Attention = S("构建仍在运行", "The build still runs"), Waiting = true },
+                Task_("ok2", AgentTaskStage.Completed, S("复查", "Review"), ended: true),
                 Task_("ok", AgentTaskStage.Completed, S("整理提交", "Sum up the commits"), ended: true)
             ], Now);
             await Drawn();
@@ -631,6 +632,20 @@ public partial class CompanionOverlayTests
                 await Drawn();
                 window.UpdateLayout(); // On a busy computer the cards of this tab may not be there yet.
                 Assert.True(vm.IsExpanded && list.IsEffectivelyVisible);
+                var strip = window.FindControl<Panel>("TaskTabs")!;
+                foreach (var (page, action) in new[] { (TaskTab.Queue, "QueueAction"), (TaskTab.Completed, "ClearFinished") })
+                {
+                    var button = window.FindControl<Button>(action)!;
+                    Assert.Equal(tab == page, button.IsEffectivelyVisible);
+                    if (page != tab) continue;
+                    var label = strip.GetVisualDescendants().OfType<Button>().Single(b => b.CommandParameter is TaskTab target && target == page);
+                    var group = label.FindAncestorOfType<Grid>()!;
+                    Assert.Contains(group, button.GetVisualAncestors());
+                    Assert.True(label.Bounds.Width > 45 && button.Bounds.Width >= 24);
+                    Assert.True(label.Bounds.Right <= button.TranslatePoint(default, group)!.Value.X);
+                    Assert.InRange(button.TranslatePoint(default, strip)!.Value.X + button.Bounds.Width, 1, strip.Bounds.Width + 1);
+                    Assert.True(button.Focus(NavigationMethod.Tab));
+                }
                 Assert.NotEmpty(vm.VisibleTasks);
                 Assert.All(vm.VisibleTasks, item =>
                 {

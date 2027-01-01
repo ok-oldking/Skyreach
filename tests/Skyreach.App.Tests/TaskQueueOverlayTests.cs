@@ -49,6 +49,24 @@ public partial class CompanionOverlayTests
             Assert.True(agents.SetQueuePaused(b.ProjectKey, true));
             vm.RefreshTasks();
             Assert.Equal(2, vm.EmptyQueues.Count);
+            Assert.True(vm.HasQueueTab && !vm.ShowEmptyQueues);
+            var queue = window.FindControl<Grid>("QueueTab")!;
+            var empty = window.FindControl<Button>("EmptyQueueAction")!;
+            var clear = window.FindControl<Button>("ClearFinished")!;
+            var completed = window.FindControl<Grid>("CompletedTab")!;
+            Button Label(Grid tab) => tab.Children.OfType<Button>().Single();
+            async Task Press(Button target)
+            {
+                Assert.True(target.IsEffectivelyVisible);
+                Click(window, target, new Rect(target.Bounds.Size).Center);
+                await Drawn();
+            }
+            await Drawn();
+            await Press(Label(queue));
+            Assert.True(vm.IsQueueTab && vm.ShowEmptyQueues && empty.IsEffectivelyVisible);
+            Assert.Contains(queue, empty.GetVisualAncestors());
+            Assert.Equal(2, vm.EmptyQueues.Count);
+            vm.SelectedTab = TaskTab.NeedsYou;
             Assert.Empty(vm.QueueProjects);
             Assert.True(await agents.SendDraftAsync(a.Id));
             Assert.True(await agents.SendDraftAsync(b.Id));
@@ -80,15 +98,25 @@ public partial class CompanionOverlayTests
             Assert.True(await agents.StopTaskAsync(a.Id));
             vm.RefreshTasks();
             Assert.Equal("Queue 0", vm.QueueTitle);
-            Assert.True(vm.IsCompletedTab && !vm.ShowProjects && vm.ShowEmptyQueues);
+            Assert.True(vm.IsQueueTab && !vm.ShowProjects && vm.ShowEmptyQueues);
             Assert.Empty(vm.QueueProjects);
             await Drawn();
             Picture(window, "paused-empty");
-            Assert.True(window.FindControl<Button>("EmptyQueueAction")!.IsEffectivelyVisible);
-            vm.ClearTasksCommand.Execute(null);
+            Assert.True(empty.IsEffectivelyVisible && !clear.IsEffectivelyVisible);
+            await Press(Label(completed));
+            Assert.True(vm.IsCompletedTab && !empty.IsEffectivelyVisible && clear.IsEffectivelyVisible);
+            Assert.Contains(completed, clear.GetVisualAncestors());
+            Assert.Equal(2, vm.CompletedCount);
+            Assert.True(Label(queue).Focus(NavigationMethod.Tab));
+            window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+            window.KeyRelease(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
             await Drawn();
-            Assert.False(window.FindControl<Control>("TaskTabs")!.IsEffectivelyVisible);
-            Assert.True(window.FindControl<Button>("EmptyQueueAction")!.IsEffectivelyVisible);
+            Assert.True(vm.IsQueueTab && !clear.IsEffectivelyVisible);
+            Assert.Equal(a.ProjectKey, Assert.Single(vm.EmptyQueues).Value);
+            await Press(Label(completed));
+            await Press(clear);
+            Assert.True(vm.IsQueueTab && vm.ShowTaskTabs && empty.IsEffectivelyVisible);
+            Assert.Equal(0, vm.CompletedCount);
             Picture(window, "paused-no-tabs");
             vm.ResumeEmptyQueueCommand.Execute(a.ProjectKey);
             Assert.False(vm.ShowQueueStrip || vm.ShowTasks);
