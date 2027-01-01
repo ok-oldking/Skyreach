@@ -52,11 +52,9 @@
             <DataTemplate x:DataType="vm:QueuedRequestFields">
               <StackPanel Spacing="4" Margin="0,0,0,8">
                 <Grid ColumnDefinitions="*,Auto">
-                  <TextBlock Text="{l:Tr 'Name'}" />
+                  <TextBlock Text="{l:Tr 'Task request'}" />
                   <TextBlock Grid.Column="1" Text="{Binding Id}" FontSize="11" Opacity="0.75" />
                 </Grid>
-                <TextBox Classes="queuedTitle" Text="{Binding Summary, Mode=TwoWay}" AutomationProperties.Name="{l:Tr 'Name'}" />
-                <TextBlock Text="{l:Tr 'Task request'}" />
                 <TextBox Classes="queuedRequest" Text="{Binding Message, Mode=TwoWay}" AcceptsReturn="True"
                          TextWrapping="Wrap" MinHeight="64" MaxHeight="120" AutomationProperties.Name="{l:Tr 'Task request'}" />
                 <TextBlock Text="{l:Tr 'Acceptance criteria'}" IsVisible="{Binding HasAcceptance}" />
@@ -88,9 +86,9 @@
             <ContentControl.ContentTemplate>
               <DataTemplate x:DataType="vm:AgentModelPicker">
                 <StackPanel Spacing="4">
-                  <Grid RowDefinitions="Auto,Auto" ColumnDefinitions="*,120,Auto" ColumnSpacing="6">
+                  <Grid ColumnDefinitions="3*,2*,Auto" ColumnSpacing="6">
                     <ComboBox Classes="draftModel" DropDownOpened="DraftPickerOpened" HorizontalAlignment="Stretch" ItemsSource="{Binding Models}" SelectedItem="{Binding Model}" AutomationProperties.Name="{Binding ModelLabel}" />
-                    <ComboBox Classes="draftEffort" DropDownOpened="DraftPickerOpened" HorizontalAlignment="Stretch" ItemsSource="{Binding Efforts}" SelectedItem="{Binding Effort}" IsEnabled="{Binding HasEfforts}" AutomationProperties.Name="{Binding EffortLabel}" />
+                    <ComboBox Grid.Column="1" Classes="draftEffort" DropDownOpened="DraftPickerOpened" HorizontalAlignment="Stretch" ItemsSource="{Binding Efforts}" SelectedItem="{Binding Effort}" IsEnabled="{Binding HasEfforts}" AutomationProperties.Name="{Binding EffortLabel}" />
                     <Button Grid.Column="2" Classes="refreshModels" Content="{l:Tr 'Refresh'}" IsEnabled="{Binding !Busy}" Command="{Binding RefreshCommand}" />
                   </Grid>
                   <TextBlock Text="{Binding Status}" IsVisible="{Binding !!Status.Length}" TextWrapping="Wrap" FontSize="12" />
@@ -211,19 +209,29 @@
         <TextBlock Classes="caption error" Text="{Binding MergeError}" IsVisible="{Binding !!MergeError.Length}" TextWrapping="Wrap" />
         <ContentControl HorizontalContentAlignment="Stretch" Classes="draftEditor" IsVisible="{Binding ShowAssignment}" Margin="0,6,4,0">
           <StackPanel Spacing="4" GotFocus="DraftFieldFocused">
-            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
-              <Button Classes="chip editDraft" Content="{l:Tr 'Edit draft'}" IsVisible="{Binding CanEditProposal}" Click="EditDraftRequest" />
-              <ComboBox Grid.Column="1" Classes="draftAgent" HorizontalAlignment="Stretch" IsVisible="{Binding CanChooseAgent}"
-                        Classes.assigned="{Binding SelectedAgent, Converter={x:Static ObjectConverters.IsNotNull}}"
-                        PlaceholderText="{l:Tr 'Change agent or account'}" AutomationProperties.Name="{l:Tr 'Change agent or account'}"
-                        ToolTip.Tip="{l:Tr 'Change agent or account'}" ItemTemplate="{StaticResource AgentAccount}"
-                        ItemsSource="{Binding AgentChoices}" SelectedItem="{Binding SelectedAgent, Mode=OneWay}"
-                        DropDownOpened="DraftPickerOpened" SelectionChanged="DraftAgentSelected" />
-              <Panel Grid.Column="1" IsVisible="{Binding !CanChooseAgent}">
-                <ContentControl Classes="fixedAgent" Content="{Binding SelectedAgent}" ContentTemplate="{StaticResource AgentAccount}"
-                                IsVisible="{Binding SelectedAgent, Converter={x:Static ObjectConverters.IsNotNull}}" />
-              </Panel>
-            </Grid>
+            <ItemsControl ItemsSource="{Binding AgentChoices}" IsVisible="{Binding CanChooseAgent}">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                  <WrapPanel Orientation="Horizontal" ItemSpacing="4" LineSpacing="4" />
+                </ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:AgentOption">
+                  <Button Classes="chip draftAgent" Classes.assigned="{Binding Selected}" Padding="8,4"
+                          AutomationProperties.Name="{Binding Account.Label}" ToolTip.Tip="{Binding Account.Label}"
+                          Command="{Binding $parent[ItemsControl].((vm:TaskItem)DataContext).PickAgentCommand}" CommandParameter="{Binding Account.Value}">
+                    <Grid ColumnDefinitions="14,*" ColumnSpacing="4">
+                      <PathIcon Classes="agentCheck" IsVisible="{Binding Selected}" Data="{StaticResource IconCheck}" Width="14" Height="14" />
+                      <TextBlock Grid.Column="1" Text="{Binding Account.Label}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                    </Grid>
+                  </Button>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <Panel IsVisible="{Binding !CanChooseAgent}">
+              <ContentControl Classes="fixedAgent" Content="{Binding SelectedAgent}" ContentTemplate="{StaticResource AgentAccount}"
+                              IsVisible="{Binding SelectedAgent, Converter={x:Static ObjectConverters.IsNotNull}}" />
+            </Panel>
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4" IsVisible="{Binding EditingAssignment}">
               <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right">
                 <Button Classes="chip cancelAssignment" Content="{l:Tr 'Cancel'}" Click="FinishAssignment" />
@@ -704,40 +712,29 @@
       <Setter Property="Padding" Value="12" />
       <Setter Property="CornerRadius" Value="12" />
     </Style>
-    <Style Selector=".draftEditor ComboBox.draftAgent.assigned[IsVisible=True], .draftEditor ContentControl.fixedAgent">
-      <Setter Property="Background" Value="{DynamicResource ComboBoxItemBackgroundSelected}" />
-      <Setter Property="FontWeight" Value="SemiBold" />
-    </Style>
     <Style Selector=".draftEditor ContentControl.fixedAgent">
       <Setter Property="Padding" Value="10,5" />
       <Setter Property="CornerRadius" Value="4" />
-    </Style>
-    <Style Selector="ComboBoxItem:not(:selected) PathIcon.agentCheck">
-      <Setter Property="IsVisible" Value="False" />
     </Style>
     <Style Selector=".draftEditor TextBox">
       <Setter Property="Background" Value="{DynamicResource ComboBoxBackground}" />
       <Setter Property="Foreground" Value="{DynamicResource ComboBoxForeground}" />
       <Setter Property="CaretBrush" Value="{DynamicResource ComboBoxForeground}" />
     </Style>
-    <Style Selector=".draftEditor ComboBox.draftModel">
-      <Setter Property="Grid.ColumnSpan" Value="3" />
-      <Setter Property="Margin" Value="0,0,0,6" />
-    </Style>
-    <Style Selector=".draftEditor ComboBox.draftEffort">
-      <Setter Property="Grid.ColumnSpan" Value="2" />
-      <Setter Property="Grid.Row" Value="1" />
-    </Style>
-    <Style Selector=".draftEditor Button.refreshModels">
-      <Setter Property="Grid.Row" Value="1" />
-    </Style>
     <Style Selector=".draftEditor Button.chip, .draftEditor Button.refreshModels">
       <Setter Property="Background" Value="{DynamicResource ComboBoxBackground}" />
       <Setter Property="Foreground" Value="{DynamicResource ComboBoxForeground}" />
     </Style>
+    <Style Selector=".draftEditor Button.draftAgent.assigned, .draftEditor ContentControl.fixedAgent">
+      <Setter Property="Background" Value="{DynamicResource ComboBoxItemBackgroundSelected}" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
     <Style Selector=".draftEditor Button:pointerover /template/ ContentPresenter">
       <Setter Property="Background" Value="{DynamicResource ComboBoxBackgroundPointerOver}" />
       <Setter Property="Foreground" Value="{DynamicResource ComboBoxForeground}" />
+    </Style>
+    <Style Selector=".draftEditor Button.draftAgent.assigned:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource ComboBoxItemBackgroundSelectedPointerOver}" />
     </Style>
     <Style Selector="Border.task.compact">
       <Setter Property="Background" Value="#14FFFFFF" />

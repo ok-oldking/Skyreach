@@ -10,19 +10,10 @@ namespace Skyreach.App.Views;
 public partial class OverlayWindow
 {
 
-    private void EditDraftRequest(object? sender, RoutedEventArgs e)
-    {
-        if (sender is not Button { DataContext: TaskItem row } button) return;
-        _host.Agents.ReviewDraft(row.Id);
-        var request = button.GetVisualAncestors().OfType<ContentControl>().FirstOrDefault(c => c.Classes.Contains("draftEditor"))?
-            .GetVisualDescendants().OfType<TextBox>().FirstOrDefault(b => b.Classes.Contains("queuedRequest"));
-        request?.Focus();
-        request?.BringIntoView();
-    }
-
     private void DraftFieldFocused(object? sender, RoutedEventArgs e)
     {
-        if (sender is Control { DataContext: TaskItem row } && e.Source is TextBox or ComboBox)
+        if (sender is Control { DataContext: TaskItem row } && row.CanSend &&
+            (e.Source is TextBox or ComboBox || e.Source is Button button && button.Classes.Contains("draftAgent")))
             _host.Agents.ReviewDraft(row.Id);
     }
 
@@ -32,18 +23,6 @@ public partial class OverlayWindow
             .FirstOrDefault(c => c.Classes.Contains("draftEditor"))?.DataContext is TaskItem row)
             _host.Agents.ReviewDraft(row.Id);
     }
-
-    private void DraftAgentSelected(object? sender, SelectionChangedEventArgs e)
-    {
-        if (sender is not ComboBox { DataContext: TaskItem row, SelectedItem: Choice choice } box) return;
-        // The binding also selects the default on first render and on snapshot refresh.
-        if (!row.CanChooseAgent || choice.Value == row.SelectedAgent?.Value) return;
-        row.PickAgentCommand.Execute(choice.Value);
-        // A rejected change must leave the actual account selected.
-        if (box.DataContext == row && box.SelectedItem != row.SelectedAgent)
-            box.SetCurrentValue(ComboBox.SelectedItemProperty, row.SelectedAgent);
-    }
-
 
     private void EditAssignment(object? sender, RoutedEventArgs e)
     {

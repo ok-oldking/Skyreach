@@ -52,6 +52,12 @@ public sealed partial class QueueEditor(AgentTasks agents, string id, QueuedRequ
     }
 }
 
+public sealed partial class AgentOption(Choice account) : ObservableObject
+{
+    public Choice Account { get; } = account;
+    [ObservableProperty] private bool _selected;
+}
+
 /// <summary>One line of the task list. It is updated in place, so a button does not change under the mouse.</summary>
 public sealed partial class TaskItem(string id) : ObservableObject
 {
@@ -59,7 +65,7 @@ public sealed partial class TaskItem(string id) : ObservableObject
     public string Id { get; internal set; } = id;
     [ObservableProperty] private bool _canChooseAgent;
     [ObservableProperty] private string _agentNotice = "";
-    [ObservableProperty] private IReadOnlyList<Choice> _agentChoices = [];
+    [ObservableProperty] private IReadOnlyList<AgentOption> _agentChoices = [];
     [ObservableProperty, NotifyPropertyChangedFor(nameof(InlineMetadata), nameof(InlineFields), nameof(InlineTime), nameof(CardNote))]
     private Choice? _selectedAgent;
     [ObservableProperty] private AgentModelPicker? _draftPicker;
@@ -86,8 +92,17 @@ public sealed partial class TaskItem(string id) : ObservableObject
             options = [new(draft.App, draft.AppName), .. options.Where(c => c.Value != draft.App)];
         AgentNotice = string.Join("\n", choices.Where(a => a.Reason.Length > 0)
             .Select(a => $"{a.Name} · {a.Reason}").Prepend(targets?.Note ?? "").Where(s => s.Length > 0));
-        if (!AgentChoices.SequenceEqual(options)) AgentChoices = options;
-        SelectedAgent = AgentChoices.FirstOrDefault(c => c.Value == draft?.App);
+        // Switching changes which account comes first in the snapshot. Keep the buttons
+        // in place, including keyboard focus, while the set of accounts stays the same.
+        if (AgentChoices.Count != options.Length || AgentChoices.Any(c => !options.Contains(c.Account)))
+            AgentChoices = options.Select(c => new AgentOption(c)).ToArray();
+        MarkAgent(draft?.App);
+    }
+
+    private void MarkAgent(string? app)
+    {
+        foreach (var option in AgentChoices) option.Selected = option.Account.Value == app;
+        SelectedAgent = AgentChoices.FirstOrDefault(c => c.Selected)?.Account;
     }
 
     internal void BeginAssignment(AgentTasks agents)
@@ -102,11 +117,11 @@ public sealed partial class TaskItem(string id) : ObservableObject
 
     internal void SelectAssignment(AgentTasks agents, string app, bool picked = true)
     {
-        if (_original is not { } original || app != original.App && !AgentChoices.Any(c => c.Value == app)) return;
+        if (_original is not { } original || app != original.App && !AgentChoices.Any(c => c.Account.Value == app)) return;
         _picked = picked;
         if (picked && _selected == app) return;
         _selected = app;
-        SelectedAgent = AgentChoices.FirstOrDefault(c => c.Value == app);
+        MarkAgent(app);
         var initial = app == original.App ? original.Effective : agents.Choice(app);
         var current = initial;
         var basis = app == original.App ? original.Overrides : new ModelChoice();
@@ -163,7 +178,12 @@ public sealed partial class TaskItem(string id) : ObservableObject
         _ = DraftPicker.LoadAsync();
     }
     internal Action<string>? ChooseAgent;
-    [RelayCommand] private void PickAgent(string app) => ChooseAgent?.Invoke(app);
+    [RelayCommand]
+    private void PickAgent(string app)
+    {
+        if (CanChooseAgent && app != SelectedAgent?.Value && AgentChoices.Any(c => c.Account.Value == app))
+            ChooseAgent?.Invoke(app);
+    }
     internal string App = "", AppName = "", ChatId = "";
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(Tip))] private string _summary = "";
     /// <summary>The two parts of <see cref="State"/>: how it goes, which stands out, and the rest.</summary>

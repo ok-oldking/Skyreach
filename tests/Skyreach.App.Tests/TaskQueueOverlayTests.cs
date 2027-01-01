@@ -320,8 +320,8 @@ public partial class CompanionOverlayTests
                 Assert.Contains(actions, b => b.Command == vm.SendDraftCommand);
                 Assert.Contains(actions, b => b.Command == vm.StopTaskCommand);
                 Assert.DoesNotContain(actions, b => b.Content as string == "Edit");
-                Assert.Single(actions, b => b.Classes.Contains("editDraft"));
-                Assert.Single(card.GetVisualDescendants().OfType<ComboBox>(), b => b.IsEffectivelyVisible && b.Classes.Contains("draftAgent"));
+                Assert.DoesNotContain(actions, b => b.Classes.Contains("editDraft"));
+                Assert.Single(actions, b => b.Classes.Contains("draftAgent") && b.Classes.Contains("assigned"));
                 Assert.Single(card.GetVisualDescendants().OfType<TextBox>(), b => b.IsEffectivelyVisible && b.Classes.Contains("queuedRequest"));
             }
             Picture(window, "busy-drafts");

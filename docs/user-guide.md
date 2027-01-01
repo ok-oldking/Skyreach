@@ -813,10 +813,10 @@ unless you name another folder.
   only you send what was still waiting. A rule about this in the shared AGENTS.md has no effect, so an update removes such rules there once and keeps the old file beside it as
   `agents-before-dispatch-rules.md`. The countdown starts when the reply has been read aloud. It pauses while you speak and until your message has been handled,
   so you can still change or cancel the task. **Send now** and **Cancel** always work.
-- **Edit a draft in Needs you.** Choose **Edit draft** to focus the request. Editing or opening a picker stops the
+- **Edit a draft in Needs you.** Edit the request and acceptance criteria directly on the card. Editing or choosing an agent stops the
   countdown for that draft and leaves it waiting for **Send**. **Save** keeps your edits without sending. **Discard edits**
   restores the saved text. **Cancel** removes the whole draft.
-  **Change agent or account** also works for ordinary follow-ups. Switching from an existing chat starts a new session
+  The checked account is selected. Choose another directly on the card, including for ordinary follow-ups. Switching from an existing chat starts a new session
   in the same project with the draft and task requirements. Add any context it needs to the request. The previous chat
   history stays private. Check the new target's model and thinking level before sending. The card explains when the task
   must stay with its original target.
