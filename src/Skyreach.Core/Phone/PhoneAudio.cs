@@ -3,11 +3,12 @@ using Concentus;
 using Concentus.Enums;
 using Skyreach.Core.Diagnostics;
 using Skyreach.Core.Platform;
+using Skyreach.Core.Voice;
 
 namespace Skyreach.Core.Phone;
 
 /// <summary>The microphone of a phone. It only hears something while the phone sends sound, which the user of the phone decides.</summary>
-internal sealed class PhoneMicrophone : IMicrophone
+internal sealed class PhoneMicrophone(Func<Action<float[]>, IPhoneVoice>? createVoice = null) : IMicrophone
 {
     private const int Rate = 16_000;
     /// <summary>Sound can arrive just before the message that starts the recording.</summary>
@@ -19,7 +20,10 @@ internal sealed class PhoneMicrophone : IMicrophone
     private int _earlySamples;
     private Recording? _recording;
     private Listener? _listener;
-    internal volatile bool ProcessingActive;
+    private IPhoneVoice? _voice;
+
+    /// <summary>A recording ended and will be used: its samples, and whether there was any sound. On the thread that ends it.</summary>
+    internal event Action<int, bool>? Recorded;
 
     // Only frames from this connection ever enter the detector.
     public IMicrophoneStream Listen(string deviceName, Action<float[]> samples, Action<bool> lost)
@@ -37,8 +41,24 @@ internal sealed class PhoneMicrophone : IMicrophone
     private sealed class Listener(PhoneMicrophone owner, Action<float[]> samples) : IMicrophoneStream
     {
         public MicrophoneDevice Device { get; } = new("phone", "Phone");
-        public bool MayCancelEcho => true;
-        public bool CancelsEcho => owner.ProcessingActive;
+        public bool CancelsEcho
+        {
+            get { lock (owner._gate) return owner._listener == this && owner._voice?.CancelsEcho == true; }
+        }
+        public string? Route
+        {
+            get { lock (owner._gate) return owner._listener == this ? owner._voice?.Route : null; }
+        }
+        public string? EchoDiagnostics
+        {
+            get { lock (owner._gate) return owner._listener == this ? owner._voice?.EchoDiagnostics : null; }
+        }
+        public bool SpeakersOnly { get { lock (owner._gate) return owner._listener == this && owner._voice?.SpeakersOnly == true; } }
+
+        public Func<SpeakerCheck>? Recheck(double seconds)
+        {
+            lock (owner._gate) return owner._listener == this ? owner._voice?.Recheck(seconds) : null;
+        }
         public void Feed(float[] block) => samples(block);
         public void Dispose()
         {
@@ -46,16 +66,24 @@ internal sealed class PhoneMicrophone : IMicrophone
         }
     }
 
-    public void Feed(float[] samples)
+    public void Feed(DecodedAudio block)
     {
+        if (block.Samples.Length == 0) return;
         lock (_gate)
         {
-            if (_recording is { } recording) { recording.Add(samples); return; }
-            if (_listener != null) { _listener.Feed(samples); return; }
-            _early.Enqueue(samples);
-            _earlySamples += samples.Length;
-            while (_earlySamples - _early.Peek().Length >= Before) _earlySamples -= _early.Dequeue().Length;
+            if (createVoice == null) Deliver(block.Samples);
+            else (_voice ??= createVoice(Deliver)).Add(block);
         }
+    }
+
+    // Called synchronously under _gate. Pre-roll, dictation and VAD all see the same processed signal.
+    private void Deliver(float[] samples)
+    {
+        if (_recording is { } recording) { recording.Add(samples); return; }
+        if (_listener != null) { _listener.Feed(samples); return; }
+        _early.Enqueue(samples);
+        _earlySamples += samples.Length;
+        while (_earlySamples - _early.Peek().Length >= Before) _earlySamples -= _early.Dequeue().Length;
     }
 
     /// <summary>What came before belongs to something else.</summary>
@@ -63,7 +91,8 @@ internal sealed class PhoneMicrophone : IMicrophone
     {
         lock (_gate)
         {
-            ProcessingActive = false;
+            _voice?.Dispose();
+            _voice = null;
             _listener = null;
             _recording = null;
             _early.Clear();
@@ -112,8 +141,12 @@ internal sealed class PhoneMicrophone : IMicrophone
         {
             lock (owner._gate)
             {
-                if (owner._recording == this) owner._recording = null;
-                Log.Info($"Phone audio: recording samples={_count} nonzero={Peak > 0}");
+                if (owner._recording == this)
+                {
+                    owner._voice?.Finish();
+                    owner._recording = null;
+                    owner.Recorded?.Invoke(_count, Peak > 0);
+                }
                 var all = new float[_count];
                 var at = 0;
                 foreach (var part in _parts) { part.CopyTo(all, at); at += part.Length; }
@@ -127,6 +160,17 @@ internal sealed class PhoneMicrophone : IMicrophone
                 if (owner._recording == this) owner._recording = null;
         }
     }
+}
+
+internal interface IPhoneVoice : IDisposable
+{
+    bool CancelsEcho { get; }
+    string? Route => null;
+    string? EchoDiagnostics => null;
+    bool SpeakersOnly => false;
+    Func<SpeakerCheck>? Recheck(double seconds) => null;
+    void Add(DecodedAudio block);
+    void Finish();
 }
 
 /// <summary>Plays on a phone instead of on this PC: Opus packets of 20 ms, sent as fast as they are heard.</summary>
@@ -160,18 +204,39 @@ internal sealed class PhoneAudioOutput : IAudioOutput, IDisposable
         }
     }
 
+    // Keep the same capture session and reader when moving TTS to the PC.
+    private volatile IAudioOutput? _local;
+    internal IAudioOutput? Local
+    {
+        get => _local;
+        set
+        {
+            if (_local == value) return;
+            if (_local != null) _local.Paused = false;
+            _local = value;
+            if (value != null) value.Paused = _paused;
+        }
+    }
     private volatile bool _paused;
-    public bool Paused { get => _paused; set { _paused = value; if (!value) Wake(); } }
-    private long _audibleUntil;
-    public bool IsAudible => Environment.TickCount64 < Interlocked.Read(ref _audibleUntil);
+    public bool Paused
+    {
+        get => _paused;
+        set
+        {
+            _paused = value;
+            if (_local is { } local) local.Paused = value;
+            if (!value) Wake();
+        }
+    }
     private volatile Reference? _reference;
+    // Separate from FreeMic's echo monitor. The 48 kHz frame is reused after this call.
+    internal event Action<long, float[]>? Rendered;
 
-    public IOutputMonitor Monitor(Action<float[]> played) => _reference = new Reference(this, played);
+    public IDisposable? Monitor(Action<float[]> played) => _local is { } local ? local.Monitor(played) : _reference = new Reference(this, played);
 
     // The actual mixed signal sent to this phone, never the speakers of this PC.
-    private sealed class Reference(PhoneAudioOutput owner, Action<float[]> played) : IOutputMonitor
+    private sealed class Reference(PhoneAudioOutput owner, Action<float[]> played) : IDisposable
     {
-        public bool Ready => owner._reference == this;
         public void Feed(float[] frame)
         {
             var reference = new float[Frame / 3];
@@ -184,6 +249,7 @@ internal sealed class PhoneAudioOutput : IAudioOutput, IDisposable
 
     public IAudioStream Open(int sampleRate)
     {
+        if (_local is { } local) return local.Open(sampleRate);
         var stream = new Stream(this, sampleRate);
         lock (_gate) _streams.Add(stream);
         return stream;
@@ -202,6 +268,7 @@ internal sealed class PhoneAudioOutput : IAudioOutput, IDisposable
             using var encoder = OpusCodecFactory.CreateEncoder(Rate, 1, OpusApplication.OPUS_APPLICATION_AUDIO);
             (encoder.Bitrate, encoder.UseInbandFEC, encoder.PacketLossPercent) = (40_000, true, 5);
             var (frame, packet) = (new float[Frame], new byte[1275]);
+            var origin = Stopwatch.GetElapsedTime(0).Ticks;
             var clock = Stopwatch.StartNew();
             long nextSample = 0;
             while (true)
@@ -217,10 +284,13 @@ internal sealed class PhoneAudioOutput : IAudioOutput, IDisposable
                     lock (_gate)
                     {
                         if (_epoch != epoch) break;
-                        _peer?.SendAudio(packet.AsSpan(0, length), unchecked((uint)nextSample), first: sent == 0);
+                        if (_peer is { } peer)
+                        {
+                            peer.SendAudio(packet.AsSpan(0, length), unchecked((uint)nextSample), first: sent == 0);
+                            Rendered?.Invoke(origin + nextSample * TimeSpan.TicksPerSecond / Rate, frame);
+                        }
                     }
                     _reference?.Feed(frame);
-                    Interlocked.Exchange(ref _audibleUntil, Environment.TickCount64 + 100);
                     nextSample += Frame;
                     sent++;
                     var wait = start + TimeSpan.FromMilliseconds(20 * sent) - Lead - clock.Elapsed;

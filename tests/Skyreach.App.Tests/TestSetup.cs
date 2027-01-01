@@ -10,13 +10,17 @@ internal static class TestSetup
     [ModuleInitializer]
     internal static void UseTemporaryConfigFolder()
     {
+        Skyreach.Tests.TestProcesses.Prepare();
         if (!Environment.GetEnvironmentVariables().Keys.Cast<string>().Any(name => name.StartsWith("SKYREACH_TEST_", StringComparison.OrdinalIgnoreCase)))
         {
             AppPaths.ConfigDirectory = Path.Combine(Path.GetTempPath(), "skyreach-app-tests");
+            Skyreach.Core.Chat.InstalledAgents.Hidden = true;
             // Switching agent tasks in a test would switch the user's sidecar.
             Skyreach.Core.Chat.Antigravity.AntigravityStore.LocalFolder = Path.Combine(AppPaths.ConfigDirectory, "no-antigravity");
             Skyreach.Core.Chat.CodexAccounts.Profile = Path.Combine(AppPaths.ConfigDirectory, "no-codex-accounts");
             Skyreach.Core.Chat.CodexAccounts.Reload();
+            Skyreach.Core.Chat.ClaudeAccounts.Profile = Path.Combine(AppPaths.ConfigDirectory, "no-claude-accounts");
+            Skyreach.Core.Chat.ClaudeAccounts.Reload();
         }
     }
 }

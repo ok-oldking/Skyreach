@@ -38,7 +38,7 @@ public partial class CompanionOverlayTests
         public event Action? BackgroundChanged;
         public event Action? BackgroundStopped;
         public event Action<ChatMessage, string>? LateAnswer;
-        public event Action? AnswerRestarted;
+        public event Action<ChatRequest>? AnswerRestarted;
     }
 #pragma warning restore CS0067
 
@@ -121,7 +121,6 @@ public partial class CompanionOverlayTests
         var chat = new BackgroundChat();
         return Run(async (host, vm, _) =>
         {
-            AddTheme();
             vm.IsExpanded = true;
             var window = new Skyreach.App.Views.OverlayWindow(host, vm) { KeepPosition = true };
             window.Show();
@@ -131,7 +130,9 @@ public partial class CompanionOverlayTests
                 {
                     Dispatcher.UIThread.RunJobs();
                     window.UpdateLayout();
-                    return window.FindControl<Button>("StopBackgroundButton")!.IsEffectivelyVisible;
+                    // In the conversation, and nowhere a second time.
+                    Assert.False(window.StopBackgroundButton.IsEffectivelyVisible);
+                    return window.StopBackgroundInChat.IsEffectivelyVisible;
                 }
                 Assert.False(Offers());
                 await BuildAsync(chat, vm);

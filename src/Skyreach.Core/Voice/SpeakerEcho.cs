@@ -29,6 +29,7 @@ public sealed class SpeakerEcho
     private readonly Lock _gate = new();
     private long _heard;
     private long _end;
+    private long _audible = -1;
 
     /// <summary>The microphone delivered this many samples.</summary>
     public void Heard(int samples) { lock (_gate) _heard += samples; }
@@ -43,8 +44,12 @@ public sealed class SpeakerEcho
             for (var i = Math.Max(_end, start - _played.Length); i < start; i++) _played[i % _played.Length] = 0;
             for (var i = 0; i < samples.Length; i++) _played[(start + i) % _played.Length] = samples[i];
             _end = start + samples.Length;
+            if (samples.ContainsAnyExceptInRange(-Audible, Audible)) _audible = _end;
         }
     }
+
+    /// <summary>Whether the speakers played something that can be heard after this sample of the microphone.</summary>
+    public bool PlayedSince(long sample) { lock (_gate) return _audible > sample; }
 
     private float[] PlayedAt(long from, int count)
     {
@@ -56,26 +61,33 @@ public sealed class SpeakerEcho
     }
 
     /// <summary>Whether the sound of the microphone up to this sample is what the speakers played.</summary>
-    public bool Explains(ReadOnlySpan<float> microphone, long end)
+    public bool Explains(ReadOnlySpan<float> microphone, long end) => Match(microphone, end) != null;
+
+    // Similarity only uses audible frames. A good match says nothing about a person
+    // speaking before or after those frames. Return their extent on the microphone clock.
+    internal (int Start, int End)? Match(ReadOnlySpan<float> microphone, long end)
     {
-        if (microphone.Length > Longest) microphone = microphone[^Longest..];
-        return Similarity(microphone, PlayedAt(end - microphone.Length - Late, microphone.Length + Late + Early)) >= Same;
+        var skip = Math.Max(0, microphone.Length - Longest);
+        microphone = microphone[skip..];
+        var played = PlayedAt(end - microphone.Length - Late, microphone.Length + Late + Early);
+        var (score, start, until) = Similarity(microphone, played);
+        return score >= Same ? (skip + start, skip + until) : null;
     }
 
     /// <summary>
     /// How alike the loudness of both rises and falls over time in each band, at the delay that fits best: 1 is the same
     /// sound, near 0 is another one. The played part starts <see cref="Late"/> earlier and ends <see cref="Early"/> later.
     /// </summary>
-    internal static double Similarity(ReadOnlySpan<float> microphone, ReadOnlySpan<float> played)
+    private static (double Score, int Start, int End) Similarity(ReadOnlySpan<float> microphone, ReadOnlySpan<float> played)
     {
         var frames = microphone.Length / Hop;
         var loud = new bool[played.Length / Hop];
         for (var i = 0; i < loud.Length; i++)
             foreach (var sample in played.Slice(i * Hop, Hop)) loud[i] |= Math.Abs(sample) > Audible;
-        if (!loud.Contains(true)) return 0;
+        if (!loud.Contains(true)) return default;
         var heard = Loudness(microphone);
         var source = Loudness(played);
-        var best = 0.0;
+        (double Score, int Start, int End) best = default;
         for (var shift = 0; shift + frames <= loud.Length; shift++)
         {
             var count = 0;
@@ -95,7 +107,12 @@ public sealed class SpeakerEcho
                 var spread = (xx - x * x / count) * (yy - y * y / count);
                 if (spread > 1e-6) sum += (xy - x * y / count) / Math.Sqrt(spread);
             }
-            best = Math.Max(best, sum / Bands.Length);
+            var score = sum / Bands.Length;
+            if (score > best.Score)
+            {
+                var window = loud.AsSpan(shift, frames);
+                best = (score, window.IndexOf(true) * Hop, (window.LastIndexOf(true) + 1) * Hop);
+            }
         }
         return best;
     }

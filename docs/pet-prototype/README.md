@@ -1,6 +1,6 @@
 # Skyreach pet creation plan
 
-Keep creation separate from selection. Skyreach's chat tools already expose `list_settings` with group `general` and `change_settings` with `changes` entries containing `setting` and `value`. The `pet` choice resolves a catalog display name to a directory. An empty path defaults to DeepSeek Whale. See its [artwork notice](../../assets/pets/deepseek-whale/NOTICE.md) for provenance and unresolved redistribution rights. The other controls are `pet_idle_mode` (always, timed, never) and `pet_idle_seconds` (1–3600). These tools do not draw, import or play individual actions. See AppSettingsCatalog, PetCatalog and OverlayViewModel.
+Keep creation separate from selection. Skyreach's chat tools already expose `list_settings` with group `general` and `change_settings` with `changes` entries containing `setting` and `value`. The `pet` choice resolves a catalog display name to a directory. An empty path defaults to [Skyreach](skyreach-navigator/). The app bundles only its manifest and sprite sheet. The other controls are `pet_idle_mode` (always, timed, never) and `pet_idle_seconds` (1–3600). These tools do not draw, import or play individual actions. See AppSettingsCatalog, PetCatalog and OverlayViewModel.
 
 ## Proposed on-demand skill
 

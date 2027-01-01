@@ -110,7 +110,9 @@ internal sealed partial class CliProcess : IDisposable
     private static readonly Lock Starting = new();
 
     /// <summary>
-    /// Skyreach's own token without the administrator's groups and privileges. Windows starts a program with such a token without
+    /// Skyreach's own token without the administrator's groups and privileges. It still counts as a full one, so Windows never elevates what runs with it:
+    /// "runas" reports success and starts the program with the same normal rights. That is on purpose. The user's linked token could elevate, and where UAC asks
+    /// nothing, any command of an agent could then become administrator unseen. <see cref="AdminMcp"/> is the one way up. Windows starts a program with such a token without
     /// the help of another process. The new program waits until Skyreach has checked what it really got.
     /// </summary>
     [SupportedOSPlatform("windows")]
@@ -275,6 +277,19 @@ internal sealed partial class CliProcess : IDisposable
         }
     }
 
+    /// <summary>Whether a process has an administrator's token. Null when there is no such process or Windows does not tell.</summary>
+    internal static unsafe bool? IsElevated(int id)
+    {
+        if (!OperatingSystem.IsWindows()) return null;
+        using var process = OpenProcess(QueryLimited, false, id);
+        if (process.IsInvalid || !OpenProcessToken(process.DangerousGetHandle(), TokenQuery, out var token)) return null;
+        using (token)
+        {
+            int elevated;
+            return GetTokenInformation(token, TokenElevation, &elevated, sizeof(int), out _) ? elevated != 0 : null;
+        }
+    }
+
     internal static string CommandLine(ProcessStartInfo info)
     {
         var line = new StringBuilder().Append('"').Append(info.FileName).Append('"');
@@ -308,6 +323,7 @@ internal sealed partial class CliProcess : IDisposable
     private const int TokenOwner = 4, TokenDefaultDacl = 6, TokenElevation = 20, TokenIntegrityLevel = 25;
     private const uint Suspended = 4, UnicodeEnvironment = 0x400, ExtendedStartup = 0x80000, NoWindow = 0x08000000;
     private const nint HandleList = 0x20002;
+    private const uint QueryLimited = 0x1000;
 
     [StructLayout(LayoutKind.Sequential)] private struct SecurityAttributes { public int Size; public nint Descriptor; public int Inherit; }
     [StructLayout(LayoutKind.Sequential)] private struct ProcessInformation { public nint Process, Thread; public int ProcessId, ThreadId; }
@@ -322,6 +338,7 @@ internal sealed partial class CliProcess : IDisposable
     }
 
     [LibraryImport("kernel32.dll")] private static partial nint GetCurrentProcess();
+    [LibraryImport("kernel32.dll")] private static partial SafeProcessHandle OpenProcess(uint access, [MarshalAs(UnmanagedType.Bool)] bool inherit, int process);
     [LibraryImport("kernel32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool CloseHandle(nint handle);
     [LibraryImport("kernel32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool TerminateProcess(nint process, uint code);
     [LibraryImport("kernel32.dll", SetLastError = true)] private static partial uint ResumeThread(nint thread);

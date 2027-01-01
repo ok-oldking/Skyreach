@@ -40,8 +40,11 @@ public sealed class PhoneMicBufferTests
         buffer.Insert(5, 1920, packet, start + 1410000);
         buffer.Drain(start + 1500000, Read);
         Assert.True(output[8].Voice);
+        Assert.Equal(20, buffer.GapMs);
+        buffer.Drain(start + 1700000, Read);
+        Assert.Equal(20, buffer.GapMs); // No packet after the last padding.
         buffer.Drain(start + 6_000_000, Read);
-        Assert.Equal(10, output.Count);
+        Assert.Equal(12, output.Count);
     }
 
     [Fact]
@@ -65,5 +68,24 @@ public sealed class PhoneMicBufferTests
         }
         Assert.InRange(n, 990, 1000);
         Assert.InRange(last - (start - 200000 + (n - 1) * 100000L), 15000, 22000);
+    }
+
+    [Fact]
+    public void CaptureTimeIgnoresALateFirstPacketAndAChangedNetworkDelay()
+    {
+        using var buffer = new PhoneMicBuffer();
+        var packet = Packet();
+        const long start = 10_000_000, late = 250_000;
+        var times = new List<long>();
+        void Read(long time, ReadOnlySpan<float> _) => times.Add(time);
+        for (uint i = 0; i < 500; i++)
+        {
+            long now = start + i * 200_000L + (i == 0 || i >= 200 ? late : 0);
+            buffer.Insert(1, i * 960, packet, now);
+            buffer.Drain(now, Read);
+        }
+        // The other packets were on time, 20 ms after their first sample.
+        Assert.InRange(times[0], start - 200_000, start - 199_000);
+        for (var i = 1; i < times.Count; i++) Assert.InRange(times[i] - times[i - 1], 100_000, 100_000 + PhoneMicBuffer.MaxDrift);
     }
 }

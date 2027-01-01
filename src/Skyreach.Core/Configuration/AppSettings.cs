@@ -52,13 +52,15 @@ public sealed class AppSettings
 
     /// <summary>Skyreach's own guide for the main chat comes before the user's AGENTS.md. It follows the interface language.</summary>
     public bool BuiltInGuide { get; set; } = true;
-    /// <summary>Keep and use notes about the user in AGENTS.md. Stored under its old name, so the user's choice stays.</summary>
+    /// <summary>Allow automatic daily review. Enabled notes apply independently.</summary>
     public bool LearnPreferences { get; set; } = true;
     /// <summary>Skyreach's chats may see and operate every window, without asking.</summary>
     public bool PcControl { get; set; } = true;
     /// <summary>Skyreach's chats may read other Codex, Claude Code and Antigravity chats and send them tasks.</summary>
     public bool AgentTasks { get; set; } = true;
     public bool PreferQuota { get; set; } = true;
+    /// <summary>Commands of tasks that two checks find harmless are approved without the user. Only the user turns it on. See <see cref="Chat.AgentTasks.ApproveSafeCommands"/>.</summary>
+    public bool ApproveSafeCommands { get; set; }
     /// <summary>Whether tasks in other chats pause for confirmation or a countdown before launching: "smart", "immediate" or "always".</summary>
     public string TaskConfirmation { get; set; } = Chat.TaskConfirmation.Smart;
     /// <summary>How long a medium task counts down before it is sent.</summary>
@@ -74,12 +76,17 @@ public sealed class AppSettings
     public string ClaudeEffort { get; set; } = "";
     public string? AntigravityModel { get; set; }
     public string AntigravityEffort { get; set; } = "";
+    public string? DshModel { get; set; }
+    public string DshEffort { get; set; } = "";
     /// <summary>The size, in tokens, from which Skyreach shortens its own chat in a pause, with every agent. See <see cref="Chat.ChatLength"/>.</summary>
     public int CompactChatAt { get; set; } = Chat.ChatLength.Default;
-    /// <summary>Independent side-chat preferences keyed by the full agent ID, including the account.</summary>
-    public Dictionary<string, Dictionary<string, Chat.SidePermission>> SidePermissions { get; set; } = new();
+    // Distinguish an explicit setting from an old file until Normalize has read the legacy permissions.
+    private bool? _allowSideChats;
+    public bool AllowSideChats { get => _allowSideChats ?? true; set => _allowSideChats = value; }
+    /// <summary>Execution preferences keyed by the full agent ID, including the account.</summary>
     public Dictionary<string, Chat.ModelChoice> SideChatModels { get; set; } = new();
-    public Chat.ModelChoice SideChatChoice(string app) => SideChatModels.GetValueOrDefault(app) ?? Chat.AgentTasks.DefaultSideModel;
+    public Chat.ModelChoice SideChatChoice(string app) => SideChatModels.GetValueOrDefault(app) ??
+        (app == Chat.Dsh.DshBackend.Id ? new(DshModel ?? "", DshEffort) : Chat.AgentTasks.DefaultSideModel);
 
     /// <summary>The prompt and preferences of an older version, until <see cref="Guide.UserGuide"/> has them in AGENTS.md.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -95,16 +102,21 @@ public sealed class AppSettings
     public string CodexAccount { get; set; } = "";
     public Dictionary<string, string> CodexAccountChats { get; set; } = new();
     public Dictionary<string, Chat.ModelChoice> CodexAccountModels { get; set; } = new();
-    /// <summary>The same for Claude Code (session ID).</summary>
+    /// <summary>The same for Claude Code (session ID) and additional <see cref="Chat.ClaudeAccounts"/>.</summary>
     public string ClaudeChat { get; set; } = "";
+    public string ClaudeAccount { get; set; } = "";
+    public Dictionary<string, string> ClaudeAccountChats { get; set; } = new();
+    public Dictionary<string, Chat.ModelChoice> ClaudeAccountModels { get; set; } = new();
     /// <summary>The same for Antigravity (conversation ID).</summary>
     public string AntigravityChat { get; set; } = "";
+    public string DshChat { get; set; } = "";
 
     /// <summary>The user went through the setup wizard and agreed to what Skyreach may do. Until then it opens at every start.</summary>
     public bool SetupCompleted { get; set; }
 
     public List<int> WindowGeometry { get; set; } = new();
     public bool WindowLocked { get; set; }
+    public bool KeepExpanded { get; set; }
     /// <summary>What the overlay's close button does: "ask", "hide" (to the tray) or "quit".</summary>
     public string CloseAction { get; set; } = "ask";
     /// <summary>Quit without a warning that scheduled tasks do not run then.</summary>
@@ -259,6 +271,8 @@ public sealed class AppSettings
         MirrorCdk = (MirrorCdk ?? "").Trim();
         AudioChoices ??= new();
         AudioChoices.Received ??= [];
+        // Never restart the retired local USB-to-cable writer.
+        if (AudioChoices is { Virtual: true, IPhone: false }) AudioChoices.Virtual = false;
         PhoneSignalUrl = (PhoneSignalUrl ?? "").Trim();
         if (Voice.AudioCppCatalog.Voice(AudiocppModel ?? "") == null) AudiocppModel = "";
         (GsvRefAudioPath, GsvPromptText, GsvGpu) = (GsvRefAudioPath ?? "", GsvPromptText ?? "", GsvGpu ?? "");
@@ -298,11 +312,21 @@ public sealed class AppSettings
         CodexAccountModels ??= new();
         CompactChatAt = Chat.ChatLength.Fit(CompactChatAt);
         ClaudeChat ??= "";
+        ClaudeAccount = (ClaudeAccount ?? "").Trim().ToLowerInvariant();
+        ClaudeAccountChats ??= new();
+        ClaudeAccountModels ??= new();
         AntigravityChat ??= "";
+        DshChat ??= "";
+        (DshModel, DshEffort) = AgentModelOf("dsh", DshModel, DshEffort);
         (CodexModel, CodexEffort) = AgentModelOf("codex", CodexModel, CodexEffort);
         (ClaudeModel, ClaudeEffort) = AgentModelOf("claude", ClaudeModel, ClaudeEffort);
         (AntigravityModel, AntigravityEffort) = AgentModelOf("antigravity", AntigravityModel, AntigravityEffort);
-        SidePermissions ??= new();
+        // Never widen an explicit denial when combining main-chat and project permissions across accounts.
+        if (_allowSideChats == null && Unknown?.TryGetValue("side_permissions", out var permissions) == true
+            && permissions.ValueKind == JsonValueKind.Object)
+            AllowSideChats = !permissions.EnumerateObject().Where(a => a.Value.ValueKind == JsonValueKind.Object)
+                .SelectMany(a => a.Value.EnumerateObject()).Any(m => m.Value.ValueKind == JsonValueKind.Object
+                    && m.Value.EnumerateObject().Any(p => p.Name is "main" or "projects" && p.Value.ValueKind == JsonValueKind.False));
         SideChatModels ??= new();
         // The old picker only applied to the default Codex account. Never propagate its fixed model to another account.
         string LegacySide(string key) => Unknown?.TryGetValue(key, out var value) == true && value.ValueKind == JsonValueKind.String ? value.GetString()!.Trim() : "";
@@ -311,7 +335,8 @@ public sealed class AppSettings
         if (legacy.Length > 0 || level.Length > 0)
             SideChatModels.TryAdd("codex", new(legacy is "" or "gpt-6.2-astra" ? Chat.AgentTasks.DefaultSideModel.Model : legacy, level));
         foreach (var (app, choice) in SideChatModels.ToArray())
-            SideChatModels[app] = new(string.IsNullOrWhiteSpace(choice?.Model) ? Chat.AgentTasks.DefaultSideModel.Model : choice.Model.Trim(),
+            SideChatModels[app] = app == Chat.Dsh.DshBackend.Id ? new(choice?.Model?.Trim() ?? "", choice?.Effort?.Trim() ?? "") :
+                new(string.IsNullOrWhiteSpace(choice?.Model) ? Chat.AgentTasks.DefaultSideModel.Model : choice.Model.Trim(),
                 string.IsNullOrWhiteSpace(choice?.Effort) ? "medium" : choice.Effort.Trim());
         if (WindowGeometry.Count is not (0 or 4)) WindowGeometry = new();
         // From here on both are set, and changing one never moves the other.

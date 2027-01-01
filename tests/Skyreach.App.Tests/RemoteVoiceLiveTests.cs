@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using Avalonia.Headless;
 using Avalonia.VisualTree;
+using NAudio.CoreAudioApi;
 using Skyreach.Core.Voice;
 using Skyreach.Platform.Windows;
 using Xunit.Abstractions;
@@ -42,7 +43,11 @@ public sealed class RemoteVoiceLiveTests(ITestOutputHelper output)
         await foreach (var _ in remote.SynthesizeAsync("你好。", default)) { }
         var watched = new Watched(remote);
         var speakers = new WindowsAudioOutput();
-        Skip.If(speakers.IsAudible, "Something else is playing");
+        using var devices = new MMDeviceEnumerator();
+        using var device = devices.GetDefaultAudioEndpoint(DataFlow.Render, Role.Console);
+        var meter = device.AudioMeterInformation;
+        const float audibleThreshold = 0.002f;
+        Skip.If(meter.MasterPeakValue > audibleThreshold, "Something else is playing");
         using var voice = new LocalVoice(watched, speakers);
         const string text = "今天天气很好，我们一起去公园散步。花园里的花都开了，红的像火，白的像雪。";
         var clock = Stopwatch.StartNew();
@@ -57,7 +62,7 @@ public sealed class RemoteVoiceLiveTests(ITestOutputHelper output)
         voice.Update(text, true);
         while (audible == 0 && clock.Elapsed.TotalSeconds < 10)
         {
-            if (speakers.IsAudible) audible = clock.Elapsed.TotalSeconds;
+            if (meter.MasterPeakValue > audibleThreshold) audible = clock.Elapsed.TotalSeconds;
             else await Task.Delay(5);
         }
         Assert.True((await done.Task.WaitAsync(TimeSpan.FromSeconds(60))).Item1);
@@ -90,7 +95,6 @@ public partial class CompanionOverlayTests
         var speakers = new Skyreach.Platform.Windows.WindowsAudioOutput();
         await Run((host, _, _) => InChinese(async () =>
         {
-            AddTheme();
             var settings = new Skyreach.App.ViewModels.SettingsViewModel(host);
             try
             {

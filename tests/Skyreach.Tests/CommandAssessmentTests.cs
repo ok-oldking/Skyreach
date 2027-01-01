@@ -49,11 +49,13 @@ public sealed partial class AgentTasksTests
     {
         public event Action<string, JsonElement>? Notified { add { } remove { } }
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        public int Count;
         public readonly TaskCompletionSource<string> Called = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public readonly TaskCompletionSource<JsonElement> Response = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public Task<JsonElement> CallAsync(string method, object parameters, CancellationToken token)
         {
             Assert.Equal("thread/guardianReview", method);
+            Interlocked.Increment(ref Count);
             Called.TrySetResult(Json(parameters).Prop("toolCall").Str("call_id"));
             return Response.Task; // Even a server ignoring cancellation must not be able to answer late.
         }

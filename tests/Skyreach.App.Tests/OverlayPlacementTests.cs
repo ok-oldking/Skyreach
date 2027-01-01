@@ -116,7 +116,13 @@ public partial class CompanionOverlayTests
             {
                 Cursor = step;
                 window.MouseMove(grip.TranslatePoint(on, window)!.Value);
-                await Drawn();
+                // The view follows the mouse at once, so a step needs a drawn picture and no time.
+                for (var frame = 0; frame < 2; frame++)
+                {
+                    Dispatcher.UIThread.RunJobs();
+                    AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+                }
+                Dispatcher.UIThread.RunJobs();
                 if (onScreen) IsOnScreen();
                 look?.Invoke();
             }
@@ -127,12 +133,12 @@ public partial class CompanionOverlayTests
 
     /// <param name="right">The pet is in the rightmost quarter of the screen.</param>
     /// <param name="top">It is near the top.</param>
-    private Task OnStage(Func<Stage, Task> test, bool right = false, List<int>? geometry = null, bool top = false, bool wasOnRight = false, int petHeight = 100)
+    private Task OnStage(Func<Stage, Task> test, bool right = false, List<int>? geometry = null, bool top = false, bool wasOnRight = false, int petHeight = 100,
+        Func<PlatformServices, PlatformServices>? change = null)
     {
         var desktop = (FakeDesktop)DispatchProxy.Create<IDesktopIntegration, FakeDesktop>();
         return Run(async (host, vm, _) =>
         {
-            AddTheme();
             host.Settings.PetWasOnRight = wasOnRight;
             host.Settings.PetHeight = petHeight;
             if (geometry != null) host.Settings.WindowGeometry = geometry;
@@ -149,7 +155,12 @@ public partial class CompanionOverlayTests
                 await test(stage);
             }
             finally { vm.ComposerText = ""; window.Close(); }
-        }, services => { desktop.Real = services.Desktop; return services with { Desktop = (IDesktopIntegration)(object)desktop }; });
+        }, services =>
+        {
+            desktop.Real = services.Desktop;
+            services = services with { Desktop = (IDesktopIntegration)(object)desktop };
+            return change?.Invoke(services) ?? services;
+        });
     }
 
     [Theory]
@@ -192,10 +203,10 @@ public partial class CompanionOverlayTests
         var grip = s.Window.FindControl<Border>("TopGrip")!;
         var from = grip.TranslatePoint(new Point(40, 4), s.Window)!.Value;
         Assert.InRange(from.Y, top ? s.Window.Bounds.Height - 30 : 0, top ? s.Window.Bounds.Height : 30);
-        var height = s.Window.FindControl<Panel>("Conversation")!.Bounds.Height;
+        var height = s.Window.FindControl<Grid>("Root")!.Bounds.Height;
         s.Window.MouseDown(from, MouseButton.Left);
         s.Window.MouseMove(new Point(from.X, from.Y + (top ? -40 : 40)));
-        Assert.Equal(height - 40, s.Vm.ReplyHeight, 1.0);
+        Assert.Equal(height - 40, s.Window.FindControl<Grid>("Root")!.MaxHeight, 1.0);
         s.Window.MouseUp(new Point(from.X, from.Y + (top ? -40 : 40)), MouseButton.Left);
         await Drawn();
         Assert.Equal(pet, s.PetAt);
@@ -453,7 +464,7 @@ public partial class CompanionOverlayTests
     public Task AShakingHandDoesNotFlipTheDraggedView() => OnStage(async s =>
     {
         await OpenLongView(s);
-        s.Window.Width = s.Window.MinWidth;
+        s.Window.Width = 520;
         await Drawn();
         var (limit, y) = (s.Screen.Width * 3 / 4, s.Screen.Height - 200);
         var sides = new List<bool>();
@@ -472,7 +483,7 @@ public partial class CompanionOverlayTests
     public Task TheNewPictureIsThereBeforeTheWindowJumps() => OnStage(async s =>
     {
         await OpenLongView(s);
-        s.Window.Width = s.Window.MinWidth;
+        s.Window.Width = 520;
         await Drawn();
         var y = s.Screen.Height - 200;
         var order = new List<string>();
@@ -536,14 +547,19 @@ public partial class CompanionOverlayTests
     [Fact]
     public Task TheEndOfALongAnswerStaysInViewWithLessRoom() => OnStage(async s =>
     {
+        // On a tall desktop both positions have room for the maximum expanded height.
+        const int bottom = 900;
+        ChangedScreen.Set(s.Window, new PixelRect(0, 0, s.Screen.Width, bottom));
+        s.Window.FollowScreens();
+        s.Host.Settings.ExpandedReplyHeight = 632;
         await OpenLongView(s);
         var scroller = s.Window.FindControl<ScrollViewer>("ReplyScroller")!;
         var x = s.Screen.Width / 2;
-        await s.Drag(s.Pet, new Point(46, 50), (x, s.Screen.Height - 60));
+        await s.Drag(s.Pet, new Point(46, 50), (x, bottom - 60));
         scroller.ScrollToEnd();
         await Drawn();
         var height = s.Rect.Height;
-        await s.Drag(s.Pet, new Point(46, 50), [(x, s.Screen.Height - 200), (x, s.Screen.Height - 440)], () => Assert.Equal(scroller.Extent.Height - scroller.Viewport.Height, scroller.Offset.Y, 1.0));
+        await s.Drag(s.Pet, new Point(46, 50), [(x, bottom - 200), (x, bottom - 440)], () => Assert.Equal(scroller.Extent.Height - scroller.Viewport.Height, scroller.Offset.Y, 1.0));
         Assert.True(s.Rect.Height < height - 200);
     });
 
@@ -763,6 +779,66 @@ public partial class CompanionOverlayTests
         // It is saved in the new way at once, so the next start does not need the old setting.
         await Until(() => s.Host.Settings.WindowGeometry[0] == x);
     }, geometry: [200, 300, 700, 300], wasOnRight: wasOnRight);
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public Task ExplicitMinimizeOnlyReturnsOnManualRestore(bool idle, bool pinned) => OnStage(async s =>
+    {
+        s.Window.ShowFull();
+        s.Vm.AutoHide = idle;
+        s.Vm.KeepExpanded = pinned;
+        var mic = s.Vm.FreeMicOn;
+        var viewer = new Window();
+        s.Window.TrackViewer(viewer);
+        viewer.Show();
+        for (var cycle = 0; cycle < 2; cycle++)
+        {
+            if (cycle == 1) s.Vm.IsExpanded = false;
+            if (cycle == 0)
+            {
+                await Drawn();
+                var minimize = s.Window.FindControl<Button>("MinimizeButton")!;
+                Click(s.Window, minimize, new Rect(minimize.Bounds.Size).Center);
+            }
+            else s.Window.MinimizeOverlay();
+            Assert.False(viewer.IsVisible);
+            var raised = s.Desktop.Raised;
+            s.Vm.Prompt = "New message";
+            s.Vm.IsReading = true;
+            s.Vm.PendingAudio = [1, 2];
+            s.Vm.ShowTaskList([Task_("wait", AgentTaskStage.NeedsUser, "Pending action")], Now);
+            s.Vm.SpokenText = "Synthetic reply";
+            s.Vm.SpokenCharacters = 3;
+            s.Front = 9;
+            s.Desktop.Covered = true;
+            s.Window.Reveal();
+            await s.Look();
+            await s.Look();
+            Assert.True(s.Window.ShowInTaskbar && s.Vm.MinimizedToTaskbar);
+            Assert.Equal(WindowState.Minimized, s.Window.WindowState);
+            Assert.Equal(raised, s.Desktop.Raised);
+            Assert.Equal((idle, pinned, mic), (s.Vm.AutoHide, s.Vm.KeepExpanded, s.Vm.FreeMicOn));
+            if (cycle == 0)
+            {
+                s.Window.WindowState = WindowState.Normal;
+                s.Window.WindowState = WindowState.Minimized;
+            }
+            else
+            {
+                s.Window.ShowFull();
+                s.Window.ShowFull();
+            }
+            await Drawn();
+            Assert.True(s.Vm.IsExpanded && s.Window.IsVisible);
+            Assert.False(s.Vm.MinimizedToTaskbar || s.Window.ShowInTaskbar);
+            Assert.Equal(WindowState.Normal, s.Window.WindowState);
+            Assert.Equal("Synthetic reply", s.Vm.SpokenText);
+            Assert.True(viewer.IsVisible && s.Vm.HasRecording && s.Vm.IsReading);
+            Assert.Equal("Pending action", Assert.Single(s.Vm.ActiveTasks).Summary);
+        }
+        viewer.Close();
+    });
 
     [Fact]
     public Task TheTrayAlwaysShowsTheOverlayInFrontAndOnTheScreen() => OnStage(async s =>

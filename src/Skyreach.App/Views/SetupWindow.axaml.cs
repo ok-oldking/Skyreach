@@ -11,6 +11,7 @@ public partial class SetupWindow : Window
     public SetupWindow(SetupViewModel vm) : this()
     {
         DataContext = vm;
+        MicrophonePicker.Flyout = MicrophoneMenu.Create(vm.MicPanel);
         CloseButton.Click += (_, _) => Close();
         vm.Finished += Close;
         vm.PropertyChanged += (_, e) =>

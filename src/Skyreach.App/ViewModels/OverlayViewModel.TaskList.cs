@@ -8,21 +8,111 @@ using static Skyreach.Core.Localization.Localizer;
 
 namespace Skyreach.App.ViewModels;
 
+public sealed partial class AgentOption(Choice account) : ObservableObject
+{
+    public Choice Account { get; } = account;
+    [ObservableProperty] private bool _selected;
+}
+
 /// <summary>One line of the task list. It is updated in place, so a button does not change under the mouse.</summary>
 public sealed partial class TaskItem(string id) : ObservableObject
 {
     /// <summary>It changes when another task continues this one. The line stays the same.</summary>
     public string Id { get; internal set; } = id;
     [ObservableProperty] private bool _canChooseAgent;
-    [ObservableProperty] private IReadOnlyList<Choice> _agentChoices = [];
+    [ObservableProperty] private string _agentNotice = "";
+    [ObservableProperty] private IReadOnlyList<AgentOption> _agentChoices = [];
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(InlineMetadata), nameof(InlineFields), nameof(InlineTime), nameof(CardNote))]
+    private Choice? _selectedAgent;
     [ObservableProperty] private AgentModelPicker? _draftPicker;
     [ObservableProperty] private string _modelSummary = "";
     private (string Id, string App, ModelChoice Overrides, ModelChoice Effective)? _pickerKey;
 
-    internal void UpdatePicker(AgentTasks agents, AgentTaskView task)
+    internal AgentTaskView? Editable;
+    private AgentTaskView? _original;
+    private string _selected = "";
+    private bool _picked;
+    private ModelChoice _pending = new();
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowAssignment))]
+    private bool _editingAssignment;
+    public bool ShowAssignment => CanSend || EditingAssignment;
+
+    private void Options(DraftTargets? targets, AgentTaskView? draft = null)
     {
-        var options = UsageLimits.Agents.Select(a => new Choice(a.App, (a.App == task.App ? "✓ " : "") + a.Name)).ToList();
-        if (!AgentChoices.SequenceEqual(options)) AgentChoices = options;
+        var choices = targets?.Choices ?? [];
+        var options = choices.Where(a => a.Reason.Length == 0).Select(a => new Choice(a.App, a.Name)).ToArray();
+        CanChooseAgent = options.Length > 0;
+        // Draft targets are alternatives only. Include the actual account for display,
+        // without making a locked draft switchable or changing the queue's allowed targets.
+        if (draft is { CanSend: true, App.Length: > 0, AppName.Length: > 0 })
+            options = [new(draft.App, draft.AppName), .. options.Where(c => c.Value != draft.App)];
+        AgentNotice = string.Join("\n", choices.Where(a => a.Reason.Length > 0)
+            .Select(a => $"{a.Name} · {a.Reason}").Prepend(targets?.Note ?? "").Where(s => s.Length > 0));
+        // Switching changes which account comes first in the snapshot. Keep the buttons
+        // in place, including keyboard focus, while the set of accounts stays the same.
+        if (AgentChoices.Count != options.Length || AgentChoices.Any(c => !options.Contains(c.Account)))
+            AgentChoices = options.Select(c => new AgentOption(c)).ToArray();
+        MarkAgent(draft?.App);
+    }
+
+    private void MarkAgent(string? app)
+    {
+        foreach (var option in AgentChoices) option.Selected = option.Account.Value == app;
+        SelectedAgent = AgentChoices.FirstOrDefault(c => c.Selected)?.Account;
+    }
+
+    internal void BeginAssignment(AgentTasks agents)
+    {
+        if (!CanEdit || Editable == null) return;
+        _original = Editable;
+        EditingAssignment = true;
+        Options(agents.Targets(Id, queued: true));
+        if (_original.Schedule.Length > 0) AgentNotice = T("The schedule sets the agent for this run.");
+        SelectAssignment(agents, _original.App, picked: false);
+    }
+
+    internal void SelectAssignment(AgentTasks agents, string app, bool picked = true)
+    {
+        if (_original is not { } original || app != original.App && !AgentChoices.Any(c => c.Account.Value == app)) return;
+        _picked = picked;
+        if (picked && _selected == app) return;
+        _selected = app;
+        MarkAgent(app);
+        var initial = app == original.App ? original.Effective : agents.Choice(app);
+        var current = initial;
+        var basis = app == original.App ? original.Overrides : new ModelChoice();
+        _pending = basis;
+        DraftPicker = new(app, agents.AppName(app), agents, () => current, choice =>
+        {
+            if (_original != original || _selected != app) return;
+            static string Field(string value, string initial, string saved) =>
+                value == initial ? saved : value.Length == 0 ? "default" : value;
+            _pending = new(Field(choice.Model, initial.Model, basis.Model), Field(choice.Effort, initial.Effort, basis.Effort));
+            current = choice;
+        }, draft: true);
+        _ = DraftPicker.LoadAsync();
+    }
+
+    internal string? FinishAssignment(AgentTasks agents, bool save)
+    {
+        if (save && _original is { } original && agents.SaveAssignment(original, _selected, _pending, _picked) is { } error)
+            return error;
+        _original = null;
+        EditingAssignment = false;
+        DraftPicker = null;
+        Options(null);
+        return null;
+    }
+
+    internal void UpdatePicker(AgentTasks agents, AgentTaskView task, Action<string> error)
+    {
+        Editable = task.CanEditQueue ? task : null;
+        if (_original != null)
+        {
+            if (Editable?.Id == _original.Id && !task.CanSend) return;
+            FinishAssignment(agents, false);
+        }
+        Options(task.CanSend ? agents.TargetsForDraft(task.Id) : null, task);
         if (!task.CanSend)
         {
             _pickerKey = null;
@@ -39,11 +129,17 @@ public sealed partial class TaskItem(string id) : ObservableObject
             static string Patch(string before, string after) => before == after ? "" : after.Length == 0 ? "default" : after;
             var patch = new ModelChoice(Patch(current.Model, choice.Model), Patch(current.Effort, choice.Effort));
             if (agents.ChangeDraftModel(task.Id, task.App, patch)) current = choice;
-        }, draft: true);
+            else error("Skyreach could not save this.");
+        }, draft: true) { ShowRefresh = false };
         _ = DraftPicker.LoadAsync();
     }
     internal Action<string>? ChooseAgent;
-    [RelayCommand] private void PickAgent(string app) => ChooseAgent?.Invoke(app);
+    [RelayCommand]
+    private void PickAgent(string app)
+    {
+        if (CanChooseAgent && app != SelectedAgent?.Value && AgentChoices.Any(c => c.Account.Value == app))
+            ChooseAgent?.Invoke(app);
+    }
     internal string App = "", AppName = "", ChatId = "";
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(Tip))] private string _summary = "";
     /// <summary>The two parts of <see cref="State"/>: how it goes, which stands out, and the rest.</summary>
@@ -55,9 +151,28 @@ public sealed partial class TaskItem(string id) : ObservableObject
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(FullState))] private string _tokens = "";
     /// <summary>The same for the tip of the ring. The entry itself does not show the number.</summary>
     [ObservableProperty] private UsageFacts? _facts;
+    internal UsageFacts? BaseFacts;
+    internal ApiUsage? Reading;
     internal const string NoTokens = "–";
-    /// <summary>For the details, which have no other place for the tokens.</summary>
-    public string FullState => Tokens.Length == 0 || Tokens == NoTokens ? State : $"{State} · {Tokens}";
+    /// <summary>The branch, for the details only. The entry shows just an unusual one.</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(FullState))] private string _branchDetail = "";
+    /// <summary>How long it waited before its agent began, which is no part of the time in the list.</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(FullState))] private string _queueTime = "";
+    /// <summary>For the details, which have no other place for the branch, the time in the queue and the tokens.</summary>
+    public string FullState => string.Join(" · ", new[] { State, BranchDetail, QueueTime, FinishedAt, Tokens == NoTokens ? "" : Tokens }.Where(t => t.Length > 0));
+    /// <summary>The waiting tasks that can take this one in.</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(CanJoin))] private IReadOnlyList<Choice> _joinChoices = [];
+    public bool CanJoin => JoinChoices.Count > 0;
+    /// <summary>It can start now in a worktree of its own.</summary>
+    [ObservableProperty] private bool _canRunParallel;
+    [ObservableProperty] private string _parallelTip = "";
+    /// <summary>The waiting task that the agent recommends for this draft, or "".</summary>
+    internal string FitInto = "";
+    /// <summary>That task and why, or "".</summary>
+    [ObservableProperty] private string _fit = "";
+    [ObservableProperty] private string _fitLabel = "";
+    internal Action<string>? JoinInto;
+    [RelayCommand] private void Join(string id) => JoinInto?.Invoke(id);
     /// <summary>The account of its agent, for the ring. Null when it has no limits that Skyreach can read.</summary>
     [ObservableProperty] private UsageAgent? _usage;
     /// <summary>What the user should know or do. Empty when all is well.</summary>
@@ -65,27 +180,52 @@ public sealed partial class TaskItem(string id) : ObservableObject
     /// <summary>What its agent does now, such as "Bash: dotnet test". Empty when nothing tells.</summary>
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(Line), nameof(Tip))] private string _step = "";
     /// <summary>How long nothing has come from its agent, once that is long.</summary>
-    [ObservableProperty] private string _stalled = "";
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CardAlert), nameof(Tip))] private string _stalled = "";
+    /// <summary>The same as a part of the second line.</summary>
+    public string CardAlert => Stalled.Length == 0 ? "" : " · " + Stalled;
     /// <summary>The user has to act or decide: it asks, waits to be sent, or ended without being settled. Everything else is routine and takes little room.</summary>
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(Line), nameof(ShowDetail), nameof(Remark))] private bool _isAttention;
     /// <summary>The small view only has room for what waits for the user now.</summary>
     [ObservableProperty] private bool _isShown = true;
-    /// <summary>How many there are in its group. Only the first entry of a group with several has it.</summary>
-    [ObservableProperty] private string _groupHeader = "";
-    /// <summary>The button beside it, which shows the rest of a long group or hides it again.</summary>
-    [ObservableProperty] private string _groupMore = "";
-    [ObservableProperty] private bool _groupCanClear;
+    internal string ProjectKey = "", Project = "";
+    internal bool Paused, HasQueue;
+    internal TaskTab? Tab;
+    [ObservableProperty] private MergeAction[] _mergeActions = [];
+    [ObservableProperty] private string _mergeError = "";
+    [ObservableProperty] private TaskReport? _finished;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(InlineMetadata), nameof(InlineFields), nameof(InlineTime), nameof(CardNote))]
+    private string _metadata = "";
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(InlineMetadata), nameof(InlineFields), nameof(InlineTime), nameof(CardNote))]
+    private string _metadataWithoutAgent = "";
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(InlineTime), nameof(CardNote))]
+    private string _cardTime = "";
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CardNote))]
+    private string _cardReason = "";
+    /// <summary>The reason is something for the user, so it is no quiet part of the line.</summary>
+    [ObservableProperty] private bool _reasonStands;
+    // Keep the complete caption. Only the visible row shares its account label with the picker.
+    public string Caption => string.Join(" · ", new[] { Metadata, CardTime, Stalled, CardReason }.Where(s => s.Length > 0));
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(InlineFields))]
+    private string _runningProject = "";
+    public string InlineFields => RunningProject.Length > 0 && InlineMetadata.StartsWith(RunningProject + " · ", StringComparison.Ordinal)
+        ? InlineMetadata[RunningProject.Length..] : InlineMetadata;
+    public string InlineMetadata => SelectedAgent == null ? Metadata : MetadataWithoutAgent;
+    public string InlineTime => CardTime.Length == 0 || InlineMetadata.Length == 0 ? CardTime : " · " + CardTime;
+    public string CardNote => CardReason.Length == 0 || InlineMetadata.Length + CardTime.Length == 0 ? CardReason : " · " + CardReason;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(FullState))] private string _finishedAt = "";
+    [ObservableProperty] private bool _showCombine;
     /// <summary>The place without the model and the project, which the step takes the room of.</summary>
     internal string ShortPlace = "";
     /// <summary>What follows the stage in the entry.</summary>
     public string Line => Step.Length > 0 && !IsAttention ? $"{ShortPlace} · {Step}" : Place;
+    /// <summary>It is over and left something open.</summary>
     public bool Tracked { get; set; }
-    public string? WorkOwner { get; set; }
+    public bool ShowInMini => IsAttention && !IsEnded && !IsDraft && !IsPendingDispatch;
     public bool ShowDetail => IsAttention && Detail.Length > 0;
     /// <summary>The same in one quiet line, for an entry that needs nothing. The stage of one that waits for its limit says it already.</summary>
     public string Remark => IsAttention || IsWaitingForReset ? "" : Detail.ReplaceLineEndings(" · ");
     /// <summary>All of it, because the entry can be cut.</summary>
-    public string Tip => string.Join("\n", new[] { Summary, State, Step, Detail }.Where(t => t.Length > 0));
+    public string Tip => string.Join("\n", new[] { Summary, State, Step, Stalled, Detail }.Where(t => t.Length > 0));
     [ObservableProperty] private bool _isRunning;
     /// <summary>The agent works on it right now. A running task can also still be on its way, or be looked for after a restart.</summary>
     [ObservableProperty] private bool _isWorking;
@@ -97,9 +237,21 @@ public sealed partial class TaskItem(string id) : ObservableObject
     [ObservableProperty] private bool _waitsForOutside;
     [ObservableProperty] private bool _isDone;
     [ObservableProperty] private bool _hasFailed;
-    [ObservableProperty] private bool _canStop;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(StopsNow), nameof(OffersStop))] private bool _canStop;
+    /// <summary>Its agent has begun, so stopping it loses work and the card asks once more.</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(StopsNow), nameof(OffersStop))] private bool _hasBegun;
+    /// <summary>The card asks whether to stop it.</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(OffersStop))] private bool _askingStop;
+    public bool StopsNow => CanStop && !HasBegun;
+    public bool OffersStop => CanStop && HasBegun && !AskingStop;
+    partial void OnCanStopChanged(bool value) { if (!value) AskingStop = false; }
+    partial void OnHasBegunChanged(bool value) { if (!value) AskingStop = false; }
     [ObservableProperty] private bool _canRetry;
+    [ObservableProperty] private bool _movable;
+    [ObservableProperty] private bool _canResumeProject;
+    internal string Requirements = "";
     [ObservableProperty] private bool _canDismiss;
+    [ObservableProperty] private string _dismissTip = "";
     /// <summary>Skyreach started it by a schedule.</summary>
     [ObservableProperty] private bool _isScheduled;
     /// <summary>It is late, and the user decides whether it runs.</summary>
@@ -113,7 +265,9 @@ public sealed partial class TaskItem(string id) : ObservableObject
     /// <summary>The countdown does not run now, because the user speaks or the reply is not over.</summary>
     [ObservableProperty] private bool _isCountdownHeld;
     /// <summary>User can click Send / Send now to dispatch directly in C#.</summary>
-    [ObservableProperty] private bool _canSend;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowAssignment))] private bool _canSend;
+    [ObservableProperty] private bool _canEdit;
+    [ObservableProperty] private TaskItem? _investigation;
     [ObservableProperty] private string _sendLabel = "";
     /// <summary>Concise user-language summary / key points for a draft or buffered task.</summary>
     [ObservableProperty] private string _notes = "";
@@ -123,44 +277,22 @@ public sealed partial class TaskItem(string id) : ObservableObject
 /// <summary>The work that other chats do for the user. It stays visible until it is done, whatever the open chat shows.</summary>
 public sealed partial class OverlayViewModel
 {
-    /// <summary>What went well needs no attention for long. What failed or left something open stays until the user takes it away.</summary>
-    private static readonly TimeSpan DoneLifetime = TimeSpan.FromHours(1);
-    /// <summary>These stay until the user takes them away, so they could fill the view. The others are one click away.</summary>
-    private const int MostProblems = 3;
+    [ObservableProperty] private DateTime _cardNow = DateTime.UtcNow;
     private const int TaskRefreshSeconds = 15;
 
     public ObservableCollection<TaskItem> Tasks { get; } = [];
-    /// <summary>What needs the user, then what goes on, then what waits. It is always in the full view, except while the details of a task are open, and nothing can fold it.
-    /// What ended without being settled is here as well, because nothing else tells the user about it for good.</summary>
     public ObservableCollection<TaskItem> ActiveTasks { get; } = [];
-    /// <summary>What is over and needs nothing from the user. Only these can be folded.</summary>
     public ObservableCollection<TaskItem> EndedTasks { get; } = [];
-    [ObservableProperty] private bool _endedOpen;
-    [ObservableProperty] private bool _allProblemsOpen;
+    private IEnumerable<TaskItem> FinishedTasks => EndedTasks.Where(t => !t.Tracked);
     /// <summary>The tasks that need the user now. A card in the conversation about another one is only history.</summary>
     [ObservableProperty] private IReadOnlyList<string> _tasksWithNeeds = [];
-    [ObservableProperty] private string _endedSummary = "";
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowTasks))] private bool _taskNeedsUser;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowTasks))] private bool _hasPendingDispatch;
-    [ObservableProperty] private bool _canClearTasks;
-    [ObservableProperty] private bool _tasksWaitOutside;
-    [ObservableProperty] private bool _tasksDone;
-    internal const double EndedTasksLimit = 168;
-    [ObservableProperty] private double _endedTasksMaxHeight = EndedTasksLimit;
-    /// <summary>What the finished tasks would take, as measured by the window.</summary>
-    internal double EndedTasksHeight { get; set; }
-    /// <summary>How high all active entries are, as the window measured them, and how much of that the screen has room for.</summary>
-    internal double ActiveTasksHeight { get; set; }
-    [ObservableProperty] private double _activeTasksMaxHeight = double.PositiveInfinity;
-    internal double ActiveTasksRoom => ActiveTasks.Count == 0 || HasOpenTask ? 0 : Math.Min(ActiveTasksHeight, ActiveTasksMaxHeight) + 10;
-    /// <summary>What the conversation has to leave free for the lists above and below it.</summary>
-    internal double ListRoom => ActiveTasksRoom + (EndedTasks.Count == 0 || HasOpenTask ? 0 : EndedOpen ? Math.Min(EndedTasksHeight, EndedTasksMaxHeight) + 40 : 32);
-    public bool HasTasks => Tasks.Count > 0;
+    public bool HasTasks => ActiveTasks.Count + EndedTasks.Count > 0;
     // Attention and the pet-to-panel grace period can keep the small view visible
     // after an exit. Task updates alone must never open its list.
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowTasks))] private bool _overSmallView;
-    public bool ShowTasks => ActiveTasks.Count > 0 && (IsExpanded ? !HasOpenTask : OverSmallView && (TaskNeedsUser || HasPendingDispatch));
-    public bool ShowEndedTasks => EndedTasks.Count > 0 && IsExpanded && !HasOpenTask;
+    public bool ShowTasks => IsExpanded ? !HasOpenTask && (HasTasks || HasQueueTab) : OverSmallView && ActiveTasks.Any(t => t.ShowInMini);
     private int _taskTicks;
 
     partial void OnIsExpandedChanged(bool value)
@@ -172,9 +304,8 @@ public sealed partial class OverlayViewModel
             RefreshOpenTask();
         }
         OnPropertyChanged(nameof(ShowTasks));
-        OnPropertyChanged(nameof(ShowEndedTasks));
         OnPropertyChanged(nameof(ShowChatNotice));
-        Group();
+        UpdateVisibleTasks();
     }
 
     private void TickTasks()
@@ -182,12 +313,21 @@ public sealed partial class OverlayViewModel
         ExpireTaskNotice(DateTime.UtcNow);
         UpdateCountdownHold(DateTime.UtcNow);
         _host.Agents.CheckPendingDispatches();
-        if (Tasks.Count > 0 && (HasPendingDispatch || ++_taskTicks % TaskRefreshSeconds == 0)) RefreshTasks();
+        if (++_taskTicks % TaskRefreshSeconds == 0) CardNow = DateTime.UtcNow;
+        if (Tasks.Count > 0 && (HasPendingDispatch || _taskTicks % TaskRefreshSeconds == 0)) RefreshTasks();
         // What a task writes raises no event, so that a fast one does not keep the overlay busy.
         else if (IsExpanded)
         {
             foreach (var task in ActiveTasks)
-                if (task.IsRunning) FillStep(task, _host.Agents.StepOf(task.Id), DateTime.UtcNow);
+                if (task.IsRunning)
+                {
+                    FillStep(task, _host.Agents.StepOf(task.Id), DateTime.UtcNow);
+                    if (task.BaseFacts is { } facts && _host.Agents.UsageOf(task.Id) is { } reading && reading != task.Reading)
+                    {
+                        task.Reading = reading;
+                        task.Facts = WithUsage(facts, reading);
+                    }
+                }
             RefreshOpenTask();
         }
     }
@@ -197,10 +337,13 @@ public sealed partial class OverlayViewModel
 
     internal void RefreshTasks()
     {
-        var (tasks, now) = (_host.Agents.Snapshot(), DateTime.UtcNow);
+        var (tasks, now) = (_host.Agents.Snapshot(out _manualPauses), DateTime.UtcNow);
         // What has not started yet is no work, and what this conversation does itself is counted with it.
         _log.Tasks(ChatKey, tasks.Where(t => !t.Here && t.Stage != AgentTaskStage.WaitsForReset && !(t.NeverSent && t.Ended == null)).ToList(), now);
         ShowTaskList(tasks, now);
+        if (_taskOnItsWay.Length == 0) return;
+        _taskOnItsWay = "";
+        RefreshSending();
     }
 
     private string _workVersion = "";
@@ -208,13 +351,15 @@ public sealed partial class OverlayViewModel
 
     internal void ShowTaskList(IReadOnlyList<AgentTaskView> tasks, DateTime now)
     {
+        CardNow = now;
         var version = string.Join(' ', tasks.Where(t => t.Work != null).Select(t => $"{t.Id}:{t.Work!.Revision}:{t.Work.Handling}"));
         if (version != _workVersion)
         {
             _workVersion = version;
             OnPropertyChanged(nameof(ReviewReport));
         }
-        var shown = tasks.Where(t => t.Ended is not { } ended || now - ended < DoneLifetime || t.Id == OpenTask?.Id || t.Stage is AgentTaskStage.Failed or AgentTaskStage.Unconfirmed or AgentTaskStage.Unverified or AgentTaskStage.Unresolved).ToList();
+        // Snapshot already applies dismissal, takeover and archive rules.
+        var shown = tasks;
         for (var i = 0; i < shown.Count; i++)
         {
             var at = i;
@@ -226,80 +371,33 @@ public sealed partial class OverlayViewModel
             Fill(Tasks[i], shown[i], now);
         }
         while (Tasks.Count > shown.Count) Tasks.RemoveAt(Tasks.Count - 1);
+        for (var i = 0; i < shown.Count; i++)
+            Tasks[i].Investigation = shown[i].InvestigationId is { } id && Tasks[i].IsDraft
+                ? Tasks.FirstOrDefault(t => t.Id == id) : null;
         Arrange();
-        if (EndedTasks.Count == 0) EndedOpen = false;
         if (OpenTask != null && _reported == null && !Tasks.Contains(OpenTask)) OpenTask = null;
         RefreshOpenTask();
         ExpireTaskNotice(now);
         OnPropertyChanged(nameof(HasTasks));
-        OnPropertyChanged(nameof(ShowEndedTasks));
         OnPropertyChanged(nameof(ShowChatNotice));
     }
 
     /// <summary>Puts every task into its group. Only what a task is decides that, so an entry moves on by itself when it is settled, goes on or ends.</summary>
     private void Arrange()
     {
-        var problems = Tasks.Where(t => t is { IsAttention: true, IsEnded: true }).OrderByDescending(t => t.NeedsUser).ToList();
-        if (problems.Count <= MostProblems) AllProblemsOpen = false;
-        var asks = Tasks.Where(t => t is { IsAttention: true, IsEnded: false });
-        Arrange(ActiveTasks, [.. asks, .. AllProblemsOpen ? problems : problems.Take(MostProblems),
-            .. Tasks.Where(t => t is { IsAttention: false, IsEnded: false }).OrderBy(t => t.IsWaiting)]);
-        Arrange(EndedTasks, Tasks.Where(t => t is { IsAttention: false, IsEnded: true })
-            .OrderBy(t => t.WorkOwner switch { "review" => 0, "handling" => 1, "agent" => 2, "external" => 3, "optional" => 4, _ => 5 }).ToList());
+        var attention = Tasks.Where(t => t.Tab == TaskTab.NeedsYou)
+            .OrderBy(t => t.IsEnded).ThenByDescending(t => t.IsDraft).ThenByDescending(t => t.NeedsUser);
+        var running = Tasks.Where(t => t.Tab == TaskTab.Running);
+        var queue = Tasks.Where(t => t.Tab == TaskTab.Queue);
+        Arrange(ActiveTasks, [.. attention, .. running, .. queue]);
+        Arrange(EndedTasks, Tasks.Where(t => t.Tab == TaskTab.Completed).ToList());
         TaskNeedsUser = Tasks.Any(t => t is { IsAttention: true, IsEnded: false, IsPendingDispatch: false });
         HasPendingDispatch = Tasks.Any(t => t.IsPendingDispatch);
-        var outside = EndedTasks.Count(t => t.WaitsForOutside);
-        var tracked = EndedTasks.Count(t => t.Tracked);
-        EndedSummary = string.Join(" · ", new[]
-        {
-            EndedTasks.Count > tracked ? T("{0} finished", EndedTasks.Count - tracked) : "",
-            tracked > outside ? T("{0} follow-ups", tracked - outside) : "",
-            outside > 0 ? T("{0} waiting for something outside", outside) : ""
-        }.Where(s => s.Length > 0));
-        TasksWaitOutside = outside > 0;
-        TasksDone = EndedTasks.Count > 0 && EndedTasks.All(t => t.IsDone);
-        CanClearTasks = EndedTasks.Count - tracked > 1;
         var needs = Tasks.Where(t => t.IsAttention && t.NeedsUser).Select(t => t.Id).ToList();
         if (!needs.SequenceEqual(TasksWithNeeds)) TasksWithNeeds = needs;
-        Group();
+        UpdateTabs();
         OnPropertyChanged(nameof(ShowTasks));
     }
-
-    /// <summary>Tells how many there are above each group with several. A single entry says everything itself.</summary>
-    private void Group()
-    {
-        foreach (var bucket in EndedTasks.GroupBy(t => t.WorkOwner))
-        {
-            foreach (var task in bucket) (task.IsShown, task.GroupHeader, task.GroupMore, task.GroupCanClear) = (true, "", "", false);
-            if (bucket.Key != null && bucket.Count() > 1) bucket.First().GroupHeader = $"{OwnerLabel(bucket.Key)} · {bucket.Count()}";
-        }
-        var (firstNeed, firstRoutine) = (ActiveTasks.FirstOrDefault(t => t.IsAttention), ActiveTasks.FirstOrDefault(t => !t.IsAttention));
-        foreach (var task in ActiveTasks)
-        {
-            task.IsShown = IsExpanded || task is { IsAttention: true, IsEnded: false };
-            var group = !IsExpanded || task != firstNeed && task != firstRoutine ? [] : Tasks.Where(t => t.IsAttention ? task.IsAttention : !task.IsAttention && !t.IsEnded).ToList();
-            var problems = task.IsAttention ? group.Count(t => t.IsEnded) : 0;
-            task.GroupHeader = group.Count < 2 ? "" : string.Join(" · ", new (int Number, string One)[]
-            {
-                (group.Count(t => t is { IsAttention: true, NeedsUser: true, IsPendingDispatch: false }), "{0} need you"),
-                (group.Count(t => t is { IsAttention: true, NeedsUser: false, IsPendingDispatch: false }), "{0} issues"),
-                (group.Count(t => t.IsPendingDispatch), "{0} sending soon"),
-                (group.Count(t => t is { IsAttention: false, IsWaiting: false }), "{0} running"),
-                (group.Count(t => t is { IsAttention: false, IsWaiting: true }), "{0} waiting")
-            }.Where(p => p.Number > 0).Select(p => T(p.One, p.Number)));
-            task.GroupMore = problems <= MostProblems ? "" : AllProblemsOpen ? T("Show less") : T("Show {0} more", problems - MostProblems);
-            // Only when all of them are in view, so nothing is removed unseen.
-            task.GroupCanClear = problems > 1 && (problems <= MostProblems || AllProblemsOpen);
-        }
-    }
-
-    partial void OnAllProblemsOpenChanged(bool value)
-    {
-        if (Tasks.Count(t => t is { IsAttention: true, IsEnded: true }) > MostProblems) Arrange();
-    }
-
-    [RelayCommand]
-    private void ToggleProblems() => AllProblemsOpen = !AllProblemsOpen;
 
     /// <summary>In place, so that the entries that stay are not built again.</summary>
     private static void Arrange(ObservableCollection<TaskItem> list, List<TaskItem> wanted)
@@ -317,6 +415,11 @@ public sealed partial class OverlayViewModel
     private void Fill(TaskItem item, AgentTaskView task, DateTime now)
     {
         (item.App, item.AppName, item.ChatId, item.Summary) = (task.App, task.AppName, task.ChatId, task.Summary);
+        if (!item.MergeActions.SequenceEqual(task.MergeActions))
+        {
+            item.MergeActions = task.MergeActions;
+            item.MergeError = "";
+        }
         var isDraftStage = task.Stage is AgentTaskStage.Draft or AgentTaskStage.PendingDispatch;
         var state = task.Stage switch
         {
@@ -339,43 +442,93 @@ public sealed partial class OverlayViewModel
             AgentTaskStage.Missed => T("Missed"),
             AgentTaskStage.Unconfirmed => T("Delivery not certain"),
             AgentTaskStage.Completed => T("Done"),
+            AgentTaskStage.Unfinished => T("Ended, something is open"),
             AgentTaskStage.Unverified => T("Not confirmed"),
             AgentTaskStage.Unresolved => WorkLabel(task.Work, task.Waiting),
             AgentTaskStage.Stopped => T("Stopped"),
             AgentTaskStage.NoLongerFollowed => T("No longer followed"),
             _ => task.CanRetry ? T("Not delivered") : T("Failed")
         };
+        item.Movable = task.Movable;
+        item.CanResumeProject = task.CanResumeProject;
+        if (task.PausedProject) state = T("Queue paused") + " · " + state;
+        if (task.Position > 0) state = $"#{task.Position} · " + state;
         if (task.Schedule.Length > 0) state = T("Scheduled") + " · " + state;
         if (task.Continues.Count > 0) state += " · " + T("continued");
-        item.UpdatePicker(_host.Agents, task);
-        var model = task.Effective.Model.Length > 0 ? task.Effective.Model : T("Default");
-        var effort = task.Effective.Effort.Length > 0 ? AgentModelPicker.Level(task.Effective.Effort) : T("Default");
-        item.ModelSummary = $"{model} · {effort}";
-        var where = task.AppName;
-        if (!isDraftStage && !task.Here) where += $" · {item.ModelSummary}";
-        if (task.Project.Length > 0) where += $" · {task.Project}";
-        if (isDraftStage && task.ChatId.Length > 0 && task.Title.Length > 0) where += $" · {Shorten(task.Title)}";
-        // Once it is over, only the work counts, and no time is better than a wrong one.
-        var time = isDraftStage ? null : task.Ended == null ? now - task.Since : task.Ran;
+        item.UpdatePicker(_host.Agents, task, message => ShowError(message));
+        var waits = task.Stage is AgentTaskStage.WaitsForTask or AgentTaskStage.WaitsForReset or AgentTaskStage.Queued;
+        // Effective can fall back to the requested settings independently for each field.
+        // After dispatch, only show what the agent has confirmed.
+        var planned = isDraftStage || waits;
+        var model = planned || !task.ProposedModel ? task.Effective.Model : "";
+        var effort = planned || !task.ProposedEffort ? AgentModelPicker.Level(task.Effective.Effort) : "";
+        var name = AgentModels.Tier(model) is { } tier ? AgentModelPicker.TierName(tier) : model;
+        item.ModelSummary = isDraftStage
+            ? $"{(model.Length > 0 ? model : T("Default"))} · {(effort.Length > 0 ? effort : T("Default"))}"
+            : string.Join(" · ", new[] { name, effort }.Where(t => t.Length > 0));
+        var chosen = isDraftStage || task.Here ? "" : item.ModelSummary;
+        var branch = task.IsUsualBranch ? "" : task.Branch;
+        var where = string.Join(" · ", new[] { task.Project, task.AppName, chosen, branch, isDraftStage && task.ChatId.Length > 0 && task.Title.Length > 0 ? Shorten(task.Title) : "" }.Where(t => !string.IsNullOrWhiteSpace(t)).Distinct(StringComparer.CurrentCultureIgnoreCase));
+        item.BranchDetail = branch.Length > 0 ? "" : task.ChoosesBranch ? T("Auto-select at start") : task.Branch;
+        // Once it is over, only the work counts, and no time is better than a wrong one. How long it has waited tells nothing.
+        // Neither the queue nor the wait for an approval is work.
+        var time = isDraftStage || waits ? null : task.Ended == null && task.Clock is { } clock ? clock.At(now) : task.Ran;
+        item.QueueTime = !waits && task.InQueue is { TotalMinutes: >= 1 } queued ? T("Waited {0} in the queue", Elapsed(queued)) : "";
         // For one that waits for its limit, when it goes on says more than how long ago it was sent.
         var when = task is { Stage: AgentTaskStage.WaitsForReset, ResumeAt: { } goesOn } && goesOn > now ? $" · {When(new DateTimeOffset(goesOn, TimeSpan.Zero), now)}" : time is { } spent ? $" · {Elapsed(spent)}" : "";
-        item.ShortPlace = $"{when} · {task.AppName}";
-        (item.Stage, item.Place) = (state, $"{when} · {where}");
+        item.ShortPlace = string.IsNullOrWhiteSpace(task.AppName) ? when : $"{when} · {task.AppName}";
+        (item.Stage, item.Place) = (state, where.Length == 0 ? when : $"{when} · {where}");
         item.State = item.Stage + item.Place;
-        item.CanChooseAgent = isDraftStage && task.CanSend && task.ChatId.Length == 0 && task.Project.Length > 0;
+        var joins = task.Joins.Select(j => new Choice(j.Id, $"#{j.Position} · {Shorten(j.Summary)}")).ToList();
+        if (!item.JoinChoices.SequenceEqual(joins)) item.JoinChoices = joins;
+        item.JoinInto ??= into =>
+        {
+            if (_host.Agents.JoinTasks(item.Id, into) != null) ShowError("These tasks can no longer be combined, because one of them has started or changed. Both are kept.");
+            RefreshTasks();
+        };
+        var fit = task.CanSend ? task.Fit : null;
+        item.FitInto = fit?.Into ?? "";
+        item.FitLabel = fit == null ? "" : T("Combine with #{0}", fit.Position);
+        item.Fit = fit == null ? "" : T("Recommended: combine with #{0} · {1}", fit.Position, fit.Summary) + "\n" + fit.Reason;
         item.ChooseAgent ??= app =>
         {
-            if (!_host.Agents.ChangeDraftAgent(item.Id, app)) ShowError("This agent is unavailable or the draft has already been sent.");
+            if (item.EditingAssignment)
+            {
+                item.SelectAssignment(_host.Agents, app);
+                return;
+            }
+            if (_host.Agents.SelectDraftAgent(item.Id, app) is { } error) ShowError(error);
+            RefreshTasks();
         };
-        var selection = task.Selection.Length == 0 ? "" :
-            (isDraftStage ? T("Proposed agent: {0}", task.AppName) : T("Selected agent: {0}", task.AppName)) + " · " + task.Selection;
-        item.Notes = string.Join("\n", new[] { selection, isDraftStage ? task.Notes : "" }.Where(s => s.Length > 0));
+        var selection = task.Selection;
+        item.Requirements = string.Join("\n", task.Requirements.Select(r => string.Join("\n",
+            new[] { $"{r.Id} · {r.Summary}", r.Message, T("Acceptance · {0}", r.Acceptance), r.Reason,
+                r.Evidence.Length > 0 ? $"{(r.Outcome == "pass" ? "✓" : "…")} {r.Revision} · {r.Configuration} · {r.Evidence}" : "" }.Where(s => s.Length > 0))));
+        var additions = task.Requirements.Skip(1).Select(r => $"+ {r.Summary} · {r.Reason}");
+        item.Notes = string.Join("\n", additions.Concat([selection, isDraftStage ? task.Notes : ""]).Where(s => s.Length > 0));
         FillStep(item, task.Stage == AgentTaskStage.Working ? task.Step : null, now);
         item.Tokens = task.Tokens is { } use ? TokensAndCost(use, task.Ended != null) : task.Ended == null || task.NeverSent || task.Here ? "" : TaskItem.NoTokens;
         var facts = task.NeverSent ? null : TaskFacts(task.Tokens, task.Here ? T(CountsHere) : task.Ended == null ? T("Nothing is counted yet.") : T("{0} did not tell how many tokens this task used.", task.AppName), task.Ended != null);
+        var heading = TaskHeading(task.AppName, name, effort);
+        if (facts != null) facts = facts with { Title = heading };
+        else if (heading.Length > 0) facts = new(heading, [], "");
+        (item.BaseFacts, item.Reading) = (facts, task.Usage);
+        if (facts != null) facts = WithUsage(facts, task.Usage);
         if (facts?.Text != item.Facts?.Text) item.Facts = facts;
         item.Usage = UsageOf(task.App);
         List<string> details = [];
+        var quotaBlock = task.Stage == AgentTaskStage.WaitsForReset && task.QuotaBlocks.Length > 0;
+        var blocked = quotaBlock ? T("Blocks queued work: {0}", string.Join(", ", task.QuotaBlocks)) : "";
+        if (quotaBlock) details.Add(blocked);
+        if (task.Blocked.Length > 0) details.Add(task.Blocked);
+        if (task.Repairs.Length > 0) details.Add(T("Takes over: {0}", task.Repairs));
+        if (task.StillOpen.Length > 0) details.Add(T("Open there until this is done:") + "\n" + task.StillOpen);
+        if (task.Parallel is { } advice) details.Add(T(advice.Recommended ? "Parallel: recommended. {0}" : advice.Possible ? "Parallel: better wait. {0}" : "Parallel: not possible. {0}", advice.Reason));
+        item.CanRunParallel = task.Parallel is { Possible: true };
+        item.ParallelTip = T("Start it now in a worktree of its own. Eligible commits merge automatically.") + (task.Parallel is { } why ? "\n" + why.Reason : "");
+        if (task is { CanResumeProject: true, PausedProject: true }) details.Add(T("Resolve this task or resume the queue to continue independent work."));
+        if (task.Requirements.Count > 0 && task.Ended != null)
+            details.Add(T("{0} of {1} requirements verified", task.Requirements.Count(r => r.Outcome == "pass"), task.Requirements.Count));
         if (task.ModelNote.Length > 0) details.Add(task.ModelNote);
         if (task.Stage == AgentTaskStage.Missed) details.Add(T("It was due {0} and did not run. Run it now, or skip it?", When(new DateTimeOffset(task.Since, TimeSpan.Zero), now)));
         if (task.Stage == AgentTaskStage.WaitsForReset && task.ResumeAt is { } resetAt)
@@ -399,31 +552,119 @@ public sealed partial class OverlayViewModel
                     _ => T("Correction waits to be read: {0}", change.Text)
                 });
         item.Detail = string.Join("\n", details);
-        item.WorkOwner = task.Work?.Owner;
         item.Tracked = task.Stage == AgentTaskStage.Unresolved;
-        var asks = item.Tracked && !task.Waiting && task.Work?.Owner is null or "user";
-        item.NeedsUser = task.CanRetry || task.Stage is AgentTaskStage.NeedsUser or AgentTaskStage.Missed or AgentTaskStage.Draft or AgentTaskStage.Quiet or AgentTaskStage.Unconfirmed or AgentTaskStage.Unverified || asks || task.Ended == null && task.Changes.Any(c => c.State == Delivery.NotSent);
-        item.IsAttention = task.Stage is AgentTaskStage.NeedsUser or AgentTaskStage.Missed or AgentTaskStage.Draft or AgentTaskStage.PendingDispatch or AgentTaskStage.Failed or AgentTaskStage.Unverified
-            || task is { Stage: AgentTaskStage.Unconfirmed, Ended: not null } || asks || task.Ended == null && task.Changes.Any(c => c.State == Delivery.NotSent);
+        var uncertainChange = task.Ended == null && task.Changes.Any(c => c.State is Delivery.NotSent or Delivery.Unconfirmed);
+        var asks = item.Tracked && (task.RequiresAttention || !task.Waiting && task.Work?.Owner is null or "user");
+        item.NeedsUser = quotaBlock || task.CanRetry || task.Stage is AgentTaskStage.NeedsUser or AgentTaskStage.Missed or AgentTaskStage.Draft or AgentTaskStage.Quiet or AgentTaskStage.Unconfirmed or AgentTaskStage.Unverified || asks || uncertainChange;
+        item.NeedsUser |= task.MergeActions.Length > 0;
+        item.IsAttention = task.MergeActions.Length > 0 || quotaBlock || task.PausedProject || task.Stage is AgentTaskStage.NeedsUser or AgentTaskStage.Missed or AgentTaskStage.Draft or AgentTaskStage.PendingDispatch or AgentTaskStage.Failed or AgentTaskStage.Unverified
+            || task is { Stage: AgentTaskStage.Unconfirmed, Ended: not null } || asks || uncertainChange;
         item.IsWaiting = task.Stage is AgentTaskStage.WaitsForTask or AgentTaskStage.WaitsForReset or AgentTaskStage.Queued;
         item.WaitsForOutside = item.Tracked && task.Waiting && task.Work?.Handling == null;
         item.HasFailed = task.Stage == AgentTaskStage.Failed;
         item.IsDone = task.Stage == AgentTaskStage.Completed;
-        item.IsEnded = task.Ended != null;
+        item.IsEnded = task.Ended != null || task.Stage is AgentTaskStage.Completed or AgentTaskStage.Stopped or AgentTaskStage.NoLongerFollowed;
+        item.Tab = isDraftStage || item.IsAttention || item.NeedsUser ? TaskTab.NeedsYou :
+            item.Tracked ? null : item.IsEnded ? TaskTab.Completed :
+            item.IsWaiting || item.Movable ? TaskTab.Queue : TaskTab.Running;
+        item.ProjectKey = task.ProjectKey.Length > 0 ? task.ProjectKey :
+            task.ProjectFolder.Length > 0 ? task.ProjectFolder : task.Project;
+        item.Project = task.Project.Length > 0 ? task.Project : T("No project");
+        item.HasQueue = task.ProjectKey.Length > 0;
+        var held = !item.IsEnded && !task.Here && _manualPauses.ContainsKey(item.ProjectKey);
+        item.Paused = held || task.PausedProject || task.BlockedByPause || task.CanResumeProject;
+        item.ShowCombine = item.CanJoin && item.Tab != TaskTab.Queue && !(item.FitInto.Length > 0 && item.JoinChoices.Count == 1);
+        item.FinishedAt = task.Ended?.ToLocalTime().ToString("G", CultureInfo.CurrentCulture) ?? "";
+        item.CardTime = item.Tab == TaskTab.Completed ? CompletionTime(task.Ended, now) :
+            time is { } runtime ? Elapsed(runtime) : "";
+        var reason = item.Tab switch
+        {
+            TaskTab.Queue => task.Blocked.Length > 0 ? task.Blocked : state,
+            TaskTab.NeedsYou when quotaBlock => state + " · " + blocked,
+            TaskTab.NeedsYou when !isDraftStage => WhatIsNeeded(task, state, now),
+            TaskTab.NeedsYou => state,
+            // Nothing else tells that it is on its way.
+            TaskTab.Running when task.Stage == AgentTaskStage.Sending => state,
+            TaskTab.Completed when task.Stage == AgentTaskStage.Unfinished => T("Something is still open"),
+            _ => ""
+        };
+        if (quotaBlock && task.ResumeAt is { } reset)
+        {
+            state = T("Usage limit · {0} · resumes at {1}", task.App, When(new DateTimeOffset(reset, TimeSpan.Zero), now));
+            reason = blocked;
+            item.State = state + " · " + task.Project;
+        }
+        if ((item.Tab == TaskTab.Queue || quotaBlock) && held && !task.BlockedByPause)
+            reason = T("Queue paused") + " · " + reason;
+        item.Finished = item.Tab != TaskTab.Completed ? null : new TaskReport(task.Id, task.Stage switch
+        {
+            AgentTaskStage.Completed => "completed", AgentTaskStage.Unfinished => "incomplete",
+            AgentTaskStage.Stopped => "stopped", _ => "no longer followed"
+        }, task.Summary, task.AppName, task.Project, "", "", task.Problem, false)
+        { Ended = task.Ended, Model = name, Effort = task.ProposedEffort ? "" : task.Effective.Effort };
+        // What the user should do needs the room more than the model, which the ring and the details tell.
+        var asksUser = item.Tab == TaskTab.NeedsYou && !isDraftStage && !quotaBlock;
+        item.ReasonStands = asksUser;
+        string Metadata(string account) => quotaBlock ? state : item.Finished != null ? task.Project : string.Join(" · ", new[]
+        {
+            item.Tab == TaskTab.Queue ? "" : task.Project,
+            isDraftStage || item.Tab == TaskTab.Queue || asksUser || item.Tab == TaskTab.Running && !task.Here ? account : "",
+            asksUser ? "" : name, asksUser ? "" : effort
+        }
+            .Where(s => !string.IsNullOrWhiteSpace(s)).Distinct(StringComparer.CurrentCultureIgnoreCase));
+        item.Metadata = Metadata(task.AppName);
+        item.RunningProject = item.Tab == TaskTab.Running && !task.Here && !string.IsNullOrWhiteSpace(task.Project)
+            && !string.IsNullOrWhiteSpace(task.AppName) && !StringComparer.CurrentCultureIgnoreCase.Equals(task.AppName, task.Project)
+            ? task.Project : "";
+        item.MetadataWithoutAgent = isDraftStage || item.Tab == TaskTab.Queue ? Metadata("") : item.Metadata;
+        item.CardReason = reason.ReplaceLineEndings(" ");
         item.IsWaitingForReset = task.Stage == AgentTaskStage.WaitsForReset;
         item.IsDraft = task.Stage == AgentTaskStage.Draft;
         item.IsPendingDispatch = task.Stage == AgentTaskStage.PendingDispatch;
         item.IsCountdownHeld = task.CountdownLeft != null;
         item.CanSend = task.CanSend;
-        item.SendLabel = task.Stage == AgentTaskStage.PendingDispatch ? T("Send now") : T("Send");
-        item.IsRunning = task.Ended == null && !item.NeedsUser && task.Stage is not (AgentTaskStage.Draft or AgentTaskStage.PendingDispatch or AgentTaskStage.WaitsForTask or AgentTaskStage.WaitsForReset or AgentTaskStage.Queued);
+        item.CanEdit = (item.Tab == TaskTab.Queue || quotaBlock) && task.CanEditQueue;
+        item.SendLabel = fit != null ? T("Send separately") : task.Stage == AgentTaskStage.PendingDispatch ? T("Send now") : T("Send");
+        item.IsRunning = item.Tab == TaskTab.Running;
         item.IsWorking = item.IsRunning && task.Stage == AgentTaskStage.Working;
         // Following is Skyreach's own part, so it can always end.
         item.CanStop = task.Ended == null && (task.CanStop || task.Followed);
         item.CanRetry = task.CanRetry;
         (item.IsScheduled, item.CanRun) = (task.Schedule.Length > 0, task.Stage == AgentTaskStage.Missed);
         item.CanDismiss = task.Ended != null;
-        item.StopLabel = task.Followed ? T("Stop following") : task.Stage is AgentTaskStage.Draft or AgentTaskStage.PendingDispatch or AgentTaskStage.WaitsForTask or AgentTaskStage.WaitsForReset ? T("Cancel") : T("Stop");
+        item.DismissTip = task.PausedProject ? T("Remove from the list. The queue stays paused.") : T("Remove from the list");
+        item.HasBegun = !task.Followed && !isDraftStage && !waits;
+        item.StopLabel = task.Followed ? T("Stop following") : item.HasBegun ? T("Stop") : T("Cancel");
+    }
+
+    /// <summary>What the user can do about a task or why it stands still, in its own words when it has any. Otherwise how it goes.</summary>
+    private static string WhatIsNeeded(AgentTaskView task, string state, DateTime now)
+    {
+        string With(string text) => text.Length == 0 ? state : state + " · " + text;
+        string Alone(string text) => text.Length == 0 ? state : task.PausedProject ? T("Queue paused") + " · " + text : text;
+        if (task.MergeActions.Length > 0) return Alone(T("A merge needs your decision"));
+        if (task.Work is { Criteria.Length: > 0 } work)
+        {
+            var open = work.Criteria.Where(c => c.Text.Length > 0).OrderBy(c => c.Owner != "user").ToList();
+            return open.Count == 0 ? state : Alone(open.Count > 1 ? T("{0} (+{1} more)", open[0].Text, open.Count - 1) : open[0].Text);
+        }
+        switch (task.Stage)
+        {
+            case AgentTaskStage.NeedsUser or AgentTaskStage.Unresolved when task.Attention.Length > 0:
+                return Alone(task.Attention);
+            case AgentTaskStage.NeedsUser when task.Note.Length > 0:
+                return Alone(UserErrors.Explain(task.Note, task.AppName));
+            case AgentTaskStage.Missed:
+                return With(T("was due {0}", When(new DateTimeOffset(task.Since, TimeSpan.Zero), now)));
+            case AgentTaskStage.Failed or AgentTaskStage.Unconfirmed or AgentTaskStage.Unverified when task.Problem.Length > 0:
+                return With(UserErrors.Explain(task.Problem, task.AppName));
+        }
+        return task.Ended != null ? state : task.Changes.LastOrDefault(c => c.State is Delivery.NotSent or Delivery.Unconfirmed) switch
+        {
+            { State: Delivery.NotSent, Text: var text } => T("Correction not in effect: {0}", text),
+            { Text: var text } => T("Not certain whether the correction arrived: {0}", text),
+            _ => state
+        };
     }
 
     /// <summary>In one text, such as "184k · $0.42".</summary>
@@ -472,10 +713,37 @@ public sealed partial class OverlayViewModel
     [RelayCommand(AllowConcurrentExecutions = true)]
     private async Task SendDraftAsync(TaskItem task)
     {
-        task.CanSend = false;
+        if (!task.CanSend) return;
+        task.CanSend = task.CanEdit = false;
         if (!await _host.Agents.SendDraftAsync(task.Id)) ShowError("This draft could not be sent.");
         RefreshTasks();
     }
+
+    [RelayCommand]
+    private void JoinRecommended(TaskItem task)
+    {
+        if (task.FitInto.Length == 0) return;
+        if (_host.Agents.JoinRecommended(task.Id, task.FitInto) != null) ShowError("These tasks can no longer be combined, because one of them has started or changed. Both are kept.");
+        RefreshTasks();
+    }
+
+    [RelayCommand(AllowConcurrentExecutions = true)]
+    private async Task RunParallelAsync(TaskItem task)
+    {
+        task.CanRunParallel = false;
+        if (await _host.Agents.StartParallelAsync(task.Id) is { } problem) ShowError(problem);
+        RefreshTasks();
+    }
+
+    /// <summary>The first click on Stop. Only the confirmation beside it runs <see cref="StopTaskCommand"/>.</summary>
+    [RelayCommand]
+    private void AskStop(TaskItem task)
+    {
+        foreach (var other in Tasks) other.AskingStop = other == task && task is { CanStop: true, HasBegun: true };
+    }
+
+    [RelayCommand]
+    private void KeepRunning(TaskItem task) => task.AskingStop = false;
 
     [RelayCommand(AllowConcurrentExecutions = true)]
     private async Task StopTaskAsync(TaskItem task)
@@ -494,6 +762,20 @@ public sealed partial class OverlayViewModel
         RefreshTasks();
     }
 
+    internal void MoveTask(string id, string relative, bool after)
+    {
+        if (!_host.Agents.MoveTask(id, relative, after))
+            ShowError("Move pending tasks within one project and keep prerequisites first.");
+        RefreshTasks();
+    }
+
+    [RelayCommand]
+    private void ResumeProject(TaskItem task)
+    {
+        if (!_host.Agents.ResumeProject(task.Id)) ShowError("Check the task status before resuming.");
+        RefreshTasks();
+    }
+
     [RelayCommand]
     private void RunLateTask(TaskItem task) => AnswerLate(task, start: true);
     [RelayCommand]
@@ -507,23 +789,44 @@ public sealed partial class OverlayViewModel
     }
 
     [RelayCommand]
+    private async Task RetryMergeAsync(MergeAction action) => await DecideMergeAsync(action, false);
+
+    [RelayCommand]
+    private async Task HoldMergeAsync(MergeAction action) => await DecideMergeAsync(action, true);
+
+    private async Task DecideMergeAsync(MergeAction action, bool hold)
+    {
+        var row = Tasks.FirstOrDefault(t => t.MergeActions.Contains(action));
+        if (row == null) return;
+        string? error;
+        try
+        {
+            error = hold ? _host.Agents.HoldMerge(action.Id) : await _host.Agents.ReleaseMergeAsync(action.Id, looked: true);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException) { error = ex.Message; }
+        RefreshTasks();
+        if (!string.IsNullOrWhiteSpace(error))
+        {
+            row.MergeError = T(error);
+            ShowError(row.MergeError, explain: false);
+        }
+    }
+
+    [RelayCommand]
     private void DismissTask(TaskItem task)
     {
         _host.Agents.Dismiss(task.Id);
         RefreshTasks();
     }
 
-    /// <summary>What still needs the user is no history, and stays.</summary>
+    /// <summary>Clearing history must leave pending follow-ups open.</summary>
     [RelayCommand]
-    private void ClearTasks() => DismissAll(EndedTasks.Where(t => !t.Tracked));
-
-    /// <summary>The user has looked at what ended without being settled. What goes on is not touched.</summary>
-    [RelayCommand]
-    private void ClearProblems() => DismissAll(ActiveTasks.Where(t => t is { IsAttention: true, CanDismiss: true }));
+    private void ClearTasks() => DismissAll(FinishedTasks);
 
     internal static string ReviewedLabel(TaskReport report) => report.Disposition switch
     {
         "dismissed" => T("Reminder dismissed"),
+        "archived" => T("Optional check archived"),
         "transferred" => T("Tracked in {0}", report.ReviewedBy ?? ""),
         _ => T("Done")
     };
@@ -532,7 +835,6 @@ public sealed partial class OverlayViewModel
     {
         "user" => T("Your action"),
         "handling" => T("Agent assigned"),
-        "agent" => T("Agent follow-up"),
         "external" => T("Waiting outside"),
         "optional" => T("Optional check"),
         _ => T("Needs review")
@@ -542,7 +844,7 @@ public sealed partial class OverlayViewModel
         waiting ? T("Waiting outside") : T("Ended, something is open");
 
     private static string WorkDetails(PendingWork work) => (work.Handling == null ? "" : T("Assigned to {0}", work.Handling) + "\n")
-        + string.Join("\n", work.Criteria.Select(c => $"{c.Number}. {OwnerLabel(c.Owner)} · {c.Text}"));
+        + string.Join("\n", work.Criteria.Select((c, index) => $"{index + 1}. {OwnerLabel(c.Owner)} · {c.Text}"));
 
     private void DismissAll(IEnumerable<TaskItem> tasks)
     {

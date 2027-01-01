@@ -61,7 +61,8 @@ internal sealed class PastChats(Func<string, string, string?, CancellationToken,
             await _one.WaitAsync(token);
             locked = true;
             return CodexAccounts.IsCodex(app) ? await CodexAsync(app, chat, token)
-                : app == "claude" ? await Task.Run(() => Claude(chat, token), token)
+                : app == Dsh.DshBackend.Id ? await Task.Run(() => Dsh.DshStore.Local().Past(chat), token)
+                : ClaudeAccounts.IsClaude(app) ? await Task.Run(() => Claude(app, chat, token), token)
                 : app == AntigravityStore.App ? await Task.Run(() => Antigravity(chat), token)
                 : PastChat.Without(PastState.Unavailable);
         }
@@ -93,11 +94,15 @@ internal sealed class PastChats(Func<string, string, string?, CancellationToken,
         if (_known.Count > Kept) _known.RemoveAt(0);
     }
 
-    private PastChat Claude(string chat, CancellationToken token)
+    private PastChat Claude(string app, string chat, CancellationToken token)
     {
-        if (_claude.Transcript(chat) is not { } path) return PastChat.Without(PastState.Missing);
+        ClaudeSessions sessions;
+        if (app == AgentTasks.Claude) sessions = _claude;
+        else if (ClaudeAccounts.Of(app) is { } account && ClaudeAccounts.Exists(account)) sessions = new ClaudeSessions(account.Home);
+        else return PastChat.Without(PastState.Unavailable);
+        if (sessions.Transcript(chat) is not { } path) return PastChat.Without(PastState.Missing);
         var file = new FileInfo(path);
-        return Known("claude:" + chat, $"{file.Length} {file.LastWriteTimeUtc.Ticks}", () => ClaudeTranscript.Read(path, token).Past());
+        return Known(app + ":" + chat, $"{file.Length} {file.LastWriteTimeUtc.Ticks}", () => ClaudeTranscript.Read(path, token).Past());
     }
 
     private PastChat Antigravity(string chat) => !_antigravity.Has(chat) ? PastChat.Without(PastState.Missing)
@@ -125,15 +130,16 @@ internal sealed class PastChats(Func<string, string, string?, CancellationToken,
             foreach (var turn in page.Items("data"))
             {
                 var id = turn.Str("id");
-                // A turn that is over no longer changes, so everything from here on back is known.
-                if (known.Messages != null && !CodexThreads.IsRunning(turn) && known.Messages.ToList().FindLastIndex(m => m.Turn == id) is >= 0 and var at)
+                // The previous lookup may have seen this turn before its correction and answer arrived.
+                // Reuse only the older turns, even if this one has since finished.
+                newest.Add(OfTurn(id, turn));
+                if (known.Messages != null && !CodexThreads.IsRunning(turn) && known.Messages.ToList().FindIndex(m => m.Turn == id) is >= 0 and var at)
                 {
-                    newest.Add([.. known.Messages!.Take(at + 1)]);
+                    newest.Add([.. known.Messages!.Take(at)]);
                     next = known.Stamp!;
                     known = default;
                     break;
                 }
-                newest.Add(OfTurn(id, turn));
             }
             cursor = next.Length > 0 && next != cursor ? next : null;
         } while (cursor != null);

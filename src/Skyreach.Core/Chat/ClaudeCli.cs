@@ -8,7 +8,11 @@ using Skyreach.Core.Localization;
 
 namespace Skyreach.Core.Chat;
 
-internal sealed class ClaudeError(string message) : Exception(message);
+internal sealed class ClaudeError(string message) : Exception(message)
+{
+    /// <summary>What Claude Code said about an error that ended a turn, or null when it said nothing.</summary>
+    public TurnFailure? Failure { get; init; }
+}
 
 /// <summary>One hidden print-mode process per turn. Only the session ID and options go on the command line.</summary>
 internal static class ClaudeCli
@@ -22,16 +26,21 @@ internal static class ClaudeCli
     /// <summary>What Claude Code says about a used-up limit in a row that reports an error, or null when the error is another one.</summary>
     internal static string? LimitIn(JsonElement row)
     {
-        var content = row.Prop("message").Prop("content");
-        var text = row.Str("result") is { Length: > 0 } result ? result : content.ValueKind == JsonValueKind.String ? content.GetString()!
-            : string.Join("\n", content.Items().Select(p => p.Str("text")).Where(t => t.Length > 0));
+        var text = ErrorText(row);
         if (text.Length > 300) text = text[..299] + "…";
         return UserErrors.IsLimit(text) ? text : row.Str("error") == "rate_limit" ? ("Claude Code usage limit. " + text).Trim() : null;
+    }
+    internal static string ErrorText(JsonElement row)
+    {
+        var content = row.Prop("message").Prop("content");
+        return row.Str("result") is { Length: > 0 } result ? result : content.ValueKind == JsonValueKind.String ? content.GetString()!
+            : string.Join("\n", content.Items().Select(p => p.Str("text")).Where(t => t.Length > 0));
     }
     internal const string FullAccess = "bypassPermissions";
 
     internal static string? Find()
     {
+        if (InstalledAgents.Hidden) return null;
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         var folders = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator)
             .Append(Path.Combine(home, ".local", "bin"));
@@ -48,34 +57,57 @@ internal static class ClaudeCli
     /// <summary>
     /// Ask Claude Code which models this account can use and which levels each one has. It answers this without asking a model.
     /// </summary>
-    internal static async Task<AgentModels> ModelsAsync(string exe, CancellationToken token)
+    internal static Task<AgentModels> ModelsAsync(string exe, CancellationToken token) => ModelsAsync(exe, token, null);
+
+    internal static async Task<AgentModels> ModelsAsync(string exe, CancellationToken token, ClaudeAccount? account)
     {
-        var models = AgentModels.Claude((await AskAsync(exe, "initialize", NoModels, token)).Items("models"));
+        var response = await AskAsync(exe, ["initialize"], NoModels, token, account);
+        if (response[0].Prop("account").Str("tokenSource") == "none") throw new ClaudeError(ClaudeAccounts.SignedOut(account));
+        var models = AgentModels.Claude(response[0].Items("models"));
         return models.Models.Count > 0 ? models : throw new ClaudeError(NoModels);
     }
 
     /// <summary>How much of the subscription is used, as /usage shows it. Claude Code asks its service with its own sign-in, and no model.</summary>
-    internal static Task<JsonElement> UsageAsync(string exe, CancellationToken token) => AskAsync(exe, "get_usage", UsageLimits.Failed, token);
+    internal static Task<JsonElement> UsageAsync(string exe, CancellationToken token) => UsageAsync(exe, token, null);
+
+    internal static async Task<JsonElement> UsageAsync(string exe, CancellationToken token, ClaudeAccount? account)
+    {
+        var responses = await AskAsync(exe, ["get_usage", "initialize"], UsageLimits.Failed, token, account);
+        if (responses[0].Prop("rate_limits").ValueKind != JsonValueKind.Object && responses[1].Prop("account").Str("tokenSource") == "none")
+            throw new ClaudeError(ClaudeAccounts.SignedOut(account));
+        return responses[0];
+    }
 
     /// <summary>Ask Claude Code itself something, in a process that gets no message.</summary>
-    private static async Task<JsonElement> AskAsync(string exe, string question, string failure, CancellationToken token)
+    private static async Task<JsonElement[]> AskAsync(string exe, string[] questions, string failure, CancellationToken token, ClaudeAccount? account)
     {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
         limit.CancelAfter(TimeSpan.FromSeconds(25));
-        using var process = Start(ModelsCommand(exe));
+        using var process = Start(ModelsCommand(exe, account));
         try
         {
             _ = process.StandardError.BaseStream.CopyToAsync(Stream.Null, limit.Token);
-            await process.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new { type = "control_request", request_id = question, request = new { subtype = question } }).AsMemory(), limit.Token);
-            await process.StandardInput.FlushAsync(limit.Token);
-            while (await process.StandardOutput.ReadLineAsync(limit.Token) is { } line)
+            var answers = new JsonElement[questions.Length];
+            for (var i = 0; i < questions.Length; i++)
             {
-                JsonElement row;
-                try { row = JsonSerializer.Deserialize<JsonElement>(line); }
-                catch (JsonException) { continue; }
-                if (row.Str("type") == "control_response" && row.Prop("response").Str("request_id") == question) return row.Prop("response").Prop("response");
+                var question = questions[i];
+                if (i == 1 && answers[0].Prop("rate_limits").ValueKind == JsonValueKind.Object) break;
+                await process.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new { type = "control_request", request_id = question, request = new { subtype = question } }).AsMemory(), limit.Token);
+                await process.StandardInput.FlushAsync(limit.Token);
+                var answered = false;
+                while (await process.StandardOutput.ReadLineAsync(limit.Token) is { } line)
+                {
+                    JsonElement row;
+                    try { row = JsonSerializer.Deserialize<JsonElement>(line); }
+                    catch (JsonException) { continue; }
+                    if (row.Str("type") != "control_response" || row.Prop("response").Str("request_id") != question) continue;
+                    answers[i] = row.Prop("response").Prop("response");
+                    answered = true;
+                    break;
+                }
+                if (!answered) throw new ClaudeError(failure);
             }
-            throw new ClaudeError(failure);
+            return answers;
         }
         catch (Exception error) when (error is IOException || error is OperationCanceledException && !token.IsCancellationRequested) { throw new ClaudeError(failure); }
         finally
@@ -86,9 +118,9 @@ internal static class ClaudeCli
 
     internal const string NoModels = "Claude Code did not tell which models it offers. Update it or sign in again.";
 
-    internal static ProcessStartInfo ModelsCommand(string exe)
+    internal static ProcessStartInfo ModelsCommand(string exe, ClaudeAccount? account = null)
     {
-        var info = Hidden(exe, Path.GetTempPath());
+        var info = Hidden(exe, Path.GetTempPath(), account);
         foreach (var argument in (string[])["-p", "--no-session-persistence", "--no-chrome", "--strict-mcp-config", "--settings", """{"disableAllHooks":true}""",
             "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"])
             info.ArgumentList.Add(argument);
@@ -109,9 +141,9 @@ internal static class ClaudeCli
     /// <param name="instructions">A file, because a command line is visible to other programs.</param>
     /// <param name="compactAt">The size in tokens at which Claude Code shortens the chat by itself, or 0 for its own limit.</param>
     internal static ProcessStartInfo ChatCommand(string exe, string folder, string id, string? newTitle, string? copyTo, ModelRun? run, string mcp,
-        string instructions, IReadOnlyCollection<string> withoutTools, int compactAt = 0)
+        string instructions, IReadOnlyCollection<string> withoutTools, int compactAt = 0, ClaudeAccount? account = null)
     {
-        var info = WorkCommand(exe, folder, id, newTitle, run);
+        var info = WorkCommand(exe, folder, id, newTitle, run, account);
         // The main chat remembers in the user's AGENTS.md, which other agents share.
         info.Environment["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1";
         // Otherwise a continued chat keeps the instructions that it started with.
@@ -139,9 +171,9 @@ internal static class ClaudeCli
     /// Do a task with the chat's own tools and settings, without asking for approval. Rules that refuse something still apply, and
     /// what they leave to the user is refused too. Only this process works that way.
     /// </summary>
-    internal static ProcessStartInfo WorkCommand(string exe, string folder, string id, string? newTitle, ModelRun? run = null)
+    internal static ProcessStartInfo WorkCommand(string exe, string folder, string id, string? newTitle, ModelRun? run = null, ClaudeAccount? account = null)
     {
-        var info = Hidden(exe, folder);
+        var info = Hidden(exe, folder, account);
         foreach (var argument in (string[])["-p", "--no-chrome", "--input-format", "stream-json", "--output-format", "stream-json",
             "--verbose", "--replay-user-messages", "--permission-mode", FullAccess, "--permission-prompts", "none", newTitle == null ? "--resume" : "--session-id", id])
             info.ArgumentList.Add(argument);
@@ -175,7 +207,7 @@ internal static class ClaudeCli
         throw new ClaudeError(NoFullAccess);
     }
 
-    internal static ProcessStartInfo Hidden(string exe, string folder)
+    internal static ProcessStartInfo Hidden(string exe, string folder, ClaudeAccount? account = null)
     {
         var info = CliProcess.Command(exe, folder);
         // Started by Claude Code, Skyreach would pass on that session's identity and sign-in.
@@ -183,6 +215,7 @@ internal static class ClaudeCli
             foreach (var name in info.Environment.Keys.Where(k => k != "CLAUDE_CONFIG_DIR" &&
                 (k.StartsWith("CLAUDE", StringComparison.OrdinalIgnoreCase) || k.StartsWith("ANTHROPIC", StringComparison.OrdinalIgnoreCase))).ToList())
                 info.Environment.Remove(name);
+        ClaudeAccounts.Configure(info, account);
         info.Environment["DISABLE_AUTOUPDATER"] = "1";
         return info;
     }
@@ -191,13 +224,16 @@ internal static class ClaudeCli
     /// Only a Claude session can message another one. A small one makes the call, and Skyreach fills in the address and the
     /// text when Claude Code asks for permission, so no model copies them.
     /// </summary>
-    internal static async Task<string?> DeliverAsync(string exe, string pipe, string message, Func<bool> arrived, CancellationToken token)
+    internal static Task<string?> DeliverAsync(string exe, string pipe, string message, Func<bool> arrived, CancellationToken token) =>
+        DeliverAsync(exe, pipe, message, arrived, token, null);
+
+    internal static async Task<string?> DeliverAsync(string exe, string pipe, string message, Func<bool> arrived, CancellationToken token, ClaudeAccount? account)
     {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
         limit.CancelAfter(TimeSpan.FromSeconds(60));
-        return await DeliverAsync(async () =>
+        var problem = await DeliverAsync(async () =>
         {
-            using var process = Start(DeliverCommand(exe));
+            using var process = Start(DeliverCommand(exe, account));
             try
             {
                 _ = process.StandardError.BaseStream.CopyToAsync(Stream.Null, limit.Token);
@@ -208,6 +244,7 @@ internal static class ClaudeCli
                 process.Kill();
             }
         });
+        return problem == SignedOut ? ClaudeAccounts.SignedOut(account) : problem;
     }
 
     /// <summary>Whether the message was submitted, and what went wrong. Again: nothing was submitted, and another try may work.</summary>
@@ -227,9 +264,9 @@ internal static class ClaudeCli
         }
     }
 
-    internal static ProcessStartInfo DeliverCommand(string exe)
+    internal static ProcessStartInfo DeliverCommand(string exe, ClaudeAccount? account = null)
     {
-        var info = Hidden(exe, Path.GetTempPath());
+        var info = Hidden(exe, Path.GetTempPath(), account);
         foreach (var argument in (string[])["-p", "--model", "haiku", "--no-session-persistence", "--no-chrome", "--strict-mcp-config",
             "--disable-slash-commands", "--setting-sources", "", "--tools", "SendMessage", "--permission-mode", "manual",
             "--permission-prompt-tool", "stdio", "--settings", """{"permissions":{"ask":["SendMessage"]}}""",
@@ -350,7 +387,7 @@ internal static class ClaudeCli
         {
             more?.Steps.Claude(row);
             stream.Accept(row);
-            if (more != null) (more.Model, more.Refused, more.Written) = (stream.Model, stream.Refused, stream.Written);
+            if (more != null) (more.Model, more.Written) = (stream.Model, stream.Written);
             return stream.Finished;
         }, token);
     }
@@ -409,10 +446,12 @@ internal static class ClaudeCli
 /// <summary>Further messages for a turn that Skyreach runs. It takes them until the answer is there.</summary>
 internal sealed class ClaudeInput
 {
+    public ApiUsageTracker Usage { get; } = new();
+    public bool Reused { get; init; }
     public Action<string>? TurnResult { get; init; }
 
     /// <summary>The tools that Claude Code did not run because of permissions, once the turn has ended.</summary>
-    public IReadOnlyList<string> Refused { get; set; } = [];
+    public ClaudeDenials Denials { get; } = new();
 
     /// <summary>The model that answered, or "".</summary>
     public string Model { get; set; } = "";
@@ -537,6 +576,7 @@ internal sealed class ClaudeInput
 internal sealed class ClaudeTurnOrder(string message)
 {
     private bool _queued, _begun;
+    public bool Begun => _begun;
 
     /// <summary>True for the result of a turn that came before the message. The one for the message is still to come.</summary>
     public bool IsEarlier(JsonElement row)
@@ -561,7 +601,7 @@ internal sealed class ClaudeTurnOrder(string message)
 
 /// <param name="joins">Keep every answer when there are several, because a message was added.</param>
 /// <param name="message">The ID that the message was sent with, or "".</param>
-internal sealed class ClaudeStream(string id, Action sent, Action<string> update, bool joins = false, string message = "", ClaudeInput? input = null)
+internal sealed partial class ClaudeStream(string id, Action sent, Action<string> update, bool joins = false, string message = "", ClaudeInput? input = null)
 {
     private readonly ClaudeTurnOrder _order = new(message);
     private string _answers = "";
@@ -573,8 +613,68 @@ internal sealed class ClaudeStream(string id, Action sent, Action<string> update
     /// <summary>All messages of the chat itself, without those of its subagents.</summary>
     public string Written { get; private set; } = "";
     public ClaudeTokens Tokens { get; } = new(saved: false);
-    private readonly Dictionary<string, string> _refused = [];
-    public IReadOnlyList<string> Refused => _refused.Values.ToList();
+
+    // What was certainly done when an error ends the turn.
+    private readonly HashSet<string> _running = [];
+    private bool _background, _begun;
+    private (string Kind, int? Status)? _retry;
+
+    private void Observe(JsonElement row)
+    {
+        switch (row.Str("type"))
+        {
+            case "system" when row.Str("subtype") == "api_retry":
+                _retry = (row.Str("error"), Status(row, "error_status"));
+                Log.Info($"Claude Code retries its API request by itself ({TurnFailure.Describe(_retry.Value.Kind, _retry.Value.Status)}) attempt={row.Num("attempt")}/{row.Num("max_retries")}");
+                break;
+            case "system" when row.Str("subtype") == "background_tasks_changed":
+                _background = row.Items("tasks").Any();
+                _begun |= _background;
+                break;
+            case "system" when row.Str("subtype") == "task_started":
+                _begun = _background = true;
+                break;
+            case "stream_event":
+            case "assistant" when row.Str("error").Length == 0:
+                (_begun, _retry) = (true, null);
+                foreach (var part in row.Prop("message").Items("content"))
+                    if (part.Str("type") == "tool_use")
+                    {
+                        _running.Add(part.Str("id"));
+                        // The result can be a launch acknowledgement. Only a later empty task list clears this.
+                        _background |= part.Prop("input").Bool("run_in_background");
+                    }
+                break;
+            case "user":
+                if (row.Str("parent_tool_use_id").Length == 0) input?.Denials.ObserveDecision(row);
+                foreach (var part in row.Prop("message").Items("content"))
+                    if (part.Str("type") == "tool_result")
+                    {
+                        _begun = true;
+                        _running.Remove(part.Str("tool_use_id"));
+                    }
+                break;
+        }
+    }
+
+    private static int? Status(JsonElement row, string field) => row.Num(field) is >= 100 and < 600 and var code ? (int)code : null;
+
+    /// <summary>Claude Code has made its own retries when it ends a turn with an API error.</summary>
+    private ClaudeError Failure(JsonElement row)
+    {
+        var kind = row.Str("error");
+        if (kind == "authentication_failed") return new(ClaudeCli.SignedOut);
+        var limit = ClaudeCli.LimitIn(row);
+        var status = Status(row, "api_error_status") ?? (ApiError().Match(ClaudeCli.ErrorText(row)) is { Success: true } named ? int.Parse(named.Groups[1].Value) : _retry?.Status);
+        // A retry count alone says nothing about the cause. Only use a known classification for this request.
+        static bool Temporary(string? of) => of is "server_error" or "overloaded";
+        var temporary = limit == null && (status is { } code ? TurnFailure.IsTemporary(code) && (kind is "" or "unknown" || Temporary(kind))
+            : Temporary(kind) || kind is "" or "unknown" && Temporary(_retry?.Kind));
+        var cause = TurnFailure.Describe(kind is "" or "unknown" && _retry is { } retry ? retry.Kind : kind, status);
+        return new(limit ?? ClaudeCli.Failed) { Failure = new(temporary, cause, _running.Count == 0 && !_background, !_begun && _running.Count == 0) };
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"^API Error: (?:Repeated )?(\d{3})\b")] private static partial System.Text.RegularExpressions.Regex ApiError();
 
     public void Accept(JsonElement row)
     {
@@ -585,9 +685,13 @@ internal sealed class ClaudeStream(string id, Action sent, Action<string> update
             _text.Clear();
             return;
         }
+        if (input != null && (!input.Reused || _order.Begun) && row.Str("session_id") == id)
+            input.Usage.Claude(row, out _);
         Tokens.Accept(row);
-        if (row.Bool("is_error") || row.Str("error").Length > 0)
-            throw new ClaudeError(row.Str("error") == "authentication_failed" ? ClaudeCli.SignedOut : ClaudeCli.LimitIn(row) ?? ClaudeCli.Failed);
+        Observe(row);
+        if (row.Str("type") == "system" && row.Str("subtype") == "api_retry") return;
+        // What the system tells names errors too that did not end the turn, such as one that Claude Code retries by itself.
+        if (row.Bool("is_error") || row.Str("error").Length > 0 && row.Str("type") != "system") throw Failure(row);
         if (!_sent && row.Str("session_id") == id)
         {
             _sent = true;
@@ -610,7 +714,7 @@ internal sealed class ClaudeStream(string id, Action sent, Action<string> update
                 if (_text.Length > 0) update(_text.ToString());
                 break;
             case "result" when row.Str("parent_tool_use_id").Length == 0:
-                foreach (var refusal in row.Items("permission_denials")) _refused[refusal.Str("tool_use_id")] = refusal.Str("tool_name");
+                input?.Denials.ObserveResult(row);
                 if (!_sent || row.Str("subtype") != "success") throw new ClaudeError(ClaudeCli.Failed);
                 var final = row.Str("result");
                 if (final.Length == 0 && _text.Length == 0) throw new ClaudeError(ClaudeCli.Failed);

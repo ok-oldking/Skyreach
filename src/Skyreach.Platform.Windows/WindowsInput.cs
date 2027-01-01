@@ -57,6 +57,11 @@ internal static class WindowsInput
     public static void PostClick(nint window, int x, int y, bool right, bool twice)
     {
         var (target, cx, cy) = ChildAt(window, x, y);
+        PostClickAt(target, cx, cy, right, twice);
+    }
+
+    internal static void PostClickAt(nint target, int cx, int cy, bool right, bool twice)
+    {
         var (down, button) = right ? (0x204u, 2) : (0x201u, 1);
         var at = Pack(cx, cy);
         Post(target, 0x200, 0, at);

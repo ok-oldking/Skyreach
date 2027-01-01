@@ -15,7 +15,6 @@ public partial class CompanionOverlayTests
     [Fact]
     public Task OnlySimplifiedChineseShowsTheMirrorSettings() => Run(async (host, _, _) =>
     {
-        AddTheme();
         var culture = CultureInfo.CurrentUICulture;
         host.Store.Update(s => (s.CheckUpdates, s.MirrorCdk, s.Language) = (false, "synthetic", "en"));
         Localizer.Instance.SetLanguage("en");

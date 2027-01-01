@@ -81,6 +81,7 @@ public partial class CompanionOverlayTests
         host.Store.Update(s =>
         {
             (s.CodexChat, s.ClaudeChat, s.AntigravityChat) = ("codex-chat", "claude-chat", "agy-chat");
+            (s.DshChat, s.DshModel, s.DshEffort) = ("dsh-chat", "test-model", "low");
             (s.CodexModel, s.ClaudeModel, s.AntigravityModel) = ("tier:flagship", "tier:economy", "tier:balanced");
             s.PlayingBackend = "codex";
             s.SttBackend = "codex";
@@ -91,7 +92,6 @@ public partial class CompanionOverlayTests
         await host.Agents.DisposeAsync();
         host.Agents = new AgentTasks(_ => throw new CodexAppServerException("No Codex here"), Skyreach.Core.AppPaths.ConfigDirectory);
         var settings = new SettingsViewModel(host);
-        AddTheme();
         var window = new Skyreach.App.Views.SettingsWindow(settings);
         try
         {
@@ -152,6 +152,15 @@ public partial class CompanionOverlayTests
             Assert.Contains(Texts("chat"), t => t.Contains("agy login"));
             Assert.Contains("Let Antigravity control this PC", Texts("chat"));
             Assert.DoesNotContain("Codex Read Aloud", Texts("reading"));
+
+            settings.UseForChatCommand.Execute(settings.Agents.Single(a => a.Provider == ChatProviders.DeepSeekHarness));
+            Assert.Equal(("dsh", "dsh-chat", "dsh"), (host.Chat.ProviderId, host.SavedChat, host.Settings.DefaultProvider));
+            Assert.Equal(new ModelChoice("test-model", "low"), host.ChatModel);
+            Assert.Equal(host.ChatModel, host.Agents.Choice("dsh"));
+            Assert.False(host.UsesDirectAudio || settings.AgentTakesAudio || vm.IsCodex);
+            Assert.True(settings.TranscribesHere && vm.HasAutoScreenshots);
+            Assert.Contains("Speech model", Texts("recording"));
+            Assert.Contains(Texts("chat"), t => t.Contains("dsh acp"));
 
             settings.UseForChatCommand.Execute(settings.Agents.Single(a => a.Provider.Id == CodexAppServerBackend.Id));
             Assert.IsType<CodexAppServerBackend>(host.Chat);

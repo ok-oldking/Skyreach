@@ -535,6 +535,31 @@ public class LocalVoiceTests
         }
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task VoicePreviewEndsEvenWhenSynthesisIgnoresCancellation(bool cancelTest)
+    {
+        var synth = new BlockingReader();
+        var output = new Output();
+        using var voice = new LocalVoice(null, output);
+        Assert.False((await voice.PreviewAsync("Unavailable.", default)).Success);
+        voice.SetSynthesizer(synth);
+        using var cancel = new CancellationTokenSource();
+        var preview = voice.PreviewAsync("Second.", cancel.Token);
+        try
+        {
+            await synth.Blocked.Task.WaitAsync(Timeout);
+            if (cancelTest) cancel.Cancel();
+            else voice.Reset();
+            Assert.Equal((false, "Stopped"), await preview.WaitAsync(Timeout));
+            Assert.False(voice.IsPlaying);
+            Assert.True((await voice.PreviewAsync("Retry.", default).WaitAsync(Timeout)).Success);
+            Assert.Equal(1, output.Opens);
+        }
+        finally { synth.Release.SetResult(); }
+    }
+
     [Fact]
     public async Task StopDropsBufferedSpeechEvenWhileTheEngineIsBusy()
     {

@@ -3,7 +3,6 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Media;
-using Avalonia.Media.Imaging;
 using Avalonia.VisualTree;
 using Skyreach.App.Controls;
 using Skyreach.Core.Chat;
@@ -25,9 +24,14 @@ public partial class CompanionOverlayTests
         public void SendMic(uint timestamp, byte[] payload) => Uplink?.Invoke(100, timestamp, payload);
         public void Send(string frame) { }
         public void SendAudio(ReadOnlySpan<byte> opus, uint timestamp, bool first) => Interlocked.Increment(ref Packets);
-        public event Action<float[]>? Audio;
+        public event Action<DecodedAudio>? Audio;
         public bool AcceptsAudio => Audio != null;
-        public void Feed(float[] block) => Audio?.Invoke(block);
+        private uint _timestamp;
+        public void Feed(float[] block, long? arrival = null)
+        {
+            Audio?.Invoke(new(100, _timestamp, arrival ?? System.Diagnostics.Stopwatch.GetElapsedTime(0).Ticks, block));
+            _timestamp += (uint)block.Length * 3;
+        }
         public event Action<string>? Received { add { } remove { } }
         public event Action? Closed { add { } remove { } }
         public void Dispose() { }
@@ -50,85 +54,74 @@ public partial class CompanionOverlayTests
         }
     }
 
-    [Fact]
-    public Task PetAudioTipShowsTheOwnerWithoutTakingPointerInput() => OnStage(async s =>
-    {
-        var tip = Assert.IsType<Avalonia.Controls.ToolTip>(Avalonia.Controls.ToolTip.GetTip(s.Pet));
-        Avalonia.Controls.ToolTip.SetIsOpen(s.Pet, true);
-        await Drawn();
-        Assert.False(tip.IsHitTestVisible);
-        Assert.Equal(s.Vm.PetTip, tip.Content);
-        using var speech = s.Vm.CreateDesk().CreateSpeech("phone");
-        speech.Identify("ios", "Test iPhone", false);
-        speech.Peer = new AudioPeer();
-        await Drawn();
-        Assert.Contains("Test iPhone", Assert.IsType<string>(tip.Content));
-        Assert.Contains("Scroll", s.Vm.PetTip);
-        Assert.NotNull(s.Pet.ContextMenu);
-        speech.Peer = null;
-        Avalonia.Controls.ToolTip.SetIsOpen(s.Pet, false);
-    });
-
-    [Fact]
-    public Task ComposerPhoneButtonFollowsLocalAndRemoteAudioSwitches() => OnStage(async s =>
+    [Theory]
+    [InlineData(520)]
+    [InlineData(700)]
+    [InlineData(920)]
+    public Task ComposerPickerFollowsLocalAndRemoteAudioSwitches(int width) => OnStage(async s =>
     {
         s.Window.ShowFull();
         await Drawn();
-        var button = s.Window.FindControl<Button>("PhoneAudioButton")!;
-        var virtualMic = s.Window.FindControl<Button>("VirtualMicButton")!;
-        var glyph = Assert.IsType<PhoneGlyph>(button.Content);
-        var free = s.Window.FindControl<Button>("FreeMicButton")!;
+        Assert.InRange((double)width, s.Window.MinWidth, s.Window.MaxWidth);
+        s.Window.MinWidth = s.Window.MaxWidth = width;
+        s.Window.Width = width;
+        await Drawn();
+        Assert.Equal(width, s.Window.Bounds.Width);
+        Assert.Null(s.Window.FindControl<Button>("PhoneAudioButton"));
+        var picker = s.Window.FindControl<Button>("MicrophonePicker")!;
         var mic = s.Window.FindControl<Button>("Mic")!;
         var speaker = s.Window.FindControl<Control>("ReadAloudSwitch")!;
         var send = s.Window.FindControl<Button>("SendButton")!;
         var input = s.Window.FindControl<TextBox>("Input")!;
         var localHint = input.PlaceholderText;
-        Assert.True(s.Window.FindControl<Border>("Composer")!.IsVisualAncestorOf(glyph));
         using var speech = s.Vm.CreateDesk().CreateSpeech("mobile");
         var peer = new AudioPeer();
 
-        async Task ClickPhone()
+        // Open the closed picker with a real click and choose a route in its menu.
+        async Task<Button> Choose(bool phone)
         {
-            var at = glyph.TranslatePoint(new Point(10, 10), s.Window)!.Value;
+            s.Cursor = (s.Rect.Center.X, s.Rect.Center.Y);
+            await s.Look();
+            var at = s.Center(picker);
             s.Window.MouseDown(at, MouseButton.Left);
             s.Window.MouseUp(at, MouseButton.Left);
             await Drawn();
+            var menu = Assert.IsType<Flyout>(picker.Flyout);
+            Assert.True(menu.IsOpen && s.Window.KeepFullView());
+            var item = SceneButtons(menu).First(b => phone ?
+                Avalonia.Automation.AutomationProperties.GetName(b)?.Contains(((Skyreach.App.Services.PhoneSpeech)speech).DeviceName) == true :
+                Avalonia.Automation.AutomationProperties.GetName(b) == "System default");
+            Assert.True(item.IsEnabled);
+            PressScene(item);
+            await Drawn();
+            Assert.True(menu.IsOpen);
+            if (s.Vm.RecordingNow)
+                return SceneButtons(menu).Single(b => Avalonia.Automation.AutomationProperties.GetName(b) == "Cancel recording and switch");
+            menu.Hide();
+            return item;
         }
 
-        async Task Check(string owner, string color, bool android = true)
+        async Task Check(string owner, string name = "Pixel")
         {
             await Drawn();
             var pc = owner is "pc" or "offline";
             Assert.Equal(pc, s.Vm.PcAudio);
             Assert.Equal(pc ? localHint : "Ask anything", input.PlaceholderText);
-            Assert.Equal(pc, speaker.IsEffectivelyEnabled);
-            Assert.Equal(pc, free.IsEffectivelyVisible);
-            Assert.Equal(pc, mic.IsEffectivelyVisible);
+            Assert.Null(speaker);
+            Assert.True(mic.IsEffectivelyVisible);
             Assert.Equal(owner == "phone", peer.AcceptsAudio);
-            Assert.True(glyph.IsEffectivelyVisible);
-            Assert.True(virtualMic.IsEffectivelyVisible && virtualMic.IsEffectivelyEnabled);
-            Assert.True(virtualMic.TranslatePoint(default, button)!.Value.X < 0);
-            Assert.Equal(owner is "phone" or "pc", button.IsEffectivelyEnabled);
-            Assert.Equal(new PhoneIndicator(android, owner == "offline", pc, owner == "releasing"), glyph.Indicator);
-            using var image = new RenderTargetBitmap(new PixelSize(20, 20));
-            using (var context = image.CreateDrawingContext()) glyph.Render(context);
-            Assert.Equal(Color.Parse(color), PetSpriteTests.Pixel(image, 4, pc ? 4 : 10));
-            // Pixel() constructs RGB and discards alpha. Inspect the bitmap's actual mask.
-            var pixels = PetSpriteTests.Pixels(image);
-            bool Filled(int x, int y) => pixels[(20 * y + x) * 4 + 3] > 128;
-            foreach (var x in new[] { 7, 13 })
-                foreach (var y in new[] { 5, 14 })
-                    Assert.Equal(pc, Filled(x, y));
-            Assert.Equal(owner == "releasing", Filled(10, 10));
-            Assert.Equal(s.Vm.PhoneAudioTip, Avalonia.Automation.AutomationProperties.GetName(button));
-            Assert.True(ToolTip.GetShowOnDisabled(button));
-            Assert.Equal(s.Vm.PhoneAudioTip, ToolTip.GetTip(button));
+            Assert.True(picker.IsEffectivelyVisible && picker.IsEffectivelyEnabled);
+            Assert.True(picker.TranslatePoint(default, send)!.Value.X < 0);
+            Assert.Equal(s.Vm.DeviceTip, Avalonia.Automation.AutomationProperties.GetName(picker));
+            Assert.False(Assert.IsType<ToolTip>(ToolTip.GetTip(picker)).IsHitTestVisible);
             // Check actual layout across the nested capture group, even when it disappears.
             var controls = s.Window.FindControl<Border>("Composer")!.GetVisualDescendants()
                 .OfType<Button>().Where(b => b.IsEffectivelyVisible && b.TemplatedParent == null).ToArray();
             Assert.Contains(send, controls);
-            Assert.Contains(s.Window.FindControl<Button>("VirtualMicButton")!, controls);
-            Assert.All(controls, b => Assert.Equal(new Size(30, 30), b.Bounds.Size));
+            Assert.Contains(s.Window.FindControl<Button>("MicrophonePicker")!, controls);
+            Assert.Empty(picker.GetVisualDescendants().OfType<TextBlock>());
+            Assert.Contains(owner == "phone" ? name : "System default", s.Vm.DeviceTip);
+            Assert.All(controls, b => Assert.Equal(30, b.Bounds.Height));
             foreach (var (left, right) in controls.Zip(controls.Skip(1)))
             {
                 var offset = right.TranslatePoint(default, left)!.Value;
@@ -137,52 +130,59 @@ public partial class CompanionOverlayTests
             }
         }
 
-        await Check("offline", "#94A3B8", android: false);
-        Assert.Contains("disconnected", s.Vm.PhoneAudioTip);
+        await Check("offline");
         Assert.Contains("Enter a message", ToolTip.GetTip(send)?.ToString());
-        var presenter = virtualMic.GetVisualDescendants().OfType<Avalonia.Controls.Presenters.ContentPresenter>().First();
-        virtualMic.Classes.Add("waiting");
-        await Drawn();
-        Assert.Equal(Color.Parse("#F0A04B"), Assert.IsAssignableFrom<ISolidColorBrush>(presenter.Foreground).Color);
-        virtualMic.IsEnabled = false;
-        await Drawn();
-        Assert.Equal(Color.Parse("#94A3B8"), Assert.IsAssignableFrom<ISolidColorBrush>(presenter.Foreground).Color);
-        virtualMic.IsEnabled = true;
-        virtualMic.Classes.Remove("waiting");
         speech.Identify("android", "Pixel", false);
         speech.Peer = peer;
-        await Check("phone", "#60A5FA");
-        await ClickPhone();
-        await Check("releasing", "#94A3B8");
+        await Check("phone");
+        await Choose(phone: false);
+        await Check("releasing");
         Assert.Null(speech.SwitchAudio("released"));
-        await Check("pc", "#60A5FA");
-        await ClickPhone();
-        await Check("phone", "#60A5FA");
+        await Check("pc");
+        await Choose(phone: true);
+        await Check("phone");
 
         Assert.Null(speech.SwitchAudio("pc"));
         Assert.Null(speech.SwitchAudio("released"));
-        await Check("pc", "#60A5FA");
+        await Check("pc");
         speech.Peer = null;
-        await Check("offline", "#94A3B8");
+        await Check("offline");
         speech.Identify("android", "Pixel", true);
         speech.Peer = peer;
-        await Check("pc", "#60A5FA");
+        await Check("pc");
         Assert.Null(speech.SwitchAudio("phone"));
-        await Check("phone", "#60A5FA");
-        await ClickPhone();
+        await Check("phone");
+        await Choose(phone: false);
         speech.Peer = null;
-        await Check("offline", "#94A3B8");
+        await Check("offline");
         speech.Identify("ios", "iPhone", false);
         speech.Peer = peer;
-        await Check("phone", "#60A5FA", android: false);
+        // The PC was chosen in the menu, which outlasts the connection. So does the phone.
+        await Check("pc");
+        await Choose(phone: true);
+        await Check("phone", "iPhone");
+        speech.Peer = null;
+        await Check("offline");
+        speech.Peer = peer;
+        await Check("phone", "iPhone");
 
         // A click during a recording must ask before cancelling it.
         s.Host.Settings.SttBackend = "codex";
         Assert.Null(speech.Start("recording"));
-        await ClickPhone();
-        Assert.True(s.Window.KeepFullView());
+        peer.Feed(new float[320]);
+        await Until(() => speech.Voice["state"]!.GetValue<string>() == "listening");
+        Assert.True(s.Vm.RecordingNow);
+        var toPc = await Choose(phone: false);
+        var cancel = toPc;
         Assert.Equal("phone", speech.AudioOwner);
-        Assert.Null(speech.Stop("recording", false));
+        Assert.True(((Skyreach.App.Services.PhoneSpeech)speech).Recording);
+        PressScene(cancel);
+        Assert.IsType<Flyout>(picker.Flyout).Hide();
+        await Check("releasing");
+        Assert.False(((Skyreach.App.Services.PhoneSpeech)speech).Recording);
+        Assert.Null(speech.SwitchAudio("released"));
+        await Check("pc");
+        speech.Peer = null;
     });
 
     [SkippableFact]
@@ -191,8 +191,7 @@ public partial class CompanionOverlayTests
         Skip.If(Environment.GetEnvironmentVariable("SKYREACH_CHECK_CABLE") != "1");
         var panel = host.MicPanel;
         var mic = host.VirtualMic!;
-        panel.UseIPhone = true;
-        panel.Toggle();
+        Assert.False(panel.Inputs()[0].Enabled);
         Assert.False(panel.Active || mic.Active);
         using var phone = vm.CreateDesk().CreateSpeech("approved");
         var peer = new AudioPeer();
@@ -201,19 +200,12 @@ public partial class CompanionOverlayTests
         phone.Peer = peer;
         Assert.False(host.PcAudio);
         var epoch = phone.AudioEpoch;
-        panel.Toggle();
+        panel.Select(panel.Inputs()[0]);
         Assert.True(vm.SwitchingAudio && panel.Pending);
         Assert.False(mic.Active || phone.VirtualMicRequested);
         Assert.Null(phone.SwitchAudio("released"));
         Assert.NotEqual(epoch, phone.AudioEpoch);
         Assert.True(phone.VirtualMicRequested && host.PcAudio && panel.Pending);
-        Assert.False(vm.CanSwitchAudio);
-        var blocked = new PhoneGlyph { Indicator = vm.PhoneIndicator, IsEnabled = vm.CanSwitchAudio };
-        using (var picture = new RenderTargetBitmap(new PixelSize(20, 20)))
-        {
-            using (var draw = picture.CreateDrawingContext()) blocked.Render(draw);
-            Assert.Equal(Color.Parse("#94A3B8"), PetSpriteTests.Pixel(picture, 4, 4));
-        }
         Assert.False(peer.AcceptsAudio || peer.AcceptsUplink || mic.Active);
         Assert.Equal("busy", phone.SwitchAudio("phone"));
         Assert.Null(phone.SwitchAudio("mic.denied"));
@@ -247,7 +239,7 @@ public partial class CompanionOverlayTests
         phone.Peer = null;
         Assert.False(peer.AcceptsUplink || panel.Active || mic.Active);
         Assert.True(host.PcAudio);
-        Assert.True(panel.UseIPhone);
+        Assert.True(panel.Requested);
         Assert.Equal(host.Settings.SttInputDevice, host.RecordingInput);
     }, services => services with { Microphone = new Platform.Windows.WindowsMicrophone() }, Fake(new SkilledChat()));
 
@@ -291,16 +283,12 @@ public partial class CompanionOverlayTests
         var peer = new AudioPeer();
         speech.Identify("android", "Pixel", false);
         speech.Peer = peer;
-        Assert.True(vm.AndroidPhone);
-        Assert.Contains("Pixel", vm.PetTip);
-        Assert.Contains("Scroll", vm.PetTip);
-        Assert.Contains("to computer", vm.PhoneAudioTip);
+        Assert.Equal("Phone audio · Pixel", host.MicPanel.InputLabel);
         await Until(() => mic.Open == 0);
         Assert.True(peer.AcceptsAudio);
         Assert.False(vm.PcAudio || vm.FreeMicOn || speech.FreeMicOn || speech.ReadAloud);
         Assert.True(speech.CanFreeMic);
         vm.ToggleFreeMicCommand.Execute(null);
-        vm.ToggleDictationCommand.Execute(null);
         Assert.False(vm.IsDictating || vm.FreeMicOn);
         Assert.Null(speech.SetFreeMic(true));
         Assert.True(speech.FreeMicOn);
@@ -315,7 +303,7 @@ public partial class CompanionOverlayTests
         speech.Identify("android", "Pixel", true);
         speech.Peer = new AudioPeer();
         Assert.Equal("pc", speech.AudioOwner);
-        Assert.Contains("to phone", vm.PhoneAudioTip);
+        Assert.Equal("System default", host.MicPanel.InputLabel);
         Assert.Equal("unavailable", speech.SetFreeMic(true));
         var keys = (Hotkeys)host.Platform.Hotkeys;
         keys.Press();

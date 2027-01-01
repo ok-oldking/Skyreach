@@ -95,6 +95,7 @@ public static class DesktopTools
         The user lets you see and control this PC with the skyreach tools list_windows, inspect_window, screenshot,
         control_window, obs_scale_filter and open_app. You may use any window without asking for permission. Use only these tools for it,
         never ok-use, computer use, or a script that sends clicks or keys.
+        Skyreach's own windows are not among them. To help the user with those, use view_skyreach of the group settings.
         Read with inspect_window first. Take a screenshot when the elements do not tell enough, such as in games and
         drawings. Combine steps in one control_window call, then check the result once with inspect_window.
         For OBS scene item scale filtering use only obs_scale_filter. If unavailable, report it and stop. Never open a menu for it.
@@ -110,15 +111,16 @@ public static class DesktopTools
     /// Other ways to control the PC, turned off in a chat that has Skyreach's own. Codex refuses a chat whose settings
     /// name a server it does not have, so only the configured servers are listed.
     /// </summary>
-    internal static void TurnOffOthers(Dictionary<string, object> config, JsonElement codexConfig)
+    internal static void TurnOffOthers(Dictionary<string, object> config, JsonElement codexConfig, bool task = false)
     {
+        bool Conflicts(string name) => ControlsPc(name) || task && ControlsBrowser(name);
         var off = new { enabled = false };
         var servers = new Dictionary<string, object>();
         if (config.TryGetValue("mcp_servers", out var own))
             foreach (var server in JsonSerializer.SerializeToElement(own).EnumerateObject()) servers[server.Name] = server.Value;
         if (codexConfig.Prop("mcp_servers") is { ValueKind: JsonValueKind.Object } configured)
             foreach (var server in configured.EnumerateObject())
-                if (server.Name != "skyreach" && ControlsPc(server.Name + " " + server.Value.Str("command") + " " + string.Join(' ', server.Value.Items("args"))))
+                if (server.Name != "skyreach" && Conflicts(server.Name + " " + server.Value.Str("command") + " " + string.Join(' ', server.Value.Items("args")) + (task ? " " + server.Value.Str("url") : "")))
                     servers[server.Name] = off;
         config["mcp_servers"] = servers;
         // Naming a plugin that is not installed is harmless.
@@ -128,9 +130,12 @@ public static class DesktopTools
         };
         if (codexConfig.Prop("plugins") is { ValueKind: JsonValueKind.Object } installed)
             foreach (var plugin in installed.EnumerateObject())
-                if (ControlsPc(plugin.Name)) plugins[plugin.Name] = off;
+                if (Conflicts(plugin.Name)) plugins[plugin.Name] = off;
         config["plugins"] = plugins;
     }
+
+    internal static bool ControlsBrowser(string text) =>
+        new[] { "chrome", "browser", "playwright", "puppeteer", "devtools", "cdp" }.Any(name => text.Contains(name, StringComparison.OrdinalIgnoreCase));
 
     internal static bool ControlsPc(string text)
     {

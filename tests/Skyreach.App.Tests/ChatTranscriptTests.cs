@@ -10,18 +10,37 @@ using Avalonia.Themes.Fluent2;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Skyreach.App.Controls;
+using Skyreach.Core.Chat;
+using Skyreach.Core.Voice;
 
 namespace Skyreach.App.Tests;
 
+[CollectionDefinition("Avalonia")]
+public sealed class AvaloniaTests : ICollectionFixture<ChatTranscriptTests.Desktop>;
+
 [Collection("Avalonia")]
-public sealed class ChatTranscriptTests : IClassFixture<ChatTranscriptTests.Desktop>
+public sealed class ChatTranscriptTests
 {
+    /// <summary>
+    /// One for all of them. With a new application for each test, a thread that an earlier one left behind could take the new dispatcher before it was set up,
+    /// and then some of the next tests failed.
+    /// </summary>
     public sealed class Desktop : IDisposable
     {
-        public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<Application>().UseSkia()
+        public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<Themed>().UseSkia()
             .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false });
 
-        public HeadlessUnitTestSession Session { get; } = HeadlessUnitTestSession.StartNew(typeof(Desktop));
+        private sealed class Themed : Application
+        {
+            public override void Initialize()
+            {
+                Styles.Add(new Fluent2Theme());
+                Styles.Add(new Avalonia.Markup.Xaml.Styling.StyleInclude((Uri?)null) { Source = new Uri("avares://Skyreach/Styles/Theme.axaml") });
+                Skyreach.App.Infrastructure.ClickThroughToolTips.Register();
+            }
+        }
+
+        public HeadlessUnitTestSession Session { get; } = HeadlessUnitTestSession.StartNew(typeof(Desktop), AvaloniaTestIsolationLevel.PerAssembly);
         public void Dispose() => Session.Dispose();
     }
 
@@ -31,7 +50,6 @@ public sealed class ChatTranscriptTests : IClassFixture<ChatTranscriptTests.Desk
     private Task Run(string html, Func<Window, ChatTranscript, ReplyView, Task> test, bool codex = false) =>
         _desktop.Session.Dispatch(async () =>
         {
-            Application.Current!.Styles.Add(new Fluent2Theme());
             var reply = new ReplyView { IsCodex = codex, Html = html };
             var chat = new ChatTranscript
             {
@@ -120,6 +138,30 @@ public sealed class ChatTranscriptTests : IClassFixture<ChatTranscriptTests.Desk
         Assert.EndsWith("</html>", Slice("HTML"));
         Assert.Contains("<!--StartFragment-->" + Slice("Fragment") + "<!--EndFragment-->", payload);
         return Slice("Fragment");
+    }
+
+    [Fact]
+    public Task ReadingLinkedIssuesDoesNotChangeDisplayedOrCopiedText()
+    {
+        const string link = "https://github.com/demo/demo/issues/1996";
+        const string markdown = $"检查 **OK-Script 3.0.39** [#1996]({link}) 和 #2008，进度 12.5%。";
+        const string original = "检查 OK-Script 3.0.39 #1996 和 #2008，进度 12.5%。";
+        var speech = new List<string>();
+        var reply = new CodexReply((text, _) => speech.Add(SpeechText.PrepareForTts(text)));
+        var display = reply.Update(markdown, streaming: false);
+        reply.Finish();
+        Assert.NotEmpty(speech);
+        Assert.All(speech, text => Assert.Equal("检查 OK Script三点零点三九，一九九六号和二零零八号，进度百分之十二点五。", text));
+        Assert.Equal(original, display.Text);
+        Assert.Contains($"href=\"{link}\"", display.Html);
+        return Run(display.Html, async (w, chat, _) =>
+        {
+            chat.Focus();
+            Shortcut(w, PhysicalKey.A);
+            Shortcut(w, PhysicalKey.C);
+            Assert.Equal("Prompt\r\n\r\n" + original, await w.Clipboard!.TryGetTextAsync());
+            Assert.Contains("OK-Script 3.0.39", await Fragment(w));
+        }, codex: true);
     }
 
     [Fact]

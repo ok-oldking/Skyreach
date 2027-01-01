@@ -30,6 +30,50 @@ public sealed partial class AgentTasksTests
     }
 
     [Fact]
+    public async Task ManualQueuePauseAndResumeLeaveTheCurrentApprovalForTheUser()
+    {
+        var codex = new Codex(_wow) { Picked = false, RunsHere = true };
+        await using var tasks = Tasks(codex);
+        await Call(tasks, "send_task", new { chat = ChatId, message = "Check" });
+        await UntilAsync(() => codex.Called("thread/queue/start") != null);
+        var command = codex.Reviews.ReplyAsync(Command(41));
+        var report = await ReportAsync(tasks);
+        tasks.Reported(report.Id);
+        var project = Assert.Single(tasks.Snapshot()).ProjectKey;
+        foreach (var paused in new[] { true, false })
+        {
+            Assert.True(tasks.SetQueuePaused(project, paused));
+            Assert.Equal(AgentTaskStage.NeedsUser, Assert.Single(tasks.Snapshot()).Stage);
+            Assert.False(command.IsCompleted);
+        }
+        tasks.AnswerCommand("/approve " + Key(report));
+        await command.WaitAsync(Timeout);
+        Assert.Equal(AgentTaskStage.Working, Assert.Single(tasks.Snapshot()).Stage);
+    }
+
+    [Fact]
+    public async Task TheTimeOfATaskStandsStillWhileACommandWaitsForItsApproval()
+    {
+        var clock = new HandClock(DateTimeOffset.UtcNow);
+        var codex = new Codex(_wow) { Picked = false, RunsHere = true };
+        await using var tasks = Tasks(codex, clock: clock);
+        TimeSpan? Time() => tasks.Snapshot().Single().Clock?.At(clock.Utc);
+        await Call(tasks, "send_task", new { chat = ChatId, message = "Check" });
+        await UntilAsync(() => tasks.Snapshot().Single().Clock != null);
+        clock.Advance(TimeSpan.FromMinutes(6));
+        var command = codex.Reviews.ReplyAsync(Command(41));
+        var report = await ReportAsync(tasks);
+        tasks.Reported(report.Id);
+        clock.Advance(TimeSpan.FromMinutes(3));
+        Assert.Equal((AgentTaskStage.NeedsUser, TimeSpan.FromMinutes(6)), (tasks.Snapshot().Single().Stage, Time()));
+        tasks.AnswerCommand("/approve " + Key(report));
+        await command.WaitAsync(Timeout);
+        Assert.Equal((AgentTaskStage.Working, TimeSpan.FromMinutes(6)), (tasks.Snapshot().Single().Stage, Time()));
+        clock.Advance(TimeSpan.FromMinutes(2));
+        Assert.Equal(TimeSpan.FromMinutes(8), Time());
+    }
+
+    [Fact]
     public async Task CommandReviewBindsEachDecisionToOneCallbackAndContinuesTheSameTurn()
     {
         var codex = new Codex(_wow) { Picked = false, RunsHere = true };

@@ -308,10 +308,17 @@ public sealed class AudioCppSpeechServer : ISpeechSynthesizer, IDisposable
         throw new InvalidOperationException($"audio.cpp request failed: {detail}");
     }
 
+    private string? SpeakerLanguage => Settings.Voice?.Speaker(Settings.Speaker)?.Language switch
+    {
+        "Mandarin" or "Beijing accent" or "Sichuan accent" => "zh",
+        "American English" => "en",
+        _ => null
+    };
+
     /// <summary>Synthesize one sentence; yields mono float chunks at <see cref="SampleRate"/>.</summary>
     public async IAsyncEnumerable<float[]> SynthesizeAsync(string text, [EnumeratorCancellation] CancellationToken ct)
     {
-        var cleaned = SpeechText.PrepareForTts(text);
+        var cleaned = SpeechText.PrepareForTts(text, SpeakerLanguage);
         if (cleaned.Length == 0) yield break;
         for (var attempt = 0; ; attempt++)
         {
@@ -338,7 +345,7 @@ public sealed class AudioCppSpeechServer : ISpeechSynthesizer, IDisposable
     }
 
     public Task<IReadOnlyList<SpokenWord>> AlignAsync(string text, float[] audio, CancellationToken ct) => _ready
-        ? SpeechAlignment.AlignAsync((content, token) => _http.PostAsync($"http://127.0.0.1:{_port}/v1/audio/alignments", content, token), AlignerId, text, audio, SampleRate, ct)
+        ? SpeechAlignment.AlignAsync((content, token) => _http.PostAsync($"http://127.0.0.1:{_port}/v1/audio/alignments", content, token), AlignerId, text, audio, SampleRate, ct, SpeakerLanguage)
         : throw new InvalidOperationException("the server has stopped");
 
     internal static bool ShouldRetry(Exception error, int attempt, bool produced, CancellationToken ct)

@@ -43,7 +43,7 @@ public sealed class MicrophoneWatcher
         while (_again && _timer.IsEnabled)
         {
             _again = false;
-            var selection = _host.Settings.SttInputDevice;
+            var selection = _host.RecordingInput;
             if (_selection != null && _selection != selection) (_selection, Info) = (null, VoiceClarityInfo.Unknown);
             VoiceClarityInfo info;
             try { info = await Task.Run(() => _host.Platform.Microphone.VoiceClarity(selection)); }
@@ -53,7 +53,7 @@ public sealed class MicrophoneWatcher
                 info = VoiceClarityInfo.Unknown;
             }
             if (!_timer.IsEnabled) break;
-            if (selection != _host.Settings.SttInputDevice) { _again = true; continue; }
+            if (selection != _host.RecordingInput) { _again = true; continue; }
             var moved = _selection != null && info.Device?.Id != Info.Device?.Id;
             if (_selection == null || info != Info) Log.Info($"Voice Clarity {info.Status} device={info.Device?.Name ?? "none"}");
             (_selection, Info) = (selection, info);

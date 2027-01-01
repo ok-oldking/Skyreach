@@ -11,7 +11,11 @@ public sealed partial class AgentTasks
 {
     private async Task<RelayResult> DeliverAsync(AgentTask task, CancellationToken token)
     {
-        task.Turn = await TakeTurnAsync(task, token);
+        NoteWait(task);
+        task.Turn = await AdmitAsync(task, token);
+        // From here on the message is being written, so a change would come too late for it.
+        var choice = await ChooseAccountAsync(task, token);
+        if (choice.Wait is { } wait) return wait;
         var from = task.Chat;
         // Work that a usage limit cut off goes on where it was: a note cannot replace what its agent had in mind.
         var note = from.Length > 0 && !task.ResumeDelivered ? await LeaveAsync(task, token) : "";
@@ -30,8 +34,15 @@ public sealed partial class AgentTasks
             var review = IsCodex(task.App)
                 ? "Skyreach handles eligible command approvals directly with the user. If a tool reports 'blocked by policy', that action was refused. Do not retry it or ask for approval in chat. Report the restriction and suggest checking the Codex policy with its administrator. Only attribute a refusal to a reviewer if the tool confirms it.\n\n"
                 : "";
-            var message = HandoverNote.Add(task.Message, (note.Length > 0 ? note + "\n\n" : "") + PlaceNote(task) + (task.Read || IsOwn(task.Folder) ? "" : CommitNote.Text) + ReviewNote(task) + review + TaskOutcome.Request(task.Label));
-            var result = await DeliverAsync(task, message, token);
+            // Only carry the draft itself. Never read or replay the source account's chat.
+            if (task.NewSession && from.Length == 0)
+                note = $"This is a follow-up in a new session for the same project. Task: {task.Label.ReplaceLineEndings(" ")}. " +
+                    "Use the request, acceptance criteria and project files. If an essential detail from the previous conversation is missing, ask for it.";
+            var rules = PlaceNote(task) + RequirementNote(task) + (task.Read || IsOwn(task.Folder) ? "" : CommitNote.Text) + ReviewNote(task) + review
+                + TaskOutcome.Request(task.Label, task.Read && task.Scheduled == null ? task.Id : null);
+            var message = HandoverNote.Add(task.Message, (note.Length > 0 ? note + "\n\n" : "") + rules);
+            var result = choice.Chosen ? await StartOnAccountAsync(task, message, token) : await DeliverAsync(task, message, token);
+            result = await RecoverAsync(task, result, HandoverNote.Add(RecoverPrompt, rules), token);
             sent = result.Sent || result.Unsure;
             if (moved && result.Sent) Schedules.ChatMoved(from, task.Chat);
             return result;

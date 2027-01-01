@@ -56,8 +56,14 @@ public partial class CompanionOverlayTests
             await Until(() => vm.RecordingTime == "01:05");
             // Quiet again: what was loud moves on, and the newest bar is flat.
             microphone.Level = double.NegativeInfinity;
-            await Task.Delay(300);
-            clock.Advance(0.3);
+            // Smoothing advances per refresh, but each bar holds its peak until the
+            // clock moves. Give each 30 ms of simulated silence a waveform update.
+            for (var frame = 0; frame < 10; frame++)
+            {
+                var previous = vm.RecordingLevels;
+                clock.Advance(0.03);
+                await Until(() => vm.RecordingLevels != previous);
+            }
             await Until(() => vm.RecordingLevels[^1] < 0.05 && vm.RecordingLevels[^8] > 0.5);
             // The first is sent, the second dropped by a press that was too short.
             if (round == 0) keys.Release();
@@ -127,9 +133,12 @@ public partial class CompanionOverlayTests
             clock.Advance(7);
             await Until(() => vm.RecordingTime == "00:07");
             microphone.Pause(0.3);
-            await Task.Delay(200);
-            clock.Advance(0.1);
-            await Until(() => vm.RecordingLevels[^1] < 0.05);
+            // A bar keeps the loudest moment of its time, and the level falls over several ticks. So the bars have to go on until a quiet one comes.
+            await Until(() =>
+            {
+                clock.Advance(0.1);
+                return vm.RecordingLevels[^1] < 0.05;
+            });
             Assert.True(vm.IsTakingSpeech);
             var keys = (Hotkeys)host.Platform.Hotkeys;
             keys.Press();
@@ -155,7 +164,6 @@ public partial class CompanionOverlayTests
     [InlineData("zh", 520)]
     public Task TheOverlayHasRoomForTheRecording(string language, int width) => Run(async (host, vm, _) =>
     {
-        AddTheme();
         host.Settings.Language = language;
         Localizer.Instance.SetLanguage(language);
         var microphone = await ListenFreelyAsync(host, vm);
@@ -163,10 +171,13 @@ public partial class CompanionOverlayTests
         try
         {
             window.Show();
-            RecordingMeter Shown() => Assert.Single(window.GetVisualDescendants().OfType<RecordingMeter>(), m => m.IsEffectivelyVisible);
+            Control Shown() => vm.IsSmallView && !vm.ShowComposer
+                ? Assert.Single(window.GetVisualDescendants().OfType<RecordingMeter>(), m => m.IsEffectivelyVisible)
+                : window.Mic;
             void Fits()
             {
                 var meter = Shown();
+                Assert.Single(meter.GetVisualDescendants().OfType<LevelWave>(), w => w.IsEffectivelyVisible);
                 var panel = window.FindControl<Border>("Panel")!;
                 var at = meter.TranslatePoint(default, panel)!.Value;
                 Assert.True(meter.Bounds.Width > 140 && at.X > 0 && at.X + meter.Bounds.Width <= panel.Bounds.Width, $"{at} {meter.Bounds} {panel.Bounds}");
@@ -175,7 +186,10 @@ public partial class CompanionOverlayTests
             {
                 vm.IsExpanded = expanded;
                 await Drawn();
-                Assert.DoesNotContain(window.GetVisualDescendants().OfType<RecordingMeter>(), m => m.IsEffectivelyVisible);
+                Assert.DoesNotContain(window.GetVisualDescendants().OfType<LevelWave>(), m => m.IsEffectivelyVisible);
+                await Until(() => vm.ListeningState == "listening");
+                Assert.Equal(language == "zh" ? "自由麦克风" : "Free mic", vm.MicLabel);
+                if (expanded) Look(window, $"audio-free-{language}");
                 microphone.Speak(0.5);
                 await Until(() => vm.IsTakingSpeech);
                 for (var i = 0; i < 12; i++) { if (i % 3 == 2) microphone.Pause(0.1); else microphone.Speak(0.1); await Task.Delay(90); }
@@ -214,7 +228,6 @@ public partial class CompanionOverlayTests
         var chat = new SkilledChat();
         return Run(async (host, vm, _) =>
     {
-        AddTheme();
         host.Settings.Language = language;
         Localizer.Instance.SetLanguage(language);
         var microphone = await ListenFreelyAsync(host, vm);
@@ -232,22 +245,21 @@ public partial class CompanionOverlayTests
             Rect In(Control c) => new(c.TranslatePoint(default, window)!.Value, c.Bounds.Size);
             var idle = vm.ComposerHint;
 
-            // The buttons stay where they are, and exactly one recording shows: in the box, or above it.
+            // The button holds the only meter. The draft and hint keep their space.
             void Shows(bool inBox, Size size)
             {
-                var meter = Assert.Single(window.GetVisualDescendants().OfType<RecordingMeter>(), m => m.IsEffectivelyVisible);
-                Assert.Equal(inBox, In(composer).Contains(In(meter)));
-                if (inBox) Assert.True(In(input).Contains(In(meter)), $"{In(input)} {In(meter)}");
-                else Assert.True(In(meter).Bottom <= In(composer).Y);
+                var meter = Assert.Single(window.GetVisualDescendants().OfType<LevelWave>(), w => w.IsEffectivelyVisible);
+                Assert.True(In(window.Mic).Contains(In(meter)));
+                Assert.Equal(inBox, vm.BoxIsEmpty);
                 Assert.Equal(size, composer.Bounds.Size);
                 Assert.False(HintShows());
-                Assert.Equal(!vm.FreeMicOn, window.FindControl<Button>("Mic")!.IsEffectivelyVisible);
-                Assert.All(new[] { "AutoScreenshotsSwitch", "ReadAloudSwitch", "FreeMicButton", "SendButton" },
+                Assert.True(window.Mic.IsEffectivelyVisible);
+                Assert.All(new[] { "AutoScreenshotsSwitch", "MicrophonePicker", "SendButton" },
                     name => Assert.True(window.GetVisualDescendants().OfType<Control>().Single(c => c.Name == name).IsEffectivelyVisible, name));
             }
             void Quiet(bool hasDraft, Size size)
             {
-                Assert.DoesNotContain(window.GetVisualDescendants().OfType<RecordingMeter>(), m => m.IsEffectivelyVisible);
+                Assert.DoesNotContain(window.GetVisualDescendants().OfType<LevelWave>(), m => m.IsEffectivelyVisible);
                 Assert.Equal((!hasDraft, idle, true), (HintShows(), hint.Text, input.IsEffectivelyEnabled));
                 Assert.Equal(size, composer.Bounds.Size);
             }
@@ -262,31 +274,27 @@ public partial class CompanionOverlayTests
                 var (empty, size, height) = (draft.Length == 0, composer.Bounds.Size, window.Bounds.Height);
                 Quiet(!empty, size);
 
-                // Hold-to-talk and the microphone button say how to stop.
-                foreach (var button in new[] { false, true })
-                {
-                    // Every recording clears it.
-                    vm.Status = "";
-                    await Drawn();
-                    height = window.Bounds.Height;
-                    if (button) vm.ToggleDictationCommand.Execute(null);
-                    else keys.Press();
-                    await Until(() => vm.IsListening);
-                    await Drawn();
-                    Shows(empty, size);
-                    Assert.Equal(height, window.Bounds.Height);
-                    Assert.NotEqual(idle, vm.ComposerHint);
-                    Assert.Single(window.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == vm.ComposerHint && t.IsEffectivelyVisible && t.Opacity > 0);
-                    Assert.Equal((empty, draft), (dictation.IsEffectivelyVisible, input.Text));
-                    Assert.True(input.IsEffectivelyVisible);
-                    Look(window, $"box-{(button ? "button" : "held")}-{language}-{(empty ? "empty" : "draft")}");
-                    vm.CancelTalking();
-                    if (!button) keys.Release();
-                    await Until(() => !vm.IsDictating);
-                    await Drawn();
-                    Quiet(!empty, size);
-                    Assert.Equal(draft, vm.ComposerText);
-                }
+                // Hold-to-talk says how to stop.
+                // Every recording clears it.
+                vm.Status = "";
+                await Drawn();
+                height = window.Bounds.Height;
+                keys.Press();
+                await Until(() => vm.IsListening);
+                await Drawn();
+                Shows(empty, size);
+                Assert.Equal(height, window.Bounds.Height);
+                Assert.NotEqual(idle, vm.ComposerHint);
+                Assert.Single(window.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == vm.ComposerHint && t.IsEffectivelyVisible && t.Opacity > 0);
+                Assert.Equal((empty, draft), (dictation.IsEffectivelyVisible, input.Text));
+                Assert.True(input.IsEffectivelyVisible);
+                Look(window, $"box-held-{language}-{(empty ? "empty" : "draft")}");
+                vm.CancelTalking();
+                keys.Release();
+                await Until(() => !vm.IsDictating);
+                await Drawn();
+                Quiet(!empty, size);
+                Assert.Equal(draft, vm.ComposerText);
 
                 // Free mic: the box still takes what is typed, and typing moves the recording out of the way.
                 var opened = microphone.Opened.Count;
@@ -320,10 +328,13 @@ public partial class CompanionOverlayTests
                 await Until(() => !vm.IsTakingSpeech);
                 // It is sent like any other, and the draft stays.
                 await Until(() => chat.Sent.Count == (empty ? 1 : 2));
+                Assert.True(chat.Sent[^1].FreeMic);
+                Assert.NotEmpty(chat.Sent[^1].OggOpus!);
                 chat.Finish();
                 await Until(() => !vm.IsReplyPending);
                 await Drawn();
                 Quiet(!empty, size);
+                Assert.Equal(draft, vm.ComposerText);
             }
         }
         finally
@@ -331,7 +342,15 @@ public partial class CompanionOverlayTests
             Localizer.Instance.SetLanguage("en");
             window.Close();
         }
-    }, provider: Fake(chat));
+    }, services => services with { Audio = new SilentSpeakers() }, Fake(chat));
+    }
+
+    // Keep echo detection active without comparing the synthetic microphone with real desktop audio.
+    private sealed class SilentSpeakers : IAudioOutput, IDisposable
+    {
+        public IAudioStream Open(int sampleRate) => throw new NotSupportedException();
+        public IDisposable Monitor(Action<float[]> played) => this;
+        public void Dispose() { }
     }
 
     private sealed class AlwaysSpeech : ISpeechDetector

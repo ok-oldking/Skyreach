@@ -8,7 +8,7 @@ internal sealed class ClaudeTranscript
     private const int Turns = 10;
 
     /// <summary>A message to Claude and what came after it.</summary>
-    private sealed class Part(string id, string text, bool joined, bool freeMic, DateTime? at)
+    private sealed class Part(string id, string text, bool joined, bool freeMic, DateTime? at, string? voiceId = null)
     {
         public readonly DateTime? At = at;
         /// <summary>When Claude last wrote something to it.</summary>
@@ -17,7 +17,8 @@ internal sealed class ClaudeTranscript
         /// <summary>It was added to a reply that was running.</summary>
         public readonly bool Joined = joined;
         public readonly List<string> Texts = [], Speech = [];
-        public string? Display;
+        public readonly string? VoiceId = voiceId;
+        public string? Display, Correction;
         public readonly bool FreeMic = freeMic;
         public bool Ignored, Worked;
         /// <summary>The last message of Claude has no further step.</summary>
@@ -61,7 +62,7 @@ internal sealed class ClaudeTranscript
         if (IsJoined(row))
         {
             var added = row.Prop("attachment");
-            if (UserText(added.Prop("prompt")) is { Length: > 0 } joined) _parts.Add(new(added.Str("source_uuid", id), joined, joined: true, IsFreeMic(added.Prop("prompt")), Time(row)));
+            if (UserText(added.Prop("prompt"), out var joinedId) is { Length: > 0 } joined) _parts.Add(new(added.Str("source_uuid", id), joined, joined: true, IsFreeMic(added.Prop("prompt")), Time(row), joinedId));
             return;
         }
         var content = row.Prop("message").Prop("content");
@@ -74,13 +75,25 @@ internal sealed class ClaudeTranscript
                         && ClaudeTurn.IsAccepted(result) && CodexPresentation.Text(call.Tool, call.Input) is { } output)
                         switch (call.Tool)
                         {
+                            case "show_transcript" when CodexPresentation.Addressed(output) is { } edit:
+                                for (var i = _parts.Count - 1; i >= 0; i--)
+                                {
+                                    var target = _parts[i];
+                                    if (target.VoiceId == edit.Id)
+                                    {
+                                        if (edit.Words != AgentReport.Message(target.Text).Text) target.Correction ??= edit.Words;
+                                        break;
+                                    }
+                                    if (!target.Joined) break;
+                                }
+                                break;
                             case "display_message": part.Display = output; break;
                             case "speak" when !part.Speech.Contains(output): part.Speech.Add(output); break;
                             case CodexPresentation.IgnoreTool: Ignore(part); break;
                         }
                 // Claude answers by itself when something that ran in the background has ended. That is no part of the answer before.
                 if (row.Prop("origin").Str("kind") == "task-notification") _parts.Add(new(id, "", joined: false, freeMic: false, Time(row)));
-                else if (UserText(content) is { Length: > 0 } text) _parts.Add(new(id, text, joined: false, IsFreeMic(content), Time(row)));
+                else if (UserText(content, out var voiceId) is { Length: > 0 } text) _parts.Add(new(id, text, joined: false, IsFreeMic(content), Time(row), voiceId));
                 break;
             case "assistant" when part != null && !ClaudeSessions.IsFiller(row):
                 var message = row.Prop("message");
@@ -114,11 +127,13 @@ internal sealed class ClaudeTranscript
 
     private static bool IsFreeMic(JsonElement content) => content.Items().Any(p => p.Str("text") == ClaudeCli.OpenMicrophone);
 
-    private static string UserText(JsonElement content)
+    private static string UserText(JsonElement content, out string? voiceId)
     {
         IEnumerable<string> parts = content.ValueKind == JsonValueKind.String ? [content.GetString()!]
             : content.Items().Where(p => p.Str("type") == "text").Select(p => p.Str("text"));
-        return string.Join("\n", parts.Where(p => !IsHidden(p.TrimStart())).Select(MessageStamp.Remove)).Trim();
+        var visible = parts.Where(p => !IsHidden(p.TrimStart())).ToList();
+        voiceId = visible.Select(MessageStamp.ReadVoiceId).FirstOrDefault(id => id != null);
+        return string.Join("\n", visible.Select(MessageStamp.Remove)).Trim();
     }
 
     // What Skyreach or Claude Code adds to a message.
@@ -166,7 +181,7 @@ internal sealed class ClaudeTranscript
         var messages = new List<PastMessage>();
         foreach (var (asked, answer, later) in shown.TakeLast(turns))
         {
-            if (asked!.Length > 0) messages.Add(new(answer.Id, answer.At, AgentReport.Message(asked)));
+            if (asked!.Length > 0) messages.Add(new(answer.Id, answer.At, AgentReport.Message(asked).Correct(answer.Correction)));
             List<Part> all = [answer, .. later];
             var reply = all.Select(p => p.Display).LastOrDefault(d => d != null) ?? string.Join("\n\n", all.SelectMany(p => p.Texts));
             // An answer that was cut off before its text was written may already have been heard.

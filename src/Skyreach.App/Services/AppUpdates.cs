@@ -64,7 +64,8 @@ public sealed class AppUpdates(Func<string?> mirrorCdk)
                     : T("Skyreach {0} is available from {1} ({2:F1} MB).", Update.Version, Update.Source, Update.DownloadSize / 1048576d);
             Log.Info($"Update {Update.Version} found on {Update.Source}");
         }
-        catch (Exception error) when (error is not OperationCanceledException)
+        // This check takes no caller cancellation token. An HTTP timeout also invalidates the offer.
+        catch (Exception error)
         {
             Update = null;
             Failed = true;

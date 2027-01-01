@@ -37,7 +37,7 @@ public static class PetAnimations
 
 public static class PetCatalog
 {
-    public const string DefaultPetFolder = "deepseek-whale";
+    public const string DefaultPetFolder = "skyreach-navigator";
 
     public static string DefaultPetDirectory => Path.Combine(AppPaths.BundledPetsDirectory, DefaultPetFolder);
 

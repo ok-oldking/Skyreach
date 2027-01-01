@@ -21,19 +21,18 @@ public sealed partial class OverlayViewModel
     private static readonly TimeSpan OwnSpeechMemory = TimeSpan.FromSeconds(15);
     internal TimeSpan FreeMicIdleLimit = TimeSpan.FromMinutes(10);
 
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(FreeMicTip), nameof(FreeMicSelected), nameof(SpeakFreely), nameof(ComposerHint), nameof(ShowFreeMicStatus), nameof(ShowFreeMicRow), nameof(ShowStatus))] private bool _freeMicOn;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(FreeMicTip), nameof(FreeMicSelected), nameof(SpeakFreely), nameof(ComposerHint), nameof(ShowFreeMicStatus), nameof(ShowStatus), nameof(FreeMicLive))] private bool _freeMicOn;
     partial void OnFreeMicOnChanged(bool value)
     {
         _host.Platform.Hotkeys.SetTalkBlocked(value);
         // A held key must neither send the old recording nor restart it after cancellation.
-        if (value) CancelTalking();
+        if (value) { _holding = false; CancelTalking(); }
     }
 
 
-    public bool ShowFreeMicStatus => FreeMicOn && !IsDictating;
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(FreeMicTip))] private string _freeMicStatus = "";
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(FreeMicTip), nameof(MicTip))] private string _freeMicStatus = "";
     /// <summary>Free mic is on, but does not listen at the moment.</summary>
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(SpeakFreely), nameof(ComposerHint))] private bool _freeMicWaiting;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(SpeakFreely), nameof(ComposerHint), nameof(FreeMicLive), nameof(MicWaits))] private bool _freeMicWaiting;
     /// <summary>The user can talk without holding a key.</summary>
     public bool SpeakFreely => FreeMicOn && !FreeMicWaiting;
     /// <summary>What free mic does right now, or how to start it.</summary>
@@ -58,7 +57,6 @@ public sealed partial class OverlayViewModel
     private FreeMicOptions? _freeOptions;
     // Events are posted, so some arrive after a stop. The number tells them apart.
     private volatile int _freeRun;
-    private bool _freePaused;
     private bool _sendingFreeTurns;
     private DateTime _lastFreeTurn;
     // Nobody has used the computer or spoken for a while.
@@ -70,21 +68,25 @@ public sealed partial class OverlayViewModel
     // Read on the free mic's worker thread.
     private volatile Spoken? _ownSpeech;
     // Codex must have received a message before the next one may interrupt it, or it would be lost.
-    private bool _awaitingSend;
+    private bool AwaitingSend { get; set { field = value; RefreshSending(); } }
     // Codex decided that the current message was not meant for it.
     private bool _ignored;
 
-    private bool UserIsTalking => IsDictating || FreeMicHearing;
+    private bool UserIsTalking => IsDictating || FreeMicHearing || PhoneHearsUser;
+    /// <summary>Words that come from the microphone of a phone. Noise that is not speech does not count.</summary>
+    private bool PhoneHearsUser => AudioOwner?.TakingSpeech == true;
 
     /// <summary>No reply is read while the user speaks. It continues from the same place, and a new one waits.</summary>
     private IDisposable? _openingPause;
 
-    private void HoldPlayback()
+    internal void HoldPlayback()
     {
-        var hold = UserIsTalking || _openingPause != null;
+        if (!PcAudio) return;
+        var hold = UserIsTalking || _openingPause != null || MicPanel.HoldsReading;
         if (_host.Platform.Audio.Paused == hold) return;
         _host.Platform.Audio.Paused = hold;
-        Log.Info(!hold ? "Reading may continue" : UserIsTalking ? "Reading paused while the user speaks" : "Reading paused while opening free mic");
+        Log.Info(!hold ? "Reading may continue" : UserIsTalking ? "Reading paused while the user speaks" :
+            _openingPause != null ? "Reading paused while opening free mic" : "Reading waits for the iPhone to play it");
     }
 
     private void WireFreeMic()
@@ -98,7 +100,6 @@ public sealed partial class OverlayViewModel
         mic.OwnSpeech = () => _ownSpeech is { } spoken && DateTime.UtcNow - spoken.Time < OwnSpeechMemory ? spoken.Text : "";
         mic.Listening += _ => Post(() => { _freeMicStarting = false; EndFreeMicDisconnection(); ShowFreeMicState(); });
         mic.Disconnected += device => Post(() => OnFreeMicDisconnected(device));
-        mic.Paused += paused => Post(() => { _freePaused = paused; ShowFreeMicState(); });
         mic.Possible += id => Post(() => OnPossibleSpeech(id));
         mic.Confirmed += _ => Post(OnConfirmedSpeech);
         mic.Ended += id => Post(() =>
@@ -111,7 +112,29 @@ public sealed partial class OverlayViewModel
         mic.Rejected += (id, reason) => Post(() => OnUtteranceRejected(id, reason));
         mic.Failed += message => Post(() => StopFreeMic(message));
         _host.DetectorDownload.Changed += () => Dispatcher.UIThread.Post(OnDetectorDownloadChanged);
-        _freeMicTimer.Tick += (_, _) => CheckFreeMicAway();
+        _freeMicTimer.Tick += async (_, _) =>
+        {
+            CheckFreeMicAway();
+            await FollowDefaultInputAsync();
+        };
+    }
+
+    // WASAPI keeps an open stream pinned to the old endpoint. Reopen between turns only.
+    private bool _checkingDefault;
+    internal async Task FollowDefaultInputAsync()
+    {
+        if (_checkingDefault || _freeOptions?.Device != "" || HasPendingCapture ||
+            _host.FreeMic.LastInput is not { } last) return;
+        _checkingDefault = true;
+        var run = _freeRun;
+        try
+        {
+            var current = await Task.Run(() => _host.Platform.Microphone.DefaultInput);
+            if (current == null || current.Id == last.Id || run != _freeRun || HasPendingCapture) return;
+            _host.FreeMic.Forget();
+            SyncFreeMic(restart: true);
+        }
+        finally { _checkingDefault = false; }
     }
 
     // The microphone that free mic waits for, and the message about it.
@@ -127,6 +150,7 @@ public sealed partial class OverlayViewModel
         if (!first) return;
         ShowError(T("The microphone was disconnected. Free mic continues when {0} is back.", device), 8_000);
         _freeMicMissingNotice = Status;
+        OnPropertyChanged(nameof(FreeMicNotice));
     }
 
     /// <summary>Take back only the message about the microphone. Another error that came later stays.</summary>
@@ -160,6 +184,7 @@ public sealed partial class OverlayViewModel
         }
     }
     private bool _overlayShown = true;
+    internal bool MinimizedToTaskbar { get; set; }
 
     /// <summary>Continue with the user's last choice when the app starts.</summary>
     internal void StartSavedFreeMic()
@@ -178,26 +203,28 @@ public sealed partial class OverlayViewModel
         if (InSetup) return;
         if (AudioOwner is { SyncChoices: true } owner && !SwitchingAudio && !MicPanel.Active)
         {
-            var enable = Settings.AudioChoices.Free != true;
+            var enable = !owner.FreeMicOn;
             RememberFreeMic(enable);
-            owner.SetFreeMic(enable);
+            if (owner.SetFreeMic(enable) is { } problem) RefuseMicMode(problem);
             return;
         }
-        if (!PcAudio) return;
+        if (!PcAudio) { RefuseMicMode(); return; }
         if (WaitingForInput)
         {
             var enable = !FreeMicSelected;
             RememberFreeMic(enable);
             if (!enable) StopFreeMic();
+            Log.Info($"Free mic chosen on={enable} while the microphone is not ready");
+            AnnounceProactive(enable ? T("Free mic starts when the {0} microphone is ready", OfflinePhone && !OfflineIPhone ? T("Phone") : "iPhone") : T("Free mic is off"));
             return;
         }
-        if (MicPanel.Pending) return;
+        if (MicPanel.Pending) { RefuseMicMode("starting"); return; }
         _suspendSavedMic = false;
         if (FreeMicOn)
         {
             StopFreeMic();
             RememberFreeMic(false);
-            AnnounceProactive(T("Free mic is off"));
+            AnnounceMicMode(T("Free mic is off"));
             return;
         }
         if (MissingSpeechModel)
@@ -209,12 +236,18 @@ public sealed partial class OverlayViewModel
         _freeMicStarting = false;
         RememberFreeMic(true);
         StartFreeMic();
-        AnnounceProactive(T("Free mic is on. {0} turns it off.", Settings.HotkeyFreeMic.Length > 0 ? Settings.HotkeyFreeMic : T("The free mic button")));
+        AnnounceMicMode(T("Free mic is on. {0} turns it off.", Settings.HotkeyFreeMic.Length > 0 ? HotkeyLabel.Of(Settings.HotkeyFreeMic) : T("The microphone button")));
+    }
+
+    private void AnnounceMicMode(string message)
+    {
+        _micModeNote = message;
+        AnnounceProactive(message);
     }
 
     private void StartFreeMic()
     {
-        if (!PcAudio || MicPanel.Pending) return;
+        if (!PcAudio || MicPanel.Waiting) return;
         // Cover device startup and VAD attack. Once speech starts its own lifetime takes over.
         if (_host.Voice.IsPlaying)
         {
@@ -257,10 +290,24 @@ public sealed partial class OverlayViewModel
         else ShowError(error, 8_000);
     }
 
+    /// <summary>The user agreed to lose what free mic hears now, to get away from this microphone. The mode stays.</summary>
+    private void CancelPendingSpeech()
+    {
+        if (AudioOwner is { FreeMicOn: true, HasPendingCapture: true } owner)
+        {
+            owner.SetFreeMic(false);
+            owner.SetFreeMic(true);
+        }
+        if (!FreeMicOn || UserIsQuiet) return;
+        foreach (var turn in _freeTurns) EndSnapshots(turn.Snapshots);
+        _freeTurns.Clear();
+        SyncFreeMic(restart: true);
+    }
+
     /// <summary>Open or close the microphone to match the mode, the chat, the settings and hold-to-talk.</summary>
     private void SyncFreeMic(bool restart = false)
     {
-        var options = !PcAudio || !FreeMicOn || !(OverlayShown || InSetupTest) || _freeMicAway || Session == null || IsDictating || !_host.HasSpeechDetector ? null : _host.FreeMicOptions();
+        var options = !PcAudio || !FreeMicOn || !(OverlayShown || MinimizedToTaskbar || InSetupTest) || _freeMicAway || Session == null || IsDictating || !_host.HasSpeechDetector ? null : _host.FreeMicOptions();
         if (options != _freeOptions || (restart && options != null))
         {
             // Stop first. The microphone raises no event after it, so old events carry the old number.
@@ -270,7 +317,7 @@ public sealed partial class OverlayViewModel
             foreach (var turn in _freeTurns.Where(t => t.Said == null)) EndSnapshots(turn.Snapshots);
             _freeTurns.RemoveAll(t => t.Said == null);
             _freeOptions = options;
-            _freePaused = FreeMicHearing = false;
+            FreeMicHearing = false;
             if (options != null) _host.FreeMic.Start(options);
         }
         ShowFreeMicState();
@@ -308,8 +355,11 @@ public sealed partial class OverlayViewModel
 
     private void ShowFreeMicState()
     {
-        FreeMicWaiting = FreeMicOn && (_freeOptions == null || _freePaused || _freeMicMissing != null);
+        FreeMicWaiting = FreeMicOn && (_freeOptions == null || _freeMicMissing != null);
         FreeMicStatus = FreeMicStatusText();
+        OnPropertyChanged(nameof(FreeMicNotice));
+        RefreshScene();
+        RefreshSending();
     }
 
     private string FreeMicStatusText() => !FreeMicOn ? ""
@@ -317,7 +367,6 @@ public sealed partial class OverlayViewModel
         : _freeMicAway ? T("Free mic · waiting for you to come back")
         : IsDictating || _freeOptions == null ? T("Free mic · waiting")
         : _freeMicMissing != null ? T("Free mic · disconnected, waiting for {0}", _freeMicMissing)
-        : _freePaused ? T("Free mic · paused while the speakers play")
         : FreeMicHearing ? T("Free mic · hearing you…")
         : _freeTurns.Count > 0 ? T("Free mic · sending…")
         : T("Free mic · listening");
@@ -356,8 +405,12 @@ public sealed partial class OverlayViewModel
         if (id == _hearingId) FreeMicHearing = false;
         ShowFreeMicState();
         if (reason.Length == 0) return;
-        var shown = FreeMicStatus = T("Free mic · ignored: {0}", T(reason));
-        DispatcherTimer.RunOnce(() => { if (FreeMicStatus == shown) ShowFreeMicState(); }, TimeSpan.FromSeconds(4));
+        var shown = FreeMicStatus = MicNote = T("Free mic · ignored: {0}", T(reason));
+        DispatcherTimer.RunOnce(() =>
+        {
+            if (MicNote == shown) MicNote = "";
+            if (FreeMicStatus == shown) ShowFreeMicState();
+        }, TimeSpan.FromSeconds(4));
     }
 
     internal void OnUtteranceAccepted(Utterance said)
@@ -387,6 +440,7 @@ public sealed partial class OverlayViewModel
         }
         turn.Said = said;
         turn.Submitted = DateTimeOffset.Now;
+        RefreshSending();
         _lastFreeTurn = DateTime.UtcNow;
         if (_freeTurns.Count(t => t.Said != null) > MostWaitingTurns)
         {
@@ -439,7 +493,7 @@ public sealed partial class OverlayViewModel
                     continue;
                 }
                 // This runs again when the earlier message or hold-to-talk is done.
-                if (FollowUp != null || _stopping || _awaitingSend || IsDictating || _afterReply.Count > 0) return;
+                if (FollowUp != null || _stopping || AwaitingSend || IsDictating || _afterReply.Count > 0) return;
                 _freeTurns.Remove(turn);
                 if (turn.Session == Session?.Id) await SendKeepingDraftAsync(said.Text, said.OggOpus, freeMic: true, turn.Heard, SnapshotNote(turn.Snapshots), said.Transcript, turn.Submitted);
             }
@@ -457,16 +511,24 @@ public sealed partial class OverlayViewModel
         Log.Info($"{_host.ChatName} ignored a free mic message.");
         if (_steeredFrom is { } before)
         {
+            _questionCaption?.Cancel();
+            DropJoinedNote();
             // Codex carries on with its task. Show that again.
             ReturnAttachments(PromptAttachments);
             _steeredFrom = before.Before;
             _freeMicQuestion = before.FreeMic;
+            _humanWords = before.HumanWords;
             _droppedLast = true;
+            var archived = History.Count > before.HistoryCount ? History[before.HistoryCount] : null;
             while (History.Count > before.HistoryCount) History.RemoveAt(History.Count - 1);
             LocalCaption = null;
-            Prompt = before.Prompt;
+            // The previous bubble may have received its transcript while this one was on screen.
+            var changed = archived is { IsUser: true } && archived.Text != (before.Caption ?? before.Prompt);
+            Prompt = changed ? archived!.Text : before.Prompt;
+            OriginalPrompt = archived?.OriginalText;
+            _voiceId = before.VoiceId;
             PromptIsReport = before.IsReport;
-            LocalCaption = before.Caption;
+            if (!changed) LocalCaption = before.Caption;
             _typedWithAudio = before.TypedWithAudio;
             PromptAttachments = before.Attachments;
             PromptTask = before.Task;
@@ -478,6 +540,7 @@ public sealed partial class OverlayViewModel
             return;
         }
         if (!_freeMicQuestion) return; // A typed question stays, whatever Codex says.
+        _questionCaption?.Cancel();
         _ignored = true;
         DropReply();
         HideIgnored();

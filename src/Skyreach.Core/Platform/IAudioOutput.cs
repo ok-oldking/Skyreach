@@ -5,6 +5,8 @@ public interface IAudioStream : IDisposable
 {
     int SampleRate { get; }
     void Write(ReadOnlySpan<float> samples);
+    /// <summary>Mark the first audio after waiting for another sentence, for underrun accounting.</summary>
+    void Write(ReadOnlySpan<float> samples, bool startsSentence) => Write(samples);
     /// <summary>Seconds of audio written but not played yet.</summary>
     double BufferedSeconds { get; }
     /// <summary>Seconds of audio played so far.</summary>
@@ -15,14 +17,14 @@ public interface IAudioStream : IDisposable
     void Abort();
 }
 
-public interface IOutputMonitor : IDisposable
-{
-    /// <summary>It follows the current default output. False for example while that output changes.</summary>
-    bool Ready { get; }
-}
-
 public interface IAudioOutput
 {
+    IReadOnlyDictionary<string, string> Devices() => new Dictionary<string, string>();
+    string SelectedDevice { get => ""; set { } }
+
+    /// <summary>Another device that plays everything opened from now on instead of this PC, such as a phone. Pauses apply there too.</summary>
+    IAudioOutput? Remote { get => null; set { } }
+
     IAudioStream Open(int sampleRate);
 
     /// <summary>
@@ -31,11 +33,8 @@ public interface IAudioOutput
     /// </summary>
     bool Paused { get => false; set { } }
 
-    /// <summary>Any app is playing sound on the default output right now.</summary>
-    bool IsAudible => false;
-
     /// <summary>Get what all apps play on the default output, as 16 kHz mono audio, until disposed. Null when that is not possible.</summary>
-    IOutputMonitor? Monitor(Action<float[]> played) => null;
+    IDisposable? Monitor(Action<float[]> played) => null;
 
     /// <summary>Play a short encoded voice sample supplied by the account voice list.</summary>
     Task PlayPreviewAsync(Uri source, CancellationToken cancel) => throw new NotSupportedException();

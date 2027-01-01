@@ -67,7 +67,11 @@ public sealed class KokoroSpeech : ISpeechSynthesizer, IDisposable
 
     public async IAsyncEnumerable<float[]> SynthesizeAsync(string text, [EnumeratorCancellation] CancellationToken ct)
     {
-        var cleaned = SpeechText.PrepareForTts(text);
+        var language = KokoroSpeaker.All.ElementAtOrDefault(Speaker)?.Code[0] switch
+        {
+            'z' => "zh", 'a' or 'b' => "en", _ => null
+        };
+        var cleaned = SpeechText.PrepareForTts(text, language);
         if (cleaned.Length == 0) yield break;
         float[] samples;
         await _gate.WaitAsync(ct);

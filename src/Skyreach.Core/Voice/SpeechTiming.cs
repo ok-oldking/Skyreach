@@ -61,6 +61,17 @@ internal sealed class SentenceTiming
     public int From { get; }
     public double Start { get; }
     public double Seconds => _samples / (double)_rate;
+    // Full 20 ms frames below -50 dBFS. Diagnostic only, never trim a quiet ending.
+    public int QuietTailMs
+    {
+        get
+        {
+            const double threshold = 0.00316228;
+            if (_summed > 0 && Math.Sqrt(_sum / _summed) >= threshold) return 0;
+            var frames = _levels.Count - 1 - _levels.FindLastIndex(level => level >= threshold);
+            return (int)(frames * FrameSeconds * 1000);
+        }
+    }
     public bool IsComplete { get; private set; }
     /// <summary>The times come from the audio.</summary>
     public bool IsMeasured => _starts != null;

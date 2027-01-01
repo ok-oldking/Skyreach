@@ -25,6 +25,8 @@ public enum ScheduleRunState
 /// <summary>One time that a schedule was due, or that the user ran it.</summary>
 public sealed record ScheduleRun(string Id, DateTimeOffset Due, ScheduleRunState State)
 {
+    public QueuedRequest? EditedRequest { get; init; }
+    internal QueuedRequest Request(TaskSchedule schedule) => EditedRequest ?? new(Id, schedule.Name, schedule.Instructions, null);
     public ModelChoice? Overrides { get; init; }
     /// <summary>The user asked for it, so it is never too late.</summary>
     public bool ByUser { get; init; }
@@ -336,7 +338,8 @@ public sealed class TaskSchedules
             var claimed = run with { State = ScheduleRunState.Starting, Started = now };
             var current = Change(schedule with { Name = text.Name, Instructions = text.Text }, run.Id, _ => claimed);
             if (!Commit(_all.Select(s => s.Id == schedule.Id ? current : s).ToList())) return null;
-            return new(current, claimed, text.Text);
+            var request = claimed.Request(current);
+            return new(current with { Name = request.Summary }, claimed, request.Message);
         }
         return null;
     }
@@ -421,6 +424,18 @@ public sealed class TaskSchedules
         : s.Active != null ? (null, StillRunning)
         : s.Asking is { } asking ? (Change(s, asking.Id, r => r with { State = ScheduleRunState.Queued, ByUser = true, Overrides = overrides }), null)
         : (Add(s, new ScheduleRun(NewId(), Now, ScheduleRunState.Queued) { ByUser = true, Overrides = overrides }), null));
+
+    internal string? AssignQueuedRun(string schedule, string id, ModelChoice before, ModelChoice after) => Edit(schedule, s =>
+        !s.IsMain && !s.IsAutomatic && s.Runs.FirstOrDefault(r => r.Id == id) is { State: ScheduleRunState.Queued } run &&
+        (run.Overrides ?? new()) == before
+            ? (Change(s, id, r => r with { Overrides = after }), null)
+            : (null, Localization.Localizer.T("It has already started or ended.")));
+
+    // A one-off edit must never rewrite the recurring schedule or a claimed run.
+    internal string? EditQueuedRun(string schedule, QueuedRequest before, QueuedRequest after) => Edit(schedule, s =>
+        s.Runs.FirstOrDefault(r => r.Id == before.Id) is { State: ScheduleRunState.Queued } run && run.Request(s) == before
+            ? (Change(s, run.Id, r => r with { EditedRequest = after }), null)
+            : (null, Localization.Localizer.T("The queue changed. Reopen the editor to see the current request.")));
 
     /// <summary>Drop a late run that waits for an answer, or one that has not been sent yet.</summary>
     public string? Skip(string id) => Edit(id, s => s.Runs.LastOrDefault(r => r.State is ScheduleRunState.Asking or ScheduleRunState.Queued) is { } waiting

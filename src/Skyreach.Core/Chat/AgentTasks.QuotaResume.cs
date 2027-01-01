@@ -6,7 +6,7 @@ namespace Skyreach.Core.Chat;
 /// <summary>What Skyreach tells the user locally about a task waiting for or resuming after a usage limit reset.</summary>
 public enum TaskNoticeKind { WaitingForReset, Resumed, Dispatched }
 
-/// <summary>A local notification for the overlay, shown without invoking the main chat model.</summary>
+/// <summary>A local notification for the overlay, shown without invoking the main chat model. What that model learns is in <see cref="AgentTasks.News"/> and <see cref="AgentTasks.NextReport"/>.</summary>
 public sealed record TaskNotice(string TaskId, string App, string AppName, string Label, TaskNoticeKind Kind, DateTime? ResumeAt = null, int Retry = 0, string Selection = "");
 
 /// <summary>Automatic hold-and-resume when a delegated task hits a provider usage/quota limit.</summary>
@@ -55,7 +55,8 @@ public sealed partial class AgentTasks
     {
         if (result.Error == null || result.Unsure || task.Followed || task.Integrates.Length > 0 || task.Here != null || task.Stop.IsCancellationRequested || _denied) return false;
         var errorText = task.Problem ?? result.Error;
-        if (!UserErrors.IsLimit(errorText)) return false;
+        // A server that refuses a fetch says nothing about the agent's usage.
+        if (!UserErrors.IsLimit(errorText) || WasHeld(errorText)) return false;
         if (task.Message.Length == 0 && task.Chat.Length == 0) return false;
 
         IReadOnlyList<UsageLimit>? limits = null;
@@ -99,18 +100,21 @@ public sealed partial class AgentTasks
             task.IsPostResetRetry = plan.IsPostResetRetry;
             task.ImmediateLimitRetries = plan.IsPostResetRetry ? task.ImmediateLimitRetries + 1 : 0;
             task.Rejoined = false;
-            (task.RanUntilLimit, task.Began) = (UtcNow - task.Began, null);
+            (task.Worked, task.Began, task.Waited) = (UtcNow - task.Began - task.Waited, null, TimeSpan.Zero);
             answering = task.Answering;
             retry = task.IsPostResetRetry ? task.ImmediateLimitRetries : 0;
             relay = task.Relay;
             task.Relay = null;
+            // A snapshot can lead straight to shutdown. Persist the wait before either can see it.
+            Save();
+            LearnHold(task, answering);
         }
         Log.Info($"Task {task.Id} hit usage limit; auto-resume scheduled at {plan.ResumeAtUtc:O} retry={plan.IsPostResetRetry} attempt={task.ResumeCount + 1}");
-        Save();
         Changed?.Invoke();
         if (relay != null) await relay.DisposeAsync();
         if (!answering)
             TaskNotice?.Invoke(new(task.Id, task.App, AppName(task.App), task.Label, TaskNoticeKind.WaitingForReset, plan.ResumeAtUtc, retry));
+        ReportReady?.Invoke();
         return true;
     }
 
@@ -143,7 +147,7 @@ public sealed partial class AgentTasks
             }
             else if (now >= _resumeCalmUntil)
             {
-                var running = _tasks.Count(t => t is { Ended: null, Followed: false, ResumeAt: null, IsDraft: false });
+                var running = _tasks.Count(t => t is { Ended: null, Followed: false, ResumeAt: null, IsDraft: false } && !RunsApart(t));
                 foreach (var task in waiting.OrderBy(t => t.ResumeAt))
                 {
                     var resumeAt = task.ResumeAt!.Value;
@@ -169,6 +173,7 @@ public sealed partial class AgentTasks
                 lock (_gate) task.Settling = false;
             }
             Save();
+            PumpMerges();
             Changed?.Invoke();
             ReportReady?.Invoke();
         }
@@ -189,6 +194,7 @@ public sealed partial class AgentTasks
     {
         (task.ResumeAt, task.IsPostResetRetry, task.Problem, task.EndedAt, task.Reported) = (null, false, problem, nowUtc, false);
         task.Ended = "failed";
+        Wakes(task);
         task.Settling = task.Scheduled != null;
         SettleFollowUps(task);
     }
@@ -203,7 +209,7 @@ public sealed partial class AgentTasks
         task.Reported = true;
         var next = new AgentTask(task.App, Guid.NewGuid().ToString("N")[..8], task.Chat, IsCodex(task.App) ? Guid.NewGuid().ToString() : "", nowUtc)
         {
-            Pc = task.Pc, Read = task.Read, Place = task.Place, Shares = task.Shares, Awaited = task.Awaited, Title = task.Title,
+            QueueKey = task.QueueKey, Development = task.Development is { } d ? d with { Sending = false } : null, Read = task.Read, Place = task.Place, Shares = task.Shares, HoldMerge = task.HoldMerge, Awaited = task.Awaited, Title = task.Title,
             Folder = task.Folder,
             Summary = task.Summary,
             Message = task.ResumeDelivered ? ResumePrompt : task.Message,
@@ -212,6 +218,7 @@ public sealed partial class AgentTasks
             StartedAt = nowUtc,
             Run = task.Run, Overrides = task.Overrides,
             Earlier = task,
+            Selection = task.Selection, Recoveries = task.Recoveries, PickedAgent = task.PickedAgent, NewSession = task.NewSession,
             ResumeCount = task.ResumeCount + 1,
             ImmediateLimitRetries = task.ImmediateLimitRetries,
             ResumeDelivered = task.ResumeDelivered,
@@ -219,7 +226,7 @@ public sealed partial class AgentTasks
             OldChat = task.OldChat,
             MoveTold = task.MoveTold
         };
-        foreach (var follow in _tasks.Where(t => t.Ended == null && t.After == task.Id)) follow.After = next.Id;
+        TransferSlot(task, next);
         Add(next);
         return next;
     }
@@ -235,6 +242,7 @@ public sealed partial class AgentTasks
         }
         EndRun(task);
         Save();
+        PumpMerges();
         Changed?.Invoke();
         Log.Info($"Task {task.Id} auto-resume cancelled by user");
         return true;

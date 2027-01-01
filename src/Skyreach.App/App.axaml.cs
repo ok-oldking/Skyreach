@@ -10,6 +10,7 @@ using Skyreach.Core.Chat;
 using Skyreach.Core.Configuration;
 using Skyreach.Core.Diagnostics;
 using Skyreach.Core.Platform;
+using Skyreach.Core.Localization;
 using static Skyreach.Core.Localization.Localizer;
 
 namespace Skyreach.App;
@@ -27,7 +28,11 @@ public partial class App : Application
     /// <summary>Set by Program before start; chosen per operating system.</summary>
     public static Func<PlatformServices> PlatformFactory { get; set; } = () => throw new PlatformNotSupportedException();
 
-    public override void Initialize() => AvaloniaXamlLoader.Load(this);
+    public override void Initialize()
+    {
+        AvaloniaXamlLoader.Load(this);
+        Infrastructure.ClickThroughToolTips.Register();
+    }
 
     public override void OnFrameworkInitializationCompleted()
     {
@@ -36,14 +41,18 @@ public partial class App : Application
             desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
             var store = new SettingsStore();
             _host = new AppHost(PlatformFactory(), store);
+            Name = ProductName.Current;
             _overlayViewModel = new OverlayViewModel(_host);
             _overlay = new OverlayWindow(_host, _overlayViewModel);
             _overlayViewModel.SettingsRequested += () => OpenSettings();
-            _overlay.VirtualMicSettingsRequested += () =>
+            _overlayViewModel.Control.OwnWindow = view => view == Skyreach.Core.Chat.AppTools.SettingsView ? _settings : _overlay;
+            void OpenVirtualMicSettings()
             {
                 OpenSettings();
                 _settings?.ShowPage("recording");
-            };
+            }
+            _overlay.VirtualMicSettingsRequested += OpenVirtualMicSettings;
+            _host.MicPanel.SetupRequested += OpenVirtualMicSettings;
             _overlayViewModel.CloseRequested += OnCloseRequested;
             _overlayViewModel.ExitRequested += Exit;
             _overlayViewModel.RestartRequested += () =>
@@ -77,6 +86,7 @@ public partial class App : Application
             var minimized = args.Contains("--minimized");
             var demo = args.Contains("--demo");
             _overlayViewModel.ReviewsGuide = !demo;
+            _overlayViewModel.GuideRequested += () => { OpenSettings(); _settings?.ShowPage("guide"); };
             if (!demo && !store.Settings.SetupCompleted)
             {
                 // The wizard starts the rest once the user agreed to it.
@@ -85,7 +95,7 @@ public partial class App : Application
             }
             else
             {
-                if (!minimized || !store.Settings.AutoHide) _overlay.Show();
+                _overlay.ShowOnStartup(minimized);
                 if (demo) _overlayViewModel.LoadDemo();
                 else
                 {
@@ -106,7 +116,7 @@ public partial class App : Application
         _tray = new TrayIcon
         {
             Icon = new WindowIcon(AssetLoader.Open(new Uri("avares://Skyreach/Assets/skyreach.ico"))),
-            ToolTipText = "Skyreach",
+            ToolTipText = ProductName.Current,
             IsVisible = true,
         };
         _tray.Clicked += (_, _) => ShowOverlay();
@@ -116,7 +126,9 @@ public partial class App : Application
 
     private void UpdateTrayMenu()
     {
+        Name = ProductName.Current;
         if (_tray is null) return;
+        _tray.ToolTipText = ProductName.Current;
         var menu = new NativeMenu();
         void Add(string header, Action action)
         {
@@ -151,7 +163,7 @@ public partial class App : Application
         if (asks || working || schedules > 0)
         {
             // The tray can ask to quit while the overlay is hidden, and a dialog needs a visible owner.
-            _overlay.Reveal();
+            _overlay.ShowFull();
             _choosingClose = true;
             try
             {

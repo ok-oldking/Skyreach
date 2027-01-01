@@ -64,17 +64,30 @@ internal static class SavedFile
         }
     }
 
-    public static void Write<T>(string path, T value)
+    /// <param name="wait">For tests: what happens before the next try.</param>
+    public static bool Write<T>(string path, T value, Action? wait = null)
     {
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(value));
-            File.Move(path + ".tmp", path, overwrite: true);
+            // Somebody who reads the old one right now, such as a virus scanner, keeps it from being replaced for a moment.
+            for (var tries = 0; ; tries++)
+                try
+                {
+                    File.Move(path + ".tmp", path, overwrite: true);
+                    return true;
+                }
+                catch (Exception error) when (tries < 10 && error is IOException or UnauthorizedAccessException)
+                {
+                    if (wait != null) wait();
+                    else Thread.Sleep(10);
+                }
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
             Log.Warning($"Could not save {Path.GetFileName(path)} ({error.GetType().Name}).");
+            return false;
         }
     }
 }

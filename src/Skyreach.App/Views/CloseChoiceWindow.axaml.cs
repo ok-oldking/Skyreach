@@ -19,19 +19,25 @@ public partial class CloseChoiceWindow : Window
     public CloseChoiceWindow(bool working, string agent = "Codex", int schedules = 0, bool asks = true)
     {
         InitializeComponent();
-        if (schedules > 0 && !working)
+        void Refresh()
         {
-            if (!asks) Heading.Text = Localizer.T("Scheduled tasks need Skyreach");
-            Explanation.Text = (asks ? Explanation.Text + " " : "") + Localizer.T("Active scheduled tasks: {0}. They do not run while Skyreach is closed. Hide it to the tray to keep them going.", schedules);
-            SettingsHint.IsVisible = asks;
+            if (schedules > 0 && !working)
+            {
+                if (!asks) Heading.Text = Localizer.T("Scheduled tasks need Skyreach");
+                Explanation.Text = (asks ? Localizer.T("Hiding Skyreach keeps shortcuts active. Quitting stops Skyreach and its shortcuts.") + " " : "") + Localizer.T("Active scheduled tasks: {0}. They do not run while Skyreach is closed. Hide it to the tray to keep them going.", schedules);
+                SettingsHint.IsVisible = asks;
+            }
+            if (working)
+            {
+                Heading.Text = Localizer.T("{0} is still working", agent);
+                Explanation.Text = Localizer.T("Quitting now stops its task. Hide Skyreach to let it finish.");
+                QuitButton.Content = Localizer.T("Quit anyway");
+                Remember.IsVisible = SettingsHint.IsVisible = false;
+            }
         }
-        if (working)
-        {
-            Heading.Text = Localizer.T("{0} is still working", agent);
-            Explanation.Text = Localizer.T("Quitting now stops its task. Hide Skyreach to let it finish.");
-            QuitButton.Content = Localizer.T("Quit anyway");
-            Remember.IsVisible = SettingsHint.IsVisible = false;
-        }
+        Refresh();
+        Opened += (_, _) => Localizer.Instance.LanguageChanged += Refresh;
+        Closed += (_, _) => Localizer.Instance.LanguageChanged -= Refresh;
         HideButton.Click += (_, _) => Close(new CloseChoice("hide", Remember.IsChecked == true));
         QuitButton.Click += (_, _) => Close(new CloseChoice("quit", Remember.IsChecked == true));
         CancelButton.Click += (_, _) => Close(null);

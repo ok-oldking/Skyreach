@@ -71,13 +71,18 @@ public sealed partial class OverlayViewModel
 
     private void ShowLine(string? line)
     {
+        _host.Guide.ContextChanged();
         _line = line;
+        RefreshGuideCard();
+        Control.ShowMcp(line);
+        ReturnInterrupted();
         Past.Show(line, _host.Provider.App, _chatId);
     }
 
     /// <summary>The open session has its ID now.</summary>
     private void NameLine() => ShowLine(Lines.Open(_line, _host.Provider.App, _chatId,
-        _handover is not { } from ? "copied" : from.Provider == _host.Provider.Id ? "new_session" : "switched", used: Session?.History is { Count: > 0 }));
+        _handover is not { } from ? "copied" : from.Provider == _host.Provider.Id ? "new_session" : "switched", used: Session?.History is { Count: > 0 },
+        trackCompactions: Session?.IsNew == true && _host.Chat is IApiUsageSource));
 
     private string Note(IReadOnlyList<ChatMessage> messages) =>
         HandoverNote.Compose(messages, _host.Agents.Snapshot(), _host.Chat is IToolChat ? Lines.Get(_line)?.Parts.LastOrDefault(p => p.Used)?.Number ?? 0 : 0);
@@ -104,6 +109,14 @@ public sealed partial class OverlayViewModel
     private void OnChatChanging()
     {
         _staysEmpty = Session != null;
+        if (_quotaResend is { } retry)
+        {
+            // The question is already on screen. Only earlier messages belong in the handover.
+            _handover = new(_host.Provider.Id, _chatId) { Resend = retry };
+            LeaveSession();
+            _moving = true;
+            return;
+        }
         if (!HasConversation)
         {
             _handover = null;
@@ -126,7 +139,7 @@ public sealed partial class OverlayViewModel
         OnChatLeft();
         ClearAlert();
         StopPlayback(announce: false);
-        _stopping = _awaitingSend = _ignored = _moving = false;
+        _stopping = AwaitingSend = _ignored = _moving = false;
         _steeredFrom = null;
         CanContinue = false;
         ChatNotice = "";
@@ -155,7 +168,7 @@ public sealed partial class OverlayViewModel
     private List<ChatMessage> Conversation()
     {
         var messages = History.ToList();
-        if (HasPrompt) messages.Add(new ChatMessage(PromptIsReport ? ChatMessage.ReportRole : "user", DisplayPrompt) { Attachments = PromptAttachments, Task = PromptTask });
+        if (HasPrompt) messages.Add(CurrentQuestion());
         if (HasAnswer) messages.Add(new ChatMessage("assistant", ReplyText, ReplyHtml));
         return messages;
     }
@@ -163,7 +176,13 @@ public sealed partial class OverlayViewModel
     /// <summary>The first message in a new session gets the note along.</summary>
     private ChatRequest WithHandover(ChatRequest request)
     {
-        if (_handover is not { } from) return request;
+        if (_handover is not { } from)
+        {
+            if (request.Stamp != null && (_compacting || Lines.Get(_line)?.Parts.LastOrDefault() is { NeedsDate: true, Compacted: not null } part
+                && part.Chat == _chatId && part.App == _host.Provider.App))
+                return request with { Handover = HandoverNote.AfterCompaction(Conversation()) ?? request.Handover };
+            return request;
+        }
         if (from.Delivered)
         {
             _handover = null;
@@ -240,6 +259,12 @@ public sealed partial class OverlayViewModel
                 _host.Chat.OpenChat(_host.Chat.ProviderId);
                 return true;
             }
+            if (from.Resend != null && Session == null)
+            {
+                OnMoveFailed();
+                ShowError("The chat could not be opened.");
+                return true;
+            }
             _handover = null;
             _moving = false;
             StopPlayback(announce: false);
@@ -250,6 +275,7 @@ public sealed partial class OverlayViewModel
         if (from.Resend is { } again)
         {
             from.Resend = null;
+            from.Note ??= Note(History.ToList());
             MarkHandover();
             Hand(WithNews(WithHandover(again with { SessionId = session.Id })), retry: true);
             CaptionQuestion(again);
@@ -294,8 +320,23 @@ public sealed partial class OverlayViewModel
         if (!_moving) return;
         _moving = false;
         var unsent = _handover?.Resend;
-        _handover = null;
-        SavedConversation.DropPending();
+        if (Session == null && _handover is { } switched)
+        {
+            // A replacement provider failed to start. Keep the conversation for reconnect,
+            // but put the request back in the draft so reconnect cannot also send it.
+            switched.Resend = null;
+            if (unsent != null)
+            {
+                Prompt = "";
+                PromptAttachments = [];
+                SaveConversation("", History.ToList());
+            }
+        }
+        else
+        {
+            _handover = null;
+            SavedConversation.DropPending();
+        }
         if (unsent != null)
         {
             IsReplyPending = false;
@@ -339,7 +380,12 @@ public sealed partial class OverlayViewModel
     /// <summary>Once a second.</summary>
     internal void TickSession(DateTime now)
     {
-        if (_host.Chat is not ICompactingChat chat || Session == null || !IsConnected || InSetup || _compacting || _handover != null || CanContinue || !IsSettled) return;
+        if (Session == null || !IsConnected || InSetup || _compacting || _handover != null || CanContinue || !IsSettled) return;
+        if (_host.Chat is not ICompactingChat chat)
+        {
+            TickGuide(now - (_lastReply ?? DateTime.MinValue));
+            return;
+        }
         var quiet = now - (_lastReply ?? chat.LastUsed ?? now);
         if (quiet >= chat.CacheLasts)
         {
@@ -349,11 +395,17 @@ public sealed partial class OverlayViewModel
         }
         else if (quiet >= ChatLength.Pause && _lastReply != null && !_compactionTried && _plan.IsDue(chat.ContextTokens, Settings.CompactChatAt))
             _ = CompactAsync(chat);
+        if (!_moving && !_compacting)
+        {
+            var last = _lastReply ?? chat.LastUsed ?? Lines.Get(_line)?.Parts.LastOrDefault()?.To;
+            TickGuide(last.HasValue ? now - last.Value : TimeSpan.MaxValue);
+        }
     }
 
     /// <summary>Nobody has to know about it. A message that is sent meanwhile only takes some seconds longer.</summary>
     private async Task CompactAsync(ICompactingChat chat)
     {
+        _host.Guide.ContextChanged();
         _compacting = _compactionTried = true;
         var before = chat.ContextTokens;
         var done = false;
@@ -364,6 +416,7 @@ public sealed partial class OverlayViewModel
         if (done)
         {
             _plan.Done(chat.ContextTokens);
+            _chatUsage = null;
             Lines.Compact(_host.Provider.App, _chatId);
         }
         Log.Info($"Shortened the chat between replies: {done}, tokens before={before} after={chat.ContextTokens}");

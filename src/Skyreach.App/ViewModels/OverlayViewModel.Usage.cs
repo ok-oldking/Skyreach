@@ -37,6 +37,7 @@ public sealed partial class UsageAgent(string app, string name) : ObservableObje
         OnPropertyChanged(nameof(Title));
         OnPropertyChanged(nameof(TakeOverLabel));
         OnPropertyChanged(nameof(RingNote));
+        TranslateResets();
     }
     /// <summary>What the texts were made from.</summary>
     internal AgentLimits? Limits { get; set; }
@@ -108,6 +109,8 @@ public sealed partial class OverlayViewModel
     private void LookAtUsage(IReadOnlyList<UsageAgent> agents)
     {
         TakeOverError = "";
+        // Nobody confirms a question from the last time by accident.
+        foreach (var agent in agents) agent.ConfirmsReset = false;
         if (_usageIsMadeUp) return;
         foreach (var agent in agents) _ = ReadUsageAsync(agent, hover: true);
     }
@@ -124,7 +127,7 @@ public sealed partial class OverlayViewModel
             if (agent is { Limits: { } limits, IsReading: false }) ShowUsage(agent, limits, now);
         IEnumerable<UsageAgent?> seen = [ChatUsage];
         // The details of a task cover the list and the reports in the conversation.
-        if (!HasOpenTask) seen = seen.Concat(ActiveTasks.Concat(EndedOpen ? EndedTasks : []).Select(t => t.Usage)).Concat(History.Select(m => m.Task).Append(ShowPromptReport ? PromptTask : null).Select(r => UsageAgents.FirstOrDefault(a => a.Name == r?.App)));
+        if (!HasOpenTask) seen = seen.Concat(VisibleTasks.Select(t => t.Usage)).Concat(History.Select(m => m.Task).Append(ShowPromptReport ? PromptTask : null).Select(r => UsageAgents.FirstOrDefault(a => a.Name == r?.App)));
         foreach (var agent in seen.OfType<UsageAgent>().Distinct())
         {
             if (agent.IsReading) continue;
@@ -190,7 +193,7 @@ public sealed partial class OverlayViewModel
         bool Known(UsageLimit limit) => limit.Resets == null || limit.Resets > now;
         var global = agent.Announced is { } announced && announced.At > now ? announced : null;
         // One that resets earlier by itself keeps its own time.
-        bool IsGlobal(UsageLimit limit) => limit.Resets > global?.At;
+        bool IsGlobal(UsageLimit limit) => global?.EarlierThan(limit, now) == true;
         string Resets(UsageLimit limit) => IsGlobal(limit) ? T("global reset in {0}", Countdown(global!.At - now)) : limit.Resets is not { } at ? "" : ResetsIn(at - now);
         // Keep all account rows in the popover. Only the active model's windows
         // compete for the main ring. Never borrow an exhausted sibling bucket.
@@ -209,6 +212,8 @@ public sealed partial class OverlayViewModel
         var asOf = T("As of {0}", limits.Read.ToLocalTime().ToString("t", CultureInfo.CurrentCulture));
         agent.Note = limits.Read == default ? "" : limits.Problem.Length == 0 ? asOf : limits.Limits.Count > 0 ? $"{T(limits.Problem)} {asOf}" : T(limits.Problem);
 
+        agent.ShowManualResets(limits, now);
+
         agent.RingUsed = ring == null ? double.NaN : 100 - ring.Left;
         List<string> tip = [T("{0} account, not a single task", agent.Name)];
         if (ring == null) tip.Add(limits.Problem.Length > 0 ? T(limits.Problem) : T("Its limits are not known yet."));
@@ -218,6 +223,7 @@ public sealed partial class OverlayViewModel
             tip.Add(T("This is its most used limit.") + " " + agent.Note);
             if (IsGlobal(ring)) tip.Add(string.Join(" ", T("A global reset was officially announced. It may come earlier or later, and may not include every account."), T("Source:"), global!.Site));
         }
+        if (agent.HasManualResets) tip.Add(agent.ManualResets);
         agent.RingTip = string.Join("\n", tip);
     }
 

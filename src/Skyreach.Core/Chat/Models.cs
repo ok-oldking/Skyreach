@@ -19,12 +19,21 @@ public sealed record ModelPickerState(
     string Current = "")
 {
     public static ModelPickerState Empty { get; } = new([]);
+    public string LoadError { get; init; } = "";
     public ModelOption? Selected => Models.FirstOrDefault(m => m.Id == SelectedModelId);
 }
 
 /// <summary>One message in this session.</summary>
 public sealed record ChatMessage(string Role, string Text, string Html = "")
 {
+    /// <summary>The original recognition, kept only when the displayed words changed.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? OriginalText { get; init; }
+
+    internal ChatMessage Correct(string? words) =>
+        !IsUser || OriginalText != null || string.IsNullOrWhiteSpace(words) || words == Text || Text.Length == 0
+            ? this : this with { Text = words, OriginalText = Text, PendingCaption = null };
+
     /// <summary>What the user pasted into this message.</summary>
     public IReadOnlyList<Attachment> Attachments { get; init; } = [];
     /// <summary>The task of a report. Null when only its heading is known.</summary>
@@ -39,12 +48,18 @@ public sealed record ChatMessage(string Role, string Text, string Html = "")
     public bool IsUser => Role == "user";
     public bool IsReport => Role == ReportRole;
     public bool IsDivider => Role == DividerRole;
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IsApproval { get; init; }
     public bool IsReply => !IsUser && !IsReport && !IsDivider;
     /// <summary>Who wrote it, for an agent that reads the conversation.</summary>
     internal string Author => IsUser ? "user" : IsReport ? "skyreach" : "agent";
 
     /// <summary>The same message when it came with a recording.</summary>
-    internal ChatMessage Spoken(string? transcript = null) => this with { Text = ChatRequest.VoicePrompt(Text, transcript) };
+    internal ChatMessage Spoken(string? transcript = null, string? original = null) => this with
+    {
+        Text = ChatRequest.VoicePrompt(Text, transcript ?? original),
+        OriginalText = original != null && transcript != null && transcript != original ? ChatRequest.VoicePrompt(Text, original) : null
+    };
 
     [System.Text.Json.Serialization.JsonIgnore]
     public Voice.VoiceCaption? PendingCaption { get; init; }
@@ -62,8 +77,7 @@ public sealed record ChatProject(string Id, string Name, string Source)
 public sealed record ChatSession(string Id, string ProviderId, IReadOnlyList<ChatMessage>? History = null, string? Label = null,
     string? Title = null, ChatProject? Project = null)
 {
-    /// <summary>All that the user said in this chat, when the provider knows more than <see cref="History"/> shows. Without reports.</summary>
-    public IReadOnlyList<string>? Said { get; init; }
+    public bool IsNew { get; init; }
 }
 
 /// <summary>The target identifies a saved agent conversation.</summary>

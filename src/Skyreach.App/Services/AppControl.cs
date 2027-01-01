@@ -6,7 +6,6 @@ using Skyreach.App.ViewModels;
 using Skyreach.Core;
 using Skyreach.Core.Chat;
 using Skyreach.Core.Configuration;
-using Skyreach.Core.Guide;
 using Skyreach.Core.Diagnostics;
 using Skyreach.Core.Localization;
 using Skyreach.Core.Voice;
@@ -17,8 +16,19 @@ namespace Skyreach.App.Services;
 /// Skyreach's own chat reads and controls Skyreach through this. See <see cref="AppTools"/>. Everything here runs on the UI thread. Nothing opens a
 /// dialog: what needs a yes says so in its answer, and the chat asks.
 /// </summary>
-internal sealed class AppControl : IAppTools
+internal sealed class AppControl : IAppTools, IMainMcp
 {
+    private volatile McpConnections? _connections;
+    public McpConnections? Connections => _connections;
+
+    internal void ShowMcp(string? line, bool reset = false)
+    {
+        if (!reset && line == _connections?.Scope) return;
+        var next = string.IsNullOrEmpty(line) ? null : new McpConnections(Path.Combine(AppPaths.ConfigDirectory, "mcp"),
+            line, McpApproval.AskAsync, _host.Platform.OwnsMcpListener, () => _host.Agents.ApproveSafeCommands);
+        Interlocked.Exchange(ref _connections, next)?.Dispose();
+    }
+
     private const int RememberedResults = 6;
     /// <summary>Below the limit of the tool server, so that a slow answer still says that something has started.</summary>
     internal TimeSpan Patience = TimeSpan.FromSeconds(5);
@@ -39,6 +49,11 @@ internal sealed class AppControl : IAppTools
     private bool _wasSettled;
     private sealed record Undoable(IReadOnlyList<AppSetting> Settings, SettingsDraft Before);
     private Undoable? _undo;
+    /// <summary>The message of the user in whose answer the chat was told to ask. See <see cref="AppSetting.AsksFirst"/>.</summary>
+    private readonly Dictionary<string, int> _asked = [];
+
+    /// <summary>The overlay or the settings window while there is one, for <see cref="AppTools.View"/>. Set by the app.</summary>
+    internal Func<string, Avalonia.Controls.Window?> OwnWindow = _ => null;
 
     private CodexVoiceList? _codexVoices;
     private bool _loadingVoices;
@@ -48,6 +63,7 @@ internal sealed class AppControl : IAppTools
     public AppControl(AppHost host, OverlayViewModel vm)
     {
         _host = host;
+        host.Closing += () => ShowMcp(null);
         _vm = vm;
         Catalog = new(host, vm, () => _codexVoices, voice => _ = LoadCodexVoicesAsync(voice));
     }
@@ -72,6 +88,8 @@ internal sealed class AppControl : IAppTools
         {
             case AppTools.Status: return Answer(Status());
             case AppTools.List: return await ListAsync(args.Str("group"), token);
+            case AppTools.View when !mayChange: return new("This message is a report, not a question of the user, so no picture was taken.", true);
+            case AppTools.View: return See(args.Str("window"));
         }
         if (!mayChange && !(tool == AppTools.Act && args.Str("action") == AppTools.ListChats))
             return new("This message is a report, not a request from the user, so nothing in Skyreach was changed and nothing was confirmed. Suggest it and let the user decide.", true);
@@ -87,13 +105,27 @@ internal sealed class AppControl : IAppTools
 
     // Reading
 
+    private ToolResult See(string view)
+    {
+        if (view is not (AppTools.OverlayView or AppTools.SettingsView)) return Refuse("invalid", $"window is {AppTools.OverlayView} or {AppTools.SettingsView}.");
+        Log.Info($"The chat looks at Skyreach's own window: {view}");
+        try { return OwnView.Take(view, OwnWindow(view)); }
+        catch (Exception error)
+        {
+            Log.Warning($"Skyreach could not draw its own window ({error.GetType().Name}).");
+            return new("Skyreach could not take the picture. Answer without it.", true);
+        }
+    }
+
     private object Status() => new
     {
         version = Version,
         runs_as_administrator = _host.Platform.Desktop.IsElevated,
         overlay = new { shown = _vm.OverlayShown, auto_hide = S.AutoHide, locked = S.WindowLocked },
         chat = new { agent = _host.ChatName, connected = _host.IsConnected, title = _vm.ConversationTitle, model = _vm.ModelLabel },
-        microphone = new { free_mic = _vm.FreeMicOn, listening = _vm.SpeakFreely && _vm.OverlayShown, speech_to_text = _host.UsesDirectAudio ? _host.ChatName : SpeechModels.Get(S.SttModel).Label },
+        microphone = new { free_mic = _vm.FreeMicSelected, listening = _vm.HearsUser, problem = _vm.FreeMicNotice,
+            input = _vm.MicPanel.Requested ? "iPhone as virtual microphone" : _vm.RecordingPhone?.Kind ?? "computer", reading_on = _vm.ReadingOnPhone ? "phone" : "computer",
+            speech_to_text = _host.UsesDirectAudio ? _host.ChatName : SpeechModels.Get(S.SttModel).Label },
         reading = new { engine = _host.PlayingBackend, reading_now = _vm.IsReading },
         watching_a_window = _vm.Watching,
         open_tasks = _host.Agents.HasOpenTasks,
@@ -136,7 +168,7 @@ internal sealed class AppControl : IAppTools
                 installed = SpeechModels.IsInstalled(m), downloading = _host.SpeechModelFiles.IsDownloading(m) ? true : (bool?)null,
                 note = AudioCppCatalog.Voice(m.Key)?.Note, clones_reference_audio = AudioCppCatalog.Voice(m.Key)?.CopiesSample, selected = _host.SpeechModelFiles.IsSelected(m)
             }) : null,
-            user_guide = Wants(AppTools.ChatGroup) ? new { file = _host.Guide.Path, notes = Notes() } : null,
+            user_guide = group == AppTools.ChatGroup ? new { enabled = _host.Guide.Notes.Count(_host.Guide.Enabled) } : null,
             audiocpp = Wants(AppTools.Reading) ? AudioCpp() : null,
             gpt_sovits = Wants(AppTools.Reading) ? AppHost.GptSovitsStatus(S) is var (sovitsReady, sovitsStatus) ? new { ready = sovitsReady, status = sovitsStatus } : null : null,
             voice_server = Wants(AppTools.Reading) ? AppHost.RemoteStatus(S) is var (ready, status) ? new { ready, status, key = S.RemoteTtsKey.Length > 0 ? "set" : "not set" } : null : null,
@@ -156,14 +188,14 @@ internal sealed class AppControl : IAppTools
         };
     }
 
-    private IEnumerable<object> Notes() => _host.Guide.Notes.Select(n => new { section = GuideDocument.Id(n.Section), note = n.Text });
-
     private ToolResult Remember(JsonElement args)
     {
         var action = args.Str("action");
-        var problem = _host.Guide.FromAgent(action, args.Str("section"), args.Str("text"), args.Str("note"));
+        var guide = _host.Guide;
+        var problem = guide.FromAgent(action, args.Str("section"), args.Str("text"), args.Str("note"), args.Str("scope"));
+        var queued = action == "add" && args.Str("scope") == "project";
         Log.Info($"The chat changes its notes action={(problem == null ? action : "refused")}");
-        return Answer(new { status = problem == null ? "applied" : "invalid", message = problem, notes = Notes() }, error: problem != null);
+        return Answer(new { status = problem != null ? "invalid" : queued ? "queued" : "applied", message = problem }, error: problem != null);
     }
 
     private async Task<AgentModels?> ModelsAsync(string app, CancellationToken token)
@@ -262,8 +294,16 @@ internal sealed class AppControl : IAppTools
 
     private ToolResult Commit(IReadOnlyList<AppSetting> settings, SettingsDraft before, SettingsDraft after, bool confirmed)
     {
+        if (settings.Any(s => s.Key == "learn_preferences" && s.Read(before) != s.Read(after)))
+            return Refuse("invalid", "Only the user can change learning in Memory or say turn automatic learning on or off.");
         var effects = settings.Select(s => s.Confirm(before, after)).OfType<string>().ToList();
-        if (effects.Count > 0 && !confirmed) return NeedsConfirmation(effects);
+        var asks = settings.Where(s => s.AsksFirst && s.Confirm(before, after) != null).Select(s => s.Key).ToList();
+        if (effects.Count > 0 && (!confirmed || asks.Any(key => !_asked.TryGetValue(key, out var at) || _vm.UserMessages != at + 1)))
+        {
+            foreach (var key in asks) _asked[key] = _vm.UserMessages;
+            return NeedsConfirmation(effects);
+        }
+        foreach (var key in asks) _asked.Remove(key);
         var changes = settings.Select(setting =>
         {
             // It may have been decided differently while it waited.
@@ -282,10 +322,11 @@ internal sealed class AppControl : IAppTools
 
     private static string Short(string text) => text.Length > 200 ? text[..200] + "…" : text;
 
-    private static ToolResult NeedsConfirmation(IReadOnlyList<string> effects) => Answer(new
+    private ToolResult NeedsConfirmation(IReadOnlyList<string> effects) => Answer(new
     {
         status = "needs_confirmation", effects,
-        message = "Nothing has changed yet. Tell the user what this does, ask in this chat whether to go on, and end your turn. If they agree, make the same call with confirmed true."
+        message = (ApprovalPolicy.Required(_host.Agents.ApproveSafeCommands, CommandConcern.AppConsent) is { Length: > 0 } reason ? reason + " " : "")
+            + "Nothing has changed yet. Tell the user what this does, ask in this chat whether to go on, and end your turn. If they agree, make the same call with confirmed true."
     });
 
     /// <summary>Apply it now, or when nothing is disturbed any more. False when it waits.</summary>

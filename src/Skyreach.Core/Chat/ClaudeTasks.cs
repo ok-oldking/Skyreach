@@ -10,11 +10,30 @@ namespace Skyreach.Core.Chat;
 /// The user's Claude Code chats. A closed chat is resumed in a hidden process. A chat that is open somewhere gets the
 /// message through Claude Code's own messages between sessions, and Skyreach reads the answer from its transcript.
 /// </summary>
-internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, ClaudeCodeBackend.RunClaude? run = null, ClaudeTasks.Deliver? deliver = null) : IOtherAgent
+internal sealed class ClaudeTasks : IOtherAgent
 {
-    public string App => "claude";
-    public string Name => "Claude Code";
-    public string? CannotStart(string folder) => Installed ? null : ClaudeCli.Missing;
+    private readonly ClaudeSessions _sessions;
+    private readonly Func<string?> _find;
+    private readonly ClaudeAccount _account;
+    private readonly ClaudeCodeBackend.RunClaude _run;
+    private readonly Deliver _deliver;
+
+    public ClaudeTasks(ClaudeSessions sessions, Func<string?> find, ClaudeCodeBackend.RunClaude? run = null, Deliver? deliver = null, ClaudeAccount? account = null)
+    {
+        _sessions = sessions;
+        _find = find;
+        _account = account ?? new("", ClaudeCodeBackend.Name, sessions.ConfigDirectory);
+        _run = run ?? ClaudeCli.RunAsync;
+        _deliver = deliver ?? ((exe, pipe, message, arrived, token) => ClaudeCli.DeliverAsync(exe, pipe, message, arrived, token, _account));
+        ReadModels = (exe, token) => ClaudeCli.ModelsAsync(exe, token, _account);
+    }
+
+    public static ClaudeTasks Local(ClaudeAccount account) => new(ClaudeSessions.Local(account), ClaudeCli.Find, account: account);
+
+    public string App => _account.App;
+    public string Name => _account.Name;
+    internal bool AccountExists => ClaudeAccounts.Exists(_account);
+    public string? CannotStart(string folder) => !AccountExists ? ClaudeAccounts.Missing(App) : Installed ? null : ClaudeCli.Missing;
     private OtherChat Chat(ClaudeSession session) => new(App, session.Id, session.Title, session.Project.Id, session.Modified);
     async Task<List<OtherChat>> IOtherAgent.ChatsAsync(CancellationToken token) => (await ListAsync(token)).Select(Chat).ToList();
     async Task<IReadOnlyList<ChatMessage>> IOtherAgent.HistoryAsync(OtherChat chat, CancellationToken token) =>
@@ -25,7 +44,7 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
         if (await GetAsync(chat.Id, token) is not { } session) return null;
         var now = await Task.Run(ClaudeFollower.Latest(session).Read, token);
         if (!now.Arrived) return null;
-        var live = sessions.Live(chat.Id);
+        var live = _sessions.Live(chat.Id);
         var result = Outcome(now, live) ?? (live == null ? new(true, Closed, now.Answer) : live.Idle ? new(true, AgentTasks.NoAnswer, now.Answer) : null);
         return new(now.Place, result == null, now.Message, now.Answer, result?.Error, result == null && live?.Status == "waiting" ? Waits : "", now.Sent);
     }
@@ -37,7 +56,7 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
         var now = await Task.Run(reader.Read, token);
         // Someone else may have written there since.
         if (!now.Arrived || Relay.At(place) != null && message.Length > 0 && HandoverNote.Remove(now.Message).ReplaceLineEndings("\n").Trim() != message.ReplaceLineEndings("\n").Trim()) return (!Busy(chat.Id), null);
-        var live = sessions.Live(chat.Id);
+        var live = _sessions.Live(chat.Id);
         var ended = Outcome(now, live) ?? (live is null or { Idle: true } ? new(true, live == null ? Closed : AgentTasks.NoAnswer, now.Answer) : null);
         return (true, new(place, ended == null, now.Message, now.Answer, ended?.Error));
     }
@@ -57,29 +76,16 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
     internal const string Closed = "The chat was closed in Claude Code before the task finished.";
     internal static TimeSpan Poll = TimeSpan.FromSeconds(1), GoneAfter = TimeSpan.FromSeconds(20), ListFor = TimeSpan.FromSeconds(5);
 
-    /// <summary>
-    /// A task runs without approvals, but Claude Code still refuses what its rules forbid or leave to the user. The result says so, and
-    /// Skyreach does not look for a way around it.
-    /// </summary>
-    internal static string RefusedNote(IReadOnlyList<string> tools) => tools.Count == 0 ? "" :
-        $"\n\n[Skyreach: Claude Code did not run {tools.Count} action(s) because of permissions: " +
-        string.Join(", ", tools.GroupBy(t => t).Select(g => $"{g.Key} ×{g.Count()}")) + ". " +
-        "The task ran without approvals, so a rule in the settings of Claude Code or of the organization refused them, or they are too critical " +
-        "for Claude Code to do unasked. Tell the user, and how to go on: change that rule, or continue the chat in a terminal with " +
-        "\"claude --resume\" and approve there. Do not try to get around it.]";
-
-    private readonly ClaudeCodeBackend.RunClaude _run = run ?? ClaudeCli.RunAsync;
-    private readonly Deliver _deliver = deliver ?? ClaudeCli.DeliverAsync;
     // Two processes writing one transcript would lose messages.
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _turns = new();
     private readonly SemaphoreSlim _listing = new(1);
     private List<ClaudeSession> _list = [];
     private DateTime _listed;
 
-    public bool Installed => find() != null;
+    public bool Installed => _find() != null;
     /// <summary>Tests replace it.</summary>
-    internal Func<string, CancellationToken, Task<AgentModels>> ReadModels { get; init; } = ClaudeCli.ModelsAsync;
-    public Task<AgentModels> ModelsAsync(CancellationToken token) => ReadModels(Exe(), token);
+    internal Func<string, CancellationToken, Task<AgentModels>> ReadModels { get; init; }
+    public Task<AgentModels> ModelsAsync(CancellationToken token) => !AccountExists ? throw new ClaudeError(ClaudeAccounts.Missing(App)) : ReadModels(Exe(), token);
     internal const string KeepsModel = "The chat is open in Claude Code, which runs it with the model and thinking level set there. Skyreach can only set them in new and closed chats. " +
         "To use the choice, close the chat there first, or use a new chat.";
 
@@ -88,8 +94,9 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
         await _listing.WaitAsync(token);
         try
         {
+            if (!AccountExists) return _list = [];
             if (DateTime.UtcNow - _listed < ListFor) return _list;
-            _list = Installed ? await Task.Run(() => sessions.List(token).Where(s => !s.Scripted).ToList(), token) : [];
+            _list = Installed ? await Task.Run(() => _sessions.List(token).Where(s => !s.Scripted).ToList(), token) : [];
             _listed = DateTime.UtcNow;
             return _list;
         }
@@ -106,11 +113,11 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
     }
     public Task<IReadOnlyList<ChatMessage>> HistoryAsync(ClaudeSession session, CancellationToken token) =>
         Task.Run(() => ClaudeSessions.History(session, token), token);
-    internal ClaudeLive? Open(string id) => sessions.Live(id);
-    public bool CanSteer(string id) => Takes(sessions.Live(id));
+    internal ClaudeLive? Open(string id) => _sessions.Live(id);
+    public bool CanSteer(string id) => Takes(_sessions.Live(id));
     /// <summary>A chat without an address runs in a script, which takes no messages.</summary>
     private static bool Takes(ClaudeLive? live) => live is { Pipe.Length: > 0, Idle: false, Status.Length: > 0 };
-    public bool Busy(string id) => sessions.Busy(id) || _turns.TryGetValue(id, out var turn) && turn.CurrentCount == 0;
+    public bool Busy(string id) => _sessions.Busy(id) || _turns.TryGetValue(id, out var turn) && turn.CurrentCount == 0;
 
     public Relay NewRelay() => new(this);
 
@@ -186,6 +193,7 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
 
         private async Task<RelayResult> InTurnAsync(ClaudeSession session, string task, string message, bool now, CancellationToken token)
         {
+            if (!owner.AccountExists) return new(false, ClaudeAccounts.Missing(owner.App), "");
             var turn = owner._turns.GetOrAdd(session.Id, _ => new(1));
             var waited = !turn.Wait(0, token);
             if (waited)
@@ -221,9 +229,12 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
                     if (free)
                     {
                         // The message has no mark then, so its place in the transcript tells what was asked after a restart.
-                        Placed?.Invoke(session.Id, From + new FileInfo(session.File).Length);
-                        return await WorkAsync(session.Id, session.Project.Id, message, null, token);
+                        var start = new FileInfo(session.File).Length;
+                        Placed?.Invoke(session.Id, From + start);
+                        return await WorkAsync(session.Id, session.Project.Id, message, null, token, session.File, start);
                     }
+                    if (LookupHost?.RequiresDesktop == true)
+                        return new(false, "Another app owns this Claude chat. Private controls need a free chat.", "");
                     if (Run != null) Used?.Invoke(await Task.Run(() => ClaudeSessions.LastUse(session, token), token) with { Kept = KeepsModel });
                     Delivered?.Invoke(Delivery.Sending);
                     var from = new FileInfo(session.File).Length;
@@ -241,20 +252,29 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
 
         private string Exe() => owner.Exe();
 
-        private async Task<RelayResult> WorkAsync(string id, string folder, string message, string? newTitle, CancellationToken token)
+        private async Task<RelayResult> WorkAsync(string id, string folder, string message, string? newTitle, CancellationToken token,
+            string? transcript = null, long start = 0)
         {
             _chat = id;
             var (sent, answer) = (false, "");
-            var info = ClaudeCli.WorkCommand(Exe(), folder, id, newTitle, Run);
-            Log.Info($"Claude Code task new={newTitle != null} model={Run?.Label ?? "default"}");
-            var input = _input = new ClaudeInput { TurnResult = text => TurnResult?.Invoke(text) };
-            if (LookupHost is { Lookup: { } lookup } host)
+            if (!owner.AccountExists) return new(false, ClaudeAccounts.Missing(owner.App), "");
+            var info = ClaudeCli.WorkCommand(Exe(), folder, id, newTitle, Run, owner._account);
+            Log.Info($"{owner.Name} task new={newTitle != null} model={Run?.Label ?? "default"}");
+            var input = _input = new ClaudeInput { Reused = newTitle == null, TurnResult = text => TurnResult?.Invoke(text) };
+            if (LookupHost is { } host)
             {
                 info.ArgumentList.Add("--mcp-config");
                 info.ArgumentList.Add(host.ClaudeConfig());
                 info.ArgumentList.Add("--append-system-prompt");
-                info.ArgumentList.Add(ProjectLookup.Instructions);
-                lookup.ReportedModel = () => input.Model;
+                info.ArgumentList.Add(host.Instructions(null));
+                if (host.RequiresDesktop || host.RequestAccess != null)
+                {
+                    info.ArgumentList.Add("--system-prompt-snapshot");
+                    info.ArgumentList.Add("off");
+                    if (host.RequiresDesktop) info.ArgumentList.Add("--strict-mcp-config");
+                    info.ArgumentList.Add("--disallowedTools");
+                    info.ArgumentList.Add(string.Join(",", ClaudeCodeBackend.WithoutControllers(owner.Sessions, task: true)));
+                }
                 host.BindProcess(info);
             }
             _owns = true;
@@ -266,13 +286,16 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
                     sent = true;
                     Delivered?.Invoke(Delivery.Active);
                 }, text => answer = text, token);
-                return new(true, answer.Trim().Length == 0 ? AgentTasks.NoAnswer : null, answer + RefusedNote(input.Refused));
+                var note = input.Denials.Note(owner.Sessions, id, transcript, start);
+                return new(true, answer.Trim().Length == 0 ? AgentTasks.NoAnswer : null, answer + note);
             }
             catch (OperationCanceledException) { return new(sent, "Stopped", answer); }
             catch (Exception error) when (error is ClaudeError or IOException or JsonException or System.ComponentModel.Win32Exception)
             {
-                Log.Warning($"Claude Code task failed ({error.GetType().Name}).");
-                return new(sent, error is ClaudeError ? error.Message : ClaudeCli.Failed, answer);
+                var failure = (error as ClaudeError)?.Failure;
+                Log.Warning($"{owner.Name} task failed ({error.GetType().Name})." + (failure == null ? "" : $" cause={failure.Cause} temporary={failure.Temporary} settled={failure.Settled} untouched={failure.Untouched}"));
+                var reason = failure is { Temporary: true } ? failure.Message : error is ClaudeError ? (error.Message == ClaudeCli.SignedOut ? ClaudeAccounts.SignedOut(owner._account) : error.Message) : ClaudeCli.Failed;
+                return new(sent, reason, answer, Failure: failure);
             }
             finally
             {
@@ -351,8 +374,10 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
         private volatile string _seen = "";
         public string Written => _input?.Written ?? _seen;
         public AgentStep? Step => (_input?.Steps ?? _reader?.Steps)?.Now;
+        public IReadOnlyList<AgentTaskStep> Steps => (_input?.Steps ?? _reader?.Steps)?.Latest ?? [];
         private volatile string? _chat;
         private volatile TokenUse? _tokens;
+        public ApiUsage? Usage => _input?.Usage.Latest;
         public TokenUse? Tokens => _tokens ?? (_input?.Tokens ?? _reader?.Tokens)?.Use;
 
         private async Task<RelayResult> FollowAsync(ClaudeSession session, ClaudeFollower reader, CancellationToken token)
@@ -415,8 +440,8 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
         }
     }
 
-    private ClaudeSessions Sessions => sessions;
-    private string Exe() => find() ?? throw new ClaudeError(ClaudeCli.Missing);
+    private ClaudeSessions Sessions => _sessions;
+    private string Exe() => _find() ?? throw new ClaudeError(ClaudeCli.Missing);
 }
 
 /// <summary>

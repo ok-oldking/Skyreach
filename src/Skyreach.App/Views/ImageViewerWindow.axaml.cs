@@ -2,11 +2,14 @@ using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
+using Avalonia.Threading;
 using Skyreach.App.Controls;
 using Skyreach.Core.Chat;
+using Skyreach.Core.Diagnostics;
 using static Skyreach.Core.Localization.Localizer;
 
 namespace Skyreach.App.Views;
@@ -29,6 +32,8 @@ public sealed partial class ImageViewerWindow : Window
     private int _index;
     private Bitmap? _bitmap;
     private bool _ownsBitmap;
+    private Bitmap? _copying;
+    private IDisposable? _copyFeedback;
     private double _scale = 1, _fitScale = 1;
     private Point _offset;
     private Point? _dragFrom;
@@ -47,6 +52,7 @@ public sealed partial class ImageViewerWindow : Window
         ZoomInButton.Click += (_, _) => ZoomAtCenter(WheelStep);
         FitButton.Click += (_, _) => Fit();
         ActualSizeButton.Click += (_, _) => SetScale(1, StageCenter());
+        CopyButton.Click += async (_, _) => await CopyPictureAsync(Clipboard);
         // Their roles only tell Windows what they are, for its snap layouts. The clicks arrive here.
         MinimizeButton.Click += (_, _) => WindowState = WindowState.Minimized;
         MaximizeButton.Click += (_, _) => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
@@ -89,7 +95,7 @@ public sealed partial class ImageViewerWindow : Window
     /// <summary>Shows <paramref name="pictures"/> in the open viewer, or in a new one on the screen of <paramref name="owner"/>.</summary>
     internal static void Open(Window owner, IReadOnlyList<ChatPicture> pictures, int index, LinkMenu links)
     {
-        if (pictures.Count == 0) return;
+        if (pictures.Count == 0 || owner is OverlayWindow { DataContext: ViewModels.OverlayViewModel { MinimizedToTaskbar: true } }) return;
         if (_current is not { } viewer)
         {
             // Without an owner: it stays when the overlay hides or the document that it came from is closed.
@@ -105,6 +111,7 @@ public sealed partial class ImageViewerWindow : Window
             }
             viewer.Show();
         }
+        if (owner is OverlayWindow overlay) overlay.TrackViewer(viewer);
         viewer._pictures = pictures;
         viewer.Show(Math.Clamp(index, 0, pictures.Count - 1));
         if (viewer.WindowState == WindowState.Minimized) viewer.WindowState = WindowState.Normal;
@@ -176,6 +183,7 @@ public sealed partial class ImageViewerWindow : Window
         _ownsBitmap = picture.IsOwned;
         Picture.IsVisible = _bitmap is not null;
         Missing.IsVisible = _bitmap is null;
+        CopyButton.IsEnabled = _bitmap is not null && _copying is null;
         Measure();
         Counter.IsVisible = PreviousButton.IsVisible = NextButton.IsVisible = _pictures.Count > 1;
         PreviousButton.IsEnabled = index > 0;
@@ -189,9 +197,58 @@ public sealed partial class ImageViewerWindow : Window
     /// <summary>A picture that was read for the viewer is not needed after it. The others belong to the conversation.</summary>
     private void Release()
     {
+        ResetCopyFeedback();
         Picture.Source = null;
-        if (_ownsBitmap) _bitmap?.Dispose();
+        if (_ownsBitmap && _bitmap != _copying) _bitmap?.Dispose();
         _bitmap = null;
+    }
+
+    internal async Task CopyPictureAsync(IClipboard? clipboard)
+    {
+        if (_bitmap is not { } source || _copying is not null) return;
+        ResetCopyFeedback();
+        _copying = source;
+        var owned = _ownsBitmap;
+        CopyButton.IsEnabled = false;
+        Bitmap? snapshot = null;
+        try
+        {
+            if (clipboard is not null)
+            {
+                // Windows requests PNG or DIB on demand, even after the viewer has released the original.
+                snapshot = await Task.Run(() => source.CreateScaledBitmap(source.PixelSize, BitmapInterpolationMode.None));
+                await clipboard.SetBitmapAsync(snapshot);
+            }
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            snapshot?.Dispose();
+            snapshot = null;
+            Log.Warning($"Could not copy the picture ({error.GetType().Name}).");
+        }
+        finally
+        {
+            _copying = null;
+            if (owned && source != _bitmap) source.Dispose();
+            CopyButton.IsEnabled = _bitmap is not null;
+        }
+
+        if (source != _bitmap) return;
+        var copied = snapshot is not null;
+        if (copied) CopyIcon.Data = (Geometry?)this.FindResource("IconCheck");
+        CopyButton.SetCurrentValue(ToolTip.TipProperty, copied ? T("Copied") : T("Could not copy the picture to the clipboard. Try again."));
+        if (!copied) ToolTip.SetIsOpen(CopyButton, true);
+        _copyFeedback = DispatcherTimer.RunOnce(ResetCopyFeedback, TimeSpan.FromSeconds(copied ? 1.5 : 4));
+    }
+
+    private void ResetCopyFeedback()
+    {
+        if (_copyFeedback is null) return;
+        _copyFeedback.Dispose();
+        _copyFeedback = null;
+        ToolTip.SetIsOpen(CopyButton, false);
+        CopyButton.SetCurrentValue(ToolTip.TipProperty, T("Copy picture"));
+        CopyIcon.Data = (Geometry?)this.FindResource("IconCopy");
     }
 
     private static Bitmap? Load(Func<Bitmap?> load)

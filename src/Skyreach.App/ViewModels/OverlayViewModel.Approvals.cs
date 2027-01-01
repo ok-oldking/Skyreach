@@ -7,10 +7,7 @@ namespace Skyreach.App.ViewModels;
 public sealed partial class OverlayViewModel
 {
     private int _playbackStarts;
-    internal readonly record struct ApprovalSpeech(string? Session, AgentTasks.CommandFocus Focus, int Playback, bool Playing)
-    {
-        public bool NeedsTranscript => Focus.Only != null || Focus.Multiple;
-    }
+    internal readonly record struct ApprovalSpeech(string? Session, AgentTasks.CommandFocus Focus, int Playback, bool Playing);
 
     // Take the target when recording starts, before either transcription or delivery of another report.
     internal ApprovalSpeech BeginApprovalSpeech(bool phonePlaying = false)
@@ -46,8 +43,7 @@ public sealed partial class OverlayViewModel
         return true;
     }
 
-    // Direct audio normally goes to the agent before captioning. A pending review needs a local decision first.
-    internal Task<string?> ApprovalTranscriptAsync(ApprovalSpeech start, byte[] audio) =>
-        start.NeedsTranscript ? (Transcriber ?? _host.CaptionAsync)(new VoiceCaption(audio, ""), CaptionToken)
-            : Task.FromResult<string?>(null);
+    // Resolve local instructions before sending direct audio. The same transcript supplies the caption.
+    internal Task<string?> InputTranscriptAsync(byte[] audio) =>
+        (Transcriber ?? _host.CaptionAsync)(new VoiceCaption(audio, ""), CaptionToken);
 }
