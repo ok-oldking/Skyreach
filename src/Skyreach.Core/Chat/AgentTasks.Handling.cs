@@ -242,6 +242,7 @@ public sealed partial class AgentTasks
 
     /// <summary>What has started, also a moment ago, is left alone.</summary>
     private ToolResult? NotReviewed(string id) => _tasks.FirstOrDefault(t => t.Id == id) is not { Development: not null } task || _scope?.Projects.Contains(task.Folder) != true ? new("Nothing was changed. This report is not about the queue of that task.", true)
+        : EditableProposal(task) ? new(OnlyReport, true)
         : !Pending(task) || !Unstarted(task) ? new($"Nothing was changed. Task {id} has started or ended, so it is left alone.", true) : null;
 
     /// <summary>Adds to a waiting request, or puts it on another card. What the user asked for stays word for word.</summary>

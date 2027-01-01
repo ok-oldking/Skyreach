@@ -19,6 +19,64 @@ namespace Skyreach.App.Tests;
 public partial class CompanionOverlayTests
 {
     [Fact]
+    public Task InvestigationDraftLinksToCompletedReportAndSavesWithoutSending() => Run(async (host, vm, _) =>
+    {
+        using var state = new TempState();
+        var project = state.Directory.CreateSubdirectory("voice").FullName;
+        var other = new UiFakeOther(project) { Active = new(TaskCreationOptions.RunContinuationsAsynchronously) };
+        await using var agents = new AgentTasks(_ => Task.FromResult<ICodexAppServer>(new UiDummyCodex()), state.Directory.FullName, other);
+        host.Agents = agents;
+        var sent = await agents.CallAsync(AgentTools.Send, JsonSerializer.SerializeToElement(new
+        {
+            project, app = other.App, message = "Investigate voice stutter", work = "read", dispatch = "immediate"
+        }), true, default);
+        Assert.False(sent.Error, sent.Text);
+        var source = Assert.Single(agents.Snapshot()).Id;
+        other.Active.SetResult(new(true, null, $"Voice report\nSKYREACH-OPTIMIZE {source} | Batch mic frames | Replay audio and check gaps\nSKYREACH: done | Investigated.", ""));
+        await Until(() => agents.Read(source)?.Ended == true);
+        agents.Reported(source);
+        var window = new OverlayWindow(host, vm) { KeepPosition = true, Width = 520 };
+        try
+        {
+            window.Show();
+            vm.IsExpanded = true;
+            vm.RefreshTasks();
+            await Drawn();
+            var completed = Assert.Single(vm.EndedTasks);
+            var row = Assert.Single(vm.ActiveTasks);
+            Assert.Equal((source, TaskTab.Completed), (completed.Id, completed.Tab));
+            Assert.Same(completed, row.Investigation);
+            Assert.Equal(TaskTab.NeedsYou, row.Tab);
+            Assert.True(row.IsDraft && row.CanEdit && row.CanSend && row.CanStop);
+            Button Action(string label) => window.FindControl<ItemsControl>("ActiveTaskItems")!.GetVisualDescendants()
+                .OfType<Button>().Single(b => b.IsEffectivelyVisible && b.Content as string == label);
+            var edit = Action("Edit");
+            var flyout = Assert.IsType<Flyout>(edit.Flyout);
+            flyout.ShowAt(edit);
+            await Drawn();
+            var scroll = Assert.IsType<ScrollViewer>(flyout.Content);
+            var request = scroll.GetVisualDescendants().OfType<TextBox>().Single(t => t.Classes.Contains("queuedRequest"));
+            Assert.Contains("Replay audio", request.Text);
+            request.SetCurrentValue(TextBox.TextProperty, "Batch only two frames and verify playback");
+            scroll.GetVisualDescendants().OfType<Button>().Single(b => b.Content as string == "Save").Command!.Execute(null);
+            await Drawn();
+            Assert.False(flyout.IsOpen);
+            Assert.Equal("Batch only two frames and verify playback", agents.Read(row.Id)!.Request);
+            Assert.Equal(AgentTaskStage.Draft, agents.Snapshot().Single(t => t.Id == row.Id).Stage);
+            var link = Action("Investigation report");
+            link.Command!.Execute(link.CommandParameter);
+            Assert.Same(completed, vm.OpenTask);
+            Assert.Equal("Voice report", vm.TaskMarkdown);
+            Assert.True(await agents.StopTaskAsync(row.Id));
+            vm.RefreshTasks();
+            Assert.Empty(vm.ActiveTasks);
+            Assert.Same(completed, Assert.Single(vm.EndedTasks));
+            Assert.Equal(1, other.Starts);
+        }
+        finally { window.Close(); }
+    });
+
+    [Fact]
     public Task QueueEditorCancelsOrSavesTheWholePausedCardWithoutChangingItsAgent() => Run(async (host, vm, _) =>
     {
         using var state = new TempState();

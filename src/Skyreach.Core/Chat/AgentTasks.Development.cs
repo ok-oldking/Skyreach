@@ -212,6 +212,8 @@ public sealed partial class AgentTasks
             outcome = r.Outcome, revision = r.Revision, configuration = r.Configuration, evidence = r.Evidence })
     };
 
-    private static DevelopmentResult? OutcomeOf(AgentTask t) => t.Development != null && t.EndedAt is { } at && t.Ended != null
+    // Save a reviewed investigation with its draft in the same snapshot. Even if cancelled
+    // before the report is announced, startup must never rejoin and offer the result again.
+    private static DevelopmentResult? OutcomeOf(AgentTask t) => (t.Development != null || t.OptimizationKey != null) && t.EndedAt is { } at && t.Ended != null
         ? new(t.Ended, at, t.Delivery, t.Problem, t.Result, t.Attention, t.Waiting, t.Done, t.Work, t.PublicRun) : null;
 }

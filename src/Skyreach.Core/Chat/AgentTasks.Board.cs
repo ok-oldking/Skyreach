@@ -58,6 +58,7 @@ public sealed record AgentTaskView(string Id, string App, string AppName, string
     public int Position { get; init; }
     public bool Movable { get; init; }
     public bool CanEditQueue { get; init; }
+    public string? InvestigationId { get; init; }
     public bool RequiresAttention { get; init; }
     /// <summary>Display names can coincide. The overlay groups by the actual project.</summary>
     public string ProjectKey { get; init; } = "";
@@ -178,7 +179,7 @@ public sealed partial class AgentTasks
             // displace a finished card nor push an older decision out of view.
             var finished = 0;
             var ended = shown.Where(t => t.Ended != null).OrderByDescending(t => t.EndedAt)
-                .Where(t => t.IsOpen || NeededByQueue(t) || Carries(t) || t.Ended is "failed" or Unverified || t.Delivery == Delivery.Unconfirmed || finished++ < ShownEnded);
+                .Where(t => t.IsOpen || NeededByQueue(t) || HasProposal(t) || Carries(t) || t.Ended is "failed" or Unverified || t.Delivery == Delivery.Unconfirmed || finished++ < ShownEnded);
             return scheduled.Concat(MergeRows()).Concat(live.Concat(ended).Select(View)).ToList();
         }
     }
@@ -286,6 +287,7 @@ public sealed partial class AgentTasks
         task.Added.Select(a => new AgentTaskChange(FirstText(a.Summary, ClaudeSessions.Preview(a.Text)), a.State)).ToList())
     {
         Requirements = task.Development?.Requests ?? [],
+        InvestigationId = task.InvestigationId,
         Position = task.Development is { } d ? Line(d).ToList().IndexOf(task) + 1 : 0,
         ProjectKey = task.ProjectKey, ProjectFolder = IsOwn(task.Folder) ? "" : task.Place?.Repo ?? task.Folder,
         BlockedByPause = blocker != null && Paused(blocker) && Front(blocker.Id) is not { Ended: null },

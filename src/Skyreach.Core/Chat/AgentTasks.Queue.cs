@@ -5,7 +5,7 @@ using Skyreach.Core.Localization;
 namespace Skyreach.Core.Chat;
 
 /// <summary>The editable fields of one request, identified independently of its position in the group.</summary>
-public sealed record QueuedRequest(string Id, string Summary, string Message, string? Acceptance);
+public sealed record QueuedRequest(string Id, string Summary, string Message, string? Acceptance, bool Proposal = false);
 
 /// <summary>What can still change about work that has not started: its text, its place, and which card it belongs to.</summary>
 public sealed partial class AgentTasks
@@ -28,14 +28,14 @@ public sealed partial class AgentTasks
         (BeforeComposition(task) || task is { ResumeAt: not null, Delivery: Delivery.NotSent, Followed: false, Here: null, Integrates: "" });
 
     private static QueuedRequest[] RequestsOf(AgentTask task) => task.Development?.Requests is { Length: > 0 } requests
-        ? [.. requests.Select((r, i) => new QueuedRequest(r.Id, r.Summary, i == 0 ? task.Message : r.Message, r.Acceptance))]
-        : [new(task.Id, task.Label, task.Message, null)];
+        ? [.. requests.Select((r, i) => new QueuedRequest(r.Id, r.Summary, i == 0 ? task.Message : r.Message, r.Acceptance, task.IsDraft))]
+        : [new(task.Id, task.Label, task.Message, null, task.IsDraft)];
 
     public QueuedRequest[]? QueuedRequests(string id)
     {
         lock (_gate)
         {
-            if (_tasks.FirstOrDefault(t => t.Id == id) is { } task) return EditableInQueue(task) ? RequestsOf(task) : null;
+            if (_tasks.FirstOrDefault(t => t.Id == id) is { } task) return EditableInQueue(task) || EditableProposal(task) ? RequestsOf(task) : null;
             return Schedules.FindRun(id) is { Run.State: ScheduleRunState.Queued } found ? [found.Run.Request(found.Schedule)] : null;
         }
     }
@@ -50,7 +50,7 @@ public sealed partial class AgentTasks
                 Schedules.FindRun(id) is { } found)
                 return Valid(afterRun, beforeRun) ? Schedules.EditQueuedRun(found.Schedule.Id, beforeRun, afterRun)
                     : Localizer.T("Check for empty fields or text that is too long.");
-            if (_closing || _tasks.FirstOrDefault(t => t.Id == id) is not { } task || !EditableInQueue(task))
+            if (_closing || _tasks.FirstOrDefault(t => t.Id == id) is not { } task || !(EditableInQueue(task) || EditableProposal(task)))
                 return Localizer.T("It has already started or ended.");
             if (!RequestsOf(task).SequenceEqual(original) || !original.Select(r => r.Id).SequenceEqual(edited.Select(r => r.Id)))
                 return Localizer.T("The queue changed. Reopen the editor to see the current request.");
@@ -58,7 +58,7 @@ public sealed partial class AgentTasks
             if (edited.Zip(original).Any(pair => !Valid(pair.First, pair.Second)) || edited.Sum(r => r.Message.Length) > GroupLimit)
                 return Localizer.T("Check for empty fields or text that is too long.");
 
-            var before = (task.Pc, task.Prepared, task.Title, task.Message, task.Summary, task.Development);
+            var before = (task.Pc, task.Prepared, task.Title, task.Message, task.Summary, task.Development, task.DraftNotes);
             ReplaceMessage(task, edited[0].Message);
             if (edited[0].Summary != original[0].Summary) task.Summary = ClaudeSessions.Preview(edited[0].Summary);
             if (task.Development is { Requests: { Length: > 0 } requests } entry)
@@ -73,7 +73,7 @@ public sealed partial class AgentTasks
             }
             if (!Save())
             {
-                (task.Pc, task.Prepared, task.Title, task.Message, task.Summary, task.Development) = before;
+                (task.Pc, task.Prepared, task.Title, task.Message, task.Summary, task.Development, task.DraftNotes) = before;
                 return Localizer.T("Could not save this. The task stays in the queue.");
             }
         }
@@ -89,6 +89,7 @@ public sealed partial class AgentTasks
     private static void ReplaceMessage(AgentTask task, string message)
     {
         if (task.Message == message) return;
+        if (task.InvestigationId is { } source) task.DraftNotes = Localizer.T("Investigation report {0}", source);
         if (task.Chat.Length == 0 && (task.Title.Length == 0 || task.Title == ClaudeSessions.Preview(task.Message)))
             task.Title = ClaudeSessions.Preview(message);
         // A prepared access grant belongs to the precise request it was issued for.
@@ -262,12 +263,12 @@ public sealed partial class AgentTasks
                 task.Countdown, task.DispatchAt, task.CountdownBegun, task.Delivery, task.StartedAt, task.Answering);
             if (app.Length > 0 && ChangeAgent(task, app) is { } error) return error;
             task.Overrides = Merge(task.Overrides, overrides);
-            if (notes.Length > 0) task.DraftNotes = notes;
             if (part == 0)
             {
                 if (message.Length > 0) ReplaceMessage(task, message);
                 if (summary.Length > 0) task.Summary = ClaudeSessions.Preview(summary);
             }
+            if (notes.Length > 0) task.DraftNotes = notes;
             if (task.Development is { } entry && (entry.Requests is { Length: > 0 } || acceptance.Length > 0))
             {
                 var requests = entry.Requests?.ToArray() ?? [Requirement(task, acceptance)];
@@ -282,7 +283,7 @@ public sealed partial class AgentTasks
             if (!queued)
             {
                 launch = dispatch == AgentTools.DispatchImmediate;
-                if (dispatch == AgentTools.DispatchConfirm || dispatch == AgentTools.DispatchBuffered && _confirmationMode == TaskConfirmation.Always) EndCountdown(task);
+                if (dispatch == AgentTools.DispatchConfirm || dispatch == AgentTools.DispatchBuffered && (_confirmationMode == TaskConfirmation.Always || task.InvestigationId != null)) EndCountdown(task);
                 // Amending a buffered draft resets the countdown without spawning a sub-agent.
                 else if (!launch && (dispatch == AgentTools.DispatchBuffered || task.Countdown != null)) SetCountdown(task);
                 // Nothing counts down to a place in the queue.

@@ -15,7 +15,7 @@ public sealed class QueuedRequestFields(QueuedRequest source)
     public string Message { get; set; } = source.Message;
     public string? Acceptance { get; set; } = source.Acceptance;
     public bool HasAcceptance => source.Acceptance != null;
-    internal QueuedRequest Value => new(Id, Summary, Message, Acceptance);
+    internal QueuedRequest Value => new(Id, Summary, Message, Acceptance, source.Proposal);
 }
 
 public sealed partial class QueueEditor(AgentTasks agents, string id, QueuedRequest[] original, Action close) : ObservableObject
@@ -162,6 +162,8 @@ public sealed partial class TaskItem(string id) : ObservableObject
     /// <summary>User can click Send / Send now to dispatch directly in C#.</summary>
     [ObservableProperty] private bool _canSend;
     [ObservableProperty] private bool _canEdit;
+    [ObservableProperty] private bool _canEditProposal;
+    [ObservableProperty] private TaskItem? _investigation;
     [ObservableProperty] private QueueEditor? _queueEditor;
     [ObservableProperty] private string _sendLabel = "";
     /// <summary>Concise user-language summary / key points for a draft or buffered task.</summary>
@@ -252,6 +254,9 @@ public sealed partial class OverlayViewModel
             Fill(Tasks[i], shown[i], now);
         }
         while (Tasks.Count > shown.Count) Tasks.RemoveAt(Tasks.Count - 1);
+        for (var i = 0; i < shown.Count; i++)
+            Tasks[i].Investigation = shown[i].InvestigationId is { } id && Tasks[i].IsDraft
+                ? Tasks.FirstOrDefault(t => t.Id == id) : null;
         Arrange();
         if (OpenTask != null && _reported == null && !Tasks.Contains(OpenTask)) OpenTask = null;
         RefreshOpenTask();
@@ -453,6 +458,7 @@ public sealed partial class OverlayViewModel
         item.IsCountdownHeld = task.CountdownLeft != null;
         item.CanSend = task.CanSend;
         item.CanEdit = task.CanSend || item.Tab == TaskTab.Queue && task.CanEditQueue;
+        item.CanEditProposal = task.CanSend && task.InvestigationId != null;
         item.SendLabel = task.Stage == AgentTaskStage.PendingDispatch ? T("Send now") : T("Send");
         item.IsRunning = item.Tab == TaskTab.Running;
         item.IsWorking = item.IsRunning && task.Stage == AgentTaskStage.Working;

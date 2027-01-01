@@ -112,6 +112,8 @@
       <WrapPanel ItemSpacing="4" LineSpacing="4" VerticalAlignment="Center">
         <Button Classes="chip sendDraft" Content="{Binding SendLabel}" IsVisible="{Binding CanSend}" ToolTip.Tip="{l:Tr 'Launch this task now'}"
                 Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).SendDraftCommand}" CommandParameter="{Binding}" />
+        <Button Classes="chip" Content="{l:Tr 'Investigation report'}" IsVisible="{Binding Investigation, Converter={x:Static ObjectConverters.IsNotNull}}"
+                Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).ShowTaskCommand}" CommandParameter="{Binding Investigation}" />
         <Button Classes="chip" Content="{l:Tr 'Run'}" IsVisible="{Binding CanRun}"
                 Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).RunLateTaskCommand}" CommandParameter="{Binding}" />
         <Button Classes="chip" Content="{l:Tr 'Skip'}" IsVisible="{Binding CanRun}"
@@ -179,7 +181,7 @@
                                 VerticalScrollBarVisibility="Auto" AllowAutoHide="False" Focusable="True">
                     <StackPanel>
                       <ContentControl Content="{Binding}" ContentTemplate="{StaticResource DraftOptions}" HorizontalContentAlignment="Stretch" IsVisible="{Binding CanSend}" />
-                      <ContentControl Content="{Binding QueueEditor}" ContentTemplate="{StaticResource QueueOptions}" HorizontalContentAlignment="Stretch" IsVisible="{Binding !CanSend}" />
+                      <ContentControl Content="{Binding QueueEditor}" ContentTemplate="{StaticResource QueueOptions}" HorizontalContentAlignment="Stretch" IsVisible="{Binding QueueEditor, Converter={x:Static ObjectConverters.IsNotNull}}" />
                     </StackPanel>
                   </ScrollViewer>
                 </Flyout>
