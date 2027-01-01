@@ -27,7 +27,11 @@ public partial class App : Application
     /// <summary>Set by Program before start; chosen per operating system.</summary>
     public static Func<PlatformServices> PlatformFactory { get; set; } = () => throw new PlatformNotSupportedException();
 
-    public override void Initialize() => AvaloniaXamlLoader.Load(this);
+    public override void Initialize()
+    {
+        AvaloniaXamlLoader.Load(this);
+        Infrastructure.ClickThroughToolTips.Register();
+    }
 
     public override void OnFrameworkInitializationCompleted()
     {

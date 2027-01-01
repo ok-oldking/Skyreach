@@ -34,6 +34,7 @@ public sealed class ChatTranscriptTests
             {
                 Styles.Add(new Fluent2Theme());
                 Styles.Add(new Avalonia.Markup.Xaml.Styling.StyleInclude((Uri?)null) { Source = new Uri("avares://Skyreach/Styles/Theme.axaml") });
+                Skyreach.App.Infrastructure.ClickThroughToolTips.Register();
             }
         }
 
