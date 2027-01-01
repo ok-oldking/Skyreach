@@ -56,8 +56,14 @@ public partial class CompanionOverlayTests
             await Until(() => vm.RecordingTime == "01:05");
             // Quiet again: what was loud moves on, and the newest bar is flat.
             microphone.Level = double.NegativeInfinity;
-            await Task.Delay(300);
-            clock.Advance(0.3);
+            // Smoothing advances per refresh, but each bar holds its peak until the
+            // clock moves. Give each 30 ms of simulated silence a waveform update.
+            for (var frame = 0; frame < 10; frame++)
+            {
+                var previous = vm.RecordingLevels;
+                clock.Advance(0.03);
+                await Until(() => vm.RecordingLevels != previous);
+            }
             await Until(() => vm.RecordingLevels[^1] < 0.05 && vm.RecordingLevels[^8] > 0.5);
             // The first is sent, the second dropped by a press that was too short.
             if (round == 0) keys.Release();
