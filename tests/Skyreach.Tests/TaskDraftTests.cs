@@ -161,6 +161,8 @@ public sealed class TaskDraftTests : IDisposable
             project = _project, app = "claude", message = "Review draft one", when = "now", summary = "审查", after = d1
         }));
         Assert.Equal(2, tasks.Snapshot().Count);
+        Assert.Empty(tasks.TargetsForDraft(d1)!.Choices);
+        Assert.False(tasks.ChangeDraftAgent(d1, "codex"));
 
         var stop = await Call(tasks, AgentTools.Stop, new { id = d1 });
         Assert.False(stop.Error);
@@ -184,6 +186,54 @@ public sealed class TaskDraftTests : IDisposable
 
     // ------------------------------------------------------------------
     // 3. Countdown buffer (PendingDispatch)
+
+    [Fact]
+    public async Task RetargetedDraftKeepsItsEditedRequestAndAccountAcrossReload()
+    {
+        var work = new FakeOther(_project, "claude@work");
+        var chosen = new FakeOther(_project);
+        var unavailable = new FakeOther(_project, "dsh") { Missing = "Missing tool" };
+        AgentTasks Open() => new(_ => Task.FromResult<ICodexAppServer>(new DummyCodex()), _state, work, chosen, unavailable);
+        string id;
+        await using (var tasks = Open())
+        {
+            var result = await Call(tasks, AgentTools.Send, new
+            {
+                app = work.App, chat = "chat-1", message = "Original request", summary = "Voice",
+                dispatch = "buffered", acceptance = "Audio is clear"
+            });
+            Assert.False(result.Error, result.Text);
+            id = Id(result);
+            var targets = tasks.TargetsForDraft(id)!;
+            Assert.Contains(targets.Choices, c => c.App == "dsh" && c.Reason == "Missing tool");
+            Assert.False(tasks.ChangeDraftAgent(id, "dsh"));
+            Assert.Equal("chat-1", View(tasks, id).ChatId);
+            Assert.True(tasks.ChangeDraftModel(id, work.App, new("old-model", "high")));
+            var requests = tasks.QueuedRequests(id)!;
+            tasks.ReviewDraft(id, true);
+            Assert.True(tasks.ChangeDraftAgent(id, chosen.App));
+            Assert.False(tasks.ChangeDraftModel(id, work.App, new("stale")));
+            Assert.True(View(tasks, id).Overrides.IsDefault);
+            Assert.False(await tasks.SendDraftAsync(id));
+            Assert.True((await Call(tasks, AgentTools.Steer, new { id, message = "Overwrite" })).Error);
+            Assert.NotNull(tasks.SaveQueuedRequests(id, requests, [requests[0] with { Message = " " }]));
+            Assert.Null(tasks.SaveQueuedRequests(id, requests, [requests[0] with { Message = "Check playback" }]));
+            Assert.True((await Call(tasks, AgentTools.Steer, new { id, app = work.App })).Error);
+        }
+        await using var after = Open();
+        after.Start();
+        var draft = View(after, id);
+        Assert.Equal((chosen.App, "", AgentTaskStage.Draft), (draft.App, draft.ChatId, draft.Stage));
+        Assert.Contains("New session", after.TargetsForDraft(id)!.Note);
+        Assert.True(await after.SendDraftAsync(id));
+        Assert.False(await after.SendDraftAsync(id));
+        await UntilAsync(() => after.Read(id)?.Ended == true);
+        Assert.Equal((0, 0, 1, 0), (work.Sends, work.Starts, chosen.Starts, chosen.Sends));
+        Assert.Contains("Check playback", chosen.LastMessage);
+        Assert.Contains("Audio is clear", chosen.LastMessage);
+        Assert.DoesNotContain("Original request", chosen.LastMessage);
+        Assert.DoesNotContain("chat-1", chosen.LastMessage);
+    }
 
     [Fact]
     public async Task BufferedDraftCountsDownResetsOnAmendmentAndAutoLaunchesAtZero()
@@ -947,7 +997,8 @@ public sealed class TaskDraftTests : IDisposable
         public Task<ChatTurn?> LatestAsync(OtherChat chat, CancellationToken token) => Task.FromResult<ChatTurn?>(null);
         public bool Busy(string chat) => false;
         public bool CanSteer(string chat) => false;
-        public string? CannotStart(string folder) => null;
+        public string? Missing;
+        public string? CannotStart(string folder) => Missing;
         public IOtherRelay NewRelay() => new FakeRelay(this);
 
         private sealed class FakeRelay(FakeOther owner) : IOtherRelay

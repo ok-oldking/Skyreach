@@ -35,7 +35,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         DateTime? ResumeAt = null, int ResumeCount = 0, int ImmediateLimitRetries = 0, bool ResumeDelivered = false, bool IsPostResetRetry = false, string? Problem = null, string? Written = null, TokenUse? Tokens = null, int Recoveries = 0,
         bool IsDraft = false, string? DraftNotes = null, string? OldChat = null, string? MovedFrom = null, string? Hash = null, string? Selection = null, ModelChoice? Overrides = null, ModelUse? Actual = null, bool Pc = false,
         bool Read = false, string? Shares = null, WorkPlace? Place = null, bool Waits = false, string? Integrates = null, string? Awaited = null, string? ModelNote = null, bool HoldMerge = false, Development? Development = null, DevelopmentResult? Outcome = null, string? Repairs = null,
-        DateTime? Began = null, TimeSpan? Waited = null, DateTime? WaitsSince = null, TimeSpan? Worked = null, TimeSpan? InQueue = null, bool Hidden = false, List<AgentTaskStep>? Decisions = null, string? QueueKey = null, string? InvestigationId = null, string? OptimizationKey = null, Recommendation? Recommended = null);
+        DateTime? Began = null, TimeSpan? Waited = null, DateTime? WaitsSince = null, TimeSpan? Worked = null, TimeSpan? InQueue = null, bool Hidden = false, List<AgentTaskStep>? Decisions = null, string? QueueKey = null, string? InvestigationId = null, string? OptimizationKey = null, Recommendation? Recommended = null, bool PickedAgent = false, bool NewSession = false);
     /// <summary>
     /// A task that failed or was stopped, kept for a week so that a later one can continue it, also after a restart. It has the texts too, because
     /// the chat goes on in the same place, and what came before the interruption could no longer be told apart there. One that was completed is here
@@ -240,6 +240,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         public bool IsPostResetRetry;
         /// <summary>True while this task is held before dispatch (awaiting confirmation or counting down).</summary>
         public bool IsDraft;
+        public bool PickedAgent, NewSession, EditingRequest;
         // A reference only. This never takes over the investigation or resolves a reminder.
         public string? InvestigationId;
         // Recorded on the source, so editing, sending or cancelling cannot undo the decision.
@@ -441,7 +442,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                 Development = s.Development, QueueKey = s.QueueKey ?? (s.Waits && s.Place != null ? RepoWorktrees.RealPath(s.Place.Repo) : ""), Now = s.Development?.Now ?? false, Read = s.Read, Shares = s.Shares ?? "", Awaited = s.Awaited ?? "", Place = s.Place, Integrates = s.Integrates ?? "", HoldMerge = s.HoldMerge,
                 Pc = s.Pc, RanHere = s.RanHere, Followed = s.Followed, Rejoined = s.ResumeAt == null && !s.IsDraft && !s.Waits, Summary = s.Summary, Title = s.Title, Folder = s.Folder, After = s.After, Message = s.Message ?? "", Run = s.Run, ModelNote = s.ModelNote ?? "", Overrides = s.Overrides ?? new(), Actual = s.Actual,
                 // Stale countdown drafts never auto-fire after an app restart: there is no countdown, so they await explicit Send or Cancel.
-                Selection = s.Selection ?? "", IsDraft = s.IsDraft, Held = s.IsDraft, DraftNotes = s.DraftNotes ?? "", InvestigationId = s.InvestigationId, OptimizationKey = s.OptimizationKey, Recommended = s.Recommended,
+                Selection = s.Selection ?? "", IsDraft = s.IsDraft, Held = s.IsDraft, DraftNotes = s.DraftNotes ?? "", InvestigationId = s.InvestigationId, OptimizationKey = s.OptimizationKey, Recommended = s.Recommended, PickedAgent = s.PickedAgent, NewSession = s.NewSession,
                 Delivery = s.IsDraft ? Delivery.NotSent : s.ResumeAt != null ? (s.ResumeDelivered ? Delivery.Active : Delivery.NotSent) : s.After == null && !s.Waits ? Delivery.Sending : Delivery.Queued,
                 Scheduled = s.Scheduled, ForSummary = s.Scheduled != null,
                 ResumeAt = s.ResumeAt, ResumeCount = s.ResumeCount, ImmediateLimitRetries = s.ImmediateLimitRetries, ResumeDelivered = s.ResumeDelivered, IsPostResetRetry = s.IsPostResetRetry, Recoveries = s.Recoveries,
@@ -2032,7 +2033,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                     t.IsDraft, Optional(t.DraftNotes), t.OldChat, t.MovedFrom, Optional(t.Message.Length > 0 ? HashOf(t.Message) : t.Hash), Optional(t.Selection), t.Overrides.IsDefault ? null : t.Overrides, t.Actual, t.Pc,
                     t.Read, Optional(t.Shares), t.Place, t.Ticket != null || t.WaitingForResume && t.Ended == null || t is { Development.Sending: false, Ended: null, IsDraft: false, After: null, ResumeAt: null },
                     Optional(t.Integrates), Optional(t.Awaited), Optional(t.ModelNote), t.HoldMerge, t.Development, OutcomeOf(t), Optional(t.Repairs),
-                    t.Began, t.Waited > TimeSpan.Zero ? t.Waited : null, t.WaitsSince, OwnTime(t), t.InQueue, t.Hidden, t.Decisions.Count == 0 ? null : DecisionsOf(t), t.Development == null ? Optional(t.QueueKey) : null, t.InvestigationId, t.OptimizationKey, t.IsDraft ? t.Recommended : null)).ToList());
+                    t.Began, t.Waited > TimeSpan.Zero ? t.Waited : null, t.WaitsSince, OwnTime(t), t.InQueue, t.Hidden, t.Decisions.Count == 0 ? null : DecisionsOf(t), t.Development == null ? Optional(t.QueueKey) : null, t.InvestigationId, t.OptimizationKey, t.IsDraft ? t.Recommended : null, t.PickedAgent, t.NewSession)).ToList());
             if (written) WakeDevelopment();
             return written;
         }

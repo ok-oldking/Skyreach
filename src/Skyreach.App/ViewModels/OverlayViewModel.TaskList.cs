@@ -8,12 +8,15 @@ using static Skyreach.Core.Localization.Localizer;
 
 namespace Skyreach.App.ViewModels;
 
-public sealed class QueuedRequestFields(QueuedRequest source)
+public sealed partial class QueuedRequestFields(QueuedRequest source, Action? edited = null) : ObservableObject
 {
     public string Id => source.Id;
-    public string Summary { get; set; } = source.Summary;
-    public string Message { get; set; } = source.Message;
-    public string? Acceptance { get; set; } = source.Acceptance;
+    [ObservableProperty] private string _summary = source.Summary;
+    [ObservableProperty] private string _message = source.Message;
+    [ObservableProperty] private string? _acceptance = source.Acceptance;
+    partial void OnSummaryChanged(string value) => edited?.Invoke();
+    partial void OnMessageChanged(string value) => edited?.Invoke();
+    partial void OnAcceptanceChanged(string? value) => edited?.Invoke();
     public bool HasAcceptance => source.Acceptance != null;
     internal QueuedRequest Value => new(Id, Summary, Message, Acceptance, source.Proposal);
 }
@@ -23,7 +26,15 @@ public sealed partial class QueueEditor(AgentTasks agents, string id, QueuedRequ
     internal string TaskId => id;
     internal bool Proposal => original[0].Proposal;
     internal bool Changed => !original.SequenceEqual(Requests.Select(r => r.Value));
-    public QueuedRequestFields[] Requests { get; } = [.. original.Select(r => new QueuedRequestFields(r))];
+    public string CancelLabel => Proposal ? T("Discard edits") : T("Cancel");
+    internal bool Matches(QueuedRequest[] requests) => original.SequenceEqual(requests);
+    private QueuedRequestFields[]? _requests;
+    public QueuedRequestFields[] Requests => _requests ??= [.. original.Select(r => new QueuedRequestFields(r, Edited))];
+    private void Edited()
+    {
+        if (Proposal) agents.ReviewDraft(id, Changed);
+    }
+
     [ObservableProperty] private string _error = "";
 
     [RelayCommand]
@@ -34,7 +45,11 @@ public sealed partial class QueueEditor(AgentTasks agents, string id, QueuedRequ
     }
 
     [RelayCommand]
-    private void Cancel() => close();
+    private void Cancel()
+    {
+        if (Proposal) agents.ReviewDraft(id, false);
+        close();
+    }
 }
 
 /// <summary>One line of the task list. It is updated in place, so a button does not change under the mouse.</summary>
@@ -43,14 +58,20 @@ public sealed partial class TaskItem(string id) : ObservableObject
     /// <summary>It changes when another task continues this one. The line stays the same.</summary>
     public string Id { get; internal set; } = id;
     [ObservableProperty] private bool _canChooseAgent;
+    [ObservableProperty] private string _agentNotice = "";
     [ObservableProperty] private IReadOnlyList<Choice> _agentChoices = [];
     [ObservableProperty] private AgentModelPicker? _draftPicker;
     [ObservableProperty] private string _modelSummary = "";
     private (string Id, string App, ModelChoice Overrides, ModelChoice Effective)? _pickerKey;
 
-    internal void UpdatePicker(AgentTasks agents, AgentTaskView task)
+    internal void UpdatePicker(AgentTasks agents, AgentTaskView task, Action<string> error)
     {
-        var options = UsageLimits.Agents.Where(a => a.App != task.App).Select(a => new Choice(a.App, a.Name)).ToList();
+        var targets = task.CanSend ? agents.TargetsForDraft(task.Id) : null;
+        var choices = targets?.Choices ?? [];
+        var options = choices.Where(a => a.Reason.Length == 0).Select(a => new Choice(a.App, a.Name)).ToArray();
+        CanChooseAgent = options.Length > 0;
+        AgentNotice = string.Join("\n", choices.Where(a => a.Reason.Length > 0)
+            .Select(a => $"{a.Name} · {a.Reason}").Prepend(targets?.Note ?? "").Where(s => s.Length > 0));
         if (!AgentChoices.SequenceEqual(options)) AgentChoices = options;
         if (!task.CanSend)
         {
@@ -68,6 +89,7 @@ public sealed partial class TaskItem(string id) : ObservableObject
             static string Patch(string before, string after) => before == after ? "" : after.Length == 0 ? "default" : after;
             var patch = new ModelChoice(Patch(current.Model, choice.Model), Patch(current.Effort, choice.Effort));
             if (agents.ChangeDraftModel(task.Id, task.App, patch)) current = choice;
+            else error("Skyreach could not save this.");
         }, draft: true);
         _ = DraftPicker.LoadAsync();
     }
@@ -366,7 +388,7 @@ public sealed partial class OverlayViewModel
         if (task.Position > 0) state = $"#{task.Position} · " + state;
         if (task.Schedule.Length > 0) state = T("Scheduled") + " · " + state;
         if (task.Continues.Count > 0) state += " · " + T("continued");
-        item.UpdatePicker(_host.Agents, task);
+        item.UpdatePicker(_host.Agents, task, message => ShowError(message));
         var waits = task.Stage is AgentTaskStage.WaitsForTask or AgentTaskStage.WaitsForReset or AgentTaskStage.Queued;
         // Effective can fall back to the requested settings independently for each field.
         // After dispatch, only show what the agent has confirmed.
@@ -401,10 +423,10 @@ public sealed partial class OverlayViewModel
         item.FitInto = fit?.Into ?? "";
         item.FitLabel = fit == null ? "" : T("Combine with #{0}", fit.Position);
         item.Fit = fit == null ? "" : T("Recommended: combine with #{0} · {1}", fit.Position, fit.Summary) + "\n" + fit.Reason;
-        item.CanChooseAgent = isDraftStage && task.CanSend && task.ChatId.Length == 0 && task.Project.Length > 0;
         item.ChooseAgent ??= app =>
         {
-            if (!_host.Agents.ChangeDraftAgent(item.Id, app)) ShowError("This agent is unavailable or the draft has already been sent.");
+            if (_host.Agents.SelectDraftAgent(item.Id, app) is { } error) ShowError(error);
+            RefreshTasks();
         };
         var selection = task.Selection;
         item.Requirements = string.Join("\n", task.Requirements.Select(r => string.Join("\n",
@@ -517,14 +539,15 @@ public sealed partial class OverlayViewModel
         item.IsCountdownHeld = task.CountdownLeft != null;
         item.CanSend = task.CanSend;
         item.CanEdit = (item.Tab == TaskTab.Queue || quotaBlock) && task.CanEditQueue;
-        item.CanEditProposal = task.CanSend && task.InvestigationId != null;
-        if (item.CanEditProposal)
+        if (task.CanSend && _host.Agents.QueuedRequests(task.Id) is { } requests)
         {
-            if (item.QueueEditor?.TaskId != task.Id) ResetProposal();
-            void ResetProposal() => item.QueueEditor = _host.Agents.QueuedRequests(task.Id) is { } requests
-                ? new(_host.Agents, task.Id, requests, ResetProposal) : null;
+            if (item.QueueEditor is not { } editor || editor.TaskId != task.Id || !editor.Changed && !editor.Matches(requests))
+                item.QueueEditor = new(_host.Agents, task.Id, requests, ResetProposal);
+            void ResetProposal() => item.QueueEditor = _host.Agents.QueuedRequests(item.Id) is { } current
+                ? new(_host.Agents, item.Id, current, ResetProposal) : null;
         }
         else if (item.QueueEditor?.Proposal == true) item.QueueEditor = null;
+        item.CanEditProposal = item.QueueEditor?.Proposal == true;
         item.SendLabel = fit != null ? T("Send separately") : task.Stage == AgentTaskStage.PendingDispatch ? T("Send now") : T("Send");
         item.IsRunning = item.Tab == TaskTab.Running;
         item.IsWorking = item.IsRunning && task.Stage == AgentTaskStage.Working;

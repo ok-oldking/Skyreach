@@ -95,6 +95,26 @@ public sealed class AccountChoiceTests : QueuedAgents
     }
 
     [Fact]
+    public async Task APickerChoiceSurvivesTheQueueAndUsesTheSelectedAccountsModel()
+    {
+        Left("claude", 95); Left(Work, 80);
+        await using var tasks = Tasks(Account("claude"), Account(Work));
+        tasks.Choose(Work, new("model-a", "low"));
+        var first = await OccupyAsync(tasks);
+        var id = await SendAsync(tasks, new { project = _project, app = "claude", message = "Second", dispatch = "confirm" });
+        Assert.True(tasks.ChangeDraftModel(id, "claude", new("model-a", "high")));
+        Assert.True(tasks.ChangeDraftAgent(id, Work));
+        Assert.True(await tasks.SendDraftAsync(id));
+        Assert.Equal(AgentTaskStage.Queued, View(tasks, id).Stage);
+        Later();
+        Left(Work, 2);
+        first.Finish();
+        var run = await RunAsync(2);
+        Assert.Equal((Work, true, "Second", "model-a/low"), (run.App, run.New, run.Message, run.Model));
+        run.Finish();
+    }
+
+    [Fact]
     public async Task ANamedAccountStaysWhenItHasEnoughOrWhenItsTaskDoesNotWait()
     {
         Left("claude", 95); Left(Work, 40);

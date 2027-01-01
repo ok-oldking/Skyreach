@@ -68,7 +68,7 @@
         </ItemsControl>
         <TextBlock Text="{Binding Error}" IsVisible="{Binding !!Error.Length}" TextWrapping="Wrap" />
         <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
-          <Button Classes="chip" Command="{Binding CancelCommand}" Content="{l:Tr 'Cancel'}" />
+          <Button Classes="chip" Command="{Binding CancelCommand}" Content="{Binding CancelLabel}" />
           <Button Classes="chip" Command="{Binding SaveCommand}" Content="{l:Tr 'Save'}" />
         </StackPanel>
       </StackPanel>
@@ -77,26 +77,14 @@
       <StackPanel>
         <SelectableTextBlock Classes="draftFit" Text="{Binding Fit}" FontSize="12" LineHeight="17" TextWrapping="Wrap" Margin="0,0,8,6"
                              Foreground="{StaticResource AccentBrush}" IsVisible="{Binding !!Fit.Length}" />
-        <ItemsControl ItemsSource="{Binding AgentChoices}" IsVisible="{Binding CanChooseAgent}">
-          <ItemsControl.ItemsPanel>
-            <ItemsPanelTemplate>
-              <WrapPanel Orientation="Horizontal" ItemSpacing="4" LineSpacing="4" />
-            </ItemsPanelTemplate>
-          </ItemsControl.ItemsPanel>
-          <ItemsControl.ItemTemplate>
-            <DataTemplate x:DataType="vm:Choice">
-              <Button Classes="chip" Content="{Binding Label}" Command="{Binding $parent[ItemsControl].((vm:TaskItem)DataContext).PickAgentCommand}" CommandParameter="{Binding Value}" />
-            </DataTemplate>
-          </ItemsControl.ItemTemplate>
-        </ItemsControl>
         <StackPanel IsVisible="{Binding CanSend}" Spacing="4" Margin="0,4,8,0">
           <ContentControl Content="{Binding DraftPicker}" HorizontalContentAlignment="Stretch">
             <ContentControl.ContentTemplate>
               <DataTemplate x:DataType="vm:AgentModelPicker">
                 <StackPanel Spacing="4">
                   <Grid RowDefinitions="Auto,Auto" ColumnDefinitions="*,120,Auto" ColumnSpacing="6">
-                    <ComboBox Classes="draftModel" HorizontalAlignment="Stretch" ItemsSource="{Binding Models}" SelectedItem="{Binding Model}" AutomationProperties.Name="{Binding ModelLabel}" />
-                    <ComboBox Classes="draftEffort" HorizontalAlignment="Stretch" ItemsSource="{Binding Efforts}" SelectedItem="{Binding Effort}" IsEnabled="{Binding HasEfforts}" AutomationProperties.Name="{Binding EffortLabel}" />
+                    <ComboBox Classes="draftModel" DropDownOpened="DraftPickerOpened" HorizontalAlignment="Stretch" ItemsSource="{Binding Models}" SelectedItem="{Binding Model}" AutomationProperties.Name="{Binding ModelLabel}" />
+                    <ComboBox Classes="draftEffort" DropDownOpened="DraftPickerOpened" HorizontalAlignment="Stretch" ItemsSource="{Binding Efforts}" SelectedItem="{Binding Effort}" IsEnabled="{Binding HasEfforts}" AutomationProperties.Name="{Binding EffortLabel}" />
                     <Button Grid.Column="2" Classes="refreshModels" Content="{l:Tr 'Refresh'}" IsEnabled="{Binding !Busy}" Command="{Binding RefreshCommand}" />
                   </Grid>
                   <TextBlock Text="{Binding Status}" IsVisible="{Binding !!Status.Length}" TextWrapping="Wrap" FontSize="12" />
@@ -228,13 +216,22 @@
         </ItemsControl>
         <TextBlock Classes="caption error" Text="{Binding MergeError}" IsVisible="{Binding !!MergeError.Length}" TextWrapping="Wrap" />
         <ContentControl HorizontalContentAlignment="Stretch" Classes="draftEditor" IsVisible="{Binding CanSend}" Margin="0,6,4,0">
-          <ScrollViewer Classes="draftScroll" MaxHeight="160" HorizontalScrollBarVisibility="Disabled"
-                        VerticalScrollBarVisibility="Auto" AllowAutoHide="False" Focusable="True">
-            <StackPanel>
-              <ContentControl Content="{Binding}" ContentTemplate="{StaticResource DraftOptions}" HorizontalContentAlignment="Stretch" />
-              <ContentControl Content="{Binding QueueEditor}" ContentTemplate="{StaticResource QueueOptions}" HorizontalContentAlignment="Stretch" IsVisible="{Binding CanEditProposal}" />
-            </StackPanel>
-          </ScrollViewer>
+          <StackPanel Spacing="4" GotFocus="DraftFieldFocused">
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+              <Button Classes="chip editDraft" Content="{l:Tr 'Edit draft'}" IsVisible="{Binding CanEditProposal}" Click="EditDraftRequest" />
+              <ComboBox Grid.Column="1" Classes="draftAgent" HorizontalAlignment="Stretch" IsVisible="{Binding CanChooseAgent}"
+                        PlaceholderText="{l:Tr 'Change agent or account'}" AutomationProperties.Name="{l:Tr 'Change agent or account'}"
+                        ItemsSource="{Binding AgentChoices}" DropDownOpened="DraftPickerOpened" SelectionChanged="DraftAgentSelected" />
+            </Grid>
+            <ScrollViewer Classes="draftScroll" MaxHeight="160" HorizontalScrollBarVisibility="Disabled"
+                          VerticalScrollBarVisibility="Auto" AllowAutoHide="False" Focusable="True">
+              <StackPanel Spacing="4">
+                <TextBlock Text="{Binding AgentNotice}" IsVisible="{Binding !!AgentNotice.Length}" FontSize="12" TextWrapping="Wrap" />
+                <ContentControl Content="{Binding}" ContentTemplate="{StaticResource DraftOptions}" HorizontalContentAlignment="Stretch" />
+                <ContentControl Content="{Binding QueueEditor}" ContentTemplate="{StaticResource QueueOptions}" HorizontalContentAlignment="Stretch" IsVisible="{Binding CanEditProposal}" />
+              </StackPanel>
+            </ScrollViewer>
+          </StackPanel>
         </ContentControl>
         </StackPanel>
       </Border>

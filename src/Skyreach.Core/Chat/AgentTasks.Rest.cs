@@ -34,6 +34,10 @@ public sealed partial class AgentTasks
             var review = IsCodex(task.App)
                 ? "Skyreach handles eligible command approvals directly with the user. If a tool reports 'blocked by policy', that action was refused. Do not retry it or ask for approval in chat. Report the restriction and suggest checking the Codex policy with its administrator. Only attribute a refusal to a reviewer if the tool confirms it.\n\n"
                 : "";
+            // Only carry the draft itself. Never read or replay the source account's chat.
+            if (task.NewSession && from.Length == 0)
+                note = $"This is a follow-up in a new session for the same project. Task: {task.Label.ReplaceLineEndings(" ")}. " +
+                    "Use the request, acceptance criteria and project files. If an essential detail from the previous conversation is missing, ask for it.";
             var rules = PlaceNote(task) + RequirementNote(task) + (task.Read || IsOwn(task.Folder) ? "" : CommitNote.Text) + ReviewNote(task) + review
                 + TaskOutcome.Request(task.Label, task.Read && task.Scheduled == null ? task.Id : null);
             var message = HandoverNote.Add(task.Message, (note.Length > 0 ? note + "\n\n" : "") + rules);

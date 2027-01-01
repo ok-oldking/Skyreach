@@ -35,7 +35,7 @@ public sealed partial class AgentTasks
     private static bool WasQueued(AgentTask task) => task.Development is { Queued: true } || task.Awaited.Length > 0;
 
     /// <summary>A new Claude task that has not started. An account that was named for a task that starts at once stays.</summary>
-    private bool ChoosesAccount(AgentTask task) => PreferQuota && UsageLimits != null && IsClaude(task.App)
+    private bool ChoosesAccount(AgentTask task) => !task.PickedAgent && PreferQuota && UsageLimits != null && IsClaude(task.App)
         && task is { Ended: null, Chat.Length: 0, Followed: false, Integrates.Length: 0, Here: null, Pc: false, ResumeDelivered: false, ResumesAction: null } && !IsOwn(task.Folder)
         && (WasQueued(task) || !IsNamed(task) && ClaudeApps().Count > 1)
         && Before(task).All(t => t.Delivery == Delivery.NotSent);

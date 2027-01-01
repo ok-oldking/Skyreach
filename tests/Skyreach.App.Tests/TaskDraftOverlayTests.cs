@@ -46,6 +46,9 @@ public partial class CompanionOverlayTests
             var row = Assert.Single(vm.ActiveTasks);
             Assert.Equal((source, TaskTab.Completed), (completed.Id, completed.Tab));
             Assert.Same(completed, row.Investigation);
+            Assert.False(row.CanChooseAgent);
+            Assert.Contains("depends", row.AgentNotice);
+            Assert.False(agents.ChangeDraftAgent(row.Id, "codex"));
             Assert.Equal(TaskTab.NeedsYou, row.Tab);
             Assert.True(row.IsDraft && !row.CanEdit && row.CanSend && row.CanStop);
             Button Action(string label) => window.FindControl<ItemsControl>("ActiveTaskItems")!.GetVisualDescendants()
@@ -449,8 +452,8 @@ public partial class CompanionOverlayTests
                 Assert.Equal(["Send now", "Cancel"], pendingButtons);
                 var options = cards[1].GetVisualDescendants().OfType<ScrollViewer>().Single(b => b.Classes.Contains("draftScroll"));
                 Assert.Equal(2, options.GetVisualDescendants().OfType<ComboBox>().Count(b => b.IsEffectivelyVisible));
-                Assert.Equal(UsageLimits.Agents.Where(a => a.App != "codex").Select(a => a.Name),
-                    options.GetVisualDescendants().OfType<Button>().Where(b => b.Classes.Contains("chip")).Select(b => b.Content));
+                // A snapshot with no backing draft must not offer nonfunctional choices.
+                Assert.False(pendingItem.CanChooseAgent);
                 Assert.Contains("Codex", pendingItem.Metadata);
                 Assert.Contains("Most remaining quota (82%)", pendingItem.Notes);
 
@@ -622,10 +625,117 @@ public partial class CompanionOverlayTests
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
+    private sealed class DraftClock : TimeProvider
+    {
+        public DateTimeOffset Now = DateTimeOffset.UtcNow;
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    [Theory]
+    [InlineData("buffered", true)]
+    [InlineData("confirm", false)]
+    public Task ExistingChatDraftCanBeEditedAndRetargetedBeforeSending(string dispatch, bool switchAccount) => Run(async (host, vm, _) =>
+    {
+        using var state = new TempState();
+        var project = state.Directory.CreateSubdirectory("voice").FullName;
+        var clock = new DraftClock();
+        var work = new UiFakeOther(project, "claude@work");
+        var other = new UiFakeOther(project) { Catalog = ClaudeModels(Model_("opus", "Opus", "low", "high")) };
+        await using var agents = new AgentTasks(_ => Task.FromResult<ICodexAppServer>(new UiDummyCodex()),
+            state.Directory.FullName, clock, work, other) { ConfirmationMode = TaskConfirmation.Smart };
+        host.Agents = agents;
+        var created = await agents.AskAsync(AgentTools.Send, JsonSerializer.SerializeToElement(new
+        {
+            chat = "c1", app = work.App, message = "Fix playback", summary = "Playback", dispatch, when = "now"
+        }), true, default);
+        Assert.False(created.Error, created.Text);
+        clock.Now = clock.Now.AddSeconds(11);
+        agents.HoldCountdowns(CountdownHold.Speech);
+        var window = new OverlayWindow(host, vm) { KeepPosition = true, Width = 390 };
+        try
+        {
+            window.Show();
+            vm.IsExpanded = true;
+            vm.RefreshTasks();
+            await Drawn();
+            var row = Assert.Single(vm.VisibleTasks);
+            Assert.Equal(TaskTab.NeedsYou, row.Tab);
+            Assert.Contains("Claude Code (work)", row.Metadata);
+            Assert.Contains("without the previous chat history", row.AgentNotice);
+            T Field<T>(string style) where T : Control => window.GetVisualDescendants().OfType<T>()
+                .Single(b => b.IsEffectivelyVisible && b.Classes.Contains(style));
+            var edit = Field<Button>("editDraft");
+            var picker = Field<ComboBox>("draftAgent");
+            Assert.True(edit.Bounds.Width > 0 && picker.Bounds.Width > 80);
+            Picture(window, $"draft-{dispatch}");
+            Assert.Equal("Change agent or account", picker.PlaceholderText);
+            Assert.Equal("Fix playback", Field<TextBox>("queuedRequest").Text);
+            Assert.Equal(dispatch == "buffered" ? TimeSpan.FromSeconds(19) : (TimeSpan?)null, agents.Snapshot().Single().CountdownLeft);
+            if (switchAccount)
+            {
+                picker.IsDropDownOpen = true;
+                await Drawn();
+                agents.HoldCountdowns(CountdownHold.None);
+                clock.Now = clock.Now.AddMinutes(1);
+                agents.CheckPendingDispatches();
+                Assert.Equal(0, work.Starts);
+                picker.IsDropDownOpen = false;
+            }
+            Click(window, edit, new Rect(edit.Bounds.Size).Center);
+            await Drawn();
+            var request = Field<TextBox>("queuedRequest");
+            Assert.True(request.IsFocused);
+            Picture(window, $"edit-{dispatch}");
+            request.SetCurrentValue(TextBox.TextProperty, "Discard this edit");
+            Assert.False(await agents.SendDraftAsync(row.Id));
+            row.QueueEditor!.CancelCommand.Execute(null);
+            await Drawn();
+            request = Field<TextBox>("queuedRequest");
+            Assert.Equal("Fix playback", request.Text);
+            request.SetCurrentValue(TextBox.TextProperty, "Fix playback and test audio");
+            if (switchAccount)
+            {
+                picker = Field<ComboBox>("draftAgent");
+                picker.IsDropDownOpen = true;
+                picker.SelectedItem = row.AgentChoices.Single(c => c.Value == other.App);
+                picker.IsDropDownOpen = false;
+                await Drawn();
+                Assert.Equal((other.App, ""), (row.App, row.ChatId));
+                Assert.Contains("New session", row.AgentNotice);
+                Assert.DoesNotContain("(work)", row.Metadata);
+            }
+            vm.IsExpanded = false;
+            Assert.Empty(vm.VisibleTasks);
+            vm.IsExpanded = true;
+            vm.RefreshTasks();
+            await Drawn();
+            Assert.Equal("Fix playback and test audio", Field<TextBox>("queuedRequest").Text);
+            Assert.Equal(0, work.Starts + other.Starts);
+            var send = Field<Button>("sendDraft");
+            Click(window, send, new Rect(send.Bounds.Size).Center);
+            Assert.False(row.CanSend);
+            await vm.SendDraftCommand.ExecuteAsync(row);
+            await Until(() => work.Starts + other.Starts == 1);
+            var chosen = switchAccount ? other : work;
+            Assert.Equal((1, switchAccount ? 0 : 1), (chosen.Starts, chosen.Replies));
+            Assert.Equal(project, chosen.Folder);
+            Assert.Contains("Fix playback and test audio", chosen.Sent);
+            Assert.DoesNotContain("Discard this edit", chosen.Sent);
+            if (switchAccount)
+            {
+                Assert.Contains("follow-up in a new session", chosen.Sent);
+                Assert.Equal((0, 0), (work.Reads, work.Starts));
+            }
+        }
+        finally { window.Close(); }
+    });
+
     private sealed class UiFakeOther(string project, string app = "claude") : IOtherAgent
     {
         public string App => app;
-        public string Name => app == "dsh" ? "DeepSeek Harness" : "Claude Code";
+        public string Name => app == "dsh" ? "DeepSeek Harness" : app == "claude@work" ? "Claude Code (work)" : "Claude Code";
+        public int Replies, Reads;
+        public string Sent = "", Folder = "";
         public AgentModels? Catalog;
         public Task<AgentModels> ModelsAsync(CancellationToken token) =>
             Task.FromResult(Catalog ?? throw new AgentError(Skyreach.Core.Chat.Dsh.DshCli.NoModels));
@@ -634,7 +744,11 @@ public partial class CompanionOverlayTests
         public TaskCompletionSource<RelayResult>? Active;
         public string Project => project;
         public Task<List<OtherChat>> ChatsAsync(CancellationToken token) => Task.FromResult<List<OtherChat>>([new(App, "c1", "Chat", project, DateTime.UtcNow)]);
-        public Task<IReadOnlyList<ChatMessage>> HistoryAsync(OtherChat chat, CancellationToken token) => Task.FromResult<IReadOnlyList<ChatMessage>>([]);
+        public Task<IReadOnlyList<ChatMessage>> HistoryAsync(OtherChat chat, CancellationToken token)
+        {
+            Reads++;
+            return Task.FromResult<IReadOnlyList<ChatMessage>>([]);
+        }
         public Task<ChatRest?> RestAsync(OtherChat chat, CancellationToken token) => Task.FromResult<ChatRest?>(null);
         public Task<ChatTurn?> LatestAsync(OtherChat chat, CancellationToken token) => Task.FromResult<ChatTurn?>(null);
         public bool Busy(string chat) => false;
@@ -658,6 +772,7 @@ public partial class CompanionOverlayTests
 
             public Task<RelayResult> StartAsync(string folder, string title, string id, string message, CancellationToken token)
             {
+                (owner.Sent, owner.Folder) = (message, folder);
                 owner.ReportModel = Used;
                 Interlocked.Increment(ref owner.Starts);
                 RunsHere?.Invoke();
@@ -666,7 +781,11 @@ public partial class CompanionOverlayTests
                 return owner.Active?.Task.WaitAsync(token) ?? Task.FromResult(new RelayResult(true, null, "Done", ""));
             }
 
-            public Task<RelayResult> SendAsync(OtherChat chat, string id, string message, bool now, CancellationToken token) => StartAsync(chat.Folder, chat.Title, id, message, token);
+            public Task<RelayResult> SendAsync(OtherChat chat, string id, string message, bool now, CancellationToken token)
+            {
+                owner.Replies++;
+                return StartAsync(chat.Folder, chat.Title, id, message, token);
+            }
             public Task<RelayResult> RejoinAsync(OtherChat chat, string id, string place, bool ranHere, CancellationToken token) => Task.FromResult(new RelayResult(true, null, "Done", ""));
             public Task<RelayResult> FollowAsync(OtherChat chat, string place, CancellationToken token) => Task.FromResult(new RelayResult(true, null, "Done", ""));
             public Task SteerAsync(string message, Action<Delivery> delivered, CancellationToken token) => Task.CompletedTask;

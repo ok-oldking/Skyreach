@@ -800,6 +800,13 @@ unless you name another folder.
   only you send what was still waiting. A rule about this in the shared AGENTS.md has no effect, so an update removes such rules there once and keeps the old file beside it as
   `agents-before-dispatch-rules.md`. The countdown starts when the reply has been read aloud. It pauses while you speak and until your message has been handled,
   so you can still change or cancel the task. **Send now** and **Cancel** always work.
+- **Edit a draft in Needs you.** Choose **Edit draft** to focus the request. Editing or opening a picker stops the
+  countdown for that draft and leaves it waiting for **Send**. **Save** keeps your edits without sending. **Discard edits**
+  restores the saved text. **Cancel** removes the whole draft.
+  **Change agent or account** also works for ordinary follow-ups. Switching from an existing chat starts a new session
+  in the same project with the draft and task requirements. Add any context it needs to the request. The previous chat
+  history stays private. Check the new target's model and thinking level before sending. The card explains when the task
+  must stay with its original target.
 - **Merging completed tasks.** If you request parallel edits or a separate preview, Skyreach can give a task its own worktree and branch. **Settings → Other chats → Automatically merge completed tasks** is one switch for
   all projects, and it is on unless you turn it off.
   - Independent worktrees can run focused tests while a task edits the main checkout. Ready merges wait for the writer to finish and take priority over the next writer.

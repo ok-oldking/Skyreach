@@ -35,7 +35,7 @@ public sealed partial class AgentTasks
     {
         lock (_gate)
         {
-            if (_tasks.FirstOrDefault(t => t.Id == id) is { } task) return EditableInQueue(task) || EditableProposal(task) ? RequestsOf(task) : null;
+            if (_tasks.FirstOrDefault(t => t.Id == id) is { } task) return EditableInQueue(task) || EditableDraft(task) ? RequestsOf(task) : null;
             return Schedules.FindRun(id) is { Run.State: ScheduleRunState.Queued } found ? [found.Run.Request(found.Schedule)] : null;
         }
     }
@@ -50,15 +50,16 @@ public sealed partial class AgentTasks
                 Schedules.FindRun(id) is { } found)
                 return Valid(afterRun, beforeRun) ? Schedules.EditQueuedRun(found.Schedule.Id, beforeRun, afterRun)
                     : Localizer.T("Check for empty fields or text that is too long.");
-            if (_closing || _tasks.FirstOrDefault(t => t.Id == id) is not { } task || !(EditableInQueue(task) || EditableProposal(task)))
+            if (_closing || _tasks.FirstOrDefault(t => t.Id == id) is not { } task || !(EditableInQueue(task) || EditableDraft(task)))
                 return Localizer.T("It has already started or ended.");
             if (!RequestsOf(task).SequenceEqual(original) || !original.Select(r => r.Id).SequenceEqual(edited.Select(r => r.Id)))
                 return Localizer.T("The queue changed. Reopen the editor to see the current request.");
-            if (original.SequenceEqual(edited)) return null;
+            if (original.SequenceEqual(edited)) { task.EditingRequest = false; return null; }
             if (edited.Zip(original).Any(pair => !Valid(pair.First, pair.Second)) || edited.Sum(r => r.Message.Length) > GroupLimit)
                 return Localizer.T("Check for empty fields or text that is too long.");
 
             var before = (task.Pc, task.Prepared, task.Title, task.Message, task.Summary, task.Development, task.DraftNotes);
+            if (task.IsDraft) HoldForReview(task);
             ReplaceMessage(task, edited[0].Message);
             if (edited[0].Summary != original[0].Summary) task.Summary = ClaudeSessions.Preview(edited[0].Summary);
             if (task.Development is { Requests: { Length: > 0 } requests } entry)
@@ -76,6 +77,7 @@ public sealed partial class AgentTasks
                 (task.Pc, task.Prepared, task.Title, task.Message, task.Summary, task.Development, task.DraftNotes) = before;
                 return Localizer.T("Could not save this. The task stays in the queue.");
             }
+            task.EditingRequest = false;
         }
         Changed?.Invoke();
         return null;
@@ -102,12 +104,15 @@ public sealed partial class AgentTasks
     /// <summary>Why two requests cannot share one turn, whatever their order and confirmation, or null.</summary>
     private static string? Mismatch(AgentTask source, string key, string branch, AgentTask target)
     {
+        if (source.EditingRequest || target.EditingRequest) return "Save or cancel the draft edit first.";
         if (target.Development is not { } entry || !Pending(target) || !Unstarted(target)) return $"Task {target.Id} has already started or ended, so nothing can be added to it.";
         if (!entry.Key.Equals(key, StringComparison.OrdinalIgnoreCase) || !source.Folder.Equals(target.Folder, StringComparison.OrdinalIgnoreCase)) return "They belong to different projects or folders.";
         if (entry.Branch != branch) return "They are for different branches.";
         // An agent that Skyreach picked by quota is no wish of the user.
         if (source.App.Length > 0 && source.App != target.App && IsNamed(source)) return "They are for different agents.";
         if (source.Overrides != target.Overrides) return "They ask for different models or thinking levels.";
+        if (source.NewSession || target.NewSession) return "The user requested a new session for this follow-up.";
+        if (source.PickedAgent && IsClaude(source.App) && !target.PickedAgent) return "Keep the account chosen on the draft.";
         if (source.Chat.Length > 0 || target.Chat.Length > 0) return "One of them belongs to an existing chat.";
         if (source.Pc || target.Pc) return "Desktop verification needs a task of its own.";
         if (source.HoldMerge || target.HoldMerge || entry.Isolated || source.Development?.Isolated == true) return "One of them needs a separate worktree.";
@@ -262,6 +267,7 @@ public sealed partial class AgentTasks
         {
             if (_closing) return new("Skyreach is closing.", true);
             if (!Unstarted(task)) return null;
+            if (task.EditingRequest) return new("Save or cancel the draft edit first.", true);
             queued = !task.IsDraft;
             if (queued && dispatch.Length > 0 && (!edits || dispatch != AgentTools.DispatchImmediate))
                 return new($"Task {task.Id} is approved already and starts by itself when its turn comes. Nothing was changed. Edit it, move it with order_task or cancel it with stop_task.\n" + Details(task), dispatch != AgentTools.DispatchImmediate);

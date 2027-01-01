@@ -14,6 +14,9 @@ public enum CountdownHold
     Speech
 }
 
+public sealed record DraftTarget(string App, string Name, string Reason);
+public sealed record DraftTargets(DraftTarget[] Choices, string Note);
+
 /// <summary>Pre-dispatch confirmation drafts and countdown buffers before launching sub-agents.</summary>
 public sealed partial class AgentTasks
 {
@@ -208,7 +211,7 @@ public sealed partial class AgentTasks
         {
             if (_closing || _denied) return Task.FromResult(false);
             task = _tasks.FirstOrDefault(t => t.Id == id && t is { Ended: null, IsDraft: true });
-            if (task == null) return Task.FromResult(false);
+            if (task == null || task.EditingRequest || task.WeighUntil != null) return Task.FromResult(false);
             starts = Launch(task);
         }
         Save();
@@ -297,18 +300,98 @@ public sealed partial class AgentTasks
         return true;
     }
 
-    /// <summary>Override the proposal before a confirmation or countdown claims the draft.</summary>
-    public bool ChangeDraftAgent(string id, string app)
+    private static bool EditableDraft(AgentTask task) =>
+        task is { IsDraft: true, JoinedTo.Length: 0, WeighUntil: null, Delivery: Delivery.NotSent } &&
+        !task.Stop.IsCancellationRequested && Unstarted(task);
+
+    // A real interaction on this card requires confirmation. Rendering, model discovery
+    // and refreshes do not touch this or the speech hold on any other card.
+    private void HoldForReview(AgentTask task)
+    {
+        EndCountdown(task);
+        (task.Held, task.HeldTurn, task.DraftedTurn) = (true, _userTurn, _userTurn);
+    }
+
+    public void ReviewDraft(string id, bool? changed = null)
+    {
+        bool refresh;
+        lock (_gate)
+        {
+            if (_closing || _denied || _tasks.FirstOrDefault(t => t.Id == id) is not { } task || !EditableDraft(task)) return;
+            refresh = task.Countdown != null || changed != null && changed != task.EditingRequest;
+            HoldForReview(task);
+            if (changed != null) task.EditingRequest = changed.Value;
+        }
+        if (refresh) Changed?.Invoke();
+    }
+
+    private string? LockedTarget(AgentTask task)
+    {
+        if (!EditableDraft(task) || IsOwn(task.Folder) || !Directory.Exists(task.Folder))
+            return "This draft needs its original project or account.";
+        if (task.InvestigationId != null || task.Earlier != null || task.ResumesAction != null || task.Repairs.Length > 0 ||
+            task.Shares.Length > 0 || task.After != null || task.Awaited.Length > 0 || task.Place?.IsOwn == true ||
+            task.Prepared != null || task.ResumeDelivered || task.RanHere || task.OldChat != null ||
+            _tasks.Any(t => t != task && t.Ended == null && (t.Shares == task.Id || t.After == task.Id ||
+                task.Chat.Length > 0 && t.App == task.App && t.Chat == task.Chat && !t.IsDraft)))
+            return "This draft depends on its original task, chat, worktree or access grant.";
+        return null;
+    }
+
+    private string? Unavailable(AgentTask task, string app)
+    {
+        if (app.Length == 0) return "Choose an agent.";
+        if (WrongApp(app) is { } wrong) return wrong.Text;
+        if (_others.FirstOrDefault(o => o.App == app)?.CannotStart(task.Folder) is { } reason) return reason;
+        return task.Pc && (!SupportsAccess(app) || IsCodex(app) && ConnectPc == null) ? "This provider has no private Skyreach task controls." : null;
+    }
+
+    public DraftTargets? TargetsForDraft(string id)
     {
         lock (_gate)
         {
-            if (_closing || _denied || _tasks.FirstOrDefault(t => t.Id == id) is not { Ended: null, IsDraft: true } task ||
-                ChangeAgent(task, app) != null) return false;
-            if (task.Countdown != null) SetCountdown(task);
+            if (_tasks.FirstOrDefault(t => t.Id == id && t.IsDraft) is not { } task) return null;
+            if (LockedTarget(task) is { } why) return new([], Localizer.T(why));
+            var choices = CodexAccounts.All.Select(a => a.App).Concat(_others.Select(o => o.App))
+                .Where(app => app != task.App).Distinct().Select(app => new DraftTarget(app, AppName(app),
+                    Unavailable(task, app) is { } problem ? Localizer.T(problem) : "")).ToArray();
+            var note = task.NewSession ? "New session in the same project. Only the draft and task requirements go with it."
+                : task.Chat.Length > 0 ? "Switching starts a new session in this project without the previous chat history."
+                : "";
+            return new(choices, choices.Length == 0 ? Localizer.T("No other agent is configured.") : note.Length == 0 ? "" : Localizer.T(note));
         }
-        Save();
+    }
+
+    public bool ChangeDraftAgent(string id, string app) => SelectDraftAgent(id, app) == null;
+
+    public string? SelectDraftAgent(string id, string app)
+    {
+        lock (_gate)
+        {
+            if (_closing || _denied || _tasks.FirstOrDefault(t => t.Id == id) is not { } task) return NotAllowed;
+            if ((LockedTarget(task) ?? Unavailable(task, app)) is { } reason) return Localizer.T(reason);
+            if (task.App == app) return null;
+            var before = (task.App, task.Chat, task.ClientId, task.Title, task.Overrides, task.Selection,
+                task.PickedAgent, task.NewSession, task.Actual, task.Run);
+            HoldForReview(task);
+            if (task.Chat.Length > 0)
+            {
+                task.NewSession = true;
+                task.Chat = "";
+                task.Title = ClaudeSessions.Preview(task.Message);
+            }
+            task.PickedAgent = true;
+            (task.Run, task.Actual) = (null, null);
+            SetAgent(task, app);
+            if (!Save())
+            {
+                (task.App, task.Chat, task.ClientId, task.Title, task.Overrides, task.Selection,
+                    task.PickedAgent, task.NewSession, task.Actual, task.Run) = before;
+                return Localizer.T("Could not save this. The task stays in the queue.");
+            }
+        }
         Changed?.Invoke();
-        return true;
+        return null;
     }
 
     public bool ChangeDraftModel(string id, string app, ModelChoice overrides)
@@ -316,11 +399,16 @@ public sealed partial class AgentTasks
         lock (_gate)
         {
             if (_closing || _denied || _tasks.FirstOrDefault(t => t.Id == id) is not { Ended: null, IsDraft: true } task ||
-                task.App != app) return false;
-            task.Overrides = Merge(task.Overrides, overrides);
-            if (task.Countdown != null) SetCountdown(task);
+                task.App != app || !EditableDraft(task)) return false;
+            HoldForReview(task);
+            var previous = task.Overrides;
+            task.Overrides = Merge(previous, overrides);
+            if (!Save())
+            {
+                task.Overrides = previous;
+                return false;
+            }
         }
-        Save();
         Changed?.Invoke();
         return true;
     }
@@ -329,14 +417,18 @@ public sealed partial class AgentTasks
     {
         if (task.Chat.Length > 0 || IsOwn(task.Folder) || app.Length == 0)
             return new("Only a new project draft can change agent.", true);
-        if (WrongApp(app) is { } wrong) return wrong;
-        if (_others.FirstOrDefault(o => o.App == app)?.CannotStart(task.Folder) is { } reason) return new(reason, true);
-        if (task.Pc && !SupportsAccess(app)) return new("This provider has no private Skyreach task controls.", true);
+        if (task.PickedAgent && task.App != app) return new("The user selected this account on the draft.", true);
+        if (Unavailable(task, app) is { } reason) return new(reason, true);
+        SetAgent(task, app);
+        return null;
+    }
+
+    private static void SetAgent(AgentTask task, string app)
+    {
         if (task.App != app) task.Overrides = new();
         task.App = app;
         task.ClientId = IsCodex(app) ? Guid.NewGuid().ToString() : "";
-        task.Selection = Localizer.T(YourChoice);
-        return null;
+        task.Selection = YourChoice;
     }
 
     private async Task<ToolResult> LaunchAndSettleAsync(AgentTask task, bool side, IOtherAgent? other, CancellationToken token)

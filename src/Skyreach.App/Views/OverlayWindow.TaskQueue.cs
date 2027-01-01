@@ -11,6 +11,37 @@ public partial class OverlayWindow
 {
     private TaskItem? _editingQueued;
 
+    private void EditDraftRequest(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { DataContext: TaskItem row } button) return;
+        _host.Agents.ReviewDraft(row.Id);
+        var request = button.GetVisualAncestors().OfType<ContentControl>().FirstOrDefault(c => c.Classes.Contains("draftEditor"))?
+            .GetVisualDescendants().OfType<TextBox>().FirstOrDefault(b => b.Classes.Contains("queuedRequest"));
+        request?.Focus();
+        request?.BringIntoView();
+    }
+
+    private void DraftFieldFocused(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Control { DataContext: TaskItem row } && e.Source is TextBox or ComboBox)
+            _host.Agents.ReviewDraft(row.Id);
+    }
+
+    private void DraftPickerOpened(object? sender, EventArgs e)
+    {
+        if (sender is ComboBox box && box.GetVisualAncestors().OfType<ContentControl>()
+            .FirstOrDefault(c => c.Classes.Contains("draftEditor"))?.DataContext is TaskItem row)
+            _host.Agents.ReviewDraft(row.Id);
+    }
+
+    private void DraftAgentSelected(object? sender, SelectionChangedEventArgs e)
+    {
+        if (sender is not ComboBox { DataContext: TaskItem row, SelectedItem: Choice choice } box) return;
+        box.SelectedIndex = -1;
+        row.PickAgentCommand.Execute(choice.Value);
+    }
+
+
     private void DraftEditorOpened(object? sender, EventArgs e)
     {
         _vm.EditingDraft = true;
@@ -98,9 +129,9 @@ public partial class OverlayWindow
                     card.DataContext is not TaskItem { Movable: true } item || item.Id == source) continue;
                 var point = e.GetPosition(card);
                 if (!new Rect(card.Bounds.Size).Contains(point)) continue;
-                // A long inline editor can extend below the viewport. Both drop targets stay in the header.
-                var header = card.GetVisualDescendants().OfType<Controls.TaskCardPanel>().FirstOrDefault();
-                Mark(card, header == null ? point.Y >= card.Bounds.Height / 2 : e.GetPosition(header).Y >= header.Bounds.Height / 2);
+                // The actions can wrap below the handle. Its centre remains the drop boundary.
+                var handle = card.GetVisualDescendants().OfType<Border>().FirstOrDefault(b => b.Classes.Contains("queueHandle"));
+                Mark(card, handle == null ? point.Y >= card.Bounds.Height / 2 : e.GetPosition(handle).Y >= handle.Bounds.Height / 2);
                 return;
             }
             Mark(null);

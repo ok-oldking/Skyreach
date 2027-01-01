@@ -83,7 +83,9 @@ public sealed class TaskCardPanel : Panel
         var space = availableSize.WithHeight(double.PositiveInfinity);
         foreach (var i in new[] { 0, 2, 3 }) Children[i].Measure(space);
         var room = availableSize.Width - Children[0].DesiredSize.Width - Gap - LinksWidth;
-        _wrap = ActionsWidth > 0 && room - ActionsWidth < 78;
+        // Leave the selected account and the timer readable before dispatch.
+        var minText = DataContext is ViewModels.TaskItem { CanSend: true } ? 280 : 78;
+        _wrap = ActionsWidth > 0 && room - ActionsWidth < minText;
         Children[1].Measure(space.WithWidth(Math.Max(0, room - (_wrap ? 0 : ActionsWidth))));
         _line = Children.Where((_, i) => !_wrap || i != 2).Max(c => c.DesiredSize.Height);
         return new Size(availableSize.Width, _line + (_wrap ? Children[2].DesiredSize.Height + 4 : 0));
