@@ -139,7 +139,7 @@ public sealed partial class OverlayViewModel
         ShowQueueStrip = ShowEmptyQueues || ShowProjects;
         ShowQueueAction = selection?.CanPause == true;
         QueueAction = T(selection?.Held == true ? "Resume queue" : "Pause queue");
-        CanClearTasks = IsExpanded && SelectedTab == TaskTab.Completed && EndedTasks.Count > 1;
+        CanClearTasks = IsExpanded && IsCompletedTab && FinishedTasks.Count() > 1;
         CanClearProblems = IsExpanded && SelectedTab == TaskTab.NeedsYou && ActiveTasks.Count(t => t.IsAttention && t.CanDismiss) > 1;
         foreach (var item in ActiveTasks.Concat(EndedTasks))
             item.IsShown = IsExpanded ? item.Tab == SelectedTab && (SelectedTab != TaskTab.Queue || ProjectComparer.Equals(item.ProjectKey, _selectedProject))

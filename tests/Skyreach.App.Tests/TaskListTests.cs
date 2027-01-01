@@ -52,9 +52,9 @@ public partial class CompanionOverlayTests
         vm.ShowTaskList([Pending("agent"), Pending("optional"), Pending("review"), Pending("external"),
             Pending("handling"), Pending("user"), Task_("done", AgentTaskStage.Completed, ended: true)], Now);
         Assert.Equal("user", Assert.Single(vm.TasksWithNeeds));
-        Assert.Equal(["user", "agent"], Ids(vm.ActiveTasks));
-        Assert.Equal("done", Assert.Single(vm.EndedTasks).Id);
-        Assert.Equal("Completed 1", vm.CompletedTitle);
+        Assert.Equal(["user"], Ids(vm.ActiveTasks));
+        Assert.Equal(["agent", "done"], Ids(vm.EndedTasks));
+        Assert.Equal("Completed 2", vm.CompletedTitle);
         Assert.False(vm.CanClearTasks);
         Assert.Contains("f5d778f7", vm.Tasks.Single(t => t.Id == "handling").Detail);
         // What is not in the list is not done either, and its details still have it.
@@ -63,13 +63,16 @@ public partial class CompanionOverlayTests
         vm.ShowReportCommand.Execute(new TaskReport("optional", "completed", "Fix it", "Codex", "web", "Request", "Result", "", false) { Attention = "Check" });
         Assert.Equal((false, "1. Optional check · Check"), (vm.OpenTask!.IsDone, vm.OpenTask.Detail));
         vm.CloseTaskCommand.Execute(null);
-        // Only work that the agent can continue gets a queue row.
+        // The agent can continue its open work, but it has no dispatch slot.
         vm.IsExpanded = true;
         vm.ShowTaskList([Pending("agent"), Pending("optional")], Now);
         Assert.True(vm.HasTasks && vm.ShowTasks && vm.EmptyTab);
         vm.SelectedTab = TaskTab.Queue;
+        Assert.True(vm.EmptyTab && !vm.ShowQueueStrip);
+        Assert.Equal("Queue 0", vm.QueueTitle);
+        vm.SelectedTab = TaskTab.Completed;
         Assert.Equal("agent", Assert.Single(vm.VisibleTasks).Id);
-        Assert.Equal("Queue 1", vm.QueueTitle);
+        Assert.Equal("Completed 1", vm.CompletedTitle);
         return Task.CompletedTask;
     });
 

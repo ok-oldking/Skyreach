@@ -43,7 +43,8 @@ public partial class OverlayWindow
         _vm.StepProjectCommand.Execute(e.Key == Key.Right ? "next" : "previous");
         e.Handled = true;
         Avalonia.Threading.Dispatcher.UIThread.Post(() =>
-            ProjectTabs.GetVisualDescendants().OfType<Button>().FirstOrDefault(b => b.DataContext is QueueProject { Selected: true })?.Focus());
+            ProjectTabs.GetVisualDescendants().OfType<Button>()
+                .FirstOrDefault(b => b.DataContext is QueueProject { Selected: true })?.Focus(NavigationMethod.Directional));
     }
 
     private void OnCombineTask(object? sender, RoutedEventArgs e)

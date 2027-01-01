@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.VisualTree;
@@ -80,7 +81,7 @@ public partial class CompanionOverlayTests
         var user = prior with { Id = "mixed", Work = new("user", 1, [new(1, "agent", "Work"), new(2, "user", "Choose")], null) };
         var done = Task_("done", AgentTaskStage.Completed, ended: true);
         vm.ShowTaskList([prior, run, changed, uncertain, merge, wait, approval, user, done], Now);
-        Assert.Equal(("Running 1", "Needs you 4", "Queue 3", "Completed 1"), (vm.RunningTitle, vm.NeedsTitle, vm.QueueTitle, vm.CompletedTitle));
+        Assert.Equal(("Running 1", "Needs you 4", "Queue 2", "Completed 2"), (vm.RunningTitle, vm.NeedsTitle, vm.QueueTitle, vm.CompletedTitle));
         var visible = new List<string>();
         foreach (var tab in Enum.GetValues<TaskTab>())
         {
@@ -88,18 +89,26 @@ public partial class CompanionOverlayTests
             visible.AddRange(Ids(vm.VisibleTasks));
         }
         Assert.Equal(Ids(vm.Tasks).Order(), visible.Order());
+        Assert.Equal([prior.Id, done.Id], Ids(vm.EndedTasks));
+        Assert.False(vm.CanClearTasks);
         Assert.Equal("p", Assert.Single(vm.QueueProjects).Key);
         vm.SelectedTab = TaskTab.Queue;
-        Assert.Equal(["merge", "wait", prior.Id], Ids(vm.VisibleTasks));
+        Assert.Equal(["merge", "wait"], Ids(vm.VisibleTasks));
         var attempt = wait with { Id = "attempt", Summary = "Continue rebalancing" };
         vm.ShowTaskList([prior with { Work = prior.Work! with { Handling = attempt.Id } }, attempt], Now);
         Assert.Equal(attempt.Id, Assert.Single(vm.VisibleTasks).Id);
+        Assert.Empty(vm.EndedTasks);
         vm.ShowTaskList([attempt with { Stage = AgentTaskStage.Working, StillOpen = "Wait for release" }], Now);
         Assert.Empty(vm.QueueProjects);
         Assert.True(vm.EmptyTab);
-        vm.ShowTaskList([prior, attempt with { Stage = AgentTaskStage.Stopped, Ended = Now }], Now);
-        Assert.Equal(prior.Id, Assert.Single(vm.VisibleTasks).Id);
-        Assert.Equal("Completed 1", vm.CompletedTitle);
+        // A report can still hold other work until reviewed, without being queued itself.
+        vm.ShowTaskList([prior with { PausedProject = true, CanResumeProject = true },
+            attempt with { Stage = AgentTaskStage.Stopped, Ended = Now }], Now);
+        Assert.True(vm.EmptyTab && !vm.ShowQueueStrip);
+        Assert.Equal([prior.Id, attempt.Id], Ids(vm.EndedTasks));
+        Assert.True(vm.EndedTasks[0].CanResumeProject);
+        Assert.Contains("Follow-up · Wait for release", vm.EndedTasks[0].Caption);
+        Assert.Equal("Completed 2", vm.CompletedTitle);
         vm.ShowTaskList([done], Now);
         Assert.Empty(vm.QueueProjects);
         Assert.True(vm.EmptyTab && !vm.ShowQueueStrip);
@@ -137,6 +146,57 @@ public partial class CompanionOverlayTests
     });
 
     [Fact]
+    public Task TaskTabsSeparateHoverSelectionAndKeyboardFocus() => Run((host, vm, _) => InChinese(async () =>
+    {
+        var window = new OverlayWindow(host, vm) { KeepPosition = true, Width = 520 };
+        try
+        {
+            window.Show();
+            await Drawn();
+            vm.IsExpanded = true;
+            vm.ShowTaskList([
+                Task_("first", AgentTaskStage.Queued, "修复登录页") with { ProjectKey = "web", Project = "网站" },
+                Task_("second", AgentTaskStage.Queued, "排查刷新问题") with { ProjectKey = "desktop", Project = "桌面应用" },
+                Task_("open", AgentTaskStage.Unresolved, "核对测试结果", ended: true) with
+                {
+                    Work = new("agent", 1, [new(1, "agent", "发布后重新验证")], null)
+                }
+            ], Now);
+            vm.SelectedTab = TaskTab.Completed;
+            await Drawn();
+            Assert.Contains("待跟进", Assert.Single(vm.VisibleTasks).Caption);
+            var tabs = window.FindControl<Grid>("TaskTabs")!.Children.OfType<Button>().ToArray();
+            Border Part(Button tab, string name) => tab.GetVisualDescendants().OfType<Border>().Single(b => b.Name == name);
+            async Task Hover(Button tab)
+            {
+                window.MouseMove(tab.TranslatePoint(new Rect(tab.Bounds.Size).Center, window)!.Value);
+                await Drawn();
+                var content = tab.GetVisualDescendants().OfType<ContentPresenter>().Single(p => p.Name == "PART_ContentPresenter");
+                Assert.Same(window.FindResource("SurfaceHoverBrush"), content.Background);
+                Assert.True(content.CornerRadius.TopLeft > 0);
+                Assert.True(content.Bounds.Width < tab.Bounds.Width && content.Bounds.Height < tab.Bounds.Height);
+            }
+            Assert.True(tabs[1].Focus(NavigationMethod.Tab));
+            await Hover(tabs[2]);
+            Assert.NotNull(Part(tabs[1], "FocusRing").BorderBrush);
+            Assert.Null(Part(tabs[2], "FocusRing").BorderBrush);
+            Assert.False(Part(tabs[2], "Indicator").IsVisible);
+            Assert.True(Part(tabs[3], "Indicator").IsVisible);
+            Picture(window, "tabs-hover");
+
+            vm.SelectedTab = TaskTab.Queue;
+            await Drawn();
+            var projects = window.FindControl<ItemsControl>("ProjectTabs")!.GetVisualDescendants().OfType<Button>().ToArray();
+            Assert.True(projects[1].Focus(NavigationMethod.Tab));
+            await Hover(projects[0]);
+            Assert.NotNull(Part(projects[1], "FocusRing").BorderBrush);
+            Assert.True(Part(projects[0], "Indicator").IsVisible);
+            Picture(window, "projects-hover");
+        }
+        finally { window.Close(); }
+    }));
+
+    [Fact]
     public Task ProjectTabsKeepQueueOrderAndScopeAcrossRefresh() => Run(async (host, vm, _) =>
     {
         var window = new OverlayWindow(host, vm) { KeepPosition = true, Width = 520 };
@@ -165,7 +225,9 @@ public partial class CompanionOverlayTests
             window.KeyPress(Key.Right, RawInputModifiers.None, PhysicalKey.ArrowRight, null);
             window.KeyRelease(Key.Right, RawInputModifiers.None, PhysicalKey.ArrowRight, null);
             await Drawn();
-            Assert.Contains("selected", Assert.Single(first.GetVisualDescendants().OfType<Button>(), b => b.IsFocused).Classes);
+            var focused = Assert.Single(first.GetVisualDescendants().OfType<Button>(), b => b.IsFocused);
+            Assert.Contains("selected", focused.Classes);
+            Assert.NotNull(focused.GetVisualDescendants().OfType<Border>().Single(b => b.Name == "FocusRing").BorderBrush);
             vm.ShowTaskList([b, a, b with { Id = "third", Position = 3 }, .. more], Now);
             Assert.Equal(["b", "third"], Ids(vm.VisibleTasks));
             vm.SelectTabCommand.Execute(TaskTab.NeedsYou);

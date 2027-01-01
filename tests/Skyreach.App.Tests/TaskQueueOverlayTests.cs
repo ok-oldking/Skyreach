@@ -94,7 +94,7 @@ public partial class CompanionOverlayTests
     });
 
     [Fact]
-    public Task SetAsideWorkKeepsItsProjectOrderAndEvidenceUntilReplacedOrSettled() => Run(async (host, vm, _) =>
+    public Task SetAsideWorkStaysInCompletedWithItsEvidenceUntilReplacedOrSettled() => Run(async (host, vm, _) =>
     {
         using var state = new TempState();
         var folder = state.Directory.CreateSubdirectory("desktop").FullName;
@@ -125,11 +125,17 @@ public partial class CompanionOverlayTests
                 host.Agents = agents;
                 agents.Start();
                 vm.RefreshTasks();
-                Assert.Equal(("Running 0", "Needs you 1", "Queue 2", "Completed 0"),
+                Assert.Equal(("Running 0", "Needs you 1", "Queue 0", "Completed 2"),
                     (vm.RunningTitle, vm.NeedsTitle, vm.QueueTitle, vm.CompletedTitle));
+                Assert.Empty(vm.QueueProjects);
+                Assert.True(vm.EmptyTab && !vm.ShowQueueStrip && !vm.ShowQueueAction);
+                Assert.Equal(decision.Id, Assert.Single(vm.ActiveTasks).Id);
+                vm.SelectedTab = TaskTab.Completed;
+                Assert.False(vm.CanClearTasks);
                 Assert.Equal([first.Id, next.Id], vm.VisibleTasks.Select(t => t.Id));
                 Assert.All(vm.VisibleTasks, row =>
                 {
+                    Assert.True(row.IsEnded && row.Tracked && row.CanDismiss);
                     Assert.False(row.Movable || row.CanSend || row.CanRetry || row.IsDone || row.CanStop);
                     Assert.Contains("Follow-up · After", row.Caption);
                     Assert.Contains("continue task " + row.Id, row.Detail);
@@ -137,11 +143,16 @@ public partial class CompanionOverlayTests
                 });
                 await Drawn();
                 Picture(window, "agent-work");
-                vm.ShowTaskCommand.Execute(vm.VisibleTasks[1]);
+                var links = window.FindControl<ItemsControl>("ActiveTaskItems")!.GetVisualDescendants().OfType<Button>()
+                    .Where(b => b.Classes.Contains("openTask") && b.IsEffectivelyVisible).ToList();
+                Assert.Equal(2, links.Count);
+                var link = links.Single(b => b.CommandParameter == vm.VisibleTasks[1]);
+                Click(window, link, new Rect(link.Bounds.Size).Center);
+                await Drawn();
                 Assert.Contains("Request 4304333e", vm.TaskRequest);
                 Assert.Contains("After release and a24f24db", vm.OpenTask!.Detail);
                 vm.CloseTaskCommand.Execute(null);
-                vm.RefreshTasks();
+                vm.ClearTasksCommand.Execute(null);
                 Assert.Equal([first.Id, next.Id], vm.VisibleTasks.Select(t => t.Id));
             }
             await using (var again = Open())
@@ -150,6 +161,7 @@ public partial class CompanionOverlayTests
                 again.Start();
                 vm.RefreshTasks();
                 Assert.Equal([first.Id, next.Id], vm.VisibleTasks.Select(t => t.Id));
+                Assert.All(vm.VisibleTasks, row => Assert.Contains("Waiting on release", row.Requirements));
                 var merge = await again.CallAsync(AgentTools.Settle, JsonSerializer.SerializeToElement(new
                 {
                     id = first.Id, reminder = first.Attention, revision = "1", combine_into = next.Id, target_revision = "1",
@@ -183,6 +195,48 @@ public partial class CompanionOverlayTests
             }
         }
         finally { window.Close(); }
+    });
+
+    [Fact]
+    public Task PendingFollowUpSurvivesTheHistoryLimitAndClearingFinishedTasks() => Run(async (host, vm, _) =>
+    {
+        using var state = new TempState();
+        var folder = state.Directory.CreateSubdirectory("desktop").FullName;
+        var now = DateTime.UtcNow;
+        AgentTasks.Saved Done(string id, int minutes) => new(id, "chat-" + id, "", now.AddHours(-1), false,
+            Summary: id, Folder: folder, Message: "Request " + id, QueueKey: folder,
+            Outcome: new("completed", now.AddMinutes(-minutes), Delivery.Active, null, "Report " + id, null, false, true, null, null));
+        var pending = Done("pending", 30);
+        var records = Enumerable.Range(1, 12).Select(i => Done("done" + i, i)).ToList();
+        records.Add(pending with { Outcome = pending.Outcome! with
+        {
+            Attention = "Verify later", Done = false, Work = new(1, [new(1, "agent", "Verify later")], [])
+        } });
+        SavedFile.Write(Path.Combine(state.Directory.FullName, "agent-tasks.json"), records);
+        await using var agents = new AgentTasks(_ => Task.FromResult<ICodexAppServer>(new UiDummyCodex()), state.Directory.FullName);
+        host.Agents = agents;
+        agents.Start();
+        Assert.True(agents.SetQueuePaused(folder, true));
+        vm.IsExpanded = true;
+        vm.SelectedTab = TaskTab.Completed;
+        vm.RefreshTasks();
+        Assert.Equal(("Queue 0", "Completed 11"), (vm.QueueTitle, vm.CompletedTitle));
+        Assert.Equal(new[] { pending.Id }.Concat(records.Take(10).Select(r => r.Id)), Ids(vm.VisibleTasks));
+        var row = vm.VisibleTasks[0];
+        Assert.Contains("Follow-up · Verify later", row.Caption);
+        Assert.DoesNotContain("Queue paused", row.Caption);
+        Assert.True(vm.CanClearTasks);
+        vm.ClearTasksCommand.Execute(null);
+        Assert.Equal([pending.Id, "done11", "done12"], Ids(vm.VisibleTasks));
+        vm.ClearTasksCommand.Execute(null);
+        Assert.Same(row, Assert.Single(vm.VisibleTasks));
+        Assert.False(vm.CanClearTasks);
+        vm.SelectedTab = TaskTab.Queue;
+        Assert.True(vm.EmptyTab && vm.ShowEmptyQueues && !vm.ShowProjects && !vm.ShowQueueAction);
+        vm.ResumeEmptyQueueCommand.Execute(Assert.Single(vm.EmptyQueues).Value);
+        Assert.False(vm.ShowQueueStrip);
+        Assert.Equal(("Queue 0", "Completed 1"), (vm.QueueTitle, vm.CompletedTitle));
+        Assert.Equal("agent", Assert.Single(agents.Snapshot()).Work!.Owner);
     });
 
     [Fact]

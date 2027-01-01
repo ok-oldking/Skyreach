@@ -150,6 +150,7 @@ public sealed partial class OverlayViewModel
     public ObservableCollection<TaskItem> Tasks { get; } = [];
     public ObservableCollection<TaskItem> ActiveTasks { get; } = [];
     public ObservableCollection<TaskItem> EndedTasks { get; } = [];
+    private IEnumerable<TaskItem> FinishedTasks => EndedTasks.Where(t => !t.Tracked);
     /// <summary>The tasks that need the user now. A card in the conversation about another one is only history.</summary>
     [ObservableProperty] private IReadOnlyList<string> _tasksWithNeeds = [];
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowTasks))] private bool _taskNeedsUser;
@@ -235,14 +236,14 @@ public sealed partial class OverlayViewModel
     /// <summary>Puts every task into its group. Only what a task is decides that, so an entry moves on by itself when it is settled, goes on or ends.</summary>
     private void Arrange()
     {
-        // Keep the snapshot's dispatch order. Unfinished reports are read-only follow-ups,
-        // oldest first, after scheduled work. They have no dispatch slot of their own.
         var attention = Tasks.Where(t => t.Tab == TaskTab.NeedsYou)
             .OrderBy(t => t.IsEnded).ThenByDescending(t => t.IsDraft).ThenByDescending(t => t.NeedsUser);
         var running = Tasks.Where(t => t.Tab == TaskTab.Running);
-        var queue = Tasks.Where(t => t.Tab == TaskTab.Queue).OrderBy(t => t.FollowUpAt);
+        var queue = Tasks.Where(t => t.Tab == TaskTab.Queue);
         Arrange(ActiveTasks, [.. attention, .. running, .. queue]);
-        Arrange(EndedTasks, Tasks.Where(t => t.Tab == TaskTab.Completed).ToList());
+        // Keep open follow-ups oldest first, ahead of the snapshot's newest-first history.
+        Arrange(EndedTasks, Tasks.Where(t => t.Tab == TaskTab.Completed)
+            .OrderByDescending(t => t.Tracked).ThenBy(t => t.FollowUpAt).ToList());
         TaskNeedsUser = Tasks.Any(t => t is { IsAttention: true, IsEnded: false, IsPendingDispatch: false });
         HasPendingDispatch = Tasks.Any(t => t.IsPendingDispatch);
         var needs = Tasks.Where(t => t.IsAttention && t.NeedsUser).Select(t => t.Id).ToList();
@@ -395,13 +396,13 @@ public sealed partial class OverlayViewModel
         item.IsEnded = task.Ended != null || task.Stage is AgentTaskStage.Completed or AgentTaskStage.Stopped or AgentTaskStage.NoLongerFollowed;
         item.FollowUpAt = followUp ? task.Ended ?? task.Since : null;
         item.Tab = isDraftStage || item.IsAttention || item.NeedsUser ? TaskTab.NeedsYou :
-            followUp ? TaskTab.Queue : item.Tracked ? null : item.IsEnded ? TaskTab.Completed :
+            followUp ? TaskTab.Completed : item.Tracked ? null : item.IsEnded ? TaskTab.Completed :
             item.IsWaiting || item.Movable ? TaskTab.Queue : TaskTab.Running;
         item.ProjectKey = task.ProjectKey.Length > 0 ? task.ProjectKey :
             task.ProjectFolder.Length > 0 ? task.ProjectFolder : task.Project;
         item.Project = task.Project.Length > 0 ? task.Project : T("No project");
         item.HasQueue = task.ProjectKey.Length > 0;
-        var held = !task.Here && _manualPauses.ContainsKey(item.ProjectKey);
+        var held = !item.IsEnded && !task.Here && _manualPauses.ContainsKey(item.ProjectKey);
         item.Paused = held || task.PausedProject || task.BlockedByPause || task.CanResumeProject;
         item.ShowCombine = item.CanJoin && item.Tab != TaskTab.Queue;
         item.FinishedAt = task.Ended?.ToLocalTime().ToString("G", CultureInfo.CurrentCulture) ?? "";
@@ -409,14 +410,14 @@ public sealed partial class OverlayViewModel
             time is { } runtime ? Elapsed(runtime) : "";
         var reason = item.Tab switch
         {
-            TaskTab.Queue when followUp => T("Follow-up") + " · " +
+            TaskTab.Completed when followUp => T("Follow-up") + " · " +
                 (task.Work!.Criteria.FirstOrDefault(c => c.Owner == "agent")?.Text ?? task.Attention),
             TaskTab.Queue => task.Blocked.Length > 0 ? task.Blocked : state,
             TaskTab.NeedsYou => state,
             TaskTab.Completed when !item.IsDone => state,
             _ => ""
         };
-        if (item.Tab == TaskTab.Queue && (held || followUp && task.PausedProject) && !task.BlockedByPause)
+        if (item.Tab == TaskTab.Queue && held && !task.BlockedByPause)
             reason = T("Queue paused") + " · " + reason;
         var name = AgentModels.Tier(task.Effective.Model) is { } level ? AgentModelPicker.TierName(level) : task.Effective.Model;
         var thinking = AgentModelPicker.Level(task.Effective.Effort);
@@ -555,9 +556,9 @@ public sealed partial class OverlayViewModel
         RefreshTasks();
     }
 
-    /// <summary>What still needs the user is no history, and stays.</summary>
+    /// <summary>Clearing history must leave pending follow-ups open.</summary>
     [RelayCommand]
-    private void ClearTasks() => DismissAll(EndedTasks);
+    private void ClearTasks() => DismissAll(FinishedTasks);
 
     /// <summary>The user has looked at what ended without being settled. What goes on is not touched.</summary>
     [RelayCommand]
