@@ -30,7 +30,7 @@ public partial class CompanionOverlayTests
             Sent?.Invoke(frame);
             if (_frames.Add(frame) is { } message) Got.Add(message);
         }
-        public void SendAudio(ReadOnlySpan<byte> opus, uint timestamp, bool first) { }
+        public void SendAudio(ReadOnlySpan<byte> opus, uint timestamp, bool first, int queuedMs = 0) { }
         public event Action<DecodedAudio>? Audio { add { } remove { } }
         public event Action<string>? Received;
         private Action? _left;

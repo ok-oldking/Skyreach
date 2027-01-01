@@ -14,7 +14,7 @@ public sealed partial class VirtualMicPanel : ObservableObject
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(150) };
     private readonly List<PhoneSpeech> _phones = [];
     private PhoneSpeech? _source, _previous;
-    private Action<uint, uint, byte[]>? _input;
+    private PhoneMicPacket? _input;
     private string? _notice;
     private bool _started, _prepared, _resumeFree, _running, _manual;
     private DateTime _deadline;

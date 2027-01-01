@@ -18,12 +18,12 @@ public partial class CompanionOverlayTests
         public bool Measuring => false;
         public CableLevels? Result => null;
         public string? Error => null;
-        public Action<uint, uint, byte[]> StartPhone()
+        public PhoneMicPacket StartPhone()
         {
             if (FailStart) throw new IOException("Synthetic start failure");
             Assert.False(Active);
             Active = true;
-            return (_, _, _) => Ready = true;
+            return (_, _, _, _) => Ready = true;
         }
         public void Stop() => Active = Ready = false;
         public CableState ProbeCable() => CableState.Ready;

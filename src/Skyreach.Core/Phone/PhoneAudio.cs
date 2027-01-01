@@ -261,12 +261,18 @@ internal sealed class PhoneAudioOutput : IAudioOutput, IDisposable
         catch (Exception error) when (error is SemaphoreFullException or ObjectDisposedException) { }
     }
 
+    internal static IOpusEncoder CreateEncoder()
+    {
+        var encoder = OpusCodecFactory.CreateEncoder(Rate, 1, OpusApplication.OPUS_APPLICATION_AUDIO);
+        (encoder.Bitrate, encoder.UseInbandFEC, encoder.PacketLossPercent) = (32_000, true, 5);
+        return encoder;
+    }
+
     private async Task PlayAsync()
     {
         try
         {
-            using var encoder = OpusCodecFactory.CreateEncoder(Rate, 1, OpusApplication.OPUS_APPLICATION_AUDIO);
-            (encoder.Bitrate, encoder.UseInbandFEC, encoder.PacketLossPercent) = (40_000, true, 5);
+            using var encoder = CreateEncoder();
             var (frame, packet) = (new float[Frame], new byte[1275]);
             var origin = Stopwatch.GetElapsedTime(0).Ticks;
             var clock = Stopwatch.StartNew();
@@ -286,7 +292,10 @@ internal sealed class PhoneAudioOutput : IAudioOutput, IDisposable
                         if (_epoch != epoch) break;
                         if (_peer is { } peer)
                         {
-                            peer.SendAudio(packet.AsSpan(0, length), unchecked((uint)nextSample), first: sent == 0);
+                            // Streams are mixed concurrently. The longest remaining stream determines the queue.
+                            double queued = 0;
+                            foreach (var stream in _streams) queued = Math.Max(queued, stream.BufferedSeconds);
+                            peer.SendAudio(packet.AsSpan(0, length), unchecked((uint)nextSample), sent == 0, (int)(queued * 1000));
                             Rendered?.Invoke(origin + nextSample * TimeSpan.TicksPerSecond / Rate, frame);
                         }
                     }

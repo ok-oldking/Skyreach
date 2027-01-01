@@ -6,6 +6,9 @@ public enum CableState { Missing, Ready, Unavailable, Cancelled, Restart, Incomp
 /// <summary>The levels of one comparison in dBFS, and how many frames it is based on.</summary>
 public sealed record CableLevels(double InputDb, double SpeakerDb, double CableDb, long MicFrames, long CableFrames);
 
+/// <summary>Arrival is the monotonic time in 100 ns ticks at the network callback, before dispatch.</summary>
+public delegate void PhoneMicPacket(uint source, uint timestamp, byte[] payload, long arrival);
+
 /// <summary>Sends a processed microphone to a virtual cable, so that other programs can record it. All calls belong to the UI thread.</summary>
 public interface IVirtualMicrophone
 {
@@ -18,7 +21,7 @@ public interface IVirtualMicrophone
     CableLevels? Result { get; }
 
     /// <summary>Uses the paired phone. The result takes each of its packets: the source, the timestamp and the Opus data.</summary>
-    Action<uint, uint, byte[]> StartPhone();
+    PhoneMicPacket StartPhone();
     void Stop();
     /// <summary>Compares the levels for a few seconds. No sound is saved.</summary>
     void Measure();

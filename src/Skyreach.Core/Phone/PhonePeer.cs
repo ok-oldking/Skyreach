@@ -7,6 +7,7 @@ using DataChannelDotnet.Bindings;
 using DataChannelDotnet.Data;
 using DataChannelDotnet.Impl;
 using Skyreach.Core.Diagnostics;
+using Skyreach.Core.Platform;
 using Skyreach.Core.Voice;
 
 namespace Skyreach.Core.Phone;
@@ -16,11 +17,11 @@ internal interface IPhonePeer : IDisposable
 {
     void Send(string frame);
     /// <summary>One Opus packet with 20 ms of sound, and how many samples at 48 kHz have passed before it.</summary>
-    void SendAudio(ReadOnlySpan<byte> opus, uint timestamp, bool first);
+    void SendAudio(ReadOnlySpan<byte> opus, uint timestamp, bool first, int queuedMs = 0);
     /// <summary>Mono, 16 kHz. All events come one after the other from one worker.</summary>
     event Action<DecodedAudio>? Audio;
     // A subscribed virtual mic owns the decoder for this connection.
-    event Action<uint, uint, byte[]>? Uplink { add { } remove { } }
+    event PhoneMicPacket? Uplink { add { } remove { } }
     event Action<string>? Received;
     event Action? Closed;
 }
@@ -39,6 +40,7 @@ internal sealed partial class PhonePeer : IPhonePeer
     private readonly uint _source = (uint)Random.Shared.Next(1, int.MaxValue);
     private ushort _sequence = (ushort)Random.Shared.Next(0x8000);
     private readonly OpusReceiver _decoder = new(16_000);
+    private readonly PhoneAudioStats _incoming = new("up"), _outgoing = new("down");
     private long _lastIndex = -1;
     private long _receivedAudio, _decodedSamples, _sentAudio, _notSent;
     internal (long Received, long Decoded, long Sent, long Dropped) AudioCounts =>
@@ -54,7 +56,7 @@ internal sealed partial class PhonePeer : IPhonePeer
     public event Action<string?, string?>? CandidateFound;
     public event Action? Opened;
     public event Action<DecodedAudio>? Audio;
-    public event Action<uint, uint, byte[]>? Uplink;
+    public event PhoneMicPacket? Uplink;
 
     // The phone talks as soon as the channel is open, but the one who listens comes a moment later, from the UI thread. Until then its first messages wait here.
     private const int MostWaiting = 256;
@@ -100,6 +102,13 @@ internal sealed partial class PhonePeer : IPhonePeer
 
     static PhonePeer() => RtcTools.OnUnhandledException = error => Log.Error("Phone access: a callback failed", error);
 
+    // Receiver preference in the answer. The actual encoder and bitrate remain under WebRTC control.
+    internal static string OpusProfile(string? kbps)
+    {
+        int rate = int.TryParse(kbps, out var requested) && requested is >= 24 and <= 32 ? requested : 32;
+        return $"stereo=0;sprop-stereo=0;maxaveragebitrate={rate * 1000};useinbandfec=1";
+    }
+
     /// <exception cref="InvalidDataException">The offer has no Opus sound.</exception>
     public PhonePeer(IReadOnlyList<string> stunServers, string offer)
     {
@@ -122,7 +131,8 @@ internal sealed partial class PhonePeer : IPhonePeer
             _track = _connection.CreateTrack(new()
             {
                 Direction = rtcDirection.RTC_DIRECTION_SENDRECV, Codec = rtcCodec.RTC_CODEC_OPUS, PayloadType = _payloadType, Ssrc = _source, Mid = audio.Mid,
-                Name = "skyreach", Msid = "skyreach", TrackId = "voice"
+                Name = "skyreach", Msid = "skyreach", TrackId = "voice",
+                Profile = OpusProfile(Environment.GetEnvironmentVariable("SKYREACH_PHONE_UPLINK_KBPS"))
             });
             _track.OnBinaryReceivedSafe += (_, packet) =>
             {
@@ -197,9 +207,10 @@ internal sealed partial class PhonePeer : IPhonePeer
         if (_closed || Unpack(data, _payloadType, ref _lastIndex) is not { } packet) return;
         if (Interlocked.Increment(ref _receivedAudio) == 1) Log.Info("Phone audio: first incoming Opus RTP packet");
         var timestamp = BinaryPrimitives.ReadUInt32BigEndian(data.AsSpan(4));
+        _incoming.Add(packet.Source, timestamp, packet.Payload, arrival, Stopwatch.GetElapsedTime(0).Ticks - arrival);
         if (Uplink is { } uplink)
         {
-            uplink(packet.Source, timestamp, packet.Payload);
+            uplink(packet.Source, timestamp, packet.Payload, arrival);
             return;
         }
         foreach (var block in _decoder.Add(packet, timestamp, arrival))
@@ -235,7 +246,7 @@ internal sealed partial class PhonePeer : IPhonePeer
         catch (Exception error) when (error is not OutOfMemoryException) { Post(() => End($"sending failed ({error.GetType().Name})")); }
     }
 
-    public void SendAudio(ReadOnlySpan<byte> opus, uint timestamp, bool first)
+    public void SendAudio(ReadOnlySpan<byte> opus, uint timestamp, bool first, int queuedMs = 0)
     {
         if (_closed || !_opened || _track is not { IsOpen: true } track)
         {
@@ -252,6 +263,7 @@ internal sealed partial class PhonePeer : IPhonePeer
         try
         {
             track.Write(packet);
+            _outgoing.Add(_source, timestamp, opus, Stopwatch.GetElapsedTime(0).Ticks, queuedMs: queuedMs, first: first);
             if (Interlocked.Increment(ref _sentAudio) == 1) Log.Info("Phone audio: first outgoing Opus RTP packet written");
         }
         catch (Exception error) when (error is not OutOfMemoryException)
@@ -277,6 +289,8 @@ internal sealed partial class PhonePeer : IPhonePeer
             if (_closed) return;
             _closed = true;
         }
+        _incoming.Report();
+        _outgoing.Report();
         var counts = AudioCounts;
         Log.Info($"Phone audio: end incoming={counts.Received} decodedSamples={counts.Decoded} written={counts.Sent} dropped={counts.Dropped}");
         _ended.Cancel();

@@ -45,7 +45,7 @@ public sealed class VirtualMicrophone : IVirtualMicrophone
 
     internal Func<SpeakerCheck>? Recheck(string id, double seconds) => Processes(id) ? _phoneEcho?.Recheck(seconds) ?? _processor?.Recheck(seconds) : null;
 
-    public Action<uint, uint, byte[]> StartPhone()
+    public PhoneMicPacket StartPhone()
     {
         var phone = new PhoneMicBuffer();
         Start(phone);
@@ -80,7 +80,7 @@ public sealed class VirtualMicrophone : IVirtualMicrophone
             {
                 phone.Dispose();
                 if (_processor is { } processor)
-                    Log.Info($"Virtual mic ended mic_zero_fill_ms={phone.GapMs} loopback_gap_ms={processor.Speakers.GapMs}");
+                    Log.Info($"Virtual mic ended {phone.Diagnostics} loopback_gap_ms={processor.Speakers.GapMs}");
                 started.TrySetResult(false);
                 _outputId = null;
                 _processor = null;
@@ -174,7 +174,7 @@ public sealed class VirtualMicrophone : IVirtualMicrophone
 
         void OnFrame(long time, ReadOnlySpan<float> samples)
         {
-            writer.Write(processor.Process(time, phoneEcho.Process(time, samples), Playback, speakerId, hybrid: true));
+            writer.Write(processor.Process(time, phoneEcho.Process(time, samples), Playback, speakerId, hybrid: true), phone.StretchSamples);
             _echo = processor.HasReference || phoneEcho.Active;
             written++;
             lastMic = Stopwatch.GetTimestamp();
@@ -185,6 +185,7 @@ public sealed class VirtualMicrophone : IVirtualMicrophone
         Packet onSpeakers = OnSpeakers;
         Packet onCable = (_, samples) => comparison?.Cable.Add(samples);
         var routeChecked = lastMic;
+        var reported = lastMic;
         loopback.Start();
         phone.Open();
         var outputId = output.ID;
@@ -216,6 +217,11 @@ public sealed class VirtualMicrophone : IVirtualMicrophone
             }
             if (Stopwatch.GetElapsedTime(routeChecked).TotalMilliseconds >= 500)
             {
+                if (Stopwatch.GetElapsedTime(reported).TotalSeconds >= 10)
+                {
+                    Log.Info($"Virtual mic {phone.Diagnostics} cable_padding_ms={writer.PaddingMs} cable_dropped_frames={writer.Dropped}");
+                    reported = Stopwatch.GetTimestamp();
+                }
                 using var current = Speakers(devices, Playback);
                 if (current.ID != speakerId || output.State != DeviceState.Active)
                     throw new IOException("Audio device changed. Restart the virtual microphone.");

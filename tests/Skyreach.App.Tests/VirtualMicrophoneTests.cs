@@ -1,3 +1,4 @@
+using Skyreach.Core.Platform;
 using Skyreach.Platform.Windows;
 using Xunit.Abstractions;
 using static Skyreach.Platform.Windows.LocalVoiceProcessor;
@@ -13,13 +14,13 @@ public sealed class VirtualMicrophoneTests(ITestOutputHelper log)
         Skip.If(Environment.GetEnvironmentVariable("SKYREACH_CHECK_CABLE") != "1");
         var mic = new VirtualMicrophone();
         var packet = PhoneMicBufferTests.Packet();
-        Action<uint, uint, byte[]> push = null!;
+        PhoneMicPacket push = null!;
         async Task Feed(int count)
         {
             push = mic.StartPhone();
             for (uint i = 0; i < count; i++)
             {
-                push(1, i * 960, packet);
+                push(1, i * 960, packet, PhoneMicBuffer.Now);
                 await Task.Delay(20);
                 if (!mic.Active) break;
             }
@@ -41,7 +42,7 @@ public sealed class VirtualMicrophoneTests(ITestOutputHelper log)
             // The grant remains live for the duration of a comparison.
             for (uint i = 140; i < 430 && mic.Measuring; i++)
             {
-                push(1, i * 960, packet);
+                push(1, i * 960, packet, PhoneMicBuffer.Now);
                 await Task.Delay(20);
             }
             Assert.Null(mic.Error);

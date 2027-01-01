@@ -7,6 +7,7 @@ using Avalonia.VisualTree;
 using Skyreach.App.Controls;
 using Skyreach.Core.Chat;
 using Skyreach.Core.Phone;
+using Skyreach.Core.Platform;
 using Skyreach.Core.Voice;
 using System.Runtime.CompilerServices;
 using System.Collections.Concurrent;
@@ -19,11 +20,11 @@ public partial class CompanionOverlayTests
     private sealed class AudioPeer : IPhonePeer
     {
         public int Packets;
-        public event Action<uint, uint, byte[]>? Uplink;
+        public event PhoneMicPacket? Uplink;
         public bool AcceptsUplink => Uplink != null;
-        public void SendMic(uint timestamp, byte[] payload) => Uplink?.Invoke(100, timestamp, payload);
+        public void SendMic(uint timestamp, byte[] payload) => Uplink?.Invoke(100, timestamp, payload, System.Diagnostics.Stopwatch.GetElapsedTime(0).Ticks);
         public void Send(string frame) { }
-        public void SendAudio(ReadOnlySpan<byte> opus, uint timestamp, bool first) => Interlocked.Increment(ref Packets);
+        public void SendAudio(ReadOnlySpan<byte> opus, uint timestamp, bool first, int queuedMs = 0) => Interlocked.Increment(ref Packets);
         public event Action<DecodedAudio>? Audio;
         public bool AcceptsAudio => Audio != null;
         private uint _timestamp;

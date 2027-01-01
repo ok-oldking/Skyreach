@@ -470,7 +470,7 @@ public class PhoneTests : IDisposable
         public readonly List<JsonObject> Got = [];
         public bool Closed;
         public void Send(string frame) => Got.Add((JsonObject)JsonNode.Parse(frame)!);
-        public void SendAudio(ReadOnlySpan<byte> opus, uint timestamp, bool first) { }
+        public void SendAudio(ReadOnlySpan<byte> opus, uint timestamp, bool first, int queuedMs = 0) { }
         public event Action<DecodedAudio>? Audio { add { } remove { } }
         public event Action<string>? Received;
         event Action? IPhonePeer.Closed { add { } remove { } }
@@ -835,19 +835,42 @@ public class PhoneTests : IDisposable
     }
 
     [Fact]
+    public void OpusStatsReadThePacketChannelsAndExcludePlaybackPauses()
+    {
+        var stats = new PhoneAudioStats("down");
+        stats.Add(1, 0, [0xf8, 0xff, 0xfe], 1000000, queuedMs: 45);
+        stats.Add(1, 960, [0xfc, 0xff, 0xfe], 1250000, dispatch: 50000);
+        stats.Add(1, 96000, [0xf8, 0xff, 0xfe], 21000000, first: true);
+        stats.Add(1, 0, [0xff], 21200000);
+        Assert.Contains("packets=3 mono=2 stereo=1 invalid=1 payload_bytes=9 audio_ms=60", stats.Summary);
+        Assert.Contains("max_gap_ms=25 jitter_ms=0.0 max_dispatch_ms=5 max_mix_queue_ms=45", stats.Summary);
+    }
+
+    [Theory]
+    [InlineData(null, 32000)]
+    [InlineData("24", 24000)]
+    [InlineData("28", 28000)]
+    [InlineData("12", 32000)]
+    [InlineData("64", 32000)]
+    public void OpusUplinkExperimentIsBounded(string? setting, int rate) =>
+        Assert.Equal($"stereo=0;sprop-stereo=0;maxaveragebitrate={rate};useinbandfec=1", PhonePeer.OpusProfile(setting));
+
+    [Fact]
     public async Task VirtualMicUsesTheEncryptedAudioTrackWithoutAPlaybackStream()
     {
         using var caller = new Caller();
         var opened = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var received = new TaskCompletionSource<(uint Source, uint Timestamp, byte[] Payload)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var received = new TaskCompletionSource<(uint Source, uint Timestamp, byte[] Payload, long Arrival)>(TaskCreationOptions.RunContinuationsAsynchronously);
         var (peer, answer) = await Answering(caller, p =>
         {
             p.Opened += () => opened.TrySetResult();
-            p.Uplink += (source, time, data) => received.TrySetResult((source, time, data));
+            p.Uplink += (source, time, data, arrival) => received.TrySetResult((source, time, data, arrival));
         });
         using (peer)
         {
-            caller.Connection.SetRemoteDescription(new() { Sdp = await answer.WaitAsync(Soon), Type = RtcDescriptionType.Answer });
+            var sdp = await answer.WaitAsync(Soon);
+            Assert.Contains(PhonePeer.OpusProfile(Environment.GetEnvironmentVariable("SKYREACH_PHONE_UPLINK_KBPS")), sdp);
+            caller.Connection.SetRemoteDescription(new() { Sdp = sdp, Type = RtcDescriptionType.Answer });
             await Task.WhenAll(opened.Task, caller.Open.Task).WaitAsync(Soon);
             Assert.DoesNotContain("relay", peer.Path);
             for (byte i = 0; i < 50 && !received.Task.IsCompleted; i++)
@@ -857,6 +880,7 @@ public class PhoneTests : IDisposable
                 await Task.Delay(20);
             }
             var frame = await received.Task.WaitAsync(Soon);
+            Assert.InRange(frame.Arrival, 1, System.Diagnostics.Stopwatch.GetElapsedTime(0).Ticks);
             Assert.Equal(7u, frame.Source);
             Assert.Equal(0x112233u, frame.Timestamp >> 8);
             Assert.Equal(new byte[] { 0xf8, 0xff, 0xfe }, frame.Payload);

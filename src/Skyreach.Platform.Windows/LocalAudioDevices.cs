@@ -101,12 +101,14 @@ internal static class LocalAudioDevices
         private readonly AudioRenderClient _writer = client.AudioRenderClient;
         private bool _started;
 
-        public unsafe void Write(ReadOnlySpan<float> voice)
+        public int PaddingMs => client.CurrentPadding / 48;
+        public int Dropped { get; private set; }
+
+        public unsafe void Write(ReadOnlySpan<float> voice, int stretchSamples = 0)
         {
             var padding = client.CurrentPadding;
-            if (padding > Frame * 6) return;
-            var count = voice.Length + (padding < Frame ? 1 : padding > Frame * 3 ? -1 : 0);
-            if (client.BufferSize - padding < count) return;
+            var count = voice.Length + stretchSamples + (padding < Frame ? 1 : padding > Frame * 3 ? -1 : 0);
+            if (padding > Frame * 6 || client.BufferSize - padding < count) { Dropped++; return; }
             var destination = new Span<float>((void*)_writer.GetBuffer(count), count * 2);
             for (var i = 0; i < count; i++)
             {
