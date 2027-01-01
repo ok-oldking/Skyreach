@@ -374,6 +374,7 @@ public partial class CompanionOverlayTests
             {
                 vm.SelectedTab = tab;
                 await Drawn();
+                window.UpdateLayout(); // On a busy computer the cards of this tab may not be there yet.
                 Assert.All(vm.VisibleTasks, item =>
                 {
                     var card = Card(item.Id);
