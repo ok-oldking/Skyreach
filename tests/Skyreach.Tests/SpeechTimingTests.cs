@@ -76,13 +76,19 @@ public sealed class SpeechTimingTests
     private sealed class Output : IAudioOutput, IAudioStream
     {
         public double Played;
+        public double Sampled;
+        public readonly TaskCompletionSource Ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public readonly TaskCompletionSource End = new();
         public IAudioStream Open(int sampleRate) => this;
         public int SampleRate => Rate;
         public void Write(ReadOnlySpan<float> samples) { }
         public double BufferedSeconds => 0;
-        public double PlayedSeconds => Volatile.Read(ref Played);
-        public Task DrainAsync(CancellationToken cancellationToken) => End.Task.WaitAsync(cancellationToken);
+        public double PlayedSeconds => Sampled = Volatile.Read(ref Played);
+        public Task DrainAsync(CancellationToken cancellationToken)
+        {
+            Ready.TrySetResult();
+            return End.Task.WaitAsync(cancellationToken);
+        }
         public void Abort() { }
         public void Dispose() { }
     }
@@ -117,14 +123,21 @@ public sealed class SpeechTimingTests
     {
         var (synthesizer, output) = (new AligningVoice(fails), new Output());
         using var voice = new LocalVoice(synthesizer, output);
-        var shown = 0;
-        voice.Progress += (text, fraction) => Volatile.Write(ref shown, (int)Math.Round(fraction * text.Length));
+        var progress = System.Threading.Channels.Channel.CreateUnbounded<(double Position, int Shown)>();
+        using var stopped = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        voice.Progress += (text, fraction) => progress.Writer.TryWrite((output.Sampled, (int)Math.Round(fraction * text.Length)));
         voice.Update("今天很好。明天也好。", true);
+        // Both sentences and the synchronous test alignments must be ready before moving the playhead.
+        await output.Ready.Task.WaitAsync(stopped.Token);
         async Task<int> At(double seconds)
         {
             Volatile.Write(ref output.Played, seconds);
-            await Task.Delay(200);
-            return Volatile.Read(ref shown);
+            // A callback for the previous position may still be in flight.
+            while (true)
+            {
+                var tick = await progress.Reader.ReadAsync(stopped.Token);
+                if (tick.Position == seconds) return tick.Shown;
+            }
         }
         await At(0.001);
         var middle = await At(1);
