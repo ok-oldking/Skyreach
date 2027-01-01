@@ -312,6 +312,7 @@ public sealed partial class OverlayViewModel
         {
             Origin = origin, Heard = heard, Transcript = transcript, Stamp = Submission(text, origin.Input == "voice" || audio != null, freeMic)
         };
+        if (HandleGuideEdit(request)) return null;
         if (!IsReplyPending) StartReply(request);
         else if (origin.Input == "voice") _ = SteerAsync(request);
         else
@@ -405,7 +406,7 @@ public sealed partial class OverlayViewModel
                 if (origin.ClientId != null) json["clientId"] = origin.ClientId;
             }
             if (message.Task is { } task) json["report"] = Report(_host.Agents.ReviewedReport(task));
-            var text = message.Text.Length == 0 && message.Attachments.Count > 0 ? Attachment.Names(message.Attachments) : message.Text;
+            var text = message.Text.Length == 0 && message.Attachments.Count > 0 ? Attachment.Names(message.Attachments) : message.IsReply && !message.IsApproval ? Core.Localization.ProductName.Assistant(message.Text) : message.Text;
             return new(Id(index), text.Length > MostCharacters ? text[..MostCharacters] + "…" : text, status, json);
         }
 
@@ -427,7 +428,7 @@ public sealed partial class OverlayViewModel
             if (_vm.HasPrompt)
                 list.Add(Message(count++, new ChatMessage(_vm.PromptIsReport ? ChatMessage.ReportRole : "user", _vm.DisplayPrompt) { Attachments = _vm.PromptAttachments, Task = _vm.PromptTask }));
             if (_vm.ReplyText.Length > 0)
-                list.Add(Message(count, new ChatMessage("assistant", _vm.ReplyText), _vm.IsReplyPending ? "streaming" : _vm._continueStopped ? "stopped" : _vm.CanContinue ? "interrupted" : "complete"));
+                list.Add(Message(count, new ChatMessage("assistant", _vm.ReplyText) { IsApproval = _vm.IsApprovalReply }, _vm.IsReplyPending ? "streaming" : _vm._continueStopped ? "stopped" : _vm.CanContinue ? "interrupted" : "complete"));
             return list;
         }
 

@@ -48,6 +48,8 @@ public sealed record ChatMessage(string Role, string Text, string Html = "")
     public bool IsUser => Role == "user";
     public bool IsReport => Role == ReportRole;
     public bool IsDivider => Role == DividerRole;
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IsApproval { get; init; }
     public bool IsReply => !IsUser && !IsReport && !IsDivider;
     /// <summary>Who wrote it, for an agent that reads the conversation.</summary>
     internal string Author => IsUser ? "user" : IsReport ? "skyreach" : "agent";
@@ -76,8 +78,6 @@ public sealed record ChatSession(string Id, string ProviderId, IReadOnlyList<Cha
     string? Title = null, ChatProject? Project = null)
 {
     public bool IsNew { get; init; }
-    /// <summary>All that the user said in this chat, when the provider knows more than <see cref="History"/> shows. Without reports.</summary>
-    public IReadOnlyList<string>? Said { get; init; }
 }
 
 /// <summary>The target identifies a saved agent conversation.</summary>

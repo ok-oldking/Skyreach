@@ -14,7 +14,6 @@ Each agent has one model and thinking level for both (`ChatProvider.SavedModel`,
 | `ChatFeatures.cs` | One interface for each thing that only some providers can do |
 | `IChatWorkspace` | The folder of Skyreach's own chats and a short file there, in the form the provider reads, that points to the user's `AGENTS.md` |
 | `UserGuide` | The one `AGENTS.md` with the user's instructions and notes. Skyreach passes its text as `OpeningPrompt`, because Codex never reads a project file again in a chat that has begun. |
-| `IReviewingChat` | Gives a private model without tools for the daily review of the notes |
 
 `AppHost` and `OverlayViewModel` ask for the interfaces, never for a certain backend. `OverlayViewModel.Features.cs` connects them.
 

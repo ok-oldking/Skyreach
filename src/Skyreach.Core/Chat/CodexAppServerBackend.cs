@@ -13,7 +13,7 @@ namespace Skyreach.Core.Chat;
 /// shows them live. When no app picks a message up, Skyreach runs it in its own app server.
 /// </summary>
 public sealed class CodexAppServerBackend : ILocalChatBackend, IVoiceCorrections, IModelChoiceChat, ISteeringChat, IRecoveringChat, IAudioChat, IEarlySpeechChat, IInterimReplyChat, ITranscriptChat,
-    ICodexVoiceChat, IToolChat, IProactiveChat, IReviewingChat, ICompactingChat, IAgentRelay, IContextCompactionSource, IApiUsageSource
+    ICodexVoiceChat, IToolChat, IProactiveChat, ICompactingChat, IAgentRelay, IContextCompactionSource, IApiUsageSource
 {
     public const string Id = "codex-app";
     public string ProviderId => Id;
@@ -106,7 +106,6 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IVoiceCorrections
     public Func<string>? ProactiveState { get; set; }
     public Func<string, string?>? WatchProblem { get; set; }
     public IWindowObserver CreateObserver(string folder) => new CodexObserver(folder);
-    public IPrivateModel CreatePrivateModel(string folder) => new CodexObserver(folder);
     /// <summary>Tasks run in chats of the user, which keep Codex's own memory.</summary>
     private IReadOnlyDictionary<string, bool> Memory => _current != null ? CodexProjects.MainChatConfig : CodexProjects.MemoryConfig;
 

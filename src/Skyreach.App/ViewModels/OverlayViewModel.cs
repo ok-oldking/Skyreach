@@ -72,11 +72,13 @@ public sealed partial class OverlayViewModel : ObservableObject
         foreach (var agent in UsageAgents) agent.UseReset = UseResetAsync;
         host.Platform.Audio.SelectedDevice = host.Settings.AudioChoices.PcOutput;
         MainQuota = new(host);
+        host.Guide.Changed += _ => RefreshGuideCard();
         host.Guide.Notice += message =>
         {
             var notice = T(message);
             if (!ChatNotice.Contains(notice)) ChatNotice = (ChatNotice + " " + notice).Trim();
         };
+        PropertyChanged += (_, e) => { if (e.PropertyName == nameof(AgentModelLabel)) OnPropertyChanged(nameof(ChatHeading)); };
         SendCommand.CanExecuteChanged += (_, _) => OnPropertyChanged(nameof(SendTip));
         MicPanel.View = this;
         MicPanel.RoutingChanged += ShowAudio;
@@ -227,7 +229,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     /// <summary>What the user pasted into <see cref="Prompt"/>.</summary>
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasConversation), nameof(ShowPromptBubble), nameof(SubtitlePrompt))] private IReadOnlyList<Attachment> _promptAttachments = [];
     /// <summary>The task that the report on the screen is about.</summary>
-    [ObservableProperty] private TaskReport? _promptTask;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsApprovalReply), nameof(Caption))] private TaskReport? _promptTask;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(Caption), nameof(HasReplyText))] private string _replyText = "";
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(Caption), nameof(HasReplyText))] private string _spokenText = "";
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowChatNotice))] private string _chatNotice = "";
@@ -235,7 +237,9 @@ public sealed partial class OverlayViewModel : ObservableObject
     /// The small view's text. While a voice reads, only the words heard so far. They stay until the next reply,
     /// so the text does not change under the reader when the voice ends.
     /// </summary>
-    public string Caption =>
+    public bool IsApprovalReply => PromptTask is { CommandPrompt: not null } or { IsPrompt: true };
+    public string Caption => IsApprovalReply ? RawCaption : ProductName.Assistant(RawCaption);
+    private string RawCaption =>
         AwaitingVoice ? ""
         : (!IsReading && !KeepSpokenText) || SpokenText.Length == 0 ? ReplyText
         : IsReading && SpokenCharacters is { } heard ? SpokenPart(SpokenText, heard)
@@ -292,6 +296,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     private DictationPhase _dictation;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(AgentModelLabel))] private string _modelLabel = "";
     /// <summary>Who answers, for the button that changes it.</summary>
+    public string ChatHeading => ProductName.Current == ProductName.Default ? AgentModelLabel : $"{ProductName.Current} · {AgentModelLabel}";
     public string AgentModelLabel => ModelLabel.Length == 0 || ModelLabel == T("Model") ? AgentName : $"{AgentName} · {ModelLabel}";
     [ObservableProperty] private string _conversationTitle = "";
     [ObservableProperty] private ModelPickerState _modelState = ModelPickerState.Empty;
@@ -382,11 +387,13 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     private void RefreshLocalizedText()
     {
-        if (Session?.Title == null) ConversationTitle = Retranslate(ConversationTitle);
+        if (Session?.Title == null && !HasConversation) ConversationTitle = Retranslate(ConversationTitle);
         ModelLabel = Retranslate(ModelLabel);
         Status = _shownError is { } error && UserErrors.IsLimit(error.Message) ? UserErrors.Explain(error.Message, error.Agent) : Retranslate(Status);
         ConnectionStatus = Retranslate(ConnectionStatus);
         ReplyActivity = Retranslate(ReplyActivity);
+        ChatNotice = Retranslate(ChatNotice);
+        OnPropertyChanged(nameof(SubtitlePrompt));
         RefreshSending();
         OnPropertyChanged(nameof(AutoScreenshotsTip));
         MicPanel.Refresh();
@@ -397,6 +404,8 @@ public sealed partial class OverlayViewModel : ObservableObject
         OnPropertyChanged(nameof(ComposerHint));
         OnPropertyChanged(nameof(ConnectionLabel));
         OnPropertyChanged(nameof(AgentModelLabel));
+        OnPropertyChanged(nameof(Caption));
+        RefreshGuideCard();
         OnPropertyChanged(nameof(FreeMicTip));
         RefreshUsageTexts();
         if (Tasks.Count > 0) RefreshTasks();
@@ -563,6 +572,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         };
         chat.LocalVoiceUpdated += (text, final) => Post(() =>
         {
+            text = ProductName.Assistant(text);
             if (!_stopping && !_ignored) PhoneReply?.Invoke(text, final);
             // The voice reports the text it is reading together with its position.
             if (_readLocalReply && !_stopping) _host.Voice.Update(text, final);
@@ -674,7 +684,6 @@ public sealed partial class OverlayViewModel : ObservableObject
             SetStatus("");
             return;
         }
-        _ = ReviewGuideAsync(session);
         SetStatus("");
         ConversationTitle = string.IsNullOrWhiteSpace(session.Title) ? T("New conversation") : session.Title;
         ModelLabel = T("Model");
@@ -809,6 +818,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         _stopping = AwaitingSend = _ignored = false;
         _afterReply.Clear();
         _steeredFrom = null;
+        _humanWords = null;
         FollowUp = null;
         PendingAudio = null;
         _sendingVoice = null;
@@ -861,7 +871,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     private void ArchiveCurrentExchange(bool joined = false)
     {
         if (HasPrompt) History.Add(CurrentQuestion());
-        if (HasAnswer && !(joined && _replyIsEarly)) History.Add(new ChatMessage("assistant", ReplyText, ReplyHtml));
+        if (HasAnswer && !(joined && _replyIsEarly)) History.Add(new ChatMessage("assistant", ReplyText, ReplyHtml) { IsApproval = IsApprovalReply });
         OnPropertyChanged(nameof(ShowPromptBubble));
     }
 
@@ -1017,7 +1027,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         var (success, message, text, audio) = result;
         var approval = _dictationApproval;
         var final = success && _sendOnFinish && Dictation == DictationPhase.Finishing && audio != null
-            ? await ApprovalTranscriptAsync(approval, audio) : text;
+            ? await InputTranscriptAsync(audio) : text;
         if (_dictationTabId == null) return;
         var wasCancelled = Dictation == DictationPhase.Cancelling || _dictationTabId != Session?.Id;
         var finalInput = Dictation == DictationPhase.Finishing && !wasCancelled && _sendOnFinish;
@@ -1041,14 +1051,14 @@ public sealed partial class OverlayViewModel : ObservableObject
         if (finalInput && TrySpokenDecision(approval, final)) return;
         if (!wasCancelled && remote != null)
         {
-            if (_sendOnFinish) SendFromPhone(new PhoneOrigin(remote.Device, null, "voice"), text, audio);
+            if (_sendOnFinish) SendFromPhone(new PhoneOrigin(remote.Device, null, "voice"), text, audio, heard, transcript: final);
             else remote.KeepDraft(text, audio);
             return;
         }
         if (audio != null)
         {
             if (wasCancelled || !_host.UsesDirectAudio) SetStatus(T("Dictation cancelled"));
-            else if (_sendOnFinish) _ = SendAsync("", fromDictation: true, audio: audio, heard: heard, snapshots: snapshots);
+            else if (_sendOnFinish) _ = SendAsync("", fromDictation: true, audio: audio, heard: heard, snapshots: snapshots, transcript: final);
             else
             {
                 SetStatus("");
@@ -1162,6 +1172,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         if (!keepDraft && (!fromDictation || audio == null)) ComposerText = "";
         // Speech does not cut off a reply. What is left of it is read before the next one.
         if (!fromDictation || (keepDraft && !freeMic)) StopPlayback(announce: false);
+        if (HandleGuideEdit(request)) return;
         if (IsReplyPending && fromDictation && !_stopping)
         {
             await SteerAsync(request);
@@ -1254,6 +1265,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         PromptIsReport = request.Report;
         _typedWithAudio = request.OggOpus == null ? null : request.Text;
         _freeMicQuestion = request.FreeMic;
+        _humanWords = HumanInput(request);
         _isReport = request.Report || request.Continues;
         PromptTask = request.Report ? AgentReport.Task(request.Text) : null;
         PromptAttachments = request.Attachments;
@@ -1309,7 +1321,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     private readonly Queue<ChatRequest> _afterReply = new();
     internal IEnumerable<ChatRequest> WaitingMessages => _afterReply;
     private sealed record Exchange(int HistoryCount, string? VoiceId, string Prompt, string? Caption, string? TypedWithAudio, IReadOnlyList<Attachment> Attachments, TaskReport? Task, string Text, string Html,
-        bool FreeMic, bool IsReport, Interim Interim, Exchange? Before);
+        bool FreeMic, bool IsReport, Interim Interim, Exchange? Before, string? HumanWords);
     // What was on the screen before the last added message, in case Codex ignores that message.
     private Exchange? _steeredFrom;
     // The question on the screen came from the open microphone.
@@ -1365,7 +1377,7 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     private void ShowJoined(ChatRequest request, string? early)
     {
-        _steeredFrom = new Exchange(History.Count, _voiceId, Prompt, LocalCaption, _typedWithAudio, PromptAttachments, PromptTask, ReplyText, ReplyHtml, _freeMicQuestion, PromptIsReport, TakeInterim(), _steeredFrom);
+        _steeredFrom = new Exchange(History.Count, _voiceId, Prompt, LocalCaption, _typedWithAudio, PromptAttachments, PromptTask, ReplyText, ReplyHtml, _freeMicQuestion, PromptIsReport, TakeInterim(), _steeredFrom, _humanWords);
         ShowQuestion(request, joined: true);
         KeepInterim(_steeredFrom.Interim);
         if (IsReplyPending) ReplyActivity = T("Added to the current task…");
@@ -1410,29 +1422,6 @@ public sealed partial class OverlayViewModel : ObservableObject
     private string WordsOf(Exchange before) => before.HistoryCount < History.Count && History[before.HistoryCount].OriginalText != null
         ? History[before.HistoryCount].Text : WordsOf(before.Prompt, before.TypedWithAudio, before.Caption);
 
-    /// <summary>Keep what the user said in this exchange for the daily review, with what they added while the agent worked.</summary>
-    private void KeepForReview(bool ignored)
-    {
-        var said = new List<string>();
-        if (!ignored && !_isReport) said.Add(WordsOf(Prompt, _typedWithAudio, LocalCaption));
-        for (var before = _steeredFrom; before != null; before = before.Before)
-            if (!before.IsReport) said.Add(WordsOf(before));
-        said.Reverse();
-        foreach (var words in said) _host.Guide.Heard(words, _host.Provider.App);
-    }
-
-    /// <summary>Set by the app itself, so that no test or demo asks a real model.</summary>
-    internal bool ReviewsGuide { get; set; }
-
-    /// <summary>The chat is open for the first time since Skyreach started. The review waits a little, so that a first question comes first.</summary>
-    private async Task ReviewGuideAsync(ChatSession session)
-    {
-        if (!ReviewsGuide) return;
-        ReviewsGuide = false;
-        await Task.Delay(TimeSpan.FromSeconds(15));
-        await _host.ReviewGuideAsync(session.Said ?? session.History?.Where(m => m.IsUser && m.Text != ChatRequest.VoicePrompt("")).Select(m => m.Text).ToList() ?? []);
-    }
-
     private bool HasAnswer => ReplyText.Length > 0 || ReplyHtml.Length > 0;
 
     internal void OnResponseFinished(bool success, string message)
@@ -1440,7 +1429,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         AwaitingSend = false;
         // Codex can ignore several messages with one call. Then the ones before get no reply either.
         var ignored = success && (_ignored || _droppedLast && _freeMicQuestion && ReplyText.Length == 0 && ReplyHtml.Length == 0 && SpokenText.Length == 0);
-        if (success && IsReplyPending) KeepForReview(ignored);
+        if (success && IsReplyPending && !ignored && !_stopping) MarkGuideInput();
         _sessionAnswers |= success;
         SettleHandover(ignored);
         if (success) SettleInterrupted(ignored);

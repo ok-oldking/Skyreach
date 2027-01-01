@@ -68,7 +68,7 @@ public sealed partial class SettingsViewModel
                 foreach (var picker in Pickers) picker.Show();
             }
             BuiltInGuide = S.BuiltInGuide;
-            LearnPreferences = S.LearnPreferences;
+            if (LearnPreferences != S.LearnPreferences) LoadGuide();
 
             FreeMicHeadphones = S.FreeMicHeadphones;
             if ((int)Math.Round(FreeMicMinLevel) != S.FreeMicMinLevel) FreeMicMinLevel = S.FreeMicMinLevel;

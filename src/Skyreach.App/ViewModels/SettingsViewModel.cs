@@ -103,7 +103,8 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     public IReadOnlyList<Choice> Languages { get; } =
         [new("", T("Follow Windows")), new("en", "English"), new("zh", "简体中文")];
-    public IReadOnlyList<Choice> CloseActions { get; } =
+    public IReadOnlyList<Choice> CloseActions { get; private set; } = CloseOptions();
+    private static Choice[] CloseOptions() =>
         [new("ask", T("Ask every time")), new("hide", T("Hide to tray")), new("quit", T("Quit Skyreach"))];
     public IReadOnlyList<Choice> PetIdleModes { get; } =
         [new("always", T("Always animate")), new("timed", T("Animate for a while, then rest")), new("never", T("Stay still"))];
@@ -251,6 +252,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         _host.AudioCppVoiceDownload.Changed += OnAudioCppDownloadChanged;
         _host.AudioCppAlignerDownload.Changed += OnAudioCppDownloadChanged;
         _host.Guide.Changed += OnGuideChanged;
+        Instance.LanguageChanged += RefreshProductLabels;
         _host.Agents.Schedules.Changed += OnSchedulesChanged;
         _host.Agents.Changed += OnMergesChanged;
         ShowSchedules();
@@ -369,10 +371,10 @@ public sealed partial class SettingsViewModel : ObservableObject
         _host.AudioCppAlignerDownload.Changed -= OnAudioCppDownloadChanged;
         StopVoiceTest();
         _host.Guide.Changed -= OnGuideChanged;
+        Instance.LanguageChanged -= RefreshProductLabels;
         _host.Agents.Schedules.Changed -= OnSchedulesChanged;
         _host.Agents.Changed -= OnMergesChanged;
-        // The window has no question to ask when it closes, so what was written there is not lost.
-        if (GuideEdited) SaveGuide();
+        if (GuideEdited) _host.PreferenceDraft = Draft();
         _host.ConnectionChanged -= OnConnectionChanged;
         _applyTimer.Stop();
     }
@@ -428,6 +430,27 @@ public sealed partial class SettingsViewModel : ObservableObject
         Save(s => s.Language = value.Value);
         Instance.SetLanguage(value.Value);
         ShowLanguage();
+    }
+
+    private void RefreshProductLabels()
+    {
+        var loading = _loading;
+        _loading = true;
+        try
+        {
+            CloseActions = CloseOptions();
+            OnPropertyChanged(nameof(CloseActions));
+            CloseAction = CloseActions.FirstOrDefault(c => c.Value == S.CloseAction) ?? CloseActions[0];
+            OnPropertyChanged(nameof(ConnectionHelp));
+            ShowSchedules();
+            foreach (var item in Schedules) item.Editor?.RefreshKinds();
+            ShowFolder();
+            ShowPhones();
+            ShowGuide();
+            UpdateStatus = Retranslate(Updates.Status);
+            DriverHint = Retranslate(DriverHint);
+        }
+        finally { _loading = loading; }
     }
 
     private void ShowLanguage()
@@ -829,8 +852,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         const string sample = "Hello! This is how Skyreach will read replies to you.";
         var preview = UseWindowsVoice ? _host.WindowsVoice?.Language.Split('-')[0] switch
         {
-            "en" => sample,
-            "zh" => "你好！Skyreach 会用这个声音为你朗读回复。",
+            "en" => Core.Localization.ProductName.Label(sample),
+            "zh" => Core.Localization.ProductName.Label("你好！Skyreach 会用这个声音为你朗读回复。"),
             _ => T(sample),
         } : UseSherpaVoice ? "你好！现在可以用中文和 English 朗读回复。" : T(sample);
         // Allow audio.cpp's ten-minute cold start, but also bound a stalled output or server.

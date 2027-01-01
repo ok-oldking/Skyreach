@@ -10,6 +10,7 @@ using Skyreach.Core.Chat;
 using Skyreach.Core.Configuration;
 using Skyreach.Core.Diagnostics;
 using Skyreach.Core.Platform;
+using Skyreach.Core.Localization;
 using static Skyreach.Core.Localization.Localizer;
 
 namespace Skyreach.App;
@@ -40,6 +41,7 @@ public partial class App : Application
             desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
             var store = new SettingsStore();
             _host = new AppHost(PlatformFactory(), store);
+            Name = ProductName.Current;
             _overlayViewModel = new OverlayViewModel(_host);
             _overlay = new OverlayWindow(_host, _overlayViewModel);
             _overlayViewModel.SettingsRequested += () => OpenSettings();
@@ -84,6 +86,7 @@ public partial class App : Application
             var minimized = args.Contains("--minimized");
             var demo = args.Contains("--demo");
             _overlayViewModel.ReviewsGuide = !demo;
+            _overlayViewModel.GuideRequested += () => { OpenSettings(); _settings?.ShowPage("guide"); };
             if (!demo && !store.Settings.SetupCompleted)
             {
                 // The wizard starts the rest once the user agreed to it.
@@ -113,7 +116,7 @@ public partial class App : Application
         _tray = new TrayIcon
         {
             Icon = new WindowIcon(AssetLoader.Open(new Uri("avares://Skyreach/Assets/skyreach.ico"))),
-            ToolTipText = "Skyreach",
+            ToolTipText = ProductName.Current,
             IsVisible = true,
         };
         _tray.Clicked += (_, _) => ShowOverlay();
@@ -123,7 +126,9 @@ public partial class App : Application
 
     private void UpdateTrayMenu()
     {
+        Name = ProductName.Current;
         if (_tray is null) return;
+        _tray.ToolTipText = ProductName.Current;
         var menu = new NativeMenu();
         void Add(string header, Action action)
         {

@@ -212,7 +212,7 @@
                 <StackPanel>
                   <TextBlock Classes="cardTitle" Text="{l:Tr 'Learn from your messages'}" />
                   <TextBlock Classes="caption" TextWrapping="Wrap"
-                             Text="{l:Agent '{}{0} notes lasting wishes, projects and names for later chats. Once a day, when Skyreach starts, it also reviews your new messages. You can read, edit and undo everything in the settings.'}" />
+                             Text="{l:Tr 'Once a day while idle, review new messages locally. Only recent work updates automatically. You decide on changes to your name, role and preferences.'}" />
                 </StackPanel>
                 <ToggleSwitch Grid.Column="1" OnContent="" OffContent="" IsChecked="{Binding LearnPreferences}" AutomationProperties.Name="{l:Tr 'Learn from your messages'}" />
               </Grid>

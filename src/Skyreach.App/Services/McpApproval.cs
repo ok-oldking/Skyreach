@@ -67,7 +67,7 @@ internal static class McpApproval
         });
         var window = new Window
         {
-            Title = "Skyreach · MCP", Width = 600, SizeToContent = SizeToContent.Height, Topmost = true,
+            Title = $"{Core.Localization.ProductName.Current} · MCP", Width = 600, SizeToContent = SizeToContent.Height, Topmost = true,
             WindowStartupLocation = WindowStartupLocation.CenterScreen, Content = panel
         };
         var completion = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -78,8 +78,11 @@ internal static class McpApproval
             if (!token.IsCancellationRequested) decision = secret.Text ?? "";
             window.Close();
         };
+        void RefreshTitle() => window.Title = $"{Core.Localization.ProductName.Current} · MCP";
+        Core.Localization.Localizer.Instance.LanguageChanged += RefreshTitle;
         window.Closed += (_, _) =>
         {
+            Core.Localization.Localizer.Instance.LanguageChanged -= RefreshTitle;
             secret.Text = "";
             completion.TrySetResult(decision);
         };

@@ -179,7 +179,18 @@ public sealed class TaskReportCard : Border
     {
         Classes.Add("report");
         HorizontalAlignment = HorizontalAlignment.Stretch;
+        AttachedToVisualTree += (_, _) =>
+        {
+            Instance.LanguageChanged += RefreshLabels;
+            RefreshLabels();
+        };
+        DetachedFromVisualTree += (_, _) => Instance.LanguageChanged -= RefreshLabels;
+    }
+
+    private void RefreshLabels()
+    {
         Avalonia.Automation.AutomationProperties.SetName(this, T("Skyreach task notification"));
+        Build();
     }
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
@@ -246,7 +257,7 @@ public sealed class TaskReportCard : Border
         Classes.Set("stopped", settled || task is { IsStopped: true });
         Classes.Set("needsUser", !settled && task is { IsUnresolved: true, IsWaiting: false } && task.Work?.Owner is null or "user");
         var icon = task switch { null => "IconInfo", _ when settled => "IconCheck", { Disposition: "dismissed" or "transferred" or "archived" } => "IconInfo", { IsDone: true } => "IconCheck", { IsStopped: true } => "IconStop", { IsHere: true } => "IconClock", { IsWaiting: true } => "IconInfo", _ => "IconAlert" };
-        var title = task is { Title.Length: > 0 } ? task.Title : Heading ?? "";
+        var title = task is { Title.Length: > 0 } ? task.Title : Core.Localization.ProductName.Assistant(Heading ?? "");
         var state = T(task switch { null => "Skyreach task notification", { IsPrompt: true } => settled ? "No longer waiting for you" : "Needs you", { IsHere: true } => "Scheduled task", { IsScheduled: true, IsDone: true } => "Scheduled task finished",
             { IsScheduled: true, IsStopped: true } => "Scheduled task stopped", { IsScheduled: true, IsUnverified: true } => "Scheduled task ended without a final answer", { IsUnverified: true } => "Task ended without a final answer",
             { IsScheduled: true, IsUnresolved: true } => "Scheduled task ended with something open", { IsUnresolved: true } or { IsIncomplete: true } => "Task ended with something open", { IsScheduled: true } => "Scheduled task failed", { IsDone: true } => "Task finished", { IsStopped: true } => "Task stopped", _ => "Task failed" });

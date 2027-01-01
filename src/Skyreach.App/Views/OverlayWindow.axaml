@@ -7,7 +7,7 @@
         xmlns:platform="using:Skyreach.Core.Platform"
         x:Class="Skyreach.App.Views.OverlayWindow"
         x:DataType="vm:OverlayViewModel"
-        Title="Skyreach" Icon="/Assets/skyreach.ico"
+        Title="{l:Tr 'Skyreach'}" Icon="/Assets/skyreach.ico"
         Width="700" MinWidth="520" MaxWidth="1400"
         SizeToContent="Height"
         WindowDecorations="None"
@@ -42,7 +42,7 @@
     </DataTemplate>
     <!-- What the agent says before its answer, a little fainter because the answer takes its place. -->
     <DataTemplate x:Key="InterimReply" x:DataType="chat:ChatMessage">
-      <c:ReplyView Classes="interim" Html="{Binding Html}" Text="{Binding Text}" Opacity="0.8" />
+      <c:ReplyView MainName="{l:Tr 'Skyreach'}" Classes="interim" Html="{Binding Html}" Text="{Binding Text}" Opacity="0.8" />
     </DataTemplate>
     <!-- Shared by the expanded cards and the small overlay. -->
     <DataTemplate x:Key="QueueOptions" x:DataType="vm:QueueEditor">
@@ -1029,7 +1029,7 @@
                     ToolTip.Tip="{l:Tr 'Change the agent or the model'}" AutomationProperties.Name="{l:Tr 'Agent and model'}">
               <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
                 <PathIcon Data="{StaticResource IconSparkle}" Width="13" Height="13" Foreground="{StaticResource AccentBrush}" />
-                <TextBlock Grid.Column="1" Text="{Binding AgentModelLabel}" TextTrimming="CharacterEllipsis" MaxLines="1" FontWeight="SemiBold" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="1" Text="{Binding ChatHeading}" TextTrimming="CharacterEllipsis" MaxLines="1" FontWeight="SemiBold" VerticalAlignment="Center" />
                 <PathIcon Grid.Column="2" Data="{StaticResource IconChevronDown}" Width="10" Height="10" Foreground="{StaticResource MutedTextBrush}" />
               </Grid>
             </Button>
@@ -1234,7 +1234,7 @@
                                             Review="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).ReviewReport}"
                                             Needs="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).TasksWithNeeds}"
                                             UsageCommand="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).LookAtUsageCommand}" />
-                          <c:ReplyView IsVisible="{Binding IsReply}" Html="{Binding Html}" Text="{Binding Text}" />
+                          <c:ReplyView MainName="{l:Tr 'Skyreach'}" IsApproval="{Binding IsApproval}" IsVisible="{Binding IsReply}" Html="{Binding Html}" Text="{Binding Text}" />
                           <!-- Where the conversation went on in a new session. -->
                           <Grid Classes="divider" IsVisible="{Binding IsDivider}" ColumnDefinitions="*,Auto,*" ColumnSpacing="10" Margin="0,4">
                             <Border Height="1" Background="{StaticResource MutedTextBrush}" Opacity="0.35" VerticalAlignment="Center" />
@@ -1259,7 +1259,7 @@
                       <ItemsPanelTemplate><StackPanel Spacing="8" /></ItemsPanelTemplate>
                     </ItemsControl.ItemsPanel>
                   </ItemsControl>
-                  <c:ReplyView x:Name="Reply" IsVisible="{Binding ShowReply}" Html="{Binding ReplyHtml}" Text="{Binding ReplyText}" />
+                  <c:ReplyView MainName="{l:Tr 'Skyreach'}" x:Name="Reply" IsApproval="{Binding IsApprovalReply}" IsVisible="{Binding ShowReply}" Html="{Binding ReplyHtml}" Text="{Binding ReplyText}" />
                   <ItemsControl ItemsSource="{Binding Links}" IsVisible="{Binding !!Links.Count}">
                     <ItemsControl.ItemsPanel>
                       <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
@@ -1285,6 +1285,15 @@
                     <Button x:Name="StopBackgroundInChat" Grid.Column="2" Classes="chip" Content="{l:Tr 'Stop'}" ToolTip.Tip="{l:Tr 'Stop the work in the background'}"
                             Command="{Binding StopBackgroundCommand}" IsVisible="{Binding ShowsBackground}" VerticalAlignment="Center" />
                   </Grid>
+                  <Button x:Name="GuideCard" Classes="chip" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                          Margin="0,6,6,0" Command="{Binding ReviewPreferencesCommand}" IsVisible="{Binding HasGuideCard}"
+                          AutomationProperties.Name="{Binding GuideCardLabel}">
+                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10" Margin="6,5">
+                      <PathIcon Data="{StaticResource IconGear}" Foreground="{StaticResource AccentBrush}" Width="16" Height="16" />
+                      <TextBlock Grid.Column="1" Text="{Binding GuideCardLabel}" FontWeight="SemiBold" />
+                      <TextBlock Grid.Column="2" Classes="caption" Text="{l:Tr 'Memory'}" />
+                    </Grid>
+                  </Button>
                 </c:ChatTranscript>
               </ScrollViewer>
             </Panel>

@@ -166,6 +166,7 @@ public sealed partial class SetupViewModel : ObservableObject
     {
         _chat.AutoScreenshots = Screenshots;
         _host.Store.Update(s => (s.FreeMic, s.PcControl, s.LearnPreferences) = (FreeMic, PcControl, LearnPreferences));
+        _host.ApplyLearning();
         _host.RefreshChatSettings();
         Log.Info($"Setup: permissions agreed screenshots={Screenshots} free_mic={FreeMic} pc_control={PcControl} agent_tasks={AgentTasks} learn_preferences={LearnPreferences}");
         if (!_chat.HasStarted) _chat.Start();

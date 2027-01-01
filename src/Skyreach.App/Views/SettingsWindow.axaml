@@ -19,6 +19,14 @@
   <Window.Resources>
     <!-- The theme keeps room for a label next to each switch. None has one here. -->
     <x:Double x:Key="ToggleSwitchThemeMinWidth">0</x:Double>
+    <DataTemplate x:Key="Preference" x:DataType="vm:PreferenceRow">
+      <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8" Margin="0,4">
+        <ToggleSwitch IsChecked="{Binding Enabled}" OnContent="" OffContent="" VerticalAlignment="Center"
+                      AutomationProperties.Name="{l:Tr 'Enabled'}" />
+        <TextBox Grid.Column="1" Text="{Binding Text}" TextWrapping="Wrap" AutomationProperties.Name="{l:Tr 'Preference'}" />
+        <Button Grid.Column="2" Content="{l:Tr 'Remove'}" Command="{Binding Remove}" VerticalAlignment="Center" />
+      </Grid>
+    </DataTemplate>
     <DataTemplate x:Key="ModelPicker" x:DataType="vm:AgentModelPicker">
       <StackPanel Spacing="4">
         <Grid ColumnDefinitions="*,8,130,8,Auto">
@@ -704,17 +712,53 @@
             </Border>
           </StackPanel>
         </ScrollViewer>
-        <ScrollViewer Classes="page">
+        <ScrollViewer Classes="page" x:Name="GuideScroll">
           <StackPanel Classes="page">
             <TextBlock Classes="pageTitle" Text="{l:Tr 'Memory'}" />
-            <TextBlock Classes="caption" TextWrapping="Wrap"
-                       Text="{l:Tr 'Codex, Claude Code, Antigravity and DeepSeek Harness share this file in Skyreach’s own chat. Write lasting instructions at the top. Skyreach keeps its notes about you in the part below.'}" />
-            <Border Classes="card">
-              <StackPanel Spacing="12">
-                <TextBlock Classes="cardTitle" Text="AGENTS.md" />
-                <TextBox AutomationProperties.Name="AGENTS.md" Text="{Binding GuideText}"
-                         AcceptsReturn="True" TextWrapping="Wrap" Height="300"
-                         VerticalContentAlignment="Top" ScrollViewer.VerticalScrollBarVisibility="Auto" />
+            <Border Classes="card secret" IsVisible="{Binding !!DailyChanges.Length}">
+              <StackPanel Spacing="6">
+                <TextBlock Classes="cardTitle" Text="{l:Tr 'Daily review'}" />
+                <TextBlock Text="{Binding DailyChanges}" TextWrapping="Wrap" />
+              </StackPanel>
+            </Border>
+            <Border Classes="card secret" IsVisible="{Binding !!Suggestions.Count}">
+              <StackPanel Spacing="10">
+                <TextBlock Classes="cardTitle" Text="{l:Tr 'Review suggestions'}" />
+                <ItemsControl ItemsSource="{Binding Suggestions}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:SuggestionItem">
+                      <StackPanel Spacing="5" Margin="0,6">
+                        <TextBlock Text="{Binding Field}" FontWeight="SemiBold" />
+                        <TextBlock Text="{Binding Old}" TextWrapping="Wrap" />
+                        <TextBlock Text="{Binding Value}" TextWrapping="Wrap" />
+                        <TextBlock Classes="caption" Text="{Binding Reason}" TextWrapping="Wrap" />
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                          <Button Command="{Binding Accept}" Content="{l:Tr 'Apply'}" />
+                          <Button Command="{Binding Dismiss}" Content="{l:Tr 'Dismiss'}" />
+                        </StackPanel>
+                      </StackPanel>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+            </Border>
+            <Border Classes="card secret">
+              <StackPanel Spacing="10">
+                <TextBlock Classes="cardTitle" Text="{l:Tr 'Manual changes only'}" />
+                <TextBlock Text="{l:Tr 'Software name'}" />
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                  <TextBox x:Name="SoftwareNameBox" AutomationProperties.Name="{l:Tr 'Software name'}" Text="{Binding SoftwareName}" MaxLength="64" />
+                  <Button Grid.Column="1" Command="{Binding ResetNameCommand}" Content="{l:Tr 'Reset name'}" />
+                </Grid>
+                <TextBlock Text="{l:Tr 'Main chat persona'}" />
+                <TextBox x:Name="MainPersonaBox" AutomationProperties.Name="{l:Tr 'Main chat persona'}" Text="{Binding MainPersona}"
+                         AcceptsReturn="True" TextWrapping="Wrap" MinHeight="76" MaxHeight="180" />
+                <ItemsControl ItemsSource="{Binding ManualNotes}" ItemTemplate="{StaticResource Preference}" />
+                <Button Command="{Binding AddPreferenceCommand}" Content="{l:Tr 'Add preference'}" />
+                <Separator />
+                <TextBlock Classes="cardTitle" Text="{l:Tr 'Allow automatic updates'}" />
+                <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Recent work only. Editing a line makes it manual. Turn a line off to keep it without using it.'}" />
+                <ItemsControl ItemsSource="{Binding AutomaticNotes}" ItemTemplate="{StaticResource Preference}" />
                 <WrapPanel Orientation="Horizontal">
                   <Button Command="{Binding SaveGuideCommand}" Content="{l:Tr 'Save'}" Margin="0,0,8,6" />
                   <Button Command="{Binding DiscardGuideCommand}" Content="{l:Tr 'Discard edits'}" Margin="0,0,8,6" />
@@ -729,7 +773,7 @@
                   <StackPanel Spacing="4">
                     <TextBlock Classes="cardTitle" Text="{l:Tr 'Learn from your messages'}" />
                     <TextBlock Classes="caption" TextWrapping="Wrap"
-                               Text="{l:Agent '{}{0} notes lasting wishes, projects and names while you chat. Once a day, when Skyreach starts, it also reviews your new messages, which uses some of your account limit. Notes are saved without asking. Messages for the review stay on this PC for up to a week.'}" />
+                               Text="{l:Tr 'Once a day while idle, review new messages locally. Only recent work updates automatically. You decide on changes to your name, role and preferences.'}" />
                   </StackPanel>
                   <ToggleSwitch Grid.Column="1" IsChecked="{Binding LearnPreferences}" OnContent="" OffContent=""
                                 VerticalAlignment="Center" AutomationProperties.Name="{l:Tr 'Learn from your messages'}" />
@@ -747,7 +791,7 @@
                 </Grid>
               </StackPanel>
             </Border>
-            <Border Classes="card">
+            <Border Classes="card secret">
               <StackPanel Spacing="8">
                 <TextBlock Classes="cardTitle" Text="{l:Tr 'What changed'}" />
                 <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding !GuideChanges.Count}" Text="{l:Tr 'Nothing yet.'}" />
@@ -901,7 +945,7 @@
             <StackPanel Orientation="Horizontal" Spacing="16">
               <Image Source="/Assets/skyreach.png" Width="64" Height="64" />
               <StackPanel VerticalAlignment="Center">
-                <TextBlock Classes="pageTitle" Text="Skyreach" />
+                <TextBlock Classes="pageTitle" Text="{l:Tr 'Skyreach'}" />
                 <TextBlock Classes="caption" Text="{Binding VersionLabel}" />
               </StackPanel>
             </StackPanel>

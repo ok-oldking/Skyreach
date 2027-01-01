@@ -26,12 +26,13 @@ public sealed class AppHost : IAsyncDisposable
         _provider = provider;
         Workspace = provider.CreateWorkspace(store);
         Guide = new UserGuide(store);
+        ProductName.Set(Guide.Profile.Name, Guide.FormerNames);
         SpeechModelFiles = new SpeechModelService(this);
         Updates = new AppUpdates(() => Settings.MirrorCdk);
         Guide.Changed += deliver =>
         {
-            if (deliver) RefreshChatSettings();
-            else _undelivered = true;
+            ProductName.Set(Guide.Profile.Name, Guide.FormerNames);
+            if (deliver) RefreshPrompt();
         };
         Localizer.Instance.SetLanguage(Settings.Language);
         Agents = new AgentTasks
@@ -160,40 +161,11 @@ public sealed class AppHost : IAsyncDisposable
     public IChatWorkspace Workspace { get; private set; }
     /// <summary>The user's AGENTS.md, which all agents of the main chat share.</summary>
     public UserGuide Guide { get; }
-    // What the chat itself noted is already in the conversation. New instructions would make the agent read all of it again without its cache,
-    // so they wait for a new chat or a long pause, after which the cache is gone anyway.
-    private bool _undelivered;
-    private DateTime _lastMessage = DateTime.UtcNow;
+    internal ViewModels.PreferenceDraft? PreferenceDraft { get; set; }
+    public void PrepareMessage() => Guide.Reload();
 
-    /// <summary>A message is about to be sent. The user may have edited the file since the last one.</summary>
-    public void PrepareMessage()
-    {
-        Guide.Reload();
-        if (_undelivered && DateTime.UtcNow - _lastMessage > (Chat is ICompactingChat chat ? chat.CacheLasts : CacheLife.Codex)) RefreshChatSettings();
-        _lastMessage = DateTime.UtcNow;
-    }
-
-    private readonly CancellationTokenSource _review = new();
-    private Task _reviewing = Task.CompletedTask;
-
-    /// <summary>
-    /// Go through the user's new messages once if that has not been done today. Skyreach asks for this only when it starts. Nothing repeats it later.
-    /// </summary>
-    /// <param name="said">What the user said in the open chat, for the very first time.</param>
-    public Task ReviewGuideAsync(IReadOnlyList<string> said) => _reviewing.IsCompleted && Guide.ReviewIsDue && Chat is IReviewingChat chat
-        ? _reviewing = ReviewAsync(chat, said) : _reviewing;
-
-    private async Task ReviewAsync(IReviewingChat chat, IReadOnlyList<string> said)
-    {
-        using var limit = CancellationTokenSource.CreateLinkedTokenSource(_review.Token);
-        limit.CancelAfter(TimeSpan.FromMinutes(4));
-        try
-        {
-            await using var model = chat.CreatePrivateModel(Workspace.Folder);
-            await Guide.ReviewAsync(model, said, limit.Token);
-        }
-        catch (Exception error) { Log.Warning($"The review of the notes ended early ({error.GetType().Name})."); }
-    }
+    private void RefreshPrompt() =>
+        Chat.OpeningPrompt = (Guide.Compose() + "\n\n" + MessageStamp.Instructions + "\n\n" + Guide.MainInstructions()).TrimStart();
 
     public AppSettings Settings => Store.Settings;
     /// <summary>Skyreach's main chat. What it can do beyond that is told by the interfaces in ChatFeatures.cs.</summary>
@@ -308,18 +280,13 @@ public sealed class AppHost : IAsyncDisposable
     }
 
     /// <summary>The user turned learning on or off.</summary>
-    public void ApplyLearning()
-    {
-        if (!Settings.LearnPreferences) Guide.ForgetMessages();
-        RefreshChatSettings();
-    }
+    public void ApplyLearning() => Guide.LearningChanged();
 
     public void RefreshChatSettings()
     {
         ApplyModels();
         if (Chat is ICompactingChat compacting) compacting.CompactAt = Settings.CompactChatAt;
-        Chat.OpeningPrompt = (Guide.Compose() + "\n\n" + MessageStamp.Instructions).TrimStart();
-        _undelivered = false;
+        RefreshPrompt();
         Agents.Desktop = Settings.PcControl && Settings.AgentTasks ? Platform.Control : null;
         Agents.ChatApp = _provider.App;
         Agents.PreferQuota = Settings.PreferQuota;
@@ -462,8 +429,12 @@ public sealed class AppHost : IAsyncDisposable
         [HotkeyAction.ToggleFreeMic] = Settings.HotkeyFreeMic,
     };
 
+    private readonly CancellationTokenSource _shutdown = new();
+    internal CancellationToken Shutdown => _shutdown.Token;
+
     public async ValueTask DisposeAsync()
     {
+        _shutdown.Cancel();
         _closing = true;
         MicPanel.Stop();
         Closing?.Invoke();
@@ -483,8 +454,6 @@ public sealed class AppHost : IAsyncDisposable
         Dictation.Stop(cancel: true);
         _speechRecognizer.Dispose();
         Store.SaveNow();
-        _review.Cancel();
-        await _reviewing;
         await stoppingLimits;
         await Agents.DisposeAsync();
         await Chat.DisposeAsync();

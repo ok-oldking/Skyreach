@@ -12,7 +12,7 @@ public sealed class TrExtension(string key) : MarkupExtension
     public string Key { get; set; } = key;
 
     public override object ProvideValue(IServiceProvider serviceProvider) =>
-        new ReflectionBinding(nameof(Localizer.Language))
+        new ReflectionBinding(nameof(Localizer.Revision))
         {
             Source = Localizer.Instance,
             Mode = BindingMode.OneWay,
@@ -57,7 +57,7 @@ public sealed class AgentExtension(string key) : MarkupExtension
 
     public override object ProvideValue(IServiceProvider serviceProvider) => new MultiBinding
     {
-        Bindings = [new ReflectionBinding("AgentName"), new ReflectionBinding(nameof(Localizer.Language)) { Source = Localizer.Instance }],
+        Bindings = [new ReflectionBinding("AgentName"), new ReflectionBinding(nameof(Localizer.Revision)) { Source = Localizer.Instance }],
         Converter = new NameConverter(Key),
     };
 

@@ -52,7 +52,7 @@ public sealed class AppSettings
 
     /// <summary>Skyreach's own guide for the main chat comes before the user's AGENTS.md. It follows the interface language.</summary>
     public bool BuiltInGuide { get; set; } = true;
-    /// <summary>Keep and use notes about the user in AGENTS.md. Stored under its old name, so the user's choice stays.</summary>
+    /// <summary>Allow automatic daily review. Enabled notes apply independently.</summary>
     public bool LearnPreferences { get; set; } = true;
     /// <summary>Skyreach's chats may see and operate every window, without asking.</summary>
     public bool PcControl { get; set; } = true;

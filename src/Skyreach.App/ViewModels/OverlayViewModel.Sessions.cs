@@ -71,7 +71,9 @@ public sealed partial class OverlayViewModel
 
     private void ShowLine(string? line)
     {
+        _host.Guide.ContextChanged();
         _line = line;
+        RefreshGuideCard();
         Control.ShowMcp(line);
         ReturnInterrupted();
         Past.Show(line, _host.Provider.App, _chatId);
@@ -378,7 +380,12 @@ public sealed partial class OverlayViewModel
     /// <summary>Once a second.</summary>
     internal void TickSession(DateTime now)
     {
-        if (_host.Chat is not ICompactingChat chat || Session == null || !IsConnected || InSetup || _compacting || _handover != null || CanContinue || !IsSettled) return;
+        if (Session == null || !IsConnected || InSetup || _compacting || _handover != null || CanContinue || !IsSettled) return;
+        if (_host.Chat is not ICompactingChat chat)
+        {
+            TickGuide(now - (_lastReply ?? DateTime.MinValue));
+            return;
+        }
         var quiet = now - (_lastReply ?? chat.LastUsed ?? now);
         if (quiet >= chat.CacheLasts)
         {
@@ -388,11 +395,17 @@ public sealed partial class OverlayViewModel
         }
         else if (quiet >= ChatLength.Pause && _lastReply != null && !_compactionTried && _plan.IsDue(chat.ContextTokens, Settings.CompactChatAt))
             _ = CompactAsync(chat);
+        if (!_moving && !_compacting)
+        {
+            var last = _lastReply ?? chat.LastUsed ?? Lines.Get(_line)?.Parts.LastOrDefault()?.To;
+            TickGuide(last.HasValue ? now - last.Value : TimeSpan.MaxValue);
+        }
     }
 
     /// <summary>Nobody has to know about it. A message that is sent meanwhile only takes some seconds longer.</summary>
     private async Task CompactAsync(ICompactingChat chat)
     {
+        _host.Guide.ContextChanged();
         _compacting = _compactionTried = true;
         var before = chat.ContextTokens;
         var done = false;

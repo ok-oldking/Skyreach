@@ -212,17 +212,14 @@ public partial class CompanionOverlayTests
     }
 
     [Fact]
-    public Task SpeechAndAddedMessagesAreKeptForTheReviewButReportsAndIgnoredSpeechAreNot()
+    public Task SpeechAndAddedMessagesNeverCreateAReviewJournal()
     {
         var chat = new SkilledChat();
         return Run(async (host, vm, _) =>
         {
             host.Settings.SttBackend = "codex";
-            string[] Kept()
-            {
-                var file = Path.Combine(Path.GetDirectoryName(host.Guide.Path)!, "guide-messages.json");
-                return File.Exists(file) ? System.Text.Json.JsonDocument.Parse(File.ReadAllText(file)).RootElement.EnumerateArray().Select(m => m.GetProperty("Text").GetString()!).ToArray() : [];
-            }
+            vm.ReviewsGuide = true;
+            var file = Path.Combine(Path.GetDirectoryName(host.Guide.Path)!, "guide-messages.json");
             await vm.SendKeepingDraftAsync("", audio: [1], freeMic: true);
             chat.Hear("s", "From now on, be brief");
             await Until(() => vm.Prompt == "From now on, be brief");
@@ -230,7 +227,7 @@ public partial class CompanionOverlayTests
             await Until(() => vm.Prompt == "And use metric");
             chat.Finish();
             await Until(() => !vm.IsReplyPending);
-            Assert.Equal(["From now on, be brief", "And use metric"], Kept());
+            Assert.False(File.Exists(file));
             // Nobody wrote this recording down.
             await vm.SendKeepingDraftAsync("", audio: [1], freeMic: true);
             chat.Finish();
@@ -241,7 +238,7 @@ public partial class CompanionOverlayTests
             Dispatcher.UIThread.RunJobs();
             chat.Finish();
             await Until(() => !vm.IsReplyPending);
-            Assert.Equal(2, Kept().Length);
+            Assert.False(File.Exists(file));
         }, provider: Fake(chat));
     }
 

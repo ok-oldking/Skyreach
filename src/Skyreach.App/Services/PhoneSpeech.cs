@@ -326,6 +326,10 @@ internal sealed partial class PhoneSpeech : IPhoneSpeech
 
     // ---- Listening
 
+    internal bool Playing => _voice.IsPlaying;
+    internal bool MayEcho(string words) => Playing || _voice.Heard is { } heard &&
+        DateTime.UtcNow - heard.Time < TimeSpan.FromSeconds(15) && heard.Text.Contains(words, StringComparison.OrdinalIgnoreCase);
+
     public JsonObject Voice
     {
         get
@@ -507,14 +511,14 @@ internal sealed partial class PhoneSpeech : IPhoneSpeech
         }
         var turn = _turn;
         var approval = _approval;
-        var final = result.OggOpus == null ? text : await _vm.ApprovalTranscriptAsync(approval, result.OggOpus);
+        var final = result.OggOpus == null ? text : await _vm.InputTranscriptAsync(result.OggOpus);
         if (_turn != turn || _state != "transcribing") return;
         if (_vm.TrySpokenDecision(approval, final, _voice.IsPlaying, _voice.Heard))
         {
             End(result: "decision");
             return;
         }
-        End(_vm.SendFromPhone(new PhoneOrigin(_device, null, "voice"), text, result.OggOpus) ?? "");
+        End(_vm.SendFromPhone(new PhoneOrigin(_device, null, "voice"), text, result.OggOpus, _voice.Heard?.Describe(DateTime.UtcNow), transcript: final) ?? "");
     }
 
     // ---- Reading
@@ -599,7 +603,7 @@ internal sealed partial class PhoneSpeech : IPhoneSpeech
     {
         if (_feed == null || !CanRead) return "unavailable";
         if (_state != "idle" || _voice.IsPlaying) return "busy";
-        const string sample = "你好，Skyreach！This is a voice preview.";
+        var sample = $"你好，{Core.Localization.ProductName.Current}！This is a voice preview.";
         BeginPreview(_host.PhoneReader, _host.PhoneCodex ? _codex ??= new CodexReadAloud(_output) : null);
         if (_host.PhoneCodex) _voice.ReadCodexHint(sample);
         else _voice.Announce(sample);

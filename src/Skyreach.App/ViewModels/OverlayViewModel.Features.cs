@@ -81,6 +81,7 @@ public sealed partial class OverlayViewModel
         if (chat is ICodexVoiceChat voice)
             voice.NativeReplyReady += reply => Post(() =>
             {
+                reply = Core.Localization.ProductName.Assistant(reply);
                 if (!_stopping && !_ignored) PhoneCodexReply?.Invoke(reply);
                 if (!_readCodexReply || _stopping || _host.PlayingBackend != "codex") return;
                 // Keep Stop available while Codex is fetching the audio.
@@ -127,6 +128,7 @@ public sealed partial class OverlayViewModel
 
     private void OnSpeechLine(string line, bool answer, bool separate)
     {
+        line = Core.Localization.ProductName.Assistant(line);
         // A local voice gets the answer through LocalVoiceUpdated, but not the messages before it.
         if (_readLocalReply && separate && !_stopping && !_ignored && !answer) _host.Voice.ReadEarlyMessage(line);
         if (!_readCodexReply || _stopping || _host.PlayingBackend != "codex") return;

@@ -59,7 +59,16 @@ public sealed partial class ScheduleEditor : ObservableObject
     public IReadOnlyList<Choice> Agents { get; } =
         [new(TaskSchedule.Automatic, T("Automatic")), .. UsageLimits.Agents.Select(a => new Choice(a.App, a.Name))];
     [ObservableProperty] private Choice _agent;
-    public IReadOnlyList<Choice> Kinds { get; } =
+    internal void RefreshKinds()
+    {
+        var selected = Kind.Value;
+        Kinds = Options();
+        OnPropertyChanged(nameof(Kinds));
+        Kind = Kinds.First(c => c.Value == selected);
+    }
+
+    public IReadOnlyList<Choice> Kinds { get; private set; } = Options();
+    private static Choice[] Options() =>
         [new("Daily", T("Every day")), new("Weekly", T("On some days of the week")), new("Interval", T("Again and again")), new("AfterStart", T("Once a day after Skyreach starts"))];
     public IReadOnlyList<Choice> LeftOpens { get; } =
         [new("FirstUse", T("When I first use the PC that day")), new("Midnight", T("Right after midnight")), new("NextStart", T("Only after the next start"))];

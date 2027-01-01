@@ -208,7 +208,7 @@ internal sealed class AppSettingsCatalog
             },
             Switch("built_in_guide", AppTools.ChatGroup, "Skyreach's own guide for this chat, such as leading with the answer and handling dictation. The user's AGENTS.md applies either way.",
                 nameof(AppSettings.BuiltInGuide), s => s.BuiltInGuide, (s, v) => s.BuiltInGuide = v) with { Apply = Chat },
-            Switch("learn_preferences", AppTools.ChatGroup, "Keep notes about the user in AGENTS.md, use them, and review new messages once a day when Skyreach starts. Turning it off keeps the notes.",
+            Switch("learn_preferences", AppTools.ChatGroup, "Review new main-chat input locally once a day while idle. Enabled notes still apply when off.",
                 nameof(AppSettings.LearnPreferences), s => s.LearnPreferences, (s, v) => s.LearnPreferences = v) with { Apply = host.ApplyLearning },
 
             // Recording

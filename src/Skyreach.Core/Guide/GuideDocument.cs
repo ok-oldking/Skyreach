@@ -104,10 +104,10 @@ public sealed partial class GuideDocument
     {
         var zh = language == "zh";
         var learned = Learned(language);
-        return Before.TrimEnd() + (Before.Trim().Length > 0 ? "\n\n" : "") + Start + "\n"
+        return Before + (Before.Length > 0 && !Before.EndsWith('\n') ? "\n" : "") + Start + "\n"
             + (zh ? "## Skyreach 学到的内容\n\n<!-- 由 Skyreach 维护。你可以直接修改或删除，它不会改动你写的条目。 -->\n"
                   : "## Learned by Skyreach\n\n<!-- Skyreach maintains this part. You can edit or delete anything here. It leaves lines that you wrote alone. -->\n")
-            + (learned.Length > 0 ? "\n" + learned + "\n" : "") + End + "\n" + (After.Trim().Length > 0 ? "\n" + After.Trim() + "\n" : "");
+            + (learned.Length > 0 ? "\n" + learned + "\n" : "") + End + (After.Length == 0 ? "\n" : After);
     }
 
     public static GuideDocument New(string language, string own = "")

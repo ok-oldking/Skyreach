@@ -140,6 +140,7 @@ public sealed partial class OverlayViewModel
             PromptTask = task with { CommandPrompt = report };
         ReplyText = report.CommandReview ?? say;
         ReplyHtml = report.CommandReviewHtml;
+        if (report.CommandReview == null) say = Core.Localization.ProductName.Assistant(say);
         // Codex reads replies from its own chat, and this one is not there.
         if (_readCodexReply) _host.Voice.ReadCodexHint(say);
         else if (_readLocalReply) _host.Voice.Update(say, final: true);

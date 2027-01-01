@@ -71,7 +71,7 @@ public sealed class DispatchRulesTests : IDisposable
     public void AnExistingInstallLosesOnlyTheseRulesAndARestartDoesNotBringThemBack()
     {
         var guide = Open();
-        Assert.Null(guide.FromAgent("add", "preferences", "Answer in short sentences.", "", "global"));
+        Assert.StartsWith("Saved", guide.HumanEdit("Add preference: Answer in short sentences."));
         // Handwritten, with rules among it.
         var text = File.ReadAllText(FilePath);
         text = text.Replace("- Answer in short sentences.", "- Answer in short sentences.\n- Send clear tasks immediately and confirm larger tasks before dispatch.");
@@ -113,7 +113,7 @@ public sealed class DispatchRulesTests : IDisposable
     public void AnInstallWithoutSuchRulesStaysAsItIs()
     {
         var guide = Open();
-        Assert.Null(guide.FromAgent("add", "preferences", "Answer in short sentences.", "", "global"));
+        Assert.StartsWith("Saved", guide.HumanEdit("Add preference: Answer in short sentences."));
         var (text, entries) = (File.ReadAllText(FilePath), guide.History.Count);
         Old();
         guide = Open();

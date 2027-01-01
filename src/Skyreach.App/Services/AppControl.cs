@@ -6,7 +6,6 @@ using Skyreach.App.ViewModels;
 using Skyreach.Core;
 using Skyreach.Core.Chat;
 using Skyreach.Core.Configuration;
-using Skyreach.Core.Guide;
 using Skyreach.Core.Diagnostics;
 using Skyreach.Core.Localization;
 using Skyreach.Core.Voice;
@@ -169,7 +168,7 @@ internal sealed class AppControl : IAppTools, IMainMcp
                 installed = SpeechModels.IsInstalled(m), downloading = _host.SpeechModelFiles.IsDownloading(m) ? true : (bool?)null,
                 note = AudioCppCatalog.Voice(m.Key)?.Note, clones_reference_audio = AudioCppCatalog.Voice(m.Key)?.CopiesSample, selected = _host.SpeechModelFiles.IsSelected(m)
             }) : null,
-            user_guide = Wants(AppTools.ChatGroup) ? new { file = _host.Guide.Path, notes = Notes() } : null,
+            user_guide = group == AppTools.ChatGroup ? new { enabled = _host.Guide.Notes.Count(_host.Guide.Enabled) } : null,
             audiocpp = Wants(AppTools.Reading) ? AudioCpp() : null,
             gpt_sovits = Wants(AppTools.Reading) ? AppHost.GptSovitsStatus(S) is var (sovitsReady, sovitsStatus) ? new { ready = sovitsReady, status = sovitsStatus } : null : null,
             voice_server = Wants(AppTools.Reading) ? AppHost.RemoteStatus(S) is var (ready, status) ? new { ready, status, key = S.RemoteTtsKey.Length > 0 ? "set" : "not set" } : null : null,
@@ -189,18 +188,14 @@ internal sealed class AppControl : IAppTools, IMainMcp
         };
     }
 
-    private IEnumerable<object> Notes() => _host.Guide.Notes.Select(n => new { section = GuideDocument.Id(n.Section), note = n.Text, handwritten = _host.Guide.ByUser(n) });
-
     private ToolResult Remember(JsonElement args)
     {
         var action = args.Str("action");
         var guide = _host.Guide;
-        var problem = guide.FromAgent(action, args.Str("section"), args.Str("text"), args.Str("note"), args.Str("scope"),
-            args.Items("merge").Select(t => t.ToString()).ToArray());
+        var problem = guide.FromAgent(action, args.Str("section"), args.Str("text"), args.Str("note"), args.Str("scope"));
         var queued = action == "add" && args.Str("scope") == "project";
         Log.Info($"The chat changes its notes action={(problem == null ? action : "refused")}");
-        return Answer(new { status = problem != null ? "invalid" : queued ? "queued" : "applied", message = problem,
-            compact_when_needed = guide.NearLimit }, error: problem != null);
+        return Answer(new { status = problem != null ? "invalid" : queued ? "queued" : "applied", message = problem }, error: problem != null);
     }
 
     private async Task<AgentModels?> ModelsAsync(string app, CancellationToken token)
@@ -299,6 +294,8 @@ internal sealed class AppControl : IAppTools, IMainMcp
 
     private ToolResult Commit(IReadOnlyList<AppSetting> settings, SettingsDraft before, SettingsDraft after, bool confirmed)
     {
+        if (settings.Any(s => s.Key == "learn_preferences" && s.Read(before) != s.Read(after)))
+            return Refuse("invalid", "Only the user can change learning in Memory or say turn automatic learning on or off.");
         var effects = settings.Select(s => s.Confirm(before, after)).OfType<string>().ToList();
         var asks = settings.Where(s => s.AsksFirst && s.Confirm(before, after) != null).Select(s => s.Key).ToList();
         if (effects.Count > 0 && (!confirmed || asks.Any(key => !_asked.TryGetValue(key, out var at) || _vm.UserMessages != at + 1)))

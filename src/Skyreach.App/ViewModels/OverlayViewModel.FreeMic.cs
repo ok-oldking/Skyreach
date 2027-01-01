@@ -517,6 +517,7 @@ public sealed partial class OverlayViewModel
             ReturnAttachments(PromptAttachments);
             _steeredFrom = before.Before;
             _freeMicQuestion = before.FreeMic;
+            _humanWords = before.HumanWords;
             _droppedLast = true;
             var archived = History.Count > before.HistoryCount ? History[before.HistoryCount] : null;
             while (History.Count > before.HistoryCount) History.RemoveAt(History.Count - 1);

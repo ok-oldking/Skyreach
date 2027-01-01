@@ -94,5 +94,9 @@ public partial class SettingsWindow : Window
 
     /// <summary>The page in view.</summary>
     internal string Page => Pages[Math.Clamp(NavList.SelectedIndex, 0, Pages.Count - 1)];
-    public void ShowPage(string page) => NavList.SelectedIndex = Math.Max(0, Pages.ToList().IndexOf(page));
+    public void ShowPage(string page)
+    {
+        NavList.SelectedIndex = Math.Max(0, Pages.ToList().IndexOf(page));
+        if (page == "guide") GuideScroll.ScrollToHome();
+    }
 }

@@ -376,7 +376,6 @@ public sealed class AntigravityChatTests : IDisposable
         var again = await OpenedAsync();
         Assert.Equal(["S 跟 SR 那个图标", "好的。", "Next", "Next answer."], again.History!.Select(m => m.Text));
         Assert.Equal("SS 跟 S 二那个图标", again.History![0].OriginalText);
-        Assert.Equal(["S 跟 SR 那个图标", "Next"], again.Said);
     }
 
     [Fact]

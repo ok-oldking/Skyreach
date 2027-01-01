@@ -869,36 +869,23 @@ in `schedules.json` beside the folder. The file of a deleted task moves to `sche
 
 ### Instructions and memory
 
-Everything that Skyreach's own chat should always know about you is in one file, `AGENTS.md` in Skyreach's settings folder
-(`%APPDATA%\Skyreach\AGENTS.md` on Windows). Codex, Claude Code and Antigravity share it, so nothing is lost when you switch. Edit it under
-**Settings → Memory** or in any editor. It has two parts:
+Open **Settings → Memory** or click the daily card in main chat. Both open the same editor.
+Change the software name, set a main chat persona, add or edit preferences, or switch a line off without deleting it.
+Save to apply changes, discard to reload, or undo the newest saved edit. Reset name restores Skyreach.
+The persona applies only to main chat replies. The app name does not change project agents or file paths.
 
-- **My instructions** is yours. Skyreach never changes it.
-- **What Skyreach learned** holds short notes in four groups: preferences, projects and ways of working, names and terms, and recent work.
-  You can edit or delete any of them. Skyreach's daily review leaves the lines that you wrote alone.
-
-Skyreach adds a built-in guide for dictation, games and short answers. It follows the interface language and improves with updates, so it is
-not in the file. **Skyreach’s own guide** turns it off.
-
-Your edits, and what you undo, apply from your next message. A note that the chat makes itself is already part of that chat, and reaches the
-next one.
+You can also say or type “Rename this app to Luna”, “Set your role to a patient tutor”,
+“Add preference: use metric units” or “Replace preference use metric units with use US units”.
+These commands work with automatic learning off. Use the editor for ambiguous values or untranscribed recordings.
+Use **Show the file** to edit your own instructions in the settings folder’s `AGENTS.md` file.
 
 ### What Skyreach learns
 
-**Learn from your messages** is on by default. Notes come from two places, and both are saved without asking you:
-
-- **The chat.** Say “Remember that the website goes to Claude Code” or “Forget that”. The agent also notes a lasting wish or correction by itself.
-- **The daily review.** When Skyreach starts and no review was done that day, the agent of the main chat reads your new messages once in
-  the background, without tools, and updates the notes. Nothing runs later that day. It needs at least three new messages, and it uses a little of your
-  subscription. A wish that you stated needs one message, and anything the agent infers needs two. If a review fails, the next start tries again.
-
-Notes on recent work go away after 14 days, and all notes together stay under 4,000 characters. Skyreach refuses notes that look like a password or key.
-
-**What changed** on the same settings page lists the latest 30 changes with their source, and **Undo** takes back the latest one. A note that you
-delete or undo is not learned again.
-
-For the review, Skyreach keeps the text of your messages in `guide-messages.json` in its settings folder for up to 7 days, without
-pictures and recordings. Turning learning off deletes that file and stops using the notes, but keeps them in `AGENTS.md`.
+Once a day during a pause, local rules check new user input in the open conversation. No additional model call is made.
+For example, “I prefer short replies” can produce a suggestion. Review and accept or dismiss each change separately.
+Only recent work can update automatically, for example “I'm working on issue #42” and “I finished issue #42”.
+Editing a line protects it. Turning learning off leaves enabled preferences in effect.
+The settings folder stores preferences, history, suggestions and fingerprints for matching new input in the open chat.
 
 ### When you upgrade
 

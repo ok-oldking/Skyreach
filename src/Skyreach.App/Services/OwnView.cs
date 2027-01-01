@@ -41,7 +41,8 @@ internal static class OwnView
         using var png = new MemoryStream();
         bitmap.Save(png, PngBitmapEncoderOptions.Default);
 
-        var text = new StringBuilder(settings ? $"Skyreach's settings window, page {(window as SettingsWindow)?.Page}." : "Skyreach's overlay.")
+        var app = Core.Localization.ProductName.Current;
+        var text = new StringBuilder(settings ? $"{app}'s settings window, page {(window as SettingsWindow)?.Page}." : $"{app}'s overlay.")
             .Append($" {size.Width} x {size.Height} pixels, as the user has it open now. Open menus and tips are not in it.");
         if (!settings && window is OverlayWindow { ShowsOnlyThePet: true }) text.Append(" Only the pet is in view. The user can click it to open the full view.");
         if (covered.Count > 0) text.Append(" Grey areas cover secrets or account names. Do not ask for them.");

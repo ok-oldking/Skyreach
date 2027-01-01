@@ -212,53 +212,18 @@ public partial class CompanionOverlayTests
     private static Task<JsonElement> Remember(OverlayViewModel vm, object args, bool mayChange = true) => Ask(vm, AppTools.Remember, args, mayChange);
 
     [Fact]
-    public Task TheChatKeepsNotesThatTheNextChatGets() => Run(async (host, vm, _) =>
+    public Task PreferenceToolsCannotAuthorizeTheirOwnEditsOrEchoNotes() => Run(async (host, vm, _) =>
     {
-        var added = await Remember(vm, new { action = "add", scope = "global", section = "projects", text = "Run common release checks" });
-        Assert.Equal("applied", added.GetProperty("status").GetString());
-        // The open chat has it in its conversation. New instructions now would only cost it its cache.
-        Assert.DoesNotContain("common release checks", host.Chat.OpeningPrompt);
-        vm.NewChatCommand.Execute(null);
-        Assert.Contains("Run common release checks", host.Chat.OpeningPrompt);
-        Assert.Equal("invalid", (await Remember(vm, new { action = "add", scope = "global", section = "projects", text = " " })).GetProperty("status").GetString());
-        // A result of a task is not the user.
-        Assert.Equal("refused", (await Remember(vm, new { action = "add", scope = "global", section = "projects", text = "From a report" }, mayChange: false)).GetProperty("status").GetString());
-        await Remember(vm, new { action = "forget", note = "Run common release checks" });
-        Assert.Empty(host.Guide.Notes);
-        await Remember(vm, new { action = "undo" });
-        var listed = (await Ask(vm, AppTools.List, new { group = AppTools.ChatGroup })).GetProperty("user_guide");
-        Assert.Equal(host.Guide.Path, listed.GetProperty("file").GetString());
-        Assert.Equal("Run common release checks", listed.GetProperty("notes")[0].GetProperty("note").GetString());
-    });
-
-    [Fact]
-    public Task NoteOperationFeedbackDoesNotReturnStoredText() => Run(async (host, vm, _) =>
-    {
-        const string unrelated = "The greenhouse uses amber labels";
-        const string pending = "Orchard runs the lantern check";
-        const string original = "Use a blue heading";
-        const string replacement = "Use a green heading";
-        await Remember(vm, new { action = "add", scope = "global", section = "projects", text = unrelated });
-        var queued = await Remember(vm, new { action = "add", scope = "project", section = "projects", text = pending });
-        await Remember(vm, new { action = "add", scope = "global", section = "preferences", text = original });
-
-        Task<JsonElement> Replace(string note) => Remember(vm, new { action = "replace", scope = "global", section = "preferences", note, text = replacement });
-        var rejected = await Replace("Missing note");
-        var applied = await Replace(original);
-        Assert.Equal("queued", queued.GetProperty("status").GetString());
-        Assert.Equal("invalid", rejected.GetProperty("status").GetString());
-        Assert.Contains("no such note", rejected.GetProperty("message").GetString());
-        Assert.Equal("applied", applied.GetProperty("status").GetString());
-        foreach (var result in new[] { rejected, applied, queued })
+        host.Guide.HumanEdit("Add preference: Short answers");
+        foreach (var action in new[] { "add", "forget", "undo", "replace", "compact" })
         {
-            Assert.False(result.GetProperty("compact_when_needed").GetBoolean());
-            foreach (var text in new[] { unrelated, pending, original, replacement })
-                Assert.DoesNotContain(text, result.GetRawText());
+            var request = new { action, confirmed = true, scope = "global", section = "preferences", text = "other", note = "Short answers" };
+            var answer = await Remember(vm, request);
+            Assert.Equal("invalid", answer.Str("status"));
+            Assert.DoesNotContain("Short answers", answer.GetRawText());
+            Assert.Equal("refused", (await Remember(vm, request, mayChange: false)).Str("status"));
         }
-
-        var listed = (await Ask(vm, AppTools.List, new { group = AppTools.ChatGroup })).GetProperty("user_guide").GetProperty("notes");
-        Assert.Equal(new[] { unrelated, replacement }, listed.EnumerateArray().Select(n => n.GetProperty("note").GetString()).Order());
-        Assert.Equal(pending, Assert.Single(host.Guide.ProjectRules));
+        Assert.Equal("Short answers", Assert.Single(host.Guide.Notes).Text);
     });
 
     [Fact]
@@ -275,29 +240,33 @@ public partial class CompanionOverlayTests
     });
 
     [Fact]
-    public Task TheSettingsEditTheFileShowItsHistoryAndUndo() => Run(async (host, vm, _) =>
+    public Task PreferenceEditorKeepsUnsavedChangesAndRejectsConflicts() => Run((host, vm, _) =>
     {
         var settings = new SettingsViewModel(host);
         Assert.False(settings.SaveGuideCommand.CanExecute(null));
-        settings.GuideText += "\r\nCall me Captain.";
-        // What the chat notes meanwhile is kept, and does not throw away what is being written.
-        await Remember(vm, new { action = "add", scope = "global", section = "names", text = "LiveAI is now Skyreach" });
-        Assert.Contains("Captain", settings.GuideText);
+        settings.SoftwareName = "Captain";
+        host.Guide.HumanEdit("Add preference: green");
         settings.SaveGuideCommand.Execute(null);
-        Assert.Contains("Captain", host.Chat.OpeningPrompt);
-        Assert.Contains("LiveAI is now Skyreach", settings.GuideText);
+        Assert.Equal("Captain", settings.SoftwareName);
+        Assert.Equal("Skyreach", host.Guide.Profile.Name);
+        settings.DiscardGuideCommand.Execute(null);
+        Assert.Equal("green", Assert.Single(settings.ManualNotes).Text);
+        settings.MainPersona = "Storyteller";
+        settings.SaveGuideCommand.Execute(null);
+        Assert.Contains("Storyteller", host.Chat.OpeningPrompt);
+        Assert.DoesNotContain("Storyteller", host.Guide.Compose());
         Assert.False(settings.GuideEdited);
         Assert.Equal([true, false], settings.GuideChanges.Take(2).Select(c => c.CanUndo));
-        Assert.Contains("+ LiveAI is now Skyreach", settings.GuideChanges[1].Lines);
         settings.UndoGuideCommand.Execute(null);
-        Assert.DoesNotContain("Captain", settings.GuideText);
-        // An edit in another program reaches the agent with the next message, and closing the window saves what was written.
-        File.AppendAllText(host.Guide.Path, "\nFrom an editor\n");
-        host.PrepareMessage();
-        Assert.Contains("From an editor", host.Chat.OpeningPrompt);
-        settings.GuideText += "\nWritten last";
+        Assert.Empty(settings.MainPersona);
+        settings.MainPersona = "Unsaved";
         settings.Detach();
-        Assert.Contains("Written last", File.ReadAllText(host.Guide.Path));
+        Assert.Empty(host.Guide.Profile.Persona);
+        settings = new SettingsViewModel(host);
+        Assert.Equal("Unsaved", settings.MainPersona);
+        settings.DiscardGuideCommand.Execute(null);
+        settings.Detach();
+        return Task.CompletedTask;
     });
 
     /// <summary>Files of the right size are enough to count as installed. Direct audio keeps Skyreach from loading them.</summary>
