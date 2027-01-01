@@ -835,6 +835,23 @@ public class PhoneTests : IDisposable
     }
 
     [Fact]
+    public void UplinkTimingDistinguishesMissingPacketsFromAQueuedWorker()
+    {
+        var stats = new PhoneAudioStats("up");
+        const long ms = TimeSpan.TicksPerMillisecond;
+        stats.Arrived(100 * ms);
+        stats.Add(1, 0, [0xf8, 0xff, 0xfe], 100 * ms, dispatch: 2 * ms);
+        stats.Arrived(180 * ms);
+        stats.Add(1, 960, [0xf8, 0xff, 0xfe], 180 * ms, dispatch: 35 * ms);
+        Assert.Contains("max_gap_ms=80 ", stats.Summary);
+        Assert.Contains("max_dispatch_ms=35 ", stats.Summary);
+        Assert.Equal("callback_age_ms=2000 processed_packet_age_ms=2000", stats.Timing(2180 * ms));
+        stats.Report();
+        stats.Arrived(2190 * ms);
+        Assert.Equal("callback_age_ms=10 processed_packet_age_ms=2020", stats.Timing(2200 * ms));
+    }
+
+    [Fact]
     public void OpusStatsReadThePacketChannelsAndExcludePlaybackPauses()
     {
         var stats = new PhoneAudioStats("down");

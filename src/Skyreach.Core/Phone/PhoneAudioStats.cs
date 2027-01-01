@@ -12,6 +12,10 @@ internal sealed class PhoneAudioStats(string direction)
     private uint _source, _timestamp;
     private long _maxQueue;
     private double _jitter;
+    private long _lastCallback;
+
+    // The event worker may still be queued when the virtual mic times out.
+    public void Arrived(long time) => Volatile.Write(ref _lastCallback, time);
 
     public void Add(uint source, uint timestamp, ReadOnlySpan<byte> opus, long time,
         long dispatch = 0, int queuedMs = 0, bool first = false)
@@ -51,12 +55,23 @@ internal sealed class PhoneAudioStats(string direction)
         }
     }
 
-    public void Report()
+    internal string Timing(long now)
+    {
+        static long Age(long now, long time) => time == 0 ? -1 : Math.Max(0, now - time) / Ms;
+        lock (_gate)
+            return $"callback_age_ms={Age(now, Volatile.Read(ref _lastCallback))} processed_packet_age_ms={Age(now, _last)}";
+    }
+
+    public void Report(long? stoppedAt = null)
     {
         lock (_gate)
         {
-            if (_packets == 0 && _invalid == 0) return;
-            Log.Info(Summary);
+            if (_packets == 0 && _invalid == 0)
+            {
+                if (stoppedAt is long end) Log.Info($"Phone Opus {direction} {Timing(end)}");
+                return;
+            }
+            Log.Info(stoppedAt is long now ? $"{Summary} {Timing(now)}" : Summary);
             _bytes = _samples = _packets = _stereo = _invalid = _maxGap = _maxDispatch = _maxQueue = 0;
         }
     }

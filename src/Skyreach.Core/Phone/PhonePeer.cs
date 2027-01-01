@@ -56,7 +56,17 @@ internal sealed partial class PhonePeer : IPhonePeer
     public event Action<string?, string?>? CandidateFound;
     public event Action? Opened;
     public event Action<DecodedAudio>? Audio;
-    public event PhoneMicPacket? Uplink;
+    private event PhoneMicPacket? _uplink;
+    public event PhoneMicPacket? Uplink
+    {
+        add => _uplink += value;
+        remove
+        {
+            _uplink -= value;
+            // A stall may leave the connection open without another packet to trigger a report.
+            _incoming.Report(Stopwatch.GetElapsedTime(0).Ticks);
+        }
+    }
 
     // The phone talks as soon as the channel is open, but the one who listens comes a moment later, from the UI thread. Until then its first messages wait here.
     private const int MostWaiting = 256;
@@ -137,6 +147,7 @@ internal sealed partial class PhonePeer : IPhonePeer
             _track.OnBinaryReceivedSafe += (_, packet) =>
             {
                 var arrival = Stopwatch.GetElapsedTime(0).Ticks;
+                _incoming.Arrived(arrival);
                 var data = packet.Data.ToArray();
                 Post(() => Hear(data, arrival));
             };
@@ -208,7 +219,7 @@ internal sealed partial class PhonePeer : IPhonePeer
         if (Interlocked.Increment(ref _receivedAudio) == 1) Log.Info("Phone audio: first incoming Opus RTP packet");
         var timestamp = BinaryPrimitives.ReadUInt32BigEndian(data.AsSpan(4));
         _incoming.Add(packet.Source, timestamp, packet.Payload, arrival, Stopwatch.GetElapsedTime(0).Ticks - arrival);
-        if (Uplink is { } uplink)
+        if (_uplink is { } uplink)
         {
             uplink(packet.Source, timestamp, packet.Payload, arrival);
             return;
