@@ -215,7 +215,7 @@ public partial class CompanionOverlayTests
     public Task TheChatKeepsNotesThatTheNextChatGets() => Run(async (host, vm, _) =>
     {
         var added = await Remember(vm, new { action = "add", scope = "global", section = "projects", text = "Run common release checks" });
-        Assert.Equal("Run common release checks", added.GetProperty("notes")[0].GetProperty("note").GetString());
+        Assert.Equal("applied", added.GetProperty("status").GetString());
         // The open chat has it in its conversation. New instructions now would only cost it its cache.
         Assert.DoesNotContain("common release checks", host.Chat.OpeningPrompt);
         vm.NewChatCommand.Execute(null);
@@ -228,7 +228,37 @@ public partial class CompanionOverlayTests
         await Remember(vm, new { action = "undo" });
         var listed = (await Ask(vm, AppTools.List, new { group = AppTools.ChatGroup })).GetProperty("user_guide");
         Assert.Equal(host.Guide.Path, listed.GetProperty("file").GetString());
-        Assert.Equal(1, listed.GetProperty("notes").GetArrayLength());
+        Assert.Equal("Run common release checks", listed.GetProperty("notes")[0].GetProperty("note").GetString());
+    });
+
+    [Fact]
+    public Task NoteOperationFeedbackDoesNotReturnStoredText() => Run(async (host, vm, _) =>
+    {
+        const string unrelated = "The greenhouse uses amber labels";
+        const string pending = "Orchard runs the lantern check";
+        const string original = "Use a blue heading";
+        const string replacement = "Use a green heading";
+        await Remember(vm, new { action = "add", scope = "global", section = "projects", text = unrelated });
+        var queued = await Remember(vm, new { action = "add", scope = "project", section = "projects", text = pending });
+        await Remember(vm, new { action = "add", scope = "global", section = "preferences", text = original });
+
+        Task<JsonElement> Replace(string note) => Remember(vm, new { action = "replace", scope = "global", section = "preferences", note, text = replacement });
+        var rejected = await Replace("Missing note");
+        var applied = await Replace(original);
+        Assert.Equal("queued", queued.GetProperty("status").GetString());
+        Assert.Equal("invalid", rejected.GetProperty("status").GetString());
+        Assert.Contains("no such note", rejected.GetProperty("message").GetString());
+        Assert.Equal("applied", applied.GetProperty("status").GetString());
+        foreach (var result in new[] { rejected, applied, queued })
+        {
+            Assert.False(result.GetProperty("compact_when_needed").GetBoolean());
+            foreach (var text in new[] { unrelated, pending, original, replacement })
+                Assert.DoesNotContain(text, result.GetRawText());
+        }
+
+        var listed = (await Ask(vm, AppTools.List, new { group = AppTools.ChatGroup })).GetProperty("user_guide").GetProperty("notes");
+        Assert.Equal(new[] { unrelated, replacement }, listed.EnumerateArray().Select(n => n.GetProperty("note").GetString()).Order());
+        Assert.Equal(pending, Assert.Single(host.Guide.ProjectRules));
     });
 
     [Fact]

@@ -142,8 +142,10 @@ public static class AppTools
 
     /// <summary>The rules of <see cref="Remember"/>.</summary>
     internal const string NotesInstructions = """
-        The user's lasting instructions and your notes about them are in one AGENTS.md that all agents of this chat share. You have its text above, and
-        list_settings chat (group settings) names the file. Keep the notes up to date with remember, without being asked, as soon as the user's own words
+        The user's lasting instructions and your notes about them are in one AGENTS.md that all agents of this chat share. You have its text above.
+        Use list_settings chat (group settings) for the exact current shared notes and find_chats for pending project rules when you need them.
+        In note-operation feedback, give the outcome or reason for rejection. Quote saved note text only when the user asks to see it.
+        Keep the notes up to date with remember, without being asked, as soon as the user's own words
         show something lasting. Choose scope first. Global is for preferences, names, dictation corrections and workflows across projects.
         Never learn agent assignments. Skyreach selects automatically unless the user names one. Write in the user's usual language.
         A lasting build, test, deployment, coding or product rule for one project belongs in its AGENTS.md. For an explicit rule

@@ -186,7 +186,7 @@ internal sealed class AppControl : IAppTools
         var queued = action == "add" && args.Str("scope") == "project";
         Log.Info($"The chat changes its notes action={(problem == null ? action : "refused")}");
         return Answer(new { status = problem != null ? "invalid" : queued ? "queued" : "applied", message = problem,
-            compact_when_needed = guide.NearLimit, notes = Notes(), pending_project_rules = guide.ProjectRules }, error: problem != null);
+            compact_when_needed = guide.NearLimit }, error: problem != null);
     }
 
     private async Task<AgentModels?> ModelsAsync(string app, CancellationToken token)
