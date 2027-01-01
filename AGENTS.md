@@ -51,6 +51,12 @@ a tool outside it, such as ok-use, and only while Skyreach is stopped.
 # Running tests
 
 - While working, run only the tests that cover the change, with `--filter`.
+- Filter by class or method name, not by file name: most overlay test files are parts of `CompanionOverlayTests`. Check that the expected
+  tests ran, because a filter that matches nothing can still succeed.
+- After changing the tools or instructions of the main chat, run `ChatBaselineTests` before any full suite. It limits their size.
+- For layout changes to the overlay or settings, check offline renders in Chinese and English with `RequestedThemeVariant` set to dark, as in
+  the app. Start with portrait at 390×844 and 360 wide, then check desktop widths for clipping, overlap and unreachable actions. Extend
+  `DesktopLayoutTests` where it fits. Tests that support `SKYREACH_LOOK` save pictures to the existing folder that it names.
 - Before committing a shared or high-risk change, run `dotnet build Skyreach.slnx` and then `dotnet test Skyreach.slnx --no-build` once.
   The result holds until a file, the configuration or the merged result changes. Do not repeat it for a commit, a review or a report.
 - Use focused checks in an independent worktree. If a full regression is needed for the integrated result, request it once
@@ -78,7 +84,8 @@ Keep MirrorChyan and GitHub release checks and downloads disabled during routine
 - When a new fix task takes over a blocked merge, remove the original blocked card from the active list. Keep retry status and any further errors or attention requests on the new task, even if the merge still fails.
 - Defer merges while a task writes to master. Allow read-only tasks during merges and start the next master write task only after the merge finishes.
 - Use two lines for task cards like finished chat cards. Hide detailed instructions in collapsed cards. Keep usage rings, expansion and action buttons,
-  and omit the queue Combine button. Pending drafts show their full controls inline.
+  and omit the queue Combine button. Pending drafts show their assignment, countdown and send controls inline. Their request and acceptance
+  criteria are changed through the chat.
 - The microphone button switches between Free mic and hold-to-talk. It shows the icon of the mode with "Free mic" or "Hold {hotkey} to talk". Clicking the button never records. The audio menu has no Free mic switch.
 - Whenever a queued task is added, and whenever a task ends, review the existing queue for tasks to combine, reorder or run in parallel. After the user chooses parallel work, review the remaining tasks again. Do not limit parallel work to two tasks.
 - For local GPT-SoVITS, use the configured one-click package directory in place of GSV-TTS-Lite. Share reference audio across TTS settings that use it.
@@ -88,6 +95,8 @@ Keep MirrorChyan and GitHub release checks and downloads disabled during routine
 
 - Ordinary phone input for Skyreach needs no virtual audio driver. Offer the bundled VB-CABLE installer only on explicit request to share the phone microphone with other Windows apps. Never download a fallback or install automatically.
 - Pause TTS during recording, including Free Mic speech that starts mid-playback. Default to echo cancellation and noise suppression for all inputs, including PC and iPhone. Do not prompt users to enable Windows AEC.
+- When checking phone audio, tell apart the selected route, an open microphone, arriving audio and detected speech. Silent audio alone proves
+  neither capture nor a closed microphone. Report what was simulated and what was verified on a real device.
 
 - Discover the desktop automatically on the same Wi-Fi and pair by scanning its QR code. Text and audio travel directly between peers with end-to-end encryption. The server handles only the handshake and Apple subscription verification before server-assisted pairing. Local direct pairing requires no payment check.
 - Default to phone audio on connection when there is no saved choice. Full phone audio uses the phone microphone and streams desktop TTS to the phone, with local PC capture and playback disabled. Either device can switch the input and output together. Show the active choice clearly on both devices. Selecting the iPhone as a microphone alone leaves playback independent.
