@@ -1,9 +1,28 @@
 using Skyreach.Core.Chat;
+using Skyreach.Core.Voice;
 
 namespace Skyreach.Tests;
 
 public sealed class CodexReplyTests
 {
+    [Fact]
+    public void SpeaksLinkedReleasesAndPullsWhileProtectingInlineAndFencedCode()
+    {
+        const string markdown = """
+            - **Update** [OK-Script 3.0.39](https://github.com/demo/demo/releases/tag/v3.0.39) for [#2008](https://github.com/demo/demo/pull/2008).
+            - Keep `#1996 v3.0.39 12%` literal.
+
+            ```
+            #123 4.0.0 100%
+            ```
+            """;
+        var speech = Assert.IsType<string>(CodexReply.ForSpeech(markdown));
+        Assert.DoesNotContain("https", speech);
+        Assert.DoesNotContain("#123", speech);
+        Assert.Equal("Update OK Script three point zero point thirty-nine for number 2008. Keep #1996 v3.0.39 12% literal.",
+            string.Join(" ", SpeechText.CompletedSentences(speech, final: true).Sentences.Select(s => SpeechText.PrepareForTts(s, "en"))));
+    }
+
     [Fact]
     public void TrailingGuideLinkIsClickableAndOmittedFromLocalSpeech()
     {

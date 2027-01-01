@@ -10,6 +10,8 @@ using Avalonia.Themes.Fluent2;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Skyreach.App.Controls;
+using Skyreach.Core.Chat;
+using Skyreach.Core.Voice;
 
 namespace Skyreach.App.Tests;
 
@@ -136,6 +138,30 @@ public sealed class ChatTranscriptTests
         Assert.EndsWith("</html>", Slice("HTML"));
         Assert.Contains("<!--StartFragment-->" + Slice("Fragment") + "<!--EndFragment-->", payload);
         return Slice("Fragment");
+    }
+
+    [Fact]
+    public Task ReadingLinkedIssuesDoesNotChangeDisplayedOrCopiedText()
+    {
+        const string link = "https://github.com/demo/demo/issues/1996";
+        const string markdown = $"检查 **OK-Script 3.0.39** [#1996]({link}) 和 #2008，进度 12.5%。";
+        const string original = "检查 OK-Script 3.0.39 #1996 和 #2008，进度 12.5%。";
+        var speech = new List<string>();
+        var reply = new CodexReply((text, _) => speech.Add(SpeechText.PrepareForTts(text)));
+        var display = reply.Update(markdown, streaming: false);
+        reply.Finish();
+        Assert.NotEmpty(speech);
+        Assert.All(speech, text => Assert.Equal("检查 OK Script三点零点三九，一九九六号和二零零八号，进度百分之十二点五。", text));
+        Assert.Equal(original, display.Text);
+        Assert.Contains($"href=\"{link}\"", display.Html);
+        return Run(display.Html, async (w, chat, _) =>
+        {
+            chat.Focus();
+            Shortcut(w, PhysicalKey.A);
+            Shortcut(w, PhysicalKey.C);
+            Assert.Equal("Prompt\r\n\r\n" + original, await w.Clipboard!.TryGetTextAsync());
+            Assert.Contains("OK-Script 3.0.39", await Fragment(w));
+        }, codex: true);
     }
 
     [Fact]

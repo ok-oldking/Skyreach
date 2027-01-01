@@ -100,14 +100,32 @@ public class CodexReadAloudTests
             Servers.Add(server);
             return connect == null ? Task.FromResult<ICodexAppServer>(server) : Task.FromException<ICodexAppServer>(connect);
         }, () => Calls[^1], Output);
-        public Task<string?> ReadAsync(CancellationToken cancel = default) =>
+        public Task<string?> ReadAsync(CancellationToken cancel = default, string reply = Reply) =>
             Task.Run(() =>
             {
                 var lines = Channel.CreateUnbounded<string>();
-                foreach (var passage in CodexReadAloud.Passages(Reply)) lines.Writer.TryWrite(passage);
+                foreach (var passage in CodexReadAloud.Passages(reply)) lines.Writer.TryWrite(passage);
                 lines.Writer.Complete();
                 return Reader.ReadLines(lines.Reader, () => Started++, Progress, cancel);
             }).WaitAsync(Limit);
+    }
+
+    [Fact]
+    public async Task SpeechScriptUsesEachSentencesLanguage()
+    {
+        const string text = "修复 OK-WW #1996 和 #2008，OK-Script 3.0.39 占 12.5%。 " +
+            "Fix OK-WW #1996 and #2008 in OK-Script v3.0.39 at 12.5%.";
+        const string spoken = "修复 OK WW 一九九六号 和 二零零八号，OK Script 三点零点三九 占 百分之十二点五。 " +
+            "Fix OK WW number 1996 and number 2008 in OK Script three point zero point thirty-nine at twelve point five percent.";
+        var setup = new Setup((server, call, _) =>
+        {
+            call.Play(0.5f);
+            server.Notify("thread/realtime/transcript/done", new { threadId = "voice", role = "assistant", text = spoken });
+        });
+        Assert.Null(await setup.ReadAsync(reply: text));
+        var request = Assert.Single(setup.Servers).Calls.Single(c => c.Method == "thread/realtime/appendText").Data;
+        Assert.Contains($"<script>\n{spoken}\n</script>", request.GetProperty("text").GetString());
+        Assert.All(setup.Heard, sample => Assert.Equal(text, sample.Text));
     }
 
     [Fact]
