@@ -3,6 +3,16 @@
 The in-app updater shows the sections below for every version newer than the one installed, so each
 release needs a `## vX.Y.Z` heading here before it is tagged.
 
+## v0.8.0
+
+- Edit and reorder queued tasks, pause a project's queue or run independent tasks in parallel. Follow each task's latest steps and see which tests failed when Skyreach checks a merge into your local main branch.
+- Review drafts in **Needs you** and choose the agent and account on the card. Compact task cards show the project first and leave more room for running tasks and chat on narrow screens.
+- In **Settings → Memory**, change the app name and main chat persona, review suggested preferences and turn individual preferences off. Manual edits stay protected during automatic reviews.
+- Use multiple Claude Code accounts or choose DeepSeek Harness for chats and project tasks. Skyreach checks account quotas when tasks start and can resume work after temporary provider errors. Main chat can connect to MCP servers you approve.
+- Voice messages can show recognition corrections while keeping the original transcript in chat history. Free mic uses the first transcription for the message bubble.
+- Click the microphone button to switch between Free mic and hold-to-talk. Choose recording and playback devices independently or switch both to a paired phone. Voice previews play through the selected output.
+- Improved echo filtering helps keep speaker playback from interrupting replies on PC and iPhone inputs. Phone input works directly in Skyreach. The bundled VB-CABLE installer is available for sharing the phone microphone with other Windows apps.
+
 ## v0.7.0
 
 - Direct Windows recordings and free mic now clean up speech with local echo cancellation and noise suppression against live speaker playback, replacing the Windows Voice Clarity prompts. Free mic waits if your selected microphone is disconnected at startup, and pauses reading aloud as soon as you start speaking.
