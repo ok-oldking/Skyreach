@@ -67,7 +67,7 @@ public sealed partial class AgentTasks
         Log.Info($"Task {id} leaves the queue and runs in a worktree of its own");
         if (draft)
         {
-            Sending?.Invoke(task.Label);
+            Sending?.Invoke(task.Id, task.Label);
             _ = RunAsync(task, stop => DeliverAsync(task, stop));
         }
         Changed?.Invoke();

@@ -21,7 +21,7 @@ public sealed partial class OverlayViewModel
     private static readonly TimeSpan OwnSpeechMemory = TimeSpan.FromSeconds(15);
     internal TimeSpan FreeMicIdleLimit = TimeSpan.FromMinutes(10);
 
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(FreeMicTip), nameof(FreeMicSelected), nameof(SpeakFreely), nameof(ComposerHint), nameof(ShowFreeMicStatus), nameof(ShowFreeMicRow), nameof(ShowStatus))] private bool _freeMicOn;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(FreeMicTip), nameof(FreeMicSelected), nameof(SpeakFreely), nameof(ComposerHint), nameof(ShowFreeMicStatus), nameof(ShowStatus), nameof(FreeMicLive))] private bool _freeMicOn;
     partial void OnFreeMicOnChanged(bool value)
     {
         _host.Platform.Hotkeys.SetTalkBlocked(value);
@@ -30,10 +30,9 @@ public sealed partial class OverlayViewModel
     }
 
 
-    public bool ShowFreeMicStatus => FreeMicOn && !IsDictating;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(FreeMicTip), nameof(MicTip))] private string _freeMicStatus = "";
     /// <summary>Free mic is on, but does not listen at the moment.</summary>
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(SpeakFreely), nameof(ComposerHint))] private bool _freeMicWaiting;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(SpeakFreely), nameof(ComposerHint), nameof(FreeMicLive), nameof(SmallMicWaits))] private bool _freeMicWaiting;
     /// <summary>The user can talk without holding a key.</summary>
     public bool SpeakFreely => FreeMicOn && !FreeMicWaiting;
     /// <summary>What free mic does right now, or how to start it.</summary>
@@ -69,7 +68,7 @@ public sealed partial class OverlayViewModel
     // Read on the free mic's worker thread.
     private volatile Spoken? _ownSpeech;
     // Codex must have received a message before the next one may interrupt it, or it would be lost.
-    private bool _awaitingSend;
+    private bool AwaitingSend { get; set { field = value; RefreshSending(); } }
     // Codex decided that the current message was not meant for it.
     private bool _ignored;
 
@@ -148,6 +147,7 @@ public sealed partial class OverlayViewModel
         if (!first) return;
         ShowError(T("The microphone was disconnected. Free mic continues when {0} is back.", device), 8_000);
         _freeMicMissingNotice = Status;
+        OnPropertyChanged(nameof(FreeMicNotice));
     }
 
     /// <summary>Take back only the message about the microphone. Another error that came later stays.</summary>
@@ -220,7 +220,7 @@ public sealed partial class OverlayViewModel
         {
             StopFreeMic();
             RememberFreeMic(false);
-            AnnounceProactive(T("Free mic is off"));
+            AnnounceMicMode(T("Free mic is off"));
             return;
         }
         if (MissingSpeechModel)
@@ -232,7 +232,13 @@ public sealed partial class OverlayViewModel
         _freeMicStarting = false;
         RememberFreeMic(true);
         StartFreeMic();
-        AnnounceProactive(T("Free mic is on. {0} turns it off.", Settings.HotkeyFreeMic.Length > 0 ? Settings.HotkeyFreeMic : T("The microphone button")));
+        AnnounceMicMode(T("Free mic is on. {0} turns it off.", Settings.HotkeyFreeMic.Length > 0 ? Settings.HotkeyFreeMic : T("The microphone button")));
+    }
+
+    private void AnnounceMicMode(string message)
+    {
+        _micModeNote = message;
+        AnnounceProactive(message);
     }
 
     private void StartFreeMic()
@@ -347,7 +353,9 @@ public sealed partial class OverlayViewModel
     {
         FreeMicWaiting = FreeMicOn && (_freeOptions == null || _freeMicMissing != null);
         FreeMicStatus = FreeMicStatusText();
+        OnPropertyChanged(nameof(FreeMicNotice));
         RefreshScene();
+        RefreshSending();
     }
 
     private string FreeMicStatusText() => !FreeMicOn ? ""
@@ -393,8 +401,12 @@ public sealed partial class OverlayViewModel
         if (id == _hearingId) FreeMicHearing = false;
         ShowFreeMicState();
         if (reason.Length == 0) return;
-        var shown = FreeMicStatus = T("Free mic · ignored: {0}", T(reason));
-        DispatcherTimer.RunOnce(() => { if (FreeMicStatus == shown) ShowFreeMicState(); }, TimeSpan.FromSeconds(4));
+        var shown = FreeMicStatus = MicNote = T("Free mic · ignored: {0}", T(reason));
+        DispatcherTimer.RunOnce(() =>
+        {
+            if (MicNote == shown) MicNote = "";
+            if (FreeMicStatus == shown) ShowFreeMicState();
+        }, TimeSpan.FromSeconds(4));
     }
 
     internal void OnUtteranceAccepted(Utterance said)
@@ -424,6 +436,7 @@ public sealed partial class OverlayViewModel
         }
         turn.Said = said;
         turn.Submitted = DateTimeOffset.Now;
+        RefreshSending();
         _lastFreeTurn = DateTime.UtcNow;
         if (_freeTurns.Count(t => t.Said != null) > MostWaitingTurns)
         {
@@ -476,7 +489,7 @@ public sealed partial class OverlayViewModel
                     continue;
                 }
                 // This runs again when the earlier message or hold-to-talk is done.
-                if (FollowUp != null || _stopping || _awaitingSend || IsDictating || _afterReply.Count > 0) return;
+                if (FollowUp != null || _stopping || AwaitingSend || IsDictating || _afterReply.Count > 0) return;
                 _freeTurns.Remove(turn);
                 if (turn.Session == Session?.Id) await SendKeepingDraftAsync(said.Text, said.OggOpus, freeMic: true, turn.Heard, SnapshotNote(turn.Snapshots), said.Transcript, turn.Submitted);
             }

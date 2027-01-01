@@ -19,10 +19,7 @@ public sealed partial class OverlayViewModel
     private void WireAgentTasks()
     {
         static void Post(Action action) => Dispatcher.UIThread.Post(action);
-        _host.Agents.Sending += title => Post(() =>
-        {
-            if (!_stopping && !_ignored && IsReplyPending) ReplyActivity = T("Sending a task to {0}…", Shorten(title));
-        });
+        _host.Agents.Sending += (id, title) => Post(() => OnTaskSending(id, title));
         // With a chat, DeliverReport reveals the prompt once it can speak without interrupting.
         _host.Agents.NeedsUser += (_, _) => Post(() => { if (Session == null) OnTaskNeedsUser(); });
         _host.Agents.TaskNotice += notice => Post(() => OnTaskNotice(notice));

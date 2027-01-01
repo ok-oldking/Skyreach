@@ -963,15 +963,6 @@
     <Style Selector="ToggleButton#PinButton:checked PathIcon">
       <Setter Property="RenderTransform" Value="none" />
     </Style>
-    <Style Selector="Border.freeMic.hearing PathIcon">
-      <Style.Animations>
-        <Animation Duration="0:0:0.9" IterationCount="INFINITE">
-          <KeyFrame Cue="0%"><Setter Property="Opacity" Value="1" /></KeyFrame>
-          <KeyFrame Cue="50%"><Setter Property="Opacity" Value="0.45" /></KeyFrame>
-          <KeyFrame Cue="100%"><Setter Property="Opacity" Value="1" /></KeyFrame>
-        </Animation>
-      </Style.Animations>
-    </Style>
     <Style Selector="Border.pulse">
       <Style.Animations>
         <Animation Duration="0:0:1.2" IterationCount="INFINITE">
@@ -1011,7 +1002,7 @@
         <Grid x:Name="Header" Grid.Row="0" Height="34" Background="Transparent"
               IsVisible="{Binding IsExpanded}" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
             <Ellipse Classes="connection" Classes.connected="{Binding IsConnected}" Width="8" Height="8" Margin="4,0,0,0"
-                     ToolTip.Tip="{Binding ConnectionStatus}" />
+                     ToolTip.Tip="{Binding ConnectionStatus}" AutomationProperties.Name="{Binding ConnectionLabel}" />
             <!-- The conversation goes on when the agent changes, so there is nothing else to choose here. -->
             <Button Grid.Column="1" x:Name="AgentButton" Classes="chip" IsEnabled="{Binding CanNavigate}"
                     HorizontalAlignment="Left" HorizontalContentAlignment="Stretch" Padding="10,0"
@@ -1051,17 +1042,17 @@
         </Grid>
         <!-- Small view: a few subtitle rows of the reply, following the voice. -->
         <StackPanel x:Name="SmallView" Grid.Row="2" Spacing="6" IsVisible="{Binding IsSmallView}">
-          <!-- What free mic does, as a label above the words that it is about. -->
-          <Border x:Name="SmallFreeMic" Classes="freeMic" Classes.hearing="{Binding FreeMicHearing}" Classes.waiting="{Binding FreeMicWaiting}" IsVisible="{Binding ShowFreeMicStatus}">
+          <!-- Free mic, or that it records, as a label above the words that it is about. Why it waits is below them. -->
+          <Border x:Name="SmallFreeMic" Classes="freeMic" Classes.hearing="{Binding FreeMicHearing}" Classes.waiting="{Binding SmallMicWaits}" IsVisible="{Binding ShowFreeMicStatus}">
             <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="6">
-              <PathIcon Data="{StaticResource IconFreeMic}" Width="13" Height="13" VerticalAlignment="Center" />
-              <TextBlock Grid.Column="1" Text="{Binding FreeMicStatus}" FontSize="13" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+              <c:FreeMicGlyph Live="{Binding FreeMicLive}" ReducedMotion="{Binding ReducedMotion}" Width="20" Height="16" VerticalAlignment="Center" />
+              <TextBlock x:Name="SmallMicText" Grid.Column="1" Text="{Binding SmallMicLabel}" AutomationProperties.LiveSetting="Polite" FontSize="13" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
               <c:RecordingMeter Grid.Column="2" />
               <PathIcon Grid.Column="3" x:Name="SmallMore" Data="{StaticResource IconChevronDown}" Width="9" Height="9" Margin="6,0,0,0" RenderTransform="rotate(180deg)" VerticalAlignment="Center" />
             </Grid>
           </Border>
           <TextBlock FontSize="{x:Static vm:OverlayViewModel.SubtitleFontSize}" FontWeight="SemiBold" Text="{l:Tr 'Ask about what is on your screen'}"
-                     IsVisible="{Binding !HasConversation}" />
+                     IsVisible="{Binding ShowSmallHint}" />
           <TextBlock Text="{Binding SubtitlePrompt}" Foreground="{StaticResource MutedTextBrush}"
                      FontSize="{x:Static vm:OverlayViewModel.SubtitleFontSize}" LineHeight="{x:Static vm:OverlayViewModel.SubtitleLineHeight}"
                      TextTrimming="CharacterEllipsis" MaxLines="2" TextWrapping="Wrap">
@@ -1098,7 +1089,7 @@
             <Grid ColumnDefinitions="*,*" ColumnSpacing="8" IsVisible="{Binding PcAudio}">
               <StackPanel Grid.Column="0" Spacing="5" IsVisible="{Binding SpeakFreely}">
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="7" Height="22">
-                  <PathIcon Data="{StaticResource IconFreeMic}" Width="16" Height="16" Foreground="{StaticResource AccentBrush}" />
+                  <c:FreeMicGlyph Live="{Binding FreeMicLive}" ReducedMotion="{Binding ReducedMotion}" Width="22.5" Height="18" Foreground="{StaticResource AccentBrush}" />
                   <TextBlock Text="{l:Tr 'Just speak'}" VerticalAlignment="Center" />
                 </StackPanel>
                 <TextBlock Classes="caption" Text="{l:Tr 'Pause for a moment to send'}" TextWrapping="Wrap" TextAlignment="Center" />
@@ -1263,6 +1254,14 @@
                       </DataTemplate>
                     </ItemsControl.ItemTemplate>
                   </ItemsControl>
+                  <!-- What the reply does, at the end of it. -->
+                  <Grid x:Name="ReplyProgress" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8" Margin="4,0,0,2"
+                        IsVisible="{Binding !!ConversationActivity.Length}">
+                    <Border Classes="pulse" Width="8" Height="8" CornerRadius="4" Background="{StaticResource AccentBrush}" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="1" Text="{Binding ConversationActivity}" AutomationProperties.LiveSetting="Polite" Classes="caption" TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                    <Button x:Name="StopBackgroundInChat" Grid.Column="2" Classes="chip" Content="{l:Tr 'Stop'}" ToolTip.Tip="{l:Tr 'Stop the work in the background'}"
+                            Command="{Binding StopBackgroundCommand}" IsVisible="{Binding ShowsBackground}" VerticalAlignment="Center" />
+                  </Grid>
                 </c:ChatTranscript>
               </ScrollViewer>
             </Panel>
@@ -1330,11 +1329,9 @@
             <TextBlock Grid.Column="1" Text="{Binding WatchStatus}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
             <Button Grid.Column="2" Classes="chip" Content="{l:Tr 'Turn off'}" Command="{Binding TurnOffWatchingCommand}" />
           </Grid>
-          <!-- The small view shows it above its words. -->
-          <Grid x:Name="FreeMicRow" ColumnDefinitions="Auto,*" ColumnSpacing="6" MinHeight="20" IsVisible="{Binding ShowFreeMicRow}">
-            <Ellipse Width="8" Height="8" Fill="{StaticResource AccentBrush}" VerticalAlignment="Center" />
-            <TextBlock Grid.Column="1" Text="{Binding FreeMicStatus}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-          </Grid>
+          <!-- Only while free mic cannot listen. The mic button shows all the rest. -->
+          <TextBlock x:Name="FreeMicProblem" Classes="status" Text="{Binding FreeMicNotice}" Foreground="{StaticResource WarningBrush}" AutomationProperties.LiveSetting="Polite"
+                     TextWrapping="Wrap" IsVisible="{Binding !!FreeMicNotice.Length}" />
           <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding WatchAlert, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
             <SelectableTextBlock Text="{Binding WatchAlert}" Foreground="{StaticResource AccentBrush}" TextWrapping="Wrap" />
             <Button Grid.Column="1" Classes="icon" Command="{Binding DismissAlertCommand}" ToolTip.Tip="{l:Tr 'Dismiss alert'}">
@@ -1363,15 +1360,20 @@
             </StackPanel>
           </Button>
           <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8" Margin="0,3"
-                IsVisible="{Binding Activity, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                x:Name="ActivityRow" IsVisible="{Binding !!RowActivity.Length}">
             <Border Classes="pulse" Width="8" Height="8" CornerRadius="4" Background="{StaticResource AccentBrush}" VerticalAlignment="Center" />
-            <TextBlock Grid.Column="1" Text="{Binding Activity}" Classes="caption" TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+            <TextBlock Grid.Column="1" Text="{Binding RowActivity}" Classes="caption" TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
             <Button x:Name="StopBackgroundButton" Grid.Column="2" Classes="chip" Content="{l:Tr 'Stop'}" ToolTip.Tip="{l:Tr 'Stop the work in the background'}"
                     Command="{Binding StopBackgroundCommand}" IsVisible="{Binding ShowsBackground}" VerticalAlignment="Center" />
           </Grid>
-          <TextBlock Classes="status" Classes.error="{Binding StatusIsError}" Text="{Binding Status}" ToolTip.Tip="{Binding StatusDetails}"
-                     TextTrimming="CharacterEllipsis" MaxLines="2" TextWrapping="Wrap"
-                     IsVisible="{Binding ShowStatus}" />
+          <Grid x:Name="StatusRow" ColumnDefinitions="*,Auto" ColumnSpacing="4" IsVisible="{Binding ShowStatus}">
+            <TextBlock Classes="status" Classes.error="{Binding StatusIsError}" Text="{Binding StatusText}" ToolTip.Tip="{Binding StatusDetails}" AutomationProperties.LiveSetting="Polite"
+                       TextTrimming="CharacterEllipsis" MaxLines="2" TextWrapping="Wrap" VerticalAlignment="Center" />
+            <Button x:Name="DismissStatusButton" Grid.Column="1" Classes="icon" Width="22" Height="22" VerticalAlignment="Top" Command="{Binding DismissStatusCommand}"
+                    IsVisible="{Binding StatusIsError}" ToolTip.Tip="{l:Tr 'Dismiss alert'}" AutomationProperties.Name="{l:Tr 'Dismiss alert'}">
+              <PathIcon Data="{StaticResource IconClose}" Width="10" Height="10" />
+            </Button>
+          </Grid>
         </StackPanel>
         </ScrollViewer>
 
@@ -1424,7 +1426,7 @@
                 <Panel>
                   <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6" IsVisible="{Binding !IsTakingSpeech}">
                     <c:AudioIcon x:Name="HoldIcon" IsVisible="{Binding !StopVisible}" Kind="Microphone" Width="18" Height="18" VerticalAlignment="Center" />
-                    <PathIcon x:Name="FreeMicIcon" IsVisible="{Binding StopVisible}" Data="{StaticResource IconFreeMic}" Width="15" Height="15" VerticalAlignment="Center" />
+                    <c:FreeMicGlyph x:Name="FreeMicIcon" IsVisible="{Binding StopVisible}" Live="{Binding FreeMicLive}" ReducedMotion="{Binding ReducedMotion}" Width="22.5" Height="18" VerticalAlignment="Center" />
                     <!-- The name of a long shortcut gets smaller, so that all of it can be read. -->
                     <Viewbox Grid.Column="1" StretchDirection="DownOnly" MaxWidth="210" VerticalAlignment="Center">
                       <TextBlock x:Name="MicModeText" Text="{Binding MicLabel}" FontSize="13" />
@@ -1463,7 +1465,10 @@
                   </Panel>
                 </ToggleButton>
                 <Button x:Name="SendButton" Classes="primary" Width="30" Height="30" CornerRadius="15" Command="{Binding SendCommand}" ToolTip.Tip="{Binding SendTip}" AutomationProperties.Name="{Binding SendTip}" IsDefault="False">
-                  <PathIcon Data="{StaticResource IconSend}" Width="15" Height="15" />
+                  <Panel>
+                    <PathIcon Data="{StaticResource IconSend}" Width="15" Height="15" />
+                    <c:SendRing x:Name="SendProgress" Live="{Binding IsSending}" ReducedMotion="{Binding ReducedMotion}" Width="26" Height="26" IsHitTestVisible="False" />
+                  </Panel>
                 </Button>
               </StackPanel>
             </Grid>
@@ -1480,6 +1485,8 @@
             </Grid>
             <TextBlock Text="{Binding Status}" FontSize="12" LineHeight="16" Foreground="{StaticResource MutedTextBrush}" TextTrimming="CharacterEllipsis"
                        IsVisible="{Binding ShowRecordingNote}" />
+            <TextBlock x:Name="MicNoteText" Text="{Binding MicNote}" FontSize="12" LineHeight="16" Foreground="{StaticResource MutedTextBrush}" TextTrimming="CharacterEllipsis"
+                       IsVisible="{Binding ShowMicNote}" />
           </Panel>
         </Border>
         </Panel>

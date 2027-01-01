@@ -320,7 +320,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
     }
 
     /// <summary>What the task that is being sent is about.</summary>
-    public event Action<string>? Sending;
+    public event Action<string, string>? Sending;
     /// <summary>A task may be waiting for the user: what it is about and what to do.</summary>
     public event Action<string, string>? NeedsUser;
     /// <summary>See <see cref="NextReport"/>.</summary>

@@ -355,7 +355,7 @@ public partial class CompanionOverlayTests
         vm.SetFreeMic(true);
         peer.Feed(new float[320]);
         await Until(() => phone.State == "listening");
-        Assert.Equal(("Free mic", true), (vm.MicLabel, vm.MicTip.StartsWith("Free mic · listening\n")));
+        Assert.Equal(("Free mic", true, true), (vm.MicLabel, vm.FreeMicLive, vm.MicTip.StartsWith("Click to switch to hold to talk")));
         Assert.False(vm.IsTakingSpeech);
         peer.Feed(Enumerable.Range(0, 16000).Select(i => 0.25f * MathF.Sin(i * 0.15f)).ToArray());
         await Until(() => vm.IsTakingSpeech);

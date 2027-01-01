@@ -71,6 +71,8 @@ such as an attachment inside a mail program, or when an app copied something in 
 - Click a picture to open the viewer. Use the arrows or the side buttons on your mouse to browse pictures in the same conversation, task or document. Opening another picture reuses the window.
 - Click a pasted text above the box to edit it as normal text. Click a file to see it in its folder.
 - Words you speak take along what you pasted, with the talk key and with free mic. Text you typed stays in the box when free mic sends.
+- A ring around the send button turns while a message is on its way. Then the conversation shows what the reply does, and each task has its
+  own card. Above the message box there are only errors, which you can close, a missing connection and short news that goes away by itself.
 - If a message could not be sent, its attachments return to the box. The same happens when the agent ignores what free mic heard.
 - Copied pictures and very long texts are kept in the `pasted` folder beside your settings, and deleted after 30 days.
 
@@ -253,7 +255,7 @@ Just speak: there is no key to hold. Each time you pause for about two seconds, 
 After more than 5 seconds of speech the pause may be longer, up to 3 seconds after 25 seconds. Messages take along
 [what you pasted](#paste-pictures-files-and-text), but no picture of the screen; see [Automatic screenshots](#automatic-screenshots). Free mic is on by
 default. Press **Right Ctrl**, or click the **microphone button** next to the message box, to turn it off or on.
-The button shows the current mode: a sound wave with **Free mic**, or a microphone with **Hold Right Alt to talk** and the talk
+The button shows the current mode: a microphone with sound waves on both sides with **Free mic**, or a plain microphone with **Hold Right Alt to talk** and the talk
 key that you chose. A click only switches between the two. The button never records, also when you hold it. During a
 recording with the talk key a click changes nothing. If a click cannot change the mode, Skyreach says why, and you can click again.
 While an iPhone is your microphone but is not connected, the button says **iPhone not connected**. Its icon still shows the mode, a click
@@ -320,12 +322,13 @@ and its own words.
 While you speak, with free mic or the talk key, the overlay shows a waveform of your voice and the length of this recording. It
 starts from 00:00 for each one and does not count the time in which free mic only listens.
 
-The button is blue in free mic mode and shows the waveform while it hears you. Its tooltip tells what free mic does, for
-example that it waits. Skyreach closes the microphone while the
+The button is blue in free mic mode and shows the waveform while it hears you. The sound waves of its icon pulse slowly while free mic
+can hear you. They are faint and still while it cannot, and they do not move when animations are turned off in Windows. The small view only
+says **Free mic**, or **Recording** while you speak. The tooltip of the button tells why free mic waits. Skyreach closes the microphone while the
 overlay is hidden or minimized, and after ten minutes without speech, mouse, keyboard or controller input. It opens
 again when you are back. The overlay does not hide by itself while free mic listens. The talk keys keep working.
 If the microphone is disconnected while free mic is on, free mic waits for that same microphone and continues by itself
-within seconds after it is back. The tooltip of the button and the status name the microphone. Skyreach does not switch to another one meanwhile.
+within seconds after it is back. The tooltip of the button and a message above the message box name the microphone. Skyreach does not switch to another one meanwhile.
 Turn free mic off to stop waiting, or choose another microphone in **Settings → Recording**. A sentence that the disconnection cut off is not sent.
 After three minutes of speech without such a pause, Skyreach stops and keeps the recording as a draft for you to check.
 

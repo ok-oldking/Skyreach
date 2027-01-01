@@ -252,6 +252,9 @@ public sealed partial class OverlayViewModel
         // What has not started yet is no work, and what this conversation does itself is counted with it.
         _log.Tasks(ChatKey, tasks.Where(t => !t.Here && t.Stage != AgentTaskStage.WaitsForReset && !(t.NeverSent && t.Ended == null)).ToList(), now);
         ShowTaskList(tasks, now);
+        if (_taskOnItsWay.Length == 0) return;
+        _taskOnItsWay = "";
+        RefreshSending();
     }
 
     private string _workVersion = "";
@@ -485,6 +488,8 @@ public sealed partial class OverlayViewModel
             TaskTab.Queue => task.Blocked.Length > 0 ? task.Blocked : state,
             TaskTab.NeedsYou when quotaBlock => state + " · " + blocked,
             TaskTab.NeedsYou => state,
+            // Nothing else tells that it is on its way.
+            TaskTab.Running when task.Stage == AgentTaskStage.Sending => state,
             TaskTab.Completed when task.Stage == AgentTaskStage.Unfinished => T("Something is still open"),
             _ => ""
         };

@@ -22,7 +22,7 @@ public sealed partial class OverlayViewModel
 
     /// <summary>A message, a reply or a recording is under way, and would be lost with the chat it belongs to.</summary>
     private bool ChatIsBusy => (IsReplyPending || _afterReply.Count > 0) && _quotaResend == null
-        || _stopping || _awaitingSend || FollowUp != null || _freeTurns.Count > 0
+        || _stopping || AwaitingSend || FollowUp != null || _freeTurns.Count > 0
         || _sendingReport != null || HasRecording || IsDictating || _moving;
 
     /// <summary>Another agent runs the main chat. The old chat was closed before.</summary>

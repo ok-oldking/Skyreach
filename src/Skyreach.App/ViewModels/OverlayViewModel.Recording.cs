@@ -33,9 +33,7 @@ public sealed partial class OverlayViewModel
     private bool NotesRecording => IsExpanded && Status.Length > 0 && Status == _recordingNote;
     private string? _recordingNote;
     public bool ShowRecordingNote => NotesRecording && !IsDictating;
-    public bool ShowRecordingRow => DictatesBesideDraft || ShowRecordingNote;
-    /// <summary>Free mic has its own status row in the full view.</summary>
-    public bool ShowFreeMicRow => FreeMicOn && !IsSmallView;
+    public bool ShowRecordingRow => DictatesBesideDraft || ShowRecordingNote || ShowMicNote;
     /// <summary>The length of this recording, as minutes and seconds.</summary>
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ElapsedTime))] private string _recordingTime = "00:00";
     public string ElapsedTime => RecordingTime.StartsWith('0') ? RecordingTime[1..] : RecordingTime;

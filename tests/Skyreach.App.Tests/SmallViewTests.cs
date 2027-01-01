@@ -170,12 +170,12 @@ public partial class CompanionOverlayTests
             Assert.True(label.IsEffectivelyVisible && label.Classes.Contains("hearing"));
             Assert.InRange(In(words).Y - In(label).Bottom, 4, 10);
             Assert.Equal(In(label).X, In(words).X, 1.0);
-            int Shown() => window.GetVisualDescendants().OfType<TextBlock>().Count(t => t.Text == vm.FreeMicStatus && t.IsEffectivelyVisible);
-            Assert.Equal(1, Shown());
+            int Shown(string text) => window.GetVisualDescendants().OfType<TextBlock>().Count(t => t.Text == text && t.IsEffectivelyVisible);
+            Assert.Equal((1, 0), (Shown("Recording"), Shown(vm.FreeMicStatus)));
             vm.IsExpanded = true;
             await Drawn();
             Assert.False(label.IsEffectivelyVisible);
-            Assert.Equal(1, Shown());
+            Assert.Equal((1, 0), (Shown("Recording"), Shown(vm.FreeMicStatus)));
         }
         finally { vm.IsReplyPending = false; window.Close(); }
     });

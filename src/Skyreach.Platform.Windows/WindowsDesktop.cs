@@ -33,6 +33,9 @@ public sealed partial class WindowsDesktop : IDesktopIntegration
 
     public nint RememberedWindow => _rememberedWindow;
 
+    private const uint GetClientAreaAnimation = 0x1042;
+    public bool ReducedMotion => Native.SystemParametersInfo(GetClientAreaAnimation, 0, out var animates, 0) && animates == 0;
+
     [StructLayout(LayoutKind.Sequential)] private struct LastInput { public uint Size, Time; }
     [DllImport("user32.dll")] private static extern bool GetLastInputInfo(ref LastInput info);
     [StructLayout(LayoutKind.Sequential, Size = 16)] private struct PadState { public uint Packet; }

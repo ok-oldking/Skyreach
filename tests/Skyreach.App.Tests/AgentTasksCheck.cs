@@ -240,7 +240,7 @@ public class AgentTasksCheck(Xunit.Abstractions.ITestOutputHelper log)
             chat.SendFinished += (sent, _, message) => { if (!sent) done.TrySetResult((false, message)); };
             chat.ResponseChanged += (_, text) => { if (text.Length > 0) reply = text; };
             chat.ResponseFinished += (success, message) => done.TrySetResult((success, message));
-            agents.Sending += title => log.WriteLine($"Sending to {title}");
+            agents.Sending += (_, title) => log.WriteLine($"Sending to {title}");
             chat.Start();
             var session = await opened.Task.WaitAsync(timeout.Token);
             async Task SayAsync(ChatRequest request)

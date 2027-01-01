@@ -50,6 +50,11 @@ public partial class CompanionOverlayTests
         public void Accept() => SendFinished?.Invoke(true, Sent[^1].Text, "");
         public void Break(string error) => ResponseFinished?.Invoke(false, error);
         public void Name(string id) => ChatOpened?.Invoke(id);
+        public void Connect(bool connected, string status)
+        {
+            ConnectionChanged?.Invoke(connected);
+            StatusChanged?.Invoke(status);
+        }
         public void FailToOpen(string error) => OpeningFailed?.Invoke(error);
         public void Finish()
         {

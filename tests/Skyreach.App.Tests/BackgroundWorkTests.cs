@@ -130,7 +130,9 @@ public partial class CompanionOverlayTests
                 {
                     Dispatcher.UIThread.RunJobs();
                     window.UpdateLayout();
-                    return window.FindControl<Button>("StopBackgroundButton")!.IsEffectivelyVisible;
+                    // In the conversation, and nowhere a second time.
+                    Assert.False(window.StopBackgroundButton.IsEffectivelyVisible);
+                    return window.StopBackgroundInChat.IsEffectivelyVisible;
                 }
                 Assert.False(Offers());
                 await BuildAsync(chat, vm);

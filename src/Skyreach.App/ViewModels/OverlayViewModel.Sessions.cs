@@ -136,7 +136,7 @@ public sealed partial class OverlayViewModel
         OnChatLeft();
         ClearAlert();
         StopPlayback(announce: false);
-        _stopping = _awaitingSend = _ignored = _moving = false;
+        _stopping = AwaitingSend = _ignored = _moving = false;
         _steeredFrom = null;
         CanContinue = false;
         ChatNotice = "";

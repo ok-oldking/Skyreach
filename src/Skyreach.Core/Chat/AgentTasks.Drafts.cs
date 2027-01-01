@@ -276,7 +276,7 @@ public sealed partial class AgentTasks
 
     private void Start(AgentTask task)
     {
-        Sending?.Invoke(task.Label);
+        Sending?.Invoke(task.Id, task.Label);
         _ = RunAsync(task, stop => DeliverAsync(task, stop));
     }
 

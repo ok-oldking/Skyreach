@@ -34,19 +34,19 @@ public sealed partial class OverlayViewModel
                 if (OfflineIPhone) return FreeMicTip + "\n" + click;
                 return Settings.HotkeyTalk.Length > 0 ? click : T("Choose a key to hold in Settings, Shortcuts") + "\n" + click;
             }
-            var status = FreeMicOn && !WaitingForInput ? FreeMicStatus : ListeningState switch
+            // The button itself shows that free mic is on and that it records.
+            var status = FreeMicOn && !WaitingForInput ? FreeMicLive && MicNote.Length == 0 && FreeMicNotice.Length == 0 ? "" : FreeMicStatus : ListeningState switch
             {
-                "hearing" => T("Free mic · hearing you…"),
-                "listening" => T("Free mic · listening"),
+                "hearing" or "listening" => "",
                 "transcribing" => T("Transcribing…"),
                 "starting" => T("Starting…"),
                 _ => WaitingForInput ? FreeMicTip : T("Free mic · waiting")
             };
-            return status + "\n" + TipWithKey(T("Click to switch to hold to talk"), Settings.HotkeyFreeMic);
+            return (status.Length > 0 ? status + "\n" : "") + TipWithKey(T("Click to switch to hold to talk"), Settings.HotkeyFreeMic);
         }
     }
     /// <summary>For a screen reader: the mode, and that the button changes it.</summary>
-    public string MicName => MicLabel + ". " + (StopVisible ? T("Click to switch to hold to talk") : T("Click to switch to free mic"));
+    public string MicName => MicLabel + ". " + (IsTakingSpeech ? RecordingLabel + ". " : "") + (StopVisible ? T("Click to switch to hold to talk") : T("Click to switch to free mic"));
     /// <summary>A recording with the talk key goes on in its mode until the key is released and the words are sent.</summary>
     internal bool CanSwitchMicMode => !SwitchingAudio && (StopVisible || !RecordingNow);
 
@@ -72,6 +72,10 @@ public sealed partial class OverlayViewModel
         OnPropertyChanged(nameof(MicLabel));
         OnPropertyChanged(nameof(MicTip));
         OnPropertyChanged(nameof(MicName));
+        OnPropertyChanged(nameof(SmallMicLabel));
+        OnPropertyChanged(nameof(SmallMicWaits));
+        OnPropertyChanged(nameof(ShowFreeMicStatus));
+        OnPropertyChanged(nameof(FreeMicLive));
     }
 
     internal void RefreshScene()

@@ -97,6 +97,7 @@ public sealed partial class OverlayViewModel : ObservableObject
             }
             else if (Dictation == DictationPhase.Starting) CancelTalking();
         };
+        WireFeedback();
         IdleTime = host.Platform.Desktop.IdleTime;
         Snapshots = new SpeechSnapshots(new AutoCamera(this));
         Control = new AppControl(host, this);
@@ -106,6 +107,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         _desktopTimer.Tick += (_, _) =>
         {
             CheckElevatedForeground();
+            ReducedMotion = host.Platform.Desktop.ReducedMotion;
             TickTasks();
             KeepRingsFresh(DateTime.UtcNow);
             TickStatistics(DateTime.UtcNow);
@@ -194,8 +196,6 @@ public sealed partial class OverlayViewModel : ObservableObject
     partial void OnComposerTextChanged(string value) => _uneditedDictation = false;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowStatus), nameof(ShowRecordingNote), nameof(ShowRecordingRow))] private string _status = "";
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowStatus))] private bool _statusIsError;
-    /// <summary>That the agent is connected is no news beside the label of free mic, which listens because of it.</summary>
-    public bool ShowStatus => Status.Length > 0 && !NotesRecording && !(IsSmallView && ShowFreeMicStatus && IsConnected && !StatusIsError && Status == ConnectionStatus);
     /// <summary>The error in the words of the app that sent it.</summary>
     [ObservableProperty] private string? _statusDetails;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ConnectionLabel), nameof(ShowStatus))] private bool _isConnected;
@@ -304,8 +304,8 @@ public sealed partial class OverlayViewModel : ObservableObject
     // The overlay has three views, chosen by where the mouse is (see OverlayWindow):
     // only the pet; the small view (a few subtitle rows of the reply); the full view
     // (header, whole conversation and composer).
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsSmallView), nameof(ShowComposer), nameof(FitsText), nameof(ShowStatus), nameof(ShowFreeMicRow), nameof(ShowRecordingNote), nameof(ShowRecordingRow))] private bool _isExpanded;
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsSmallView), nameof(FitsText), nameof(ShowStatus), nameof(ShowFreeMicRow))] private bool _isContentVisible = true;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsSmallView), nameof(ShowComposer), nameof(FitsText), nameof(ShowStatus), nameof(ShowRecordingNote), nameof(ShowRecordingRow))] private bool _isExpanded;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsSmallView), nameof(FitsText), nameof(ShowStatus))] private bool _isContentVisible = true;
     [ObservableProperty] private double _replyMaxHeight = double.PositiveInfinity;
 
     public bool IsSmallView => IsContentVisible && !IsExpanded;
@@ -388,6 +388,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         Status = _shownError is { } error && UserErrors.IsLimit(error.Message) ? UserErrors.Explain(error.Message, error.Agent) : Retranslate(Status);
         ConnectionStatus = Retranslate(ConnectionStatus);
         ReplyActivity = Retranslate(ReplyActivity);
+        RefreshSending();
         OnPropertyChanged(nameof(AutoScreenshotsTip));
         MicPanel.Refresh();
         OnPropertyChanged(nameof(PlaybackLabel));
@@ -409,6 +410,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         StatusDetails = null;
         _shownError = null;
         StatusIsError = error;
+        EndStatusLater();
         UpdatePet();
     }
 
@@ -513,7 +515,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         {
             var voice = _sendingVoice;
             _sendingVoice = null;
-            _awaitingSend = false;
+            AwaitingSend = false;
             if (!success && await SwitchForQuotaAsync(_handingOver, message)) return;
             if (!success && RetryInNewSession(_handingOver, message)) return;
             if (success) NoteDelivery(_handingOver);
@@ -803,7 +805,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         LeaveInterrupted();
         ShowLine(null);
         _lastRequest = null;
-        _stopping = _awaitingSend = _ignored = false;
+        _stopping = AwaitingSend = _ignored = false;
         _afterReply.Clear();
         _steeredFrom = null;
         FollowUp = null;
@@ -1095,13 +1097,21 @@ public sealed partial class OverlayViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanSend))]
     private async Task Send()
     {
-        await SendAsync(ComposerText, fromDictation: false, audio: PendingAudio);
+        _sendsDraft = true;
+        RefreshSending();
+        try { await SendAsync(ComposerText, fromDictation: false, audio: PendingAudio); }
+        finally
+        {
+            _sendsDraft = false;
+            RefreshSending();
+        }
         RestoreFocusRequested?.Invoke();
     }
 
     public string SendTip => Session == null ? T("Wait for the chat to be ready")
         : FollowUp != null ? T("Finish the follow-up first.")
         : IsDictating ? T("Finish recording before sending.")
+        : IsSending && (_sendsDraft || !CanSend()) ? _taskOnItsWay.Length > 0 ? _taskOnItsWay : T("Sending…")
         : CanSend() ? T("Send") : T("Enter a message or attach a file to send.");
 
     private bool CanSend() => Session is not null && FollowUp == null && !IsDictating
@@ -1219,7 +1229,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     private void Hand(ChatRequest request, bool retry = false)
     {
         request = ForDelivery(request, retry);
-        _awaitingSend = true;
+        AwaitingSend = true;
         _sendingVoice = request.OggOpus == null ? null : request;
         _handingOver = _lastRequest = request;
         _host.Chat.RequestSend(request);
@@ -1312,7 +1322,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         if (request.Stamp != null) UserMessages++;
         if (_checkingQuota != null) { SendAfterReply(request); return; }
         request = ForDelivery(request, joining: _handingOver?.Stamp);
-        _awaitingSend = true;
+        AwaitingSend = true;
         var added = false;
         // The agent can emit a tool result before the join acknowledgement reaches the UI.
         var id = request.Stamp?.VoiceId;
@@ -1322,7 +1332,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         try { if (_host.Chat is ISteeringChat steering) added = await steering.SteerAsync(WithMissing(request, missing)); }
         finally
         {
-            _awaitingSend = false;
+            AwaitingSend = false;
             if (id != null) _joining.Remove(id, out joining);
         }
         if (request.SessionId != Session?.Id) return;
@@ -1426,7 +1436,7 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     internal void OnResponseFinished(bool success, string message)
     {
-        _awaitingSend = false;
+        AwaitingSend = false;
         // Codex can ignore several messages with one call. Then the ones before get no reply either.
         var ignored = success && (_ignored || _droppedLast && _freeMicQuestion && ReplyText.Length == 0 && ReplyHtml.Length == 0 && SpokenText.Length == 0);
         if (success && IsReplyPending) KeepForReview(ignored);
@@ -1492,6 +1502,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         Log.Info("Stop requested for the current reply");
         StopPlayback(announce: true);
         _freeTurns.RemoveAll(t => t.Said != null);
+        RefreshSending();
         if (FollowUp is { } pending)
         {
             FollowUp = null;
