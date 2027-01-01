@@ -38,6 +38,8 @@ public sealed class UserGuide
         /// <summary>What the user took out. It must not come back by itself.</summary>
         public List<string> Dropped { get; set; } = [];
         public List<string> ProjectRules { get; set; } = [];
+        /// <summary>See <see cref="RetireDispatchRules"/>. What the user writes after that is theirs.</summary>
+        public bool NoDispatchRules { get; set; }
         /// <summary>Newest first. Each one has the text from before it.</summary>
         public List<Entry> History { get; set; } = [];
     }
@@ -80,6 +82,7 @@ public sealed class UserGuide
         _state = SavedFile.Read<State>(StateFile) ?? new();
         Load();
         Migrate();
+        RetireDispatchRules();
         Expire();
     }
 
@@ -200,6 +203,26 @@ public sealed class UserGuide
         });
         _store.SaveNow();
         Log.Info($"The prompt and preferences moved to {FileName} own_prompt={!string.IsNullOrWhiteSpace(own)} notes={Document.Notes.Count}");
+    }
+
+    /// <summary>
+    /// When a task is sent was once a matter of notes like these. Now the app decides it, so they go once, also those that wait for a project.
+    /// The file from before is kept beside it, because some of it may be in the user's own words.
+    /// </summary>
+    private void RetireDispatchRules()
+    {
+        if (_state.NoDispatchRules || Failed) return;
+        var document = DispatchRules.Without(Document);
+        if (!document.SameOwn(Document) || !document.Notes.SequenceEqual(Document.Notes))
+        {
+            try { File.WriteAllText(System.IO.Path.Combine(_folder, "agents-before-dispatch-rules.md"), Text); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { Fail(error); return; }
+            if (!Apply(document, FromUpgrade, deliver: true)) return;
+        }
+        var rules = _state.ProjectRules.RemoveAll(DispatchRules.In) + _state.Dropped.RemoveAll(DispatchRules.In);
+        _state.NoDispatchRules = true;
+        SaveState();
+        Log.Info($"Rules about sending tasks left {FileName} pending_or_dropped={rules}");
     }
 
     private void Expire()
@@ -332,6 +355,7 @@ public sealed class UserGuide
         if (GuideDocument.Section(section) is not { } kind) return $"The sections are {string.Join(", ", GuideDocument.SectionIds)}.";
         if (Problem(text) is { } problem) return problem;
         if (_state.Dropped.Contains(GuideNote.Key(text))) return "This note was removed. Do not restore it automatically.";
+        if (DispatchRules.In(new GuideNote(kind, text))) return "Skyreach itself decides when a task is sent, so that is never a note. Leave that part out. The user can change it in Settings (task_confirmation, task_countdown_seconds).";
         if (scope == "project")
         {
             if (action != "add" || kind != GuideSection.Projects) return "Queue a project rule with add and projects. Keep any original until verified.";
@@ -410,8 +434,11 @@ public sealed class UserGuide
     {
         Reload();
         if (Failed || _state.History.FirstOrDefault() is not { } last) return false;
-        var (now, before) = (Document, GuideDocument.Parse(last.Before));
-        try { Write(last.Before); }
+        // An older text can still have what the app decides itself now.
+        var text = DispatchRules.Without(GuideDocument.Parse(last.Before)) is var clean && clean.SameOwn(GuideDocument.Parse(last.Before)) && clean.Notes.SequenceEqual(GuideDocument.Parse(last.Before).Notes)
+            ? last.Before : clean.Render(Language);
+        var (now, before) = (Document, GuideDocument.Parse(text));
+        try { Write(text); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
             Fail(error);

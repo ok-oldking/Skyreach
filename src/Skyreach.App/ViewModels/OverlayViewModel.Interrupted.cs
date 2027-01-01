@@ -23,6 +23,12 @@ public sealed partial class OverlayViewModel
         _joinedLate.Clear();
     }
 
+    /// <summary>Only what the user typed or spoke can name the target of a task or confirm a draft.</summary>
+    private void NoteUserWords(ChatRequest request)
+    {
+        if (request.Stamp != null) _host.Agents.UserSaid(request.Text + "\n" + request.Transcript);
+    }
+
     /// <summary>Reports never get it: they are not from the user, so they must not settle what the user wanted. Neither do commands of the agent, which it may not even read as a message.</summary>
     private string? InterruptedNote(ChatRequest request)
     {

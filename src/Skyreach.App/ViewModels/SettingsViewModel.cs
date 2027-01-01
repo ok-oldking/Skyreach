@@ -132,7 +132,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         Core.Chat.TaskConfirmation.Immediate => T("All tasks are dispatched right away without a confirmation card or countdown."),
         Core.Chat.TaskConfirmation.Always => T("Every project task pauses on a confirmation card until you click Send or confirm in chat."),
-        _ => T("Simple fixes and lookups start immediately; medium tasks wait {0} seconds; larger or ambiguous tasks wait for your confirmation.", TaskCountdownSeconds)
+        _ => T("Risky, unclear or incomplete tasks wait for you. Tasks that more details would help wait {1} seconds, and clear, safe ones {0} seconds, whatever their size. Only a very clear task whose agent or chat you named starts at once.", TaskCountdownSeconds, Math.Max(TaskCountdownSeconds, Core.Chat.TaskConfirmation.ExtendedCountdown))
     };
 
     public ObservableCollection<PetChoice> Pets { get; } = [];
@@ -480,7 +480,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         ApproveSafeCommands = S.ApproveSafeCommands;
         TaskConfirmations =
         [
-            new(Core.Chat.TaskConfirmation.Smart, T("Smart · Confirm larger tasks (default)")),
+            new(Core.Chat.TaskConfirmation.Smart, T("Smart · Decide by risk and clarity (default)")),
             new(Core.Chat.TaskConfirmation.Immediate, T("Always send immediately")),
             new(Core.Chat.TaskConfirmation.Always, T("Always confirm"))
         ];

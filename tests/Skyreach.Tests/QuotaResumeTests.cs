@@ -23,7 +23,7 @@ public sealed class QuotaResumeTests : IDisposable
     public void Dispose() => _root.Delete(recursive: true);
 
     private static JsonElement Json(object value) => JsonSerializer.SerializeToElement(value);
-    private static Task<ToolResult> Call(AgentTasks tasks, string tool, object args, bool maySend = true) => tasks.CallAsync(tool, Json(args), maySend, default);
+    private static Task<ToolResult> Call(AgentTasks tasks, string tool, object args, bool maySend = true) => tasks.AskAsync(tool, Json(args), maySend, default);
     private static string Id(ToolResult result) => JsonSerializer.Deserialize<JsonElement>(result.Text[(result.Text.LastIndexOf('\n') + 1)..]).Str("id");
 
     private static async Task UntilAsync(Func<bool> condition)

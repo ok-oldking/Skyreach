@@ -239,7 +239,7 @@ public sealed class CodexMcpHost : IAsyncDisposable
     /// <summary>The user's prompt and how to use the tools that this chat has now.</summary>
     internal string Instructions(string? prompt, string agent = "Codex") =>
         string.Join("\n\n", new[] { prompt?.Trim(), Lookup != null ? ProjectLookup.Instructions : null, PresentationEnabled ? CodexPresentation.Instructions.Replace("Codex", agent) : null,
-            Agents != null ? AgentTools.BuildInstructions(Agents.ConfirmationMode, Agents.CountdownSeconds) : null,
+            Agents != null ? AgentTools.Instructions : null,
             Snapshots != null ? SnapshotTools.Instructions : null,
             OnDemandTools.Instructions(Groups()) }.Where(s => !string.IsNullOrEmpty(s)))
             // A checkout with Windows line ends must not make every message longer.

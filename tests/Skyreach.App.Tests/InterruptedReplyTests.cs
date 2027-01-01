@@ -74,7 +74,7 @@ public partial class CompanionOverlayTests
         await test(host, vm, other);
     }, provider: Fake(chat));
 
-    private static Task<ToolResult> Use(AppHost host, string tool, object args, bool maySend = true) => host.Agents.CallAsync(tool, JsonSerializer.SerializeToElement(args), maySend, default);
+    private static Task<ToolResult> Use(AppHost host, string tool, object args, bool maySend = true) => host.Agents.AskAsync(tool, JsonSerializer.SerializeToElement(args), maySend, default);
     private static Task<ToolResult> SendArtwork(AppHost host, bool maySend = true) =>
         Use(host, AgentTools.Send, new { chat = "pet-chat", message = "Fix the whale's mouth. Only change the picture. Do not commit.", summary = "Fix the whale's mouth" }, maySend);
 
@@ -143,6 +143,42 @@ public partial class CompanionOverlayTests
             await Complete(vm, chat);
             Assert.Single(other.Messages);
         });
+    }
+
+    [Fact]
+    public Task OnlyAChatNamedInTheUsersOwnMessageGetsATaskWithoutACountdown()
+    {
+        var chat = new PlainChat();
+        return RunInterrupted(chat, async (host, vm, other) =>
+        {
+            Task<ToolResult> SendNamed(string words) => host.Agents.CallAsync(AgentTools.Send, JsonSerializer.SerializeToElement(new
+            {
+                chat = "pet-chat", message = "Fix the whale", when = "now", summary = "Fix the whale",
+                assessment = new { risk = "safe", intent = "clear", requirements = "complete", very_clear = true, target_words = words }
+            }), true, default);
+            var title = (await other.ChatsAsync(default)).Single(c => c.Id == "pet-chat").Title;
+
+            Say(vm, "Fix the whale");
+            var guessed = await SendNamed(title);
+            Assert.False(guessed.Error, guessed.Text);
+            Assert.Contains("30-second countdown", guessed.Text);
+            Assert.Empty(other.Messages);
+            // The reply cannot send its own draft. What the user says next can confirm it.
+            var id = host.Agents.Snapshot().Single().Id;
+            Task<ToolResult> SendDraft() => host.Agents.CallAsync(AgentTools.Steer, JsonSerializer.SerializeToElement(new { id, dispatch = "immediate" }), true, default);
+            Assert.True((await SendDraft()).Error);
+            await Complete(vm, chat);
+            Say(vm, "Yes, send it");
+            Assert.False((await SendDraft()).Error);
+            await Until(() => other.Messages.Count == 1);
+            await Complete(vm, chat);
+
+            Say(vm, $"In {title}, fix the whale");
+            var named = await SendNamed(title);
+            Assert.False(named.Error, named.Text);
+            await Until(() => other.Messages.Count == 2);
+            await Complete(vm, chat);
+        }, TaskConfirmation.Smart);
     }
 
     [Fact]

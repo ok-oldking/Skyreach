@@ -24,7 +24,7 @@ public partial class CompanionOverlayTests
         host.Agents = agents;
         foreach (var other in new[] { first, second })
         {
-            var sent = await agents.CallAsync(AgentTools.Send, JsonSerializer.SerializeToElement(new
+            var sent = await agents.AskAsync(AgentTools.Send, JsonSerializer.SerializeToElement(new
             {
                 project = other.Project, app = other.App, message = "Test " + other.App, summary = "Test " + other.App, dispatch = "confirm"
             }), true, default);
@@ -256,7 +256,7 @@ public partial class CompanionOverlayTests
         host.Agents = agents;
         async Task Send(UiFakeOther other, string summary, string dispatch)
         {
-            var result = await agents.CallAsync(AgentTools.Send, JsonSerializer.SerializeToElement(new
+            var result = await agents.AskAsync(AgentTools.Send, JsonSerializer.SerializeToElement(new
             {
                 project = other.Project, app = other.App, message = "Instructions for " + summary, summary, dispatch
             }), true, default);
@@ -350,7 +350,7 @@ public partial class CompanionOverlayTests
         try
         {
             window.Show();
-            var answer = await agents.CallAsync(AgentTools.Send, JsonSerializer.SerializeToElement(new
+            var answer = await agents.AskAsync(AgentTools.Send, JsonSerializer.SerializeToElement(new
             {
                 project, app = "claude", message = "Test only", summary = "Test only", acceptance = "Cancel", dispatch = "confirm"
             }), true, default);
@@ -383,7 +383,7 @@ public partial class CompanionOverlayTests
         host.Agents = agents;
         async Task Call(string tool, object input)
         {
-            var result = await agents.CallAsync(tool, JsonSerializer.SerializeToElement(input), true, default);
+            var result = await agents.AskAsync(tool, JsonSerializer.SerializeToElement(input), true, default);
             Assert.False(result.Error, result.Text);
         }
         Task Draft(string name, string group_into = "") => Call(AgentTools.Send,
@@ -520,7 +520,7 @@ public partial class CompanionOverlayTests
         await using var agents = new AgentTasks(_ => Task.FromResult<ICodexAppServer>(new UiDummyCodex()), state.Directory.FullName, other);
         host.Agents = agents;
         foreach (var name in new[] { "First", "Second" })
-            Assert.False((await agents.CallAsync(AgentTools.Send, JsonSerializer.SerializeToElement(new { project, app = "claude", message = name, summary = name, acceptance = "Check " + name, dispatch = "confirm" }), true, default)).Error);
+            Assert.False((await agents.AskAsync(AgentTools.Send, JsonSerializer.SerializeToElement(new { project, app = "claude", message = name, summary = name, acceptance = "Check " + name, dispatch = "confirm" }), true, default)).Error);
         var window = new OverlayWindow(host, vm) { KeepPosition = true };
         try
         {

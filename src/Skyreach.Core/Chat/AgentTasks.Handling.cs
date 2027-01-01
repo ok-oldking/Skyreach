@@ -266,7 +266,7 @@ public sealed partial class AgentTasks
             if (acceptance.Length > 0 && (part ?? requests.FirstOrDefault())?.Acceptance is { Length: > 0 } criteria) acceptance = criteria.Contains(acceptance, StringComparison.Ordinal) ? "" : criteria + " " + acceptance;
             if (message.Length + acceptance.Length + files.Length == 0) return new("Nothing was changed. The task says that already.");
             // It changes the task before it waits for anything, so nothing comes between.
-            update = TryAmendAsync(task, message, "", "", "", "", new(), acceptance, requirement, files, token);
+            update = TryAmendAsync(task, message, "", "", "", "", new(), acceptance, requirement, files, token, byReview: true);
         }
         return await update ?? new($"Nothing was changed. Task {id} has just started, so it is left alone.", true);
     }

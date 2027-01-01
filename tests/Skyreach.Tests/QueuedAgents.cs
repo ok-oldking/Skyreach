@@ -76,7 +76,7 @@ public abstract class QueuedAgents : IDisposable
 
     protected string Folder(string name) => _root.CreateSubdirectory(name).FullName;
     protected static JsonElement Json(object value) => JsonSerializer.SerializeToElement(value);
-    internal static Task<ToolResult> Call(AgentTasks tasks, string tool, object args) => tasks.CallAsync(tool, Json(args), true, default);
+    internal static Task<ToolResult> Call(AgentTasks tasks, string tool, object args) => tasks.AskAsync(tool, Json(args), true, default);
 
     internal static async Task<string> SendAsync(AgentTasks tasks, object args)
     {

@@ -88,7 +88,7 @@ public class LiveUsageCheck(Xunit.Abstractions.ITestOutputHelper log)
             await using var agents = new AgentTasks(async token => new WithMissingModel(await CodexAppServer.StartAsync(token, forTasks: true), log.WriteLine), state);
             agents.ChooseSide("codex", way switch { "default" => AgentTasks.DefaultSideModel, "unavailable" => new("gpt-0-gone"), _ => new(WithMissingModel.Missing) });
             var time = Stopwatch.StartNew();
-            var sent = await agents.CallAsync("send_task", JsonSerializer.SerializeToElement(new { project = "side", message = "Skyreach integration test. Reply only with the word pinecone.", when = "now", summary = "Pinecone" }), true, _timeout.Token);
+            var sent = await agents.AskAsync("send_task", JsonSerializer.SerializeToElement(new { project = "side", message = "Skyreach integration test. Reply only with the word pinecone.", when = "now", summary = "Pinecone" }), true, _timeout.Token);
             Assert.False(sent.Error, sent.Text);
             var text = (await ReportAsync(agents)).Text;
             var report = AgentReport.Task(text)!;
@@ -148,7 +148,7 @@ public class LiveUsageCheck(Xunit.Abstractions.ITestOutputHelper log)
             File.Copy(Path.Combine(folder, "wait.ps1"), Path.Combine(made, "wait.ps1"));
             try
             {
-                var sent = await agents.CallAsync("send_task", JsonSerializer.SerializeToElement(new { project = made, app, when = "now", summary = "Stop check",
+                var sent = await agents.AskAsync("send_task", JsonSerializer.SerializeToElement(new { project = made, app, when = "now", summary = "Stop check",
                     message = "Skyreach integration test. Run this command once in the foreground, wait for it as long as it takes, and do nothing else: powershell -NoProfile -ExecutionPolicy Bypass -File wait.ps1" }), true, _timeout.Token);
                 Assert.False(sent.Error, sent.Text);
                 var id = agents.Snapshot().Single().Id;

@@ -53,7 +53,7 @@ public sealed class TaskStatusTests : QueuedAgents
     private Task<string> Edit(AgentTasks tasks, string message, string app = "claude", string after = "", string acceptance = "") =>
         SendAsync(tasks, new { project = _project, app, message, summary = message, dispatch = "immediate", after, acceptance });
 
-    private static Task<ToolResult> InReport(AgentTasks tasks, string tool, object args) => tasks.CallAsync(tool, Json(args), false, default);
+    private static Task<ToolResult> InReport(AgentTasks tasks, string tool, object args) => tasks.AskAsync(tool, Json(args), false, default);
 
     private static async Task<(string Id, string Text, JsonElement Details)> Report(AgentTasks tasks)
     {

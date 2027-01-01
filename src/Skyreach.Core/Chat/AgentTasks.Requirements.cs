@@ -29,6 +29,7 @@ public sealed partial class AgentTasks
         group.Refused = !IsEvidence(group.Reason) || group.Acceptance.Length == 0 ? "It needs a reason and acceptance criteria."
             : Mismatch(task, key, branch, target)
             ?? (NeedsConfirmation(task) && !NeedsConfirmation(target) ? "It still needs the user's confirmation."
+            : task.Countdown != null && !target.IsDraft ? StillCounts
             : !NeedsConfirmation(task) && NeedsConfirmation(target) || !task.IsDraft && target.IsDraft ? "That one still has to be confirmed or sent, and this one does not."
             : Line(target.Development!).SkipWhile(t => t != target).Any(t => t.Development!.Manual) ? "It would go before work whose position the user chose." : null);
         return group.Refused == null ? target : null;
@@ -37,19 +38,19 @@ public sealed partial class AgentTasks
     private ToolResult AppendRequirement(AgentTask target, AgentTask task, Grouping group, int demand)
     {
         var entry = target.Development!;
-        var countdown = (target.Countdown, target.DispatchAt, target.CountdownBegun);
+        var countdown = (target.Countdown, target.DispatchAt, target.CountdownBegun, target.Buffer, target.Assessment, target.AssessedTurn, target.Stale);
         target.Development = entry with { Demand = Math.Max(entry.Demand, demand),
             Requests = [.. entry.Requests ?? [Requirement(target, "")], Requirement(task, group.Acceptance, group.Reason)] };
-        if (target.Countdown != null) SetCountdown(target);
+        TakeOverCare(target, task);
         if (!Save())
         {
             target.Development = entry;
-            (target.Countdown, target.DispatchAt, target.CountdownBegun) = countdown;
+            (target.Countdown, target.DispatchAt, target.CountdownBegun, target.Buffer, target.Assessment, target.AssessedTurn, target.Stale) = countdown;
             return new("Could not save the addition. Nothing was added.", true);
         }
         Diagnostics.Log.Info($"Requirement {task.Id} inherited the provider of task {target.Id} app={target.App}");
         return new($"Added requirement {task.Id} to pending task {target.Id} in place. It inherited the group's provider without a separate quota ranking. Tell the user what was added and why: {group.Reason}. " +
-            "Its confirmation policy still applies. Do not send it again.\n" + Details(target));
+            (target.IsDraft ? "The card still waits for its own confirmation or countdown. " : "") + "Do not send it again.\n" + Details(target));
     }
 
     private static string RequirementNote(AgentTask task)

@@ -431,7 +431,7 @@ public sealed class DshTests : IDisposable
         Assert.Contains("existing", found.Text);
         var command = existing ? Json(new { chat = "existing", app = "dsh", work = "read", message = "合成测试" })
             : Json(new { project = Folder, app = "dsh", work = "edit", message = "合成测试" });
-        var sent = await tasks.CallAsync("send_task", command, true, default);
+        var sent = await tasks.AskAsync("send_task", command, true, default);
         Assert.False(sent.Error, sent.Text);
         using var limit = new CancellationTokenSource(Limit);
         while (tasks.NextReport() == null) await Task.Delay(10, limit.Token);

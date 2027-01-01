@@ -246,6 +246,18 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         public DateTime? DispatchAt;
         /// <summary>The countdown has run since it was last set to its full length.</summary>
         public bool CountdownBegun;
+        /// <summary>The full length of its countdown.</summary>
+        public TimeSpan Buffer;
+        /// <summary>What <see cref="DispatchPolicy"/> knows about the draft as it is now, and the message of the user that the agent had then.</summary>
+        public DispatchAssessment? Assessment;
+        public int AssessedTurn;
+        /// <summary>The message was changed after that.</summary>
+        public bool Stale;
+        /// <summary>The user sends it themselves. Only what they say after that takes this back.</summary>
+        public bool Held;
+        public int HeldTurn;
+        /// <summary>The message of the user that the agent answered when it made the draft. See <see cref="MaySendDraft"/>.</summary>
+        public int DraftedTurn;
         /// <summary>Concise user-language summary / key points shown on the draft card.</summary>
         public string DraftNotes = "";
         /// <summary>How often Skyreach went on in its chat after a temporary error of the provider. It counts for the whole task.</summary>
@@ -420,7 +432,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                 Development = s.Development, QueueKey = s.QueueKey ?? (s.Waits && s.Place != null ? RepoWorktrees.RealPath(s.Place.Repo) : ""), Now = s.Development?.Now ?? false, Read = s.Read, Shares = s.Shares ?? "", Awaited = s.Awaited ?? "", Place = s.Place, Integrates = s.Integrates ?? "", HoldMerge = s.HoldMerge,
                 Pc = s.Pc, RanHere = s.RanHere, Followed = s.Followed, Rejoined = s.ResumeAt == null && !s.IsDraft && !s.Waits, Summary = s.Summary, Title = s.Title, Folder = s.Folder, After = s.After, Message = s.Message ?? "", Run = s.Run, ModelNote = s.ModelNote ?? "", Overrides = s.Overrides ?? new(), Actual = s.Actual,
                 // Stale countdown drafts never auto-fire after an app restart: there is no countdown, so they await explicit Send or Cancel.
-                Selection = s.Selection ?? "", IsDraft = s.IsDraft, DraftNotes = s.DraftNotes ?? "", InvestigationId = s.InvestigationId, OptimizationKey = s.OptimizationKey,
+                Selection = s.Selection ?? "", IsDraft = s.IsDraft, Held = s.IsDraft, DraftNotes = s.DraftNotes ?? "", InvestigationId = s.InvestigationId, OptimizationKey = s.OptimizationKey,
                 Delivery = s.IsDraft ? Delivery.NotSent : s.ResumeAt != null ? (s.ResumeDelivered ? Delivery.Active : Delivery.NotSent) : s.After == null && !s.Waits ? Delivery.Sending : Delivery.Queued,
                 Scheduled = s.Scheduled, ForSummary = s.Scheduled != null,
                 ResumeAt = s.ResumeAt, ResumeCount = s.ResumeCount, ImmediateLimitRetries = s.ImmediateLimitRetries, ResumeDelivered = s.ResumeDelivered, IsPostResetRetry = s.IsPostResetRetry, Recoveries = s.Recoveries,
@@ -684,7 +696,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                 AgentTools.Create => await CreateAsync(Field("name"), Field("parent"), token),
                 AgentTools.Send when Track(call, new Grouping(Current(Field("group_into")), Field("reason"), Field("acceptance"))) is var group => Reviewed(await SendAsync(Field("app"), Field("chat"), Field("project"), Field("message"), Field("when"), Field("summary"), Current(Field("after")), Current(Field("continues")), token, dispatch: Field("dispatch"), notes: Field("notes"), workload: Field("workload"), scope: TaskScope.Parse(args.Prop("pc")), overrides: new(Field("model"), Field("effort")), work: Field("work"), sameWork: Current(Field("same_work_as")), holdMerge: Field("merge") == AgentTools.MergeHold,
                     branch: Field("branch"), parallel: args.Bool("parallel"), before: Current(Field("before")), manual: args.Bool("manual"),
-                    group: group, files: Field("files"), repairs: Current(Field("repairs"))), group),
+                    group: group, files: Field("files"), repairs: Current(Field("repairs")), assessment: DispatchAssessment.Parse(args.Prop("assessment"))), group),
                 AgentTools.Order => Field("action") switch
                 {
                     "resume" when ResumeProject(Field("id"), args.Bool("verified_idle")) => new("Project resumed. No failed task was resent or accepted."),
@@ -694,7 +706,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                     _ => new("Cannot change that queue. Check task_status for pending tasks in one project, prerequisites or an unresolved failure.", true)
                 },
                 AgentTools.Integrate => await MergeByHandAsync(Field("id"), Field("merge"), token) ?? Integrate(Field("id"), Field("verify"), Field("conflicts")),
-                AgentTools.Steer => await SteerAsync(Field("id"), Field("message"), Field("summary"), Field("notes"), Field("dispatch"), Field("app"), new(Field("model"), Field("effort")), token, Field("acceptance"), Field("requirement"), Field("group_into"), Field("reason"), args.Bool("manual"), Field("files"), Field("repairs")),
+                AgentTools.Steer => await SteerAsync(Field("id"), Field("message"), Field("summary"), Field("notes"), Field("dispatch"), Field("app"), new(Field("model"), Field("effort")), token, Field("acceptance"), Field("requirement"), Field("group_into"), Field("reason"), args.Bool("manual"), Field("files"), Field("repairs"), DispatchAssessment.Parse(args.Prop("assessment"))),
                 AgentTools.Settle => SettleReminder(Field("id"), Field("reminder"), Field("evidence"), Field("verified_by"), maySend, Field("criteria"), Field("revision"), Field("combine_into"), Field("target_revision"), Field("owner")),
                 AgentTools.Status => Status(Current(Field("id")), Field("list"), Field("search"), (int)Math.Clamp(args.Num("skip") ?? 0, 0, 10000)),
                 AgentTools.Stop => ReviewedAfter(await StopAsync(Field("id"), token), Field("id")),
@@ -1406,10 +1418,12 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         for (var earlier = task.Earlier; earlier != null; earlier = earlier.Earlier) yield return earlier;
     }
 
-    private async Task<ToolResult> SendAsync(string app, string chat, string project, string message, string when, string summary, string after, string continues, CancellationToken token, RunOf? scheduled = null, string dispatch = "", string notes = "", bool bypassDraft = false, string workload = "", ModelChoice? overrides = null, TaskScope? scope = null, string work = "", string sameWork = "", string? asked = null, bool holdMerge = false, string branch = "", bool parallel = false, string before = "", bool manual = false, Grouping? group = null, string files = "", string repairs = "")
+    private async Task<ToolResult> SendAsync(string app, string chat, string project, string message, string when, string summary, string after, string continues, CancellationToken token, RunOf? scheduled = null, string dispatch = "", string notes = "", bool bypassDraft = false, string workload = "", ModelChoice? overrides = null, TaskScope? scope = null, string work = "", string sameWork = "", string? asked = null, bool holdMerge = false, string branch = "", bool parallel = false, string before = "", bool manual = false, Grouping? group = null, string files = "", string repairs = "", DispatchAssessment? assessment = null)
     {
         // What the caller named, before Skyreach chooses.
         asked ??= app;
+        // The settings and the words of the user as they are at the time of the call.
+        var (mode, said, userTurn) = (_confirmationMode, UserWords, UserTurn);
         summary = ClaudeSessions.Preview(summary);
         if (group is { Acceptance.Length: > AgentTools.NotesLimit }) return new("Shorten the acceptance criteria.", true);
         if (WrongApp(app) is { } wrong) return wrong;
@@ -1443,8 +1457,6 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         if (chat.Length > 0 == project.Length > 0) return new("Give either chat or project.", true);
         if (message.Length is 0 or > AgentTools.MessageLimit) return new($"Write a message of at most {AgentTools.MessageLimit} characters.", true);
         var folder = _worktrees.ProjectOf(Clean(project));
-        var effectiveDispatch = ResolveDispatch(dispatch, side, after, continues, scheduled, bypassDraft);
-        var isDraft = effectiveDispatch != AgentTools.DispatchImmediate;
         Request request;
         lock (_gate)
         {
@@ -1495,8 +1507,8 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             busy = found != null && other.Busy(chat);
             task = new AgentTask(other.App, id, chat, "", UtcNow)
             {
-                Title = found?.Chat.Title ?? ClaudeSessions.Preview(message), Folder = found is { } its ? _worktrees.ProjectOf(its.Chat.Folder) : folder, Place = _worktrees.Of(found?.Chat.Folder ?? "")?.Place, Message = message, Now = now, Answering = answering && !isDraft, Summary = summary, After = Optional(after), Scheduled = scheduled,
-                IsDraft = isDraft, DraftNotes = notes, Delivery = isDraft ? Delivery.NotSent : Delivery.Sending
+                Title = found?.Chat.Title ?? ClaudeSessions.Preview(message), Folder = found is { } its ? _worktrees.ProjectOf(its.Chat.Folder) : folder, Place = _worktrees.Of(found?.Chat.Folder ?? "")?.Place, Message = message, Now = now, Summary = summary, After = Optional(after), Scheduled = scheduled,
+                DraftNotes = notes
             };
         }
         else if (chat.Length > 0)
@@ -1505,15 +1517,24 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             busy = (await TurnsAsync(codexApp, chat, 1, token)).FirstOrDefault() is { ValueKind: JsonValueKind.Object } last && Running(chat, last);
             task = new AgentTask(codexApp, id, chat, clientId, UtcNow)
             {
-                Title = CodexThreads.Title(thread), Folder = _worktrees.ProjectOf(Clean(thread.Str("cwd"))), Place = _worktrees.Of(Clean(thread.Str("cwd")))?.Place, Message = message, Now = now, Answering = answering && !isDraft, Summary = summary, After = Optional(after), Scheduled = scheduled,
-                IsDraft = isDraft, DraftNotes = notes, Delivery = isDraft ? Delivery.NotSent : Delivery.Sending
+                Title = CodexThreads.Title(thread), Folder = _worktrees.ProjectOf(Clean(thread.Str("cwd"))), Place = _worktrees.Of(Clean(thread.Str("cwd")))?.Place, Message = message, Now = now, Summary = summary, After = Optional(after), Scheduled = scheduled,
+                DraftNotes = notes
             };
         }
         else task = new AgentTask(app, id, "", clientId, UtcNow)
         {
-            Title = ClaudeSessions.Preview(message), Folder = folder, Message = message, Now = now, Answering = answering && !isDraft, Summary = summary, After = Optional(after), Scheduled = scheduled,
-            IsDraft = isDraft, DraftNotes = notes, Delivery = isDraft ? Delivery.NotSent : Delivery.Sending
+            Title = ClaudeSessions.Preview(message), Folder = folder, Message = message, Now = now, Summary = summary, After = Optional(after), Scheduled = scheduled,
+            DraftNotes = notes
         };
+        var lookup = side && work == AgentTools.WorkRead;
+        var named = assessment is { TargetWords: { Length: > 0 } quote } && !side && (chat.Length > 0 ? DispatchPolicy.NamesChat(chat, task.Title, quote, said)
+            : asked.Length > 0 && continues.Length == 0 && DispatchPolicy.NamesAgent(task.App, AppName(task.App), quote, said));
+        var decision = DispatchPolicy.Decide(new(assessment, named, lookup, Held: dispatch == AgentTools.DispatchConfirm));
+        var effectiveDispatch = ResolveDispatch(mode, decision, side || after.Length > 0 || continues.Length > 0, bypassDraft || scheduled != null);
+        var isDraft = effectiveDispatch != AgentTools.DispatchImmediate;
+        (task.IsDraft, task.Answering, task.Delivery) = (isDraft, answering && !isDraft, isDraft ? Delivery.NotSent : Delivery.Sending);
+        (task.Assessment, task.AssessedTurn, task.DraftedTurn, task.Held, task.HeldTurn) = (assessment, userTurn, userTurn, dispatch == AgentTools.DispatchConfirm, userTurn);
+        task.Buffer = DispatchPolicy.Countdown(decision.Tier, CountdownSeconds) ?? TimeSpan.Zero;
         if (scope != null)
             lock (_gate)
                 if (PrepareAccess(task, scope, out task.Prepared) is { } error) return error;
@@ -1567,7 +1588,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             {
                 if (_tasks.FirstOrDefault(t => t.Id == after) is not { Ended: null })
                     return new($"Task {after} has just ended. Nothing was sent. Look at task_status, then send this task without after if the user's condition is met.", true);
-                task.Delivery = Delivery.Queued;
+                if (!isDraft) task.Delivery = Delivery.Queued;
             }
             if (effectiveDispatch == AgentTools.DispatchBuffered) SetCountdown(task);
             if (!busy || !now)
@@ -1593,15 +1614,8 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                     if (task.Development is { } queued && Expected(files) is { } expected) task.Development = queued with { Files = expected };
                     Add(task);
                     if (group != null) group.Sent = task;
-                    // A place in the queue leaves enough time for changes, so nothing counts down to it.
-                    var blocked = QueueBlocked(task);
-                    if (blocked && task.Development is { } waiting) task.Development = waiting with { Queued = true };
-                    if (task.Countdown != null && blocked)
-                    {
-                        Launch(task, answering);
-                        (isDraft, effectiveDispatch) = (false, AgentTools.DispatchImmediate);
-                        task.StartedAt = null;
-                    }
+                    // A place in the queue does not replace the countdown before it.
+                    if (QueueBlocked(task) && task.Development is { } waiting) task.Development = waiting with { Queued = true };
                     if (task.Development != null && !Save())
                     {
                         _tasks.Remove(task);
@@ -1629,21 +1643,20 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             if (branch.Length > 0) Track(LearnBranchAsync(key, task.Folder));
             LookAtFiles(task);
         }
-        Log.Info($"Task {id} for another chat app={task.App} characters={message.Length} new={chat.Length == 0} busy={busy} when={(now ? AgentTools.Now : AgentTools.Queue)} dispatch={effectiveDispatch}");
+        Log.Info($"Task {id} for another chat app={task.App} characters={message.Length} new={chat.Length == 0} busy={busy} when={(now ? AgentTools.Now : AgentTools.Queue)} dispatch={effectiveDispatch}{(mode == TaskConfirmation.Smart && !bypassDraft && scheduled == null ? $" reason={decision.Reason}" : "")}");
         Changed?.Invoke();
-        if (after.Length > 0)
+        if (after.Length > 0 && !isDraft)
             return new($"Task {id} is saved and waits for task {after}. Skyreach sends it by itself when that one is completed, also after a restart, and not when it fails or is stopped. " +
                 "Do not send it again. stop_task cancels it. Tell the user in one sentence what follows after what, then end your turn.\n" + Details(task));
         if (isDraft)
         {
+            var then = after.Length > 0 ? $"Once sent, it waits for task {after}. " : "";
             if (effectiveDispatch == AgentTools.DispatchBuffered)
-            {
-                return new($"Task {id} for \"{task.Title}\" ({AppName(task.App)}) is held in a {CountdownSeconds}-second countdown buffer before starting. " + CountdownRule +
-                    "Skyreach will launch it automatically when the countdown reaches 0 unless the user clicks Send now, cancels it, or adds a refinement (use steer_task to update it in place and reset the countdown, or stop_task to cancel). " +
+                return new($"Task {id} for \"{task.Title}\" ({AppName(task.App)}) is held in a {task.Buffer.TotalSeconds:0}-second countdown buffer before it is sent, because {decision.Why}. " + CountdownRule +
+                    "Skyreach will launch it automatically when the countdown reaches 0 unless the user clicks Send now, cancels it, or adds a refinement (use steer_task to update it in place and reset the countdown, or stop_task to cancel). " + then +
                     "Tell the user briefly what will start and that they have a moment to add anything or cancel, then end your turn.\n" + Details(task));
-            }
-            return new($"Task {id} for \"{task.Title}\" ({AppName(task.App)}) is saved as a draft awaiting the user's confirmation. Nothing has been sent to {AppName(task.App)} yet. " +
-                "The user can click Send on the task card directly (no extra chat turn needed), reply to refine it (update in place with steer_task), confirm verbally (dispatch with steer_task and dispatch \"immediate\"), or cancel it (stop_task). " +
+            return new($"Task {id} for \"{task.Title}\" ({AppName(task.App)}) is saved as a draft awaiting the user's confirmation{(mode == TaskConfirmation.Smart ? $", because {decision.Why}" : "")}. Nothing has been sent to {AppName(task.App)} yet. " +
+                "The user can click Send on the task card directly (no extra chat turn needed), reply to refine it (update in place with steer_task), confirm verbally (dispatch with steer_task and dispatch \"immediate\"), or cancel it (stop_task). " + then +
                 "Summarize the key points concisely and ask at most 1–2 focused clarifying questions if needed, then end your turn.\n" + Details(task));
         }
         if (scheduled != null)
@@ -1725,7 +1738,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
 
     /// <summary>Add a message to a task while it runs, or amend/dispatch a pre-dispatch draft. Nothing else happens to a running task when steering does not work: the agent decides what comes next.</summary>
     private async Task<ToolResult> SteerAsync(string id, string message, string summary, string notes, string dispatch, string app, ModelChoice overrides, CancellationToken token,
-        string acceptance = "", string requirement = "", string into = "", string reason = "", bool byUser = false, string files = "", string repairs = "")
+        string acceptance = "", string requirement = "", string into = "", string reason = "", bool byUser = false, string files = "", string repairs = "", DispatchAssessment? assessment = null)
     {
         AgentTask? task;
         bool unstarted;
@@ -1749,7 +1762,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                 return new("Nothing was changed. Edit the task first, then attach it in a call of its own.", true);
             return Attach(id, Current(into), reason, acceptance, dispatch == AgentTools.DispatchImmediate, byUser);
         }
-        if (unstarted && await TryAmendAsync(task, message, summary, notes, dispatch, app, overrides, acceptance, requirement, files, token) is { } amended)
+        if (unstarted && await TryAmendAsync(task, message, summary, notes, dispatch, app, overrides, acceptance, requirement, files, token, assessment) is { } amended)
             return amended;
         if (!overrides.IsDefault) return new("Only tasks that have not started can change model or effort.", true);
         if (app.Length > 0) return new("Only a new project draft can change agent.", true);

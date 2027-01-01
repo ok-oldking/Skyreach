@@ -195,11 +195,11 @@ internal sealed class AppSettingsCatalog
                 Confirm = (before, after) => after.Values.ApproveSafeCommands && !before.Values.ApproveSafeCommands
                     ? "Turns on automatic approval. Commands of project tasks that only read in the project, make a folder there or commit locally then run without asking, once each, if this chat also finds them low risk and part of the task. Everything else still asks." : null
             },
-            Text("task_confirmation", AppTools.ChatGroup, "Whether tasks for other projects pause for confirmation or a countdown before launching. Applies to the next message.",
+            Text("task_confirmation", AppTools.ChatGroup, "Whether tasks for other projects wait for the user, count down or start at once. Applies to the next message.",
                 nameof(AppSettings.TaskConfirmation), s => s.TaskConfirmation, (s, v) => s.TaskConfirmation = v,
-                () => [new(TaskConfirmation.Smart, "confirm larger tasks, countdown for medium ones"), new(TaskConfirmation.Immediate, "always send immediately"), new(TaskConfirmation.Always, "always confirm before sending")])
+                () => [new(TaskConfirmation.Smart, "Skyreach decides by risk, clarity and a target that the user named"), new(TaskConfirmation.Immediate, "always send immediately"), new(TaskConfirmation.Always, "always confirm before sending")])
                 with { Apply = Chat },
-            Number("task_countdown_seconds", AppTools.ChatGroup, "How long a medium task counts down before it is sent, with task_confirmation smart. The countdown starts when the reply has been read aloud and pauses while the user speaks. Applies to the next countdown.",
+            Number("task_countdown_seconds", AppTools.ChatGroup, "How long a clear and safe task counts down before it is sent, with task_confirmation smart. A task that more details would help counts down for at least 120 seconds. The countdown starts when the reply has been read aloud and pauses while the user speaks. Applies to the next countdown.",
                 nameof(AppSettings.TaskCountdownSeconds), TaskConfirmation.ShortestCountdown, TaskConfirmation.LongestCountdown, s => s.TaskCountdownSeconds, (s, v) => s.TaskCountdownSeconds = v)
                 with { Apply = Chat },
             Switch("auto_screenshots", AppTools.ChatGroup, "While the user speaks, keep pictures of the screen that you can look at with list_snapshots.", nameof(AppSettings.AutoScreenshots), s => s.AutoScreenshots, (s, v) => s.AutoScreenshots = v) with

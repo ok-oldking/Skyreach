@@ -76,6 +76,7 @@ public sealed partial class AgentTasks
 
     private async Task<ToolResult> RunApartAsync(string id, CancellationToken token)
     {
+        lock (_gate) if (_tasks.FirstOrDefault(t => t.Id == id) is { } draft && !MaySendDraft(draft)) return new(OnlyUserSends, true);
         if (await StartParallelAsync(id, token) is { } problem) return new($"Task {id} stays where it is. {problem}", true);
         lock (_gate) return new($"Task {id} starts now in a worktree of its own. When it is done, Skyreach checks its commits and merges them into the main branch by itself. Tell the user in one sentence.\n" + Details(_tasks.First(t => t.Id == id)));
     }

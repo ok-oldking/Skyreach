@@ -127,7 +127,7 @@ internal static partial class GuideReview
             {
                 var ids = item.Items("evidence").Select(e => e.GetString() ?? "").Prepend(item.Str("note"))
                     .Select(id => Index(id, 'n', notes.Count) ?? -1).Distinct().ToArray();
-                if (ids.Any(i => i < 0 || !Available(i)) || UserGuide.Problem(text) != null || removed.Contains(GuideNote.Key(text))) continue;
+                if (ids.Any(i => i < 0 || !Available(i)) || UserGuide.Problem(text) != null || DispatchRules.In(text) || removed.Contains(GuideNote.Key(text))) continue;
                 var sources = ids.Select(i => notes[i].Note).ToArray();
                 changes.Add(new(action, sources[0], new(sources[0].Section, text), sources[1..]));
                 continue;
@@ -148,7 +148,7 @@ internal static partial class GuideReview
                 continue;
             }
             if (action is not ("add" or "replace") || GuideDocument.Section(item.Str("section")) is not { } section) continue;
-            if (UserGuide.Problem(text) != null || removed.Contains(GuideNote.Key(text))) continue;
+            if (UserGuide.Problem(text) != null || removed.Contains(GuideNote.Key(text)) || DispatchRules.In(new GuideNote(section, text))) continue;
             if (scope == "project" && (section != GuideSection.Projects || item.Prop("explicit").ValueKind != JsonValueKind.True)) continue;
             var enough = section == GuideSection.Recent || item.Prop("explicit").ValueKind == JsonValueKind.True ? 1 : 2;
             if (evidence.Count < enough) continue;

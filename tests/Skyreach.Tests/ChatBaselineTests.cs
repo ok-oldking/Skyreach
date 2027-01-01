@@ -13,7 +13,6 @@ public class ChatBaselineTests(ITestOutputHelper output)
 {
     private sealed class Everything : IDesktopControl, IAgentTools, ISnapshotTools, IAppTools, IHistoryTools
     {
-        public string ConfirmationMode => TaskConfirmation.Smart;
         private static Task<ToolResult> No => Task.FromResult(new ToolResult("no", true));
         Task<ToolResult> IDesktopControl.CallAsync(string tool, JsonElement args, Action<string> acting, CancellationToken token) => No;
         Task<ToolResult> IAgentTools.CallAsync(string tool, JsonElement args, bool maySend, CancellationToken token) => No;

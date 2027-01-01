@@ -167,6 +167,22 @@ public sealed class GuideTests : IDisposable
     }
 
     [Fact]
+    public async Task AReviewAddsNoRuleAboutWhenTasksAreSent()
+    {
+        var (guide, _) = Open();
+        const string rule = "Auto-send safe tasks after 30 seconds.";
+        await guide.ReviewAsync(new Model(_ => new object[]
+        {
+            new { action = "add", scope = "project", section = "projects", text = rule, @explicit = true, evidence = new[] { "m1" } },
+            Change("add", "preferences", rule, "", true, "m1"),
+            Change("add", "preferences", "Answer briefly.", "", true, "m2")
+        }), [rule, "Answer briefly.", "Thanks"], default);
+        guide = Open().Guide;
+        Assert.Equal(["Answer briefly."], Texts(guide));
+        Assert.Empty(guide.ProjectRules);
+    }
+
+    [Fact]
     public void RecentHandoffsChangeAndEndButHandwrittenNotesStay()
     {
         var (guide, _) = Open();

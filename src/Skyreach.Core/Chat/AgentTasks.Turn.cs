@@ -21,12 +21,24 @@ public sealed partial class AgentTasks
 
     private List<TaskCall> _calls = [];
 
+    // Under _gate. What the user said themselves, which the agent can quote but not make up.
+    private int _userTurn;
+    private string _userWords = "";
+    private int UserTurn { get { lock (_gate) return _userTurn; } }
+    private string UserWords { get { lock (_gate) return _userWords; } }
+
+    /// <summary>A message of the user began the reply or joined it. Never for reports, schedules or what Skyreach sends itself.</summary>
+    public void UserSaid(string text)
+    {
+        lock (_gate) (_userTurn, _userWords) = (_userTurn + 1, _userWords + "\n" + text);
+    }
+
     /// <summary>A new reply begins. The calls from now on belong to it, until the next one begins.</summary>
     /// <returns>Tells what they did, one line for each. A task is described as it is at that moment.</returns>
     public Func<IReadOnlyList<string>> BeginTurn()
     {
         List<TaskCall> calls = [];
-        lock (_gate) _calls = calls;
+        lock (_gate) (_calls, _userWords) = (calls, "");
         return () =>
         {
             lock (_gate)

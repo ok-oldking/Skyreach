@@ -286,7 +286,7 @@ public sealed class CodexAccountsTests : IDisposable
     }
 
     private static Task<ToolResult> Call(AgentTasks tasks, string tool, object args) =>
-        tasks.CallAsync(tool, JsonSerializer.SerializeToElement(args), maySend: true, CancellationToken.None);
+        tasks.AskAsync(tool, JsonSerializer.SerializeToElement(args), maySend: true, CancellationToken.None);
 
     private static JsonElement Json(string text) => JsonSerializer.Deserialize<JsonElement>(text);
 

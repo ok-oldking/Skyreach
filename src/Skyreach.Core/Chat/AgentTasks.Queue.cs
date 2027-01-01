@@ -97,6 +97,7 @@ public sealed partial class AgentTasks
     }
 
     private static bool NeedsConfirmation(AgentTask task) => task is { IsDraft: true, Countdown: null };
+    private const string StillCounts = "It still counts down, and that one is already sent. They can be combined once both wait in the queue.";
 
     /// <summary>Why two requests cannot share one turn, whatever their order and confirmation, or null.</summary>
     private static string? Mismatch(AgentTask source, string key, string branch, AgentTask target)
@@ -127,6 +128,7 @@ public sealed partial class AgentTasks
         if (target.After == source.Id || target.Shares == source.Id) return $"Task {target.Id} needs the result of task {source.Id} first.";
         if (Mismatch(source, from.Key, from.Branch, target) is { } mismatch) return mismatch;
         if (!source.IsDraft && target.IsDraft) return $"Task {target.Id} still has to start or be confirmed, and task {source.Id} already waits in the queue. Attach task {target.Id} to task {source.Id} instead.";
+        if (source.Countdown != null && !target.IsDraft && !approved) return StillCounts;
         if (NeedsConfirmation(source) && !NeedsConfirmation(target) && !approved) return $"Task {source.Id} still needs the user's confirmation. Ask for it, then attach with dispatch \"{AgentTools.DispatchImmediate}\".";
         // What waits for the added work then waits for the card that has it.
         var line = Line(from).Where(Pending).ToList();
@@ -135,7 +137,8 @@ public sealed partial class AgentTasks
     }
 
     /// <summary>Adds a waiting task to another one in place. The target keeps its ID and its place, and the source goes only when all of this is saved.</summary>
-    private ToolResult Attach(string id, string into, string reason, string acceptance, bool approved, bool byUser)
+    /// <param name="clicked">The user did it in the task list. The agent needs a new message of theirs for what is not sent yet.</param>
+    private ToolResult Attach(string id, string into, string reason, string acceptance, bool approved, bool byUser, bool clicked = false)
     {
         AgentTask target;
         lock (_gate)
@@ -145,7 +148,7 @@ public sealed partial class AgentTasks
             if (_tasks.FirstOrDefault(t => t.Id == id) is not { } source || _tasks.FirstOrDefault(t => t.Id == into) is not { } found)
                 return new("Unknown task. Nothing was changed. Use ids from task_status.", true);
             target = found;
-            if (CannotJoin(source, target, approved) is { } problem) return new("Nothing was changed. " + problem, true);
+            if (CannotJoin(source, target, approved && (clicked || MaySendDraft(source))) is { } problem) return new("Nothing was changed. " + problem, true);
             if (source.Development!.Manual && !byUser) return new($"Nothing was changed. The user chose the position of task {source.Id}. Attach it with manual only when the user asks for that.", true);
             if (!IsEvidence(reason)) return new("Nothing was changed. Give a short reason for the user in one line.", true);
             if (acceptance.Length > AgentTools.NotesLimit) return new("Shorten the acceptance criteria.", true);
@@ -154,14 +157,14 @@ public sealed partial class AgentTasks
             var own = from.Requests ?? [Requirement(source, acceptance)];
             var line = Line(entry).Where(Pending).ToList();
             var orders = line.Select(t => t.Development).ToArray();
-            var countdown = (target.Countdown, target.DispatchAt, target.CountdownBegun);
+            var countdown = (target.Countdown, target.DispatchAt, target.CountdownBegun, target.Buffer, target.Assessment, target.AssessedTurn, target.Stale);
             var notes = target.DraftNotes;
             var before = (source.IsDraft, source.Countdown, source.DispatchAt, source.CountdownBegun, source.Problem, source.Delivery, source.EndedAt, source.Reported, source.Dismissed);
             var follow = _tasks.Where(t => t.Ended == null && (t.After == source.Id || t.Shares == source.Id)).Select(t => (Task: t, t.After, t.Shares)).ToList();
 
             target.Development = entry with { Demand = Math.Max(entry.Demand, from.Demand),
                 Requests = [.. entry.Requests ?? [Requirement(target, "")], own[0] with { Reason = reason, Message = source.Message }, .. own.Skip(1)], Files = entry.Files == null && from.Files == null ? null : [.. (entry.Files ?? []).Union(from.Files ?? [])] };
-            if (target.Countdown != null) SetCountdown(target);
+            TakeOverCare(target, source);
             if (target.IsDraft && source.DraftNotes.Length > 0 && notes.Length + source.DraftNotes.Length < AgentTools.NotesLimit) target.DraftNotes = (notes + "\n" + source.DraftNotes).Trim();
             foreach (var next in follow)
             {
@@ -181,7 +184,7 @@ public sealed partial class AgentTasks
                 (source.IsDraft, source.Countdown, source.DispatchAt, source.CountdownBegun, source.Problem, source.Delivery, source.EndedAt, source.Reported, source.Dismissed) = before;
                 foreach (var next in follow) (next.Task.After, next.Task.Shares) = (next.After, next.Shares);
                 for (var i = 0; i < line.Count; i++) line[i].Development = orders[i];
-                (target.Countdown, target.DispatchAt, target.CountdownBegun) = countdown;
+                (target.Countdown, target.DispatchAt, target.CountdownBegun, target.Buffer, target.Assessment, target.AssessedTurn, target.Stale) = countdown;
                 target.DraftNotes = notes;
                 return new("Could not save this. Both tasks are unchanged.", true);
             }
@@ -193,7 +196,7 @@ public sealed partial class AgentTasks
     }
 
     /// <summary>The user combined two cards, which also confirms them. Null when it is done, and otherwise why not.</summary>
-    public string? JoinTasks(string id, string into) => Attach(id, into, Localizer.T("You combined them"), "", approved: true, byUser: true) is { Error: true } refused ? refused.Text : null;
+    public string? JoinTasks(string id, string into) => Attach(id, into, Localizer.T("You combined them"), "", approved: true, byUser: true, clicked: true) is { Error: true } refused ? refused.Text : null;
 
     // The user's click on it is the confirmation.
     private IReadOnlyList<(string, int, string)> JoinsOf(AgentTask task)
@@ -236,17 +239,19 @@ public sealed partial class AgentTasks
 
     /// <summary>Changes a task that has not started. It keeps its ID and place. Null when it has started, so that its running turn gets the message instead.</summary>
     /// <param name="requirement">One request of a combined card, or "" for the first one.</param>
-    private async Task<ToolResult?> TryAmendAsync(AgentTask task, string message, string summary, string notes, string dispatch, string app, ModelChoice overrides, string acceptance, string requirement, string files, CancellationToken token)
+    /// <param name="byReview">Only adds what follows from other work, within the same request, so what is known about it still counts.</param>
+    private async Task<ToolResult?> TryAmendAsync(AgentTask task, string message, string summary, string notes, string dispatch, string app, ModelChoice overrides, string acceptance, string requirement, string files, CancellationToken token, DispatchAssessment? assessment = null, bool byReview = false)
     {
         if (dispatch is not ("" or AgentTools.DispatchImmediate or AgentTools.DispatchConfirm or AgentTools.DispatchBuffered))
             return new($"dispatch has to be \"{AgentTools.DispatchImmediate}\", \"{AgentTools.DispatchConfirm}\" or \"{AgentTools.DispatchBuffered}\".", true);
         if (message.Length > AgentTools.MessageLimit) return new($"Write a message of at most {AgentTools.MessageLimit} characters.", true);
         if (notes.Length > AgentTools.NotesLimit) return new($"Write notes of at most {AgentTools.NotesLimit} characters.", true);
         if (acceptance.Length > AgentTools.NotesLimit) return new("Shorten the acceptance criteria.", true);
-        var edits = message.Length > 0 || summary.Length > 0 || notes.Length > 0 || app.Length > 0 || !overrides.IsDefault || acceptance.Length > 0 || files.Length > 0;
+        var edits = message.Length > 0 || summary.Length > 0 || notes.Length > 0 || app.Length > 0 || !overrides.IsDefault || acceptance.Length > 0 || files.Length > 0 || assessment != null;
         if (!edits && dispatch.Length == 0) return new("Provide updated message, summary, notes, acceptance, or dispatch for this task.", true);
 
-        bool launch = false, buffered, queued;
+        bool launch = false, starts = false, buffered, queued;
+        string why;
         lock (_gate)
         {
             if (_closing) return new("Skyreach is closing.", true);
@@ -255,12 +260,14 @@ public sealed partial class AgentTasks
             if (queued && dispatch.Length > 0 && (!edits || dispatch != AgentTools.DispatchImmediate))
                 return new($"Task {task.Id} is approved already and starts by itself when its turn comes. Nothing was changed. Edit it, move it with order_task or cancel it with stop_task.\n" + Details(task), dispatch != AgentTools.DispatchImmediate);
             if (dispatch == AgentTools.DispatchImmediate && _denied) return new(NotAllowed, true);
+            if (dispatch == AgentTools.DispatchImmediate && !MaySendDraft(task)) return new(OnlyUserSends, true);
             var part = requirement.Length == 0 ? 0 : Array.FindIndex(task.Development?.Requests ?? [], r => r.Id == requirement);
             if (part < 0 && requirement != task.Id) return new($"Task {task.Id} has no requirement {requirement}. Nothing was changed.", true);
             part = Math.Max(0, part);
 
             var before = (task.Pc, task.Prepared, task.Title, task.Message, task.Summary, task.DraftNotes, task.Overrides, task.App, task.ClientId, task.Selection, task.Development, task.IsDraft,
                 task.Countdown, task.DispatchAt, task.CountdownBegun, task.Delivery, task.StartedAt, task.Answering);
+            var care = (task.Buffer, task.Assessment, task.AssessedTurn, task.Stale, task.Held, task.HeldTurn);
             if (app.Length > 0 && ChangeAgent(task, app) is { } error) return error;
             task.Overrides = Merge(task.Overrides, overrides);
             if (part == 0)
@@ -283,22 +290,17 @@ public sealed partial class AgentTasks
             if (!queued)
             {
                 launch = dispatch == AgentTools.DispatchImmediate;
-                if (dispatch == AgentTools.DispatchConfirm || dispatch == AgentTools.DispatchBuffered && (_confirmationMode == TaskConfirmation.Always || task.InvestigationId != null)) EndCountdown(task);
-                // Amending a buffered draft resets the countdown without spawning a sub-agent.
-                else if (!launch && (dispatch == AgentTools.DispatchBuffered || task.Countdown != null)) SetCountdown(task);
-                // Nothing counts down to a place in the queue.
-                launch |= task.Countdown != null && QueueBlocked(task);
-                if (launch)
-                {
-                    if (_denied) launch = false;
-                    else Launch(task, answering: true);
-                }
+                // Amending a draft resets the countdown without spawning a sub-agent.
+                if (launch) starts = Launch(task, answering: true);
+                else Reconsider(task, dispatch, message.Length > 0 && !byReview, assessment);
             }
             buffered = task.Countdown != null;
+            why = _confirmationMode == TaskConfirmation.Smart ? $", because {DecisionOf(task).Why}" : "";
             if (!Save())
             {
                 (task.Pc, task.Prepared, task.Title, task.Message, task.Summary, task.DraftNotes, task.Overrides, task.App, task.ClientId, task.Selection, task.Development, task.IsDraft,
                     task.Countdown, task.DispatchAt, task.CountdownBegun, task.Delivery, task.StartedAt, task.Answering) = before;
+                (task.Buffer, task.Assessment, task.AssessedTurn, task.Stale, task.Held, task.HeldTurn) = care;
                 return new("Could not save the change. The task is as it was.", true);
             }
         }
@@ -307,24 +309,32 @@ public sealed partial class AgentTasks
         if (launch)
         {
             Log.Info($"Draft task {task.Id} dispatched via steer_task app={task.App}");
+            if (!starts) return new($"Task {task.Id} is sent and waits for the task before it. Skyreach starts it by itself when that one is completed. Tell the user in one sentence.\n" + Details(task));
             var other = _others.FirstOrDefault(o => o.App == task.App);
             return await LaunchAndSettleAsync(task, side: IsOwn(task.Folder), other, token);
         }
         Log.Info($"Waiting task {task.Id} updated in place buffered={buffered}");
         if (queued) return new($"Updated task {task.Id} in place. It has not started, kept its position and starts by itself when its turn comes. Tell the user in one sentence.\n" + Details(task));
         if (buffered)
-            return new($"Updated pending draft {task.Id}. Countdown reset to {CountdownSeconds}s. {CountdownRule}Skyreach will launch it automatically unless cancelled or updated again.\n" + Details(task));
-        return new($"Updated draft {task.Id}. It is awaiting the user's confirmation. They can click Send on the task card or confirm in chat.\n" + Details(task));
+            return new($"Updated pending draft {task.Id}. Countdown reset to {task.Buffer.TotalSeconds:0}s{why}. {CountdownRule}Skyreach will launch it automatically unless cancelled or updated again.\n" + Details(task));
+        return new($"Updated draft {task.Id}. It is awaiting the user's confirmation{why}. They can click Send on the task card or confirm in chat.\n" + Details(task));
     }
 
     /// <summary>The draft goes on its way. The caller starts it after this is saved. Call it inside the lock.</summary>
-    private void Launch(AgentTask task, bool answering = false)
+    /// <returns>False when it still waits for the task before it, whose end starts it.</returns>
+    private bool Launch(AgentTask task, bool answering = false)
     {
         task.IsDraft = false;
         EndCountdown(task);
+        if (task.After != null)
+        {
+            task.Delivery = Delivery.Queued;
+            return false;
+        }
         task.Delivery = Delivery.Sending;
         task.StartedAt = UtcNow;
         if (answering) task.Answering = true;
+        return true;
     }
 
     /// <summary>With every added task, the agent of Skyreach's chat looks at all that has not started in that project.</summary>
@@ -339,7 +349,7 @@ public sealed partial class AgentTasks
             var joins = Pending(task) && Unstarted(task);
             var rows = line.Where(t => t != task && Unstarted(t)).Select(t =>
             {
-                var no = joins ? CannotJoin(task, t, approved: true) : null;
+                var no = joins ? CannotJoin(task, t, approved: task.Countdown == null) : null;
                 return new
                 {
                     id = t.Id, position = line.IndexOf(t) + 1, summary = t.Label, state = t.IsDraft ? t.State : "queued", user_position = t.Development!.Manual ? true : (bool?)null, after = t.After,

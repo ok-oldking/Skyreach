@@ -73,8 +73,7 @@ Keep MirrorChyan and GitHub release checks and downloads disabled during routine
 # Desktop behavior
 
 - Keep main-chat history and on-demand lookup available across changes of model, provider or account. Do not partition the history by account.
-- Keep task dispatch voice-controlled. The default countdown is 20 seconds. Pause it as soon as the user begins speaking so they can add details.
-- Queued tasks that have not started can always be edited and show no countdown.
+- Queued tasks that have not started can always be edited.
 - Skyreach Desktop task tabs are Running, Needs you, Queue and Completed. Show drafts awaiting confirmation in Needs you. Support pausing and resuming the queue without a Stop button.
 - When a new fix task takes over a blocked merge, remove the original blocked card from the active list. Keep retry status and any further errors or attention requests on the new task, even if the merge still fails.
 - The microphone button switches between Free mic and hold-to-talk. It shows the icon of the mode with "Free mic" or "Hold {hotkey} to talk". Clicking the button never records. The audio menu has no Free mic switch.

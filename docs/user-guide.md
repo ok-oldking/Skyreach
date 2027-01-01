@@ -686,12 +686,12 @@ The agent is asked to check and locally commit each finished change separately u
   never drops anything from it, and tells you only when it changed something. Work in parallel still needs your word.
 - **Combine waiting tasks.** Say “do the login fix together with number 7” or click **Combine** on a waiting card and
   choose the other one. That card keeps its position and takes over the full request with its own acceptance criteria.
-  A draft can join a queued task too. Your click or your word confirms it, and nothing starts because of it. Tasks for
+  A draft can join a queued task too, once your click or your word confirms it, and nothing starts because of it. Tasks for
   different agents, models, branches or prerequisites stay separate, and the agent tells you why. If one of them starts
   at that moment, both stay as they were.
 - **Change a waiting task.** Until a task starts, you can change its request, checks, agent or model by voice or text.
-  It keeps its position. Work that has to queue enters the queue at once, without a countdown. Medium work that can start
-  right away still counts down, and large work still waits for your confirmation.
+  It keeps its position. A countdown comes before a task is sent, also when its project is busy. After that it waits in the
+  queue without one.
 - **Read a waiting row.** It shows the position, the account, a model or thinking level that was chosen, and a branch only
   when it is not the usual one of the project. The details name the branch, or say that it is selected at the start.
 - **Run in parallel.** Work in a project is serial by default. Each queued card says whether it could run beside the
@@ -776,9 +776,17 @@ unless you name another folder.
   app keeps the model set there, and the result says so. A chat that Skyreach ran with another model stays on it afterwards.
 - Codex reads the titles and recent messages of your other chats for this, also those of Claude Code. A result from another chat can never send a
   further task by itself.
-- **Confirming tasks.** **Settings → Other chats → Confirm tasks before sending** decides whether a task waits for you. With **Smart**, simple tasks join the queue immediately, larger ones wait for
-  your confirmation, and medium ones that can start right away count down for 20 seconds, which you can change there or by voice. The countdown starts when the reply has been read
-  aloud. It pauses while you speak and until your message has been handled, so you can still change or cancel the task. **Send now** and **Cancel** always work.
+- **Confirming tasks.** **Settings → Other chats → Confirm tasks before sending** decides whether a task waits for you. With **Smart**, Skyreach goes by risk and clarity, and not by size:
+  - A task that is risky, unclear or misses something essential waits until you send it.
+  - A safe task that more details would clearly improve is sent after 120 seconds.
+  - A clear and safe task is sent after 30 seconds, also a large one. You can make this longer there or by voice, up to 300 seconds.
+  - Only a very clear and safe task whose agent, account or chat you named in that message starts at once. When Skyreach or the agent chose the target, it always counts down. Lookups in a side chat
+    change nothing and start at once.
+
+  The agent reports what it knows about the request, and Skyreach itself decides. If that is missing, the task waits for you. Changing a draft decides anew, and after a restart
+  only you send what was still waiting. A rule about this in the shared AGENTS.md has no effect, so an update removes such rules there once and keeps the old file beside it as
+  `agents-before-dispatch-rules.md`. The countdown starts when the reply has been read aloud. It pauses while you speak and until your message has been handled,
+  so you can still change or cancel the task. **Send now** and **Cancel** always work.
 - **Merging completed tasks.** If you request parallel edits or a separate preview, Skyreach can give a task its own worktree and branch. **Settings → Other chats → Automatically merge completed tasks** is one switch for
   all projects, and it is on unless you turn it off. Skyreach then combines a clearly completed task with the latest local main branch, builds and tests the result in a separate folder, and only merges it when that passes.
   Nothing is pushed, and no branch is deleted. A conflict, a failed check, uncommitted files, an unclear result or a wish not to merge yet stops it, and the task list says why.

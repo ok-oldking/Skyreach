@@ -309,7 +309,7 @@ public sealed class ClaudeTasksTests : IDisposable
         message = new { role = "user", content = "Another Claude session sent a message: " + _delivered[^1].Message }
     });
 
-    private static Task<ToolResult> Call(AgentTasks tasks, string tool, object args) => tasks.CallAsync(tool, JsonSerializer.SerializeToElement(args), true, default);
+    private static Task<ToolResult> Call(AgentTasks tasks, string tool, object args) => tasks.AskAsync(tool, JsonSerializer.SerializeToElement(args), true, default);
 
     private static async Task Until(Func<bool> condition)
     {

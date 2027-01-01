@@ -67,7 +67,7 @@ public partial class CompanionOverlayTests
             var server = new ReviewServer(folder);
             await using var tasks = new AgentTasks(_ => Task.FromResult<ICodexAppServer>(server), state.Directory.FullName);
             host.Agents = tasks;
-            var sent = await tasks.CallAsync("send_task", JsonSerializer.SerializeToElement(new
+            var sent = await tasks.AskAsync("send_task", JsonSerializer.SerializeToElement(new
             {
                 project = folder, app = "codex", message = "Synthetic task", dispatch = "immediate"
             }), true, default);

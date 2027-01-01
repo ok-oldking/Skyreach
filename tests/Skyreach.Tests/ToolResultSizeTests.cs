@@ -70,7 +70,7 @@ public sealed class ToolResultSizeTests(ITestOutputHelper output) : IDisposable
 
     private async Task<JsonElement> CallAsync(AgentTasks tasks, string tool, object args)
     {
-        var result = await tasks.CallAsync(tool, Json(args), true, default);
+        var result = await tasks.AskAsync(tool, Json(args), true, default);
         Assert.False(result.Error, result.Text);
         output.WriteLine($"size {tool} {JsonSerializer.Serialize(args)}: {result.Text.Length}");
         return JsonSerializer.Deserialize<JsonElement>(result.Text);
@@ -82,7 +82,7 @@ public sealed class ToolResultSizeTests(ITestOutputHelper output) : IDisposable
     public async Task EndedTasksAreShortAndOneIdBringsAllOfATask()
     {
         await using var tasks = Tasks();
-        var sent = await tasks.CallAsync(AgentTools.Send, Json(new { project = Project(3), app = "codex", message = Text("Draft text", 900), when = "now", dispatch = "confirm", notes = "Only the login page", summary = "Draft" }), true, default);
+        var sent = await tasks.AskAsync(AgentTools.Send, Json(new { project = Project(3), app = "codex", message = Text("Draft text", 900), when = "now", dispatch = "confirm", notes = "Only the login page", summary = "Draft" }), true, default);
         Assert.False(sent.Error, sent.Text);
         var status = await CallAsync(tasks, AgentTools.Status, new { });
         // Only the draft is current. The two failures need decisions. The login reminder by itself does not.

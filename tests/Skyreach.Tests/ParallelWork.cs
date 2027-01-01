@@ -112,7 +112,7 @@ public abstract class ParallelWork : IDisposable
 
     private protected static string ReadFile(string folder, string file) => File.ReadAllText(Path.Combine(folder, file)).Replace("\r\n", "\n");
     private protected static void Change(string folder, string from, string to) => Write(folder, "shared.txt", ReadFile(folder, "shared.txt").Replace(from + "\n", to + "\n"));
-    private protected static Task<ToolResult> Call(AgentTasks tasks, string tool, object args, bool maySend = true) => tasks.CallAsync(tool, JsonSerializer.SerializeToElement(args), maySend, default);
+    private protected static Task<ToolResult> Call(AgentTasks tasks, string tool, object args, bool maySend = true) => tasks.AskAsync(tool, JsonSerializer.SerializeToElement(args), maySend, default);
     private protected static JsonElement Details(ToolResult result) => JsonSerializer.Deserialize<JsonElement>(result.Text[(result.Text.LastIndexOf('\n') + 1)..]);
 
     private protected static async Task<string> SendAsync(AgentTasks tasks, object args)

@@ -221,7 +221,7 @@ public sealed class QueueEditingTests : ParallelWork
     }
 
     [Fact]
-    public async Task WorkThatHasToQueueSkipsTheCountdownAndLargeWorkStillWaitsForTheUser()
+    public async Task ABusyProjectDoesNotSkipTheCountdownAndAQueuedTaskHasNone()
     {
         await using var tasks = Tasks();
         // Nothing runs, so there is time for a second thought.
@@ -230,19 +230,20 @@ public sealed class QueueEditingTests : ParallelWork
         var second = await Edit(tasks, "Second", dispatch: "buffered");
         Assert.True(await tasks.SendDraftAsync(free));
         var run = await StartedAsync("Free");
-        // The other countdown lost its purpose.
+        // The time for second thoughts is the user's, whether or not something runs.
         tasks.CheckPendingDispatches();
-        await UntilAsync(() => View(tasks, second).Stage == AgentTaskStage.Queued, "second is queued");
         var medium = await Request(tasks, "Medium", dispatch: "buffered");
-        Assert.DoesNotContain("countdown buffer", medium.Text);
         var id = Details(medium).Str("id");
-        Assert.Equal((AgentTaskStage.Queued, 3, null), (View(tasks, id).Stage, View(tasks, id).Position, View(tasks, id).DispatchAt));
+        Assert.All([second, id], each => Assert.Equal((AgentTaskStage.PendingDispatch, true), (View(tasks, each).Stage, View(tasks, each).DispatchAt != null)));
+        Assert.True(await tasks.SendDraftAsync(second));
+        Assert.True(await tasks.SendDraftAsync(id));
+        Assert.Equal((AgentTaskStage.Queued, 3, null, true), (View(tasks, id).Stage, View(tasks, id).Position, View(tasks, id).DispatchAt, View(tasks, id).CanEditQueue));
         var large = await Edit(tasks, "Large", dispatch: "confirm");
         Assert.Equal(AgentTaskStage.Draft, View(tasks, large).Stage);
         Assert.False(tasks.HasPendingDispatch);
-        // Counting it down again only queues it.
         Assert.False((await Call(tasks, AgentTools.Steer, new { id = large, dispatch = "buffered" })).Error);
-        await UntilAsync(() => View(tasks, large).Stage == AgentTaskStage.Queued, "large is queued");
+        Assert.Equal(AgentTaskStage.PendingDispatch, View(tasks, large).Stage);
+        Assert.True(await tasks.SendDraftAsync(large));
         Assert.Equal([second, id, large], Queue(tasks));
         Assert.Single(_runs);
         Pass(run);

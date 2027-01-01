@@ -22,7 +22,7 @@ public sealed class TaskDraftTests : IDisposable
     public void Dispose() => _root.Delete(recursive: true);
 
     private static JsonElement Json(object value) => JsonSerializer.SerializeToElement(value);
-    private static Task<ToolResult> Call(AgentTasks tasks, string tool, object args, bool maySend = true) => tasks.CallAsync(tool, Json(args), maySend, default);
+    private static Task<ToolResult> Call(AgentTasks tasks, string tool, object args, bool maySend = true) => tasks.AskAsync(tool, Json(args), maySend, default);
     private static string Id(ToolResult result) => JsonSerializer.Deserialize<JsonElement>(result.Text[(result.Text.LastIndexOf('\n') + 1)..]).Str("id");
 
     private static async Task UntilAsync(Func<bool> condition)
@@ -34,13 +34,10 @@ public sealed class TaskDraftTests : IDisposable
     // ------------------------------------------------------------------
     // 1. Dynamic AgentTools.Instructions & AppSettings normalization
 
-    [Theory]
-    [InlineData(TaskConfirmation.Smart)]
-    [InlineData(TaskConfirmation.Immediate)]
-    [InlineData(TaskConfirmation.Always)]
-    public void DispatchLimitsUnproductiveRetriesWithoutStoppingIndependentWork(string mode)
+    [Fact]
+    public void DispatchLimitsUnproductiveRetriesWithoutStoppingIndependentWork()
     {
-        var text = AgentTools.BuildInstructions(mode);
+        var text = AgentTools.Instructions;
         Assert.DoesNotContain("two attempts at the same problem", text);
         Assert.Contains("read only the parts of files that it needs", text);
         Assert.Contains("Include this guidance in the message's language", text);
@@ -55,39 +52,25 @@ public sealed class TaskDraftTests : IDisposable
     }
 
     [Fact]
-    public void InstructionsClarifyTargetRuleAndInjectActiveConfirmationPolicy()
+    public void InstructionsNameNoRulesAboutWhenATaskIsSent()
     {
-        var smart = AgentTools.BuildInstructions(TaskConfirmation.Smart);
-        var immediate = AgentTools.BuildInstructions(TaskConfirmation.Immediate);
-        var always = AgentTools.BuildInstructions(TaskConfirmation.Always);
-
-        foreach (var text in new[] { smart, immediate, always })
-        {
-            Assert.DoesNotContain("If one target clearly fits, send without asking.", text);
-            Assert.Contains("do not ask which project or chat to target", text);
-        }
-
-        Assert.Contains("Confirmation policy (Smart", smart);
-        Assert.Contains("20-second buffer", smart);
-        Assert.Contains("45-second buffer", AgentTools.BuildInstructions(TaskConfirmation.Smart, 45));
-        Assert.DoesNotContain("{COUNTDOWN}", smart);
-        Assert.Contains("dispatch \"confirm\"", smart);
-
-        Assert.Contains("Confirmation policy (Always send immediately)", immediate);
-        Assert.Contains("Do not create confirmation or buffered drafts", immediate);
-
-        Assert.Contains("Confirmation policy (Always confirm)", always);
-        Assert.Contains("Every non-side project task", always);
-
-        // CodexMcpHost injects the active mode from IAgentTools consistently for Codex, Claude Code, and Antigravity.
-        var clock = new FakeClock(new DateTimeOffset(2026, 12, 25, 12, 0, 0, TimeSpan.Zero));
-        var tasks = new AgentTasks(_ => Task.FromResult<ICodexAppServer>(new DummyCodex()), _state, clock) { ConfirmationMode = TaskConfirmation.Always };
+        var tasks = new AgentTasks(_ => Task.FromResult<ICodexAppServer>(new DummyCodex()), _state);
         var host = new CodexMcpHost { Agents = tasks };
-        foreach (var agent in new[] { "Codex", "Claude Code", "Antigravity" })
-            Assert.Contains("Confirmation policy (Always confirm)", host.Instructions("Base", agent));
-
-        tasks.ConfirmationMode = TaskConfirmation.Immediate;
-        Assert.Contains("Confirmation policy (Always send immediately)", host.Instructions("Base", "Claude Code"));
+        foreach (var mode in new[] { TaskConfirmation.Smart, TaskConfirmation.Immediate, TaskConfirmation.Always })
+        {
+            tasks.ConfirmationMode = mode;
+            foreach (var text in new[] { "Codex", "Claude Code", "Antigravity" }.Select(agent => host.Instructions("Base", agent)))
+            {
+                Assert.Contains("do not ask which project or chat to target", text);
+                Assert.DoesNotContain("confirmation policy", text, StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain("countdown", text, StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain("{", AgentTools.Instructions);
+            }
+        }
+        // What the agent has to find out is asked for where it gives it, without what follows from it.
+        var schema = JsonSerializer.Serialize(AgentTools.All[AgentTools.Send].Properties);
+        Assert.Contains("target_words", schema);
+        Assert.DoesNotMatch(@"countdown|\b(30|120)\b.?sec|larger task", schema);
 
         // AppSettings normalizes unknown values to Smart.
         var settings = new AppSettings { TaskConfirmation = "bogus" };
@@ -229,7 +212,7 @@ public sealed class TaskDraftTests : IDisposable
 
         var view = Assert.Single(tasks.Snapshot());
         Assert.Equal(AgentTaskStage.PendingDispatch, view.Stage);
-        Assert.Equal(clock.UtcNow.AddSeconds(20), view.DispatchAt);
+        Assert.Equal(clock.UtcNow.AddSeconds(30), view.DispatchAt);
         Assert.True(view.CanSend && view.CanStop);
 
         // At 10s elapsed: still counting down, zero sub-agent calls.
@@ -237,7 +220,7 @@ public sealed class TaskDraftTests : IDisposable
         tasks.CheckPendingDispatches();
         Assert.Equal(0, other.Starts);
 
-        // User adds an afterthought -> main chat calls steer_task -> updates in place and resets countdown to +20s!
+        // User adds an afterthought -> main chat calls steer_task -> updates in place and resets countdown to +30s!
         var amended = await Call(tasks, AgentTools.Steer, new
         {
             id,
@@ -248,14 +231,14 @@ public sealed class TaskDraftTests : IDisposable
         Assert.Equal(0, other.Starts);
         view = Assert.Single(tasks.Snapshot());
         Assert.Equal(AgentTaskStage.PendingDispatch, view.Stage);
-        Assert.Equal(clock.UtcNow.AddSeconds(20), view.DispatchAt);
+        Assert.Equal(clock.UtcNow.AddSeconds(30), view.DispatchAt);
 
-        // 19s after amendment: still has NOT launched.
-        clock.Advance(TimeSpan.FromSeconds(19));
+        // 29s after amendment: still has NOT launched.
+        clock.Advance(TimeSpan.FromSeconds(29));
         tasks.CheckPendingDispatches();
         Assert.Equal(0, other.Starts);
 
-        // 1s later (20s after amendment): auto-launches in C# with the amended prompt!
+        // 1s later (30s after amendment): auto-launches in C# with the amended prompt!
         other.Results.Enqueue(new RelayResult(true, null, "Added backoff.\n<skyreach_say>Done.</skyreach_say>", ""));
         clock.Advance(TimeSpan.FromSeconds(1));
         tasks.CheckPendingDispatches();
@@ -338,22 +321,22 @@ public sealed class TaskDraftTests : IDisposable
         Pass(tasks, clock, 60);
         Assert.Equal(0, other.Starts);
         var view = View(tasks, id);
-        Assert.Equal((AgentTaskStage.PendingDispatch, null, TimeSpan.FromSeconds(20), false, true, true),
+        Assert.Equal((AgentTaskStage.PendingDispatch, null, TimeSpan.FromSeconds(30), false, true, true),
             (view.Stage, view.DispatchAt, view.CountdownLeft, view.CountdownPaused, view.CanSend, view.CanStop));
         Assert.True(tasks.HasPendingDispatch);
 
         tasks.HoldCountdowns(CountdownHold.None);
-        Assert.Equal((clock.UtcNow.AddSeconds(20), null), (View(tasks, id).DispatchAt, View(tasks, id).CountdownLeft));
-        Pass(tasks, clock, 19);
+        Assert.Equal((clock.UtcNow.AddSeconds(30), null), (View(tasks, id).DispatchAt, View(tasks, id).CountdownLeft));
+        Pass(tasks, clock, 29);
         Assert.Equal(0, other.Starts);
         Pass(tasks, clock, 1);
         await UntilAsync(() => other.Starts == 1);
     }
 
     [Theory]
-    [InlineData(8, 12)]
-    [InlineData(19, 5)] // A few seconds stay after speech.
-    [InlineData(30, 5)] // It was due, but the check had not come yet.
+    [InlineData(8, 22)]
+    [InlineData(29, 5)] // A few seconds stay after speech.
+    [InlineData(40, 5)] // It was due, but the check had not come yet.
     public async Task SpeechPausesACountdownAndItGoesOnWithWhatWasLeft(int before, int after)
     {
         var (tasks, clock, other) = Counting();
@@ -367,7 +350,7 @@ public sealed class TaskDraftTests : IDisposable
         // The chat answers what was said. That is still the same pause.
         tasks.HoldCountdowns(CountdownHold.Reply);
         Pass(tasks, clock, 300);
-        Assert.Equal((TimeSpan.FromSeconds(Math.Max(0, 20 - before)), true), (View(tasks, id).CountdownLeft, View(tasks, id).CountdownPaused));
+        Assert.Equal((TimeSpan.FromSeconds(Math.Max(0, 30 - before)), true), (View(tasks, id).CountdownLeft, View(tasks, id).CountdownPaused));
 
         tasks.HoldCountdowns(CountdownHold.None);
         Pass(tasks, clock, after - 1);
@@ -382,7 +365,7 @@ public sealed class TaskDraftTests : IDisposable
         var (tasks, clock, other) = Counting();
         await using var _ = tasks;
         var ids = new[] { await Buffer(tasks, "Change"), await Buffer(tasks, "Send"), await Buffer(tasks, "Cancel"), await Buffer(tasks, "Click"), await Buffer(tasks, "Leave") };
-        Pass(tasks, clock, 12);
+        Pass(tasks, clock, 22);
         tasks.HoldCountdowns(CountdownHold.Speech);
         Pass(tasks, clock, 30);
         tasks.HoldCountdowns(CountdownHold.Reply);
@@ -391,20 +374,20 @@ public sealed class TaskDraftTests : IDisposable
         Assert.False((await Call(tasks, AgentTools.Stop, new { id = ids[2] })).Error);
         Assert.True(await tasks.SendDraftAsync(ids[3]));
         await UntilAsync(() => other.Starts == 2);
-        // While one of them still runs, the rest would go into the queue instead of counting down.
+        // While one of them still runs, the rest would go into the queue behind it.
         await UntilAsync(() => tasks.Snapshot().Where(t => t.Id == ids[1] || t.Id == ids[3]).All(t => t.Ended != null));
         // The changed one gets its full time again, once the reply is over. The other one keeps what it had.
         Pass(tasks, clock, 30);
         Assert.Equal(2, other.Starts);
-        Assert.Equal((TimeSpan.FromSeconds(20), false), (View(tasks, ids[0]).CountdownLeft, View(tasks, ids[0]).CountdownPaused));
+        Assert.Equal((TimeSpan.FromSeconds(30), false), (View(tasks, ids[0]).CountdownLeft, View(tasks, ids[0]).CountdownPaused));
         Assert.Equal((TimeSpan.FromSeconds(8), true), (View(tasks, ids[4]).CountdownLeft, View(tasks, ids[4]).CountdownPaused));
         tasks.HoldCountdowns(CountdownHold.None);
         Pass(tasks, clock, 7);
         Assert.Equal(2, other.Starts);
         Assert.Equal(clock.GetUtcNow().UtcDateTime.AddSeconds(1), View(tasks, ids[4]).DispatchAt);
-        // Once it runs, the changed one would not count down any more, but go into the queue behind it.
+        // Once it runs, the changed one would go into the queue behind it.
         Assert.False((await Call(tasks, AgentTools.Stop, new { id = ids[4] })).Error);
-        Pass(tasks, clock, 12);
+        Pass(tasks, clock, 22);
         Assert.Equal(2, other.Starts);
         Pass(tasks, clock, 1);
         await UntilAsync(() => other.Starts == 3);
@@ -421,8 +404,9 @@ public sealed class TaskDraftTests : IDisposable
         Assert.Contains("45-second countdown", created.Text);
         Assert.Equal(clock.UtcNow.AddSeconds(45), View(tasks, Id(created)).DispatchAt);
 
-        Assert.Equal(20, new AppSettings().TaskCountdownSeconds);
-        foreach (var (value, kept) in new[] { (5, 5), (300, 300), (4, 20), (301, 20), (0, 20) })
+        // A shorter one from an older version becomes the default.
+        Assert.Equal(30, new AppSettings().TaskCountdownSeconds);
+        foreach (var (value, kept) in new[] { (30, 30), (300, 300), (5, 30), (20, 30), (301, 30), (0, 30) })
         {
             var settings = new AppSettings { TaskCountdownSeconds = value };
             settings.Normalize();

@@ -26,7 +26,7 @@ public partial class CompanionOverlayTests
         var other = new UiFakeOther(project) { Active = new(TaskCreationOptions.RunContinuationsAsynchronously) };
         await using var agents = new AgentTasks(_ => Task.FromResult<ICodexAppServer>(new UiDummyCodex()), state.Directory.FullName, other);
         host.Agents = agents;
-        var sent = await agents.CallAsync(AgentTools.Send, JsonSerializer.SerializeToElement(new
+        var sent = await agents.AskAsync(AgentTools.Send, JsonSerializer.SerializeToElement(new
         {
             project, app = other.App, message = "Investigate voice stutter", work = "read", dispatch = "immediate"
         }), true, default);
@@ -86,7 +86,7 @@ public partial class CompanionOverlayTests
         host.Agents = agents;
         async Task Draft(string name, string into = "")
         {
-            var sent = await agents.CallAsync(AgentTools.Send, JsonSerializer.SerializeToElement(new
+            var sent = await agents.AskAsync(AgentTools.Send, JsonSerializer.SerializeToElement(new
             {
                 project, app = other.App, message = name, summary = name, dispatch = "confirm",
                 acceptance = "Check " + name, group_into = into, reason = "Same tests"
@@ -277,17 +277,17 @@ public partial class CompanionOverlayTests
             var box = window.FindControl<ComboBox>("TaskConfirmationBox");
             Assert.NotNull(box);
             Assert.Equal("smart", settingsVm.TaskConfirmation?.Value);
-            Assert.Contains("20 seconds", settingsVm.TaskConfirmationHelp);
+            Assert.Contains("30 seconds", settingsVm.TaskConfirmationHelp);
 
             // The length of the countdown stands beside it, and the chat can change it too
             var length = window.FindControl<NumericUpDown>("TaskCountdownBox")!;
-            Assert.Equal((20m, 20), (length.Value, host.Agents.CountdownSeconds));
-            Assert.Equal("applied", (await Set(vm, "task_countdown_seconds", 30)).GetProperty("status").GetString());
-            await Until(() => length.Value == 30);
-            Assert.Equal((30, 30), (host.Settings.TaskCountdownSeconds, host.Agents.CountdownSeconds));
-            Assert.Contains("30 seconds", settingsVm.TaskConfirmationHelp);
-            length.Value = 25;
-            Assert.Equal((25, 25), (host.Settings.TaskCountdownSeconds, host.Agents.CountdownSeconds));
+            Assert.Equal((30m, 30), (length.Value, host.Agents.CountdownSeconds));
+            Assert.Equal("applied", (await Set(vm, "task_countdown_seconds", 45)).GetProperty("status").GetString());
+            await Until(() => length.Value == 45);
+            Assert.Equal((45, 45), (host.Settings.TaskCountdownSeconds, host.Agents.CountdownSeconds));
+            Assert.Contains("45 seconds", settingsVm.TaskConfirmationHelp);
+            length.Value = 35;
+            Assert.Equal((35, 35), (host.Settings.TaskCountdownSeconds, host.Agents.CountdownSeconds));
             Assert.True(settingsVm.HasTaskCountdown);
 
             // Change via MCP tool -> updates config, AgentTasks, and open SettingsViewModel
@@ -309,7 +309,7 @@ public partial class CompanionOverlayTests
             {
                 await Task.CompletedTask;
                 settingsVm.Language = settingsVm.Languages.Single(l => l.Value == "zh");
-                Assert.Contains(settingsVm.TaskConfirmations, c => c.Label == "智能 · 较大任务前确认（默认）");
+                Assert.Contains(settingsVm.TaskConfirmations, c => c.Label == "智能 · 按风险和明确程度决定（默认）");
                 Assert.Contains(settingsVm.TaskConfirmations, c => c.Label == "总是立即发送");
                 Assert.Contains(settingsVm.TaskConfirmations, c => c.Label == "总是先确认");
                 Assert.Equal("所有任务都会直接发送，不显示确认卡片或倒计时。", settingsVm.TaskConfirmationHelp);
@@ -496,7 +496,7 @@ public partial class CompanionOverlayTests
                 };
                 host.Agents = agents;
 
-                var created = await agents.CallAsync(AgentTools.Send, JsonSerializer.SerializeToElement(new
+                var created = await agents.AskAsync(AgentTools.Send, JsonSerializer.SerializeToElement(new
                 {
                     project,
                     message = "Fix dark theme contrast",

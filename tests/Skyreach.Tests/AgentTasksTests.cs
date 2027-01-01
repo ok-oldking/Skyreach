@@ -170,7 +170,7 @@ public sealed partial class AgentTasksTests : IDisposable
     }
 
     private AgentTasks Tasks(Codex codex, Func<string, bool?>? open = null, TimeProvider? clock = null) => new(_ => Task.FromResult<ICodexAppServer>(codex), _state, clock ?? TimeProvider.System) { IsOpen = open };
-    private static Task<ToolResult> Call(AgentTasks tasks, string tool, object args, bool maySend = true) => tasks.CallAsync(tool, Json(args), maySend, default);
+    private static Task<ToolResult> Call(AgentTasks tasks, string tool, object args, bool maySend = true) => tasks.AskAsync(tool, Json(args), maySend, default);
 
     /// <summary>A task that was not delivered is told in the answer, or in a report when that took longer.</summary>
     private static async Task<string> FailureAsync(AgentTasks tasks, ToolResult sent) => sent.Error ? sent.Text : (await ReportAsync(tasks)).Text;

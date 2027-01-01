@@ -478,7 +478,7 @@ public sealed class AntigravityTests : IDisposable
             lock (_agents) _agents.Add(agent);
             return Task.FromResult<IAcp>(agent);
         }, () => _installed ? "agy.exe" : null, _ => _open) { ReadModels = _ => Task.FromResult(AgentModels.Antigravity(Listed)) });
-    private static Task<ToolResult> Call(AgentTasks tasks, string tool, object args) => tasks.CallAsync(tool, JsonSerializer.SerializeToElement(args), true, default);
+    private static Task<ToolResult> Call(AgentTasks tasks, string tool, object args) => tasks.AskAsync(tool, JsonSerializer.SerializeToElement(args), true, default);
 
     private static async Task Until(Func<bool> condition)
     {

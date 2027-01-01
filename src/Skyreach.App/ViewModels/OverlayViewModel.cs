@@ -1196,6 +1196,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         if (request.Stamp != null) UserMessages++;
         _host.Agents.BeginReport(request.Report ? _sendingReport?.Id : null, away: IdleTime() >= InUse);
         BeginTurn();
+        NoteUserWords(request);
         request = WithNews(WithHandover(request));
         ShowQuestion(request);
         ReplyActivity = T("Sending…");
@@ -1322,7 +1323,11 @@ public sealed partial class OverlayViewModel : ObservableObject
             if (id != null) _joining.Remove(id, out joining);
         }
         if (request.SessionId != Session?.Id) return;
-        if (added && turn == _taskCalls) Carry(missing, id);
+        if (added && turn == _taskCalls)
+        {
+            Carry(missing, id);
+            NoteUserWords(request);
+        }
         if (id != null && joining == null)
         {
             // Already shown in order with the provider's answer.

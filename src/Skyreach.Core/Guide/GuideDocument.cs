@@ -44,6 +44,8 @@ public sealed partial class GuideDocument
     /// <summary>The user's own part of this text, with the notes of another.</summary>
     public GuideDocument WithOwnOf(GuideDocument other) => new() { Before = other.Before, After = other.After, Notes = Notes };
 
+    internal GuideDocument WithOwn(string before, string after) => new() { Before = before, After = after, Notes = Notes };
+
     public bool SameOwn(GuideDocument other) => Before.Trim() == other.Before.Trim() && After.Trim() == other.After.Trim();
 
     /// <summary>What the user wrote, without comments. "" when there are only headings.</summary>

@@ -518,8 +518,13 @@ public sealed partial class AgentTasks
         }
         if (first.Ended == "completed" && !_denied)
         {
+            // What is not sent yet keeps its own countdown or confirmation. It only has nothing to wait for after that.
+            var drafts = waiting.Where(t => t.IsDraft).ToList();
+            foreach (var task in drafts) task.After = null;
+            waiting = [.. waiting.Except(drafts)];
             foreach (var task in waiting) (task.After, task.Delivery, task.QueuedAt, task.StartedAt) = (null, Delivery.Sending, task.StartedAt ?? task.Created, UtcNow);
-            first.Next = "Skyreach now sends what the user had asked for to follow this task. Do not send it again: " + Names(waiting);
+            first.Next = string.Join(" ", new[] { waiting.Count == 0 ? "" : "Skyreach now sends what the user had asked for to follow this task. Do not send it again: " + Names(waiting) + ".",
+                drafts.Count == 0 ? "" : "What was to follow this task is still a draft and was not sent: " + Names(drafts) + "." }.Where(t => t.Length > 0));
             return waiting;
         }
         var problem = first.Ended == "completed" ? NotAllowed : FirstNotCompleted;
@@ -545,6 +550,8 @@ public sealed partial class AgentTasks
         lock (_gate)
         {
             if (task.Ended != null) return;
+            EndCountdown(task);
+            task.IsDraft = false;
             (task.After, task.Problem, task.Delivery, task.EndedAt, task.Reported) = (null, problem, Delivery.NotSent, DateTime.UtcNow, !report);
             task.Ended = ending;
             SettleFollowUps(task);

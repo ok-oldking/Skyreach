@@ -9,7 +9,7 @@ public sealed class InterruptionNoteTests : IDisposable
     public void Dispose() => _root.Delete(recursive: true);
 
     private static InterruptedReply Reply(string asked, ReplyEnd end = ReplyEnd.NewMessage, params string[] calls) => new([asked], end, () => calls);
-    private static Task<ToolResult> Call(AgentTasks tasks, string tool, object args, CancellationToken token = default) => tasks.CallAsync(tool, JsonSerializer.SerializeToElement(args), true, token);
+    private static Task<ToolResult> Call(AgentTasks tasks, string tool, object args, CancellationToken token = default) => tasks.AskAsync(tool, JsonSerializer.SerializeToElement(args), true, token);
 
     private sealed class NoCodex : ICodexAppServer
     {

@@ -47,7 +47,7 @@ public sealed partial class AgentTasks
 
         var draft = new AgentTask(source.App, Guid.NewGuid().ToString("N")[..8], source.Chat, Guid.NewGuid().ToString(), UtcNow)
         {
-            InvestigationId = source.Id, IsDraft = true, Delivery = Delivery.NotSent,
+            InvestigationId = source.Id, IsDraft = true, DraftedTurn = UserTurn, Delivery = Delivery.NotSent,
             Folder = source.Folder, Title = source.Title, Place = source.Place, QueueKey = source.QueueKey,
             Summary = ClaudeSessions.Preview(Localizer.T("Optimization for {0}", source.Label)), Message = message,
             DraftNotes = Localizer.T("Investigation report {0}", source.Id) + "\n" + fields
@@ -70,7 +70,7 @@ public sealed partial class AgentTasks
     }
 
     private volatile int _countdownSeconds = TaskConfirmation.DefaultCountdown;
-    /// <summary>The length of a countdown, from Settings. One that has begun keeps its own.</summary>
+    /// <summary>The usual length of a countdown, from Settings. One that has begun keeps its own.</summary>
     public int CountdownSeconds
     {
         get => _countdownSeconds;
@@ -112,7 +112,7 @@ public sealed partial class AgentTasks
     /// <summary>Set the full length. It runs at once unless countdowns are held. Called under the gate.</summary>
     private void SetCountdown(AgentTask task)
     {
-        (task.Countdown, task.DispatchAt, task.CountdownBegun) = (TimeSpan.FromSeconds(CountdownSeconds), null, false);
+        (task.Countdown, task.DispatchAt, task.CountdownBegun) = (task.Buffer > TimeSpan.Zero ? task.Buffer : TimeSpan.FromSeconds(CountdownSeconds), null, false);
         if (_countdownHold == CountdownHold.None) RunCountdown(task, UtcNow);
     }
 
@@ -129,15 +129,61 @@ public sealed partial class AgentTasks
         set => _confirmationMode = TaskConfirmation.Normalize(value);
     }
 
-    private string ResolveDispatch(string requested, bool side, string after, string continues, RunOf? scheduled, bool bypassDraft)
-    {
-        if (bypassDraft || side || after.Length > 0 || continues.Length > 0 || scheduled != null) return AgentTools.DispatchImmediate;
-        return _confirmationMode switch
+    /// <param name="decision">What counts in Smart mode, also for what follows other work.</param>
+    /// <param name="follows">A side chat, or what goes on with other work or after it.</param>
+    /// <param name="approved">The user clicked or scheduled it, or it goes on with work that was already sent.</param>
+    private static string ResolveDispatch(string mode, DispatchDecision decision, bool follows, bool approved) =>
+        approved ? AgentTools.DispatchImmediate : mode switch
         {
             TaskConfirmation.Immediate => AgentTools.DispatchImmediate,
-            TaskConfirmation.Always => AgentTools.DispatchConfirm,
-            _ => requested is AgentTools.DispatchConfirm or AgentTools.DispatchBuffered ? requested : AgentTools.DispatchImmediate
+            TaskConfirmation.Always => follows ? AgentTools.DispatchImmediate : AgentTools.DispatchConfirm,
+            _ => decision.Tier switch
+            {
+                DispatchTier.Immediate => AgentTools.DispatchImmediate,
+                DispatchTier.Manual => AgentTools.DispatchConfirm,
+                _ => AgentTools.DispatchBuffered
+            }
         };
+
+    private const string OnlyUserSends = "Nothing was changed or sent. The user has not said anything since this draft was made, so they cannot have confirmed it. They can click Send on its card or say so in their next message.";
+
+    /// <summary>The agent may only send a draft for the user when they have spoken since. Call it inside the lock.</summary>
+    private bool MaySendDraft(AgentTask task) => !task.IsDraft || _confirmationMode != TaskConfirmation.Smart && task.InvestigationId == null || _userTurn > task.DraftedTurn;
+
+    private static DispatchDecision DecisionOf(AgentTask task) =>
+        DispatchPolicy.Decide(new(task.Stale ? null : task.Assessment, Held: task.Held, Proposal: task.InvestigationId != null, Revised: true));
+
+    /// <summary>A draft changed, so it waits or counts down anew. Call it inside the lock.</summary>
+    /// <param name="rewritten">Its message is another one, and what was known about the old one no longer counts.</param>
+    private void Reconsider(AgentTask task, string dispatch, bool rewritten, DispatchAssessment? given)
+    {
+        if (dispatch == AgentTools.DispatchConfirm) (task.Held, task.HeldTurn) = (true, _userTurn);
+        else if (dispatch == AgentTools.DispatchBuffered && _userTurn > task.HeldTurn) task.Held = false;
+        if (_confirmationMode != TaskConfirmation.Smart)
+        {
+            if (dispatch == AgentTools.DispatchConfirm || dispatch == AgentTools.DispatchBuffered && (_confirmationMode == TaskConfirmation.Always || task.InvestigationId != null)) EndCountdown(task);
+            else if (dispatch == AgentTools.DispatchBuffered || task.Countdown != null) SetCountdown(task);
+            return;
+        }
+        // The agent cannot talk itself out of what it found before. Only a new message of the user can change that.
+        if (given != null && (task.Assessment == null || _userTurn > task.AssessedTurn || DispatchPolicy.Decide(new(given, Revised: true)).Tier <= DispatchPolicy.Decide(new(task.Assessment, Revised: true)).Tier))
+            (task.Assessment, task.AssessedTurn, task.Stale) = (given, _userTurn, false);
+        else if (given == null && rewritten) task.Stale = true;
+        if (DispatchPolicy.Countdown(DecisionOf(task).Tier, CountdownSeconds) is { } length)
+        {
+            task.Buffer = length;
+            SetCountdown(task);
+        }
+        else EndCountdown(task);
+    }
+
+    /// <summary>A card with several requests is as careful as the most careful one of them. Call it inside the lock.</summary>
+    private void TakeOverCare(AgentTask target, AgentTask added)
+    {
+        if (!target.IsDraft) return;
+        if (DecisionOf(added).Tier < DecisionOf(target).Tier) (target.Assessment, target.AssessedTurn, target.Stale) = (added.Assessment, added.AssessedTurn, added.Stale);
+        if (added.Buffer > target.Buffer) target.Buffer = added.Buffer;
+        if (target.Countdown != null) SetCountdown(target);
     }
 
     /// <summary>True when at least one task counts down to automatic dispatch, also while that is held.</summary>
@@ -153,18 +199,18 @@ public sealed partial class AgentTasks
     public Task<bool> SendDraftAsync(string id, CancellationToken token = default)
     {
         AgentTask? task;
+        bool starts;
         lock (_gate)
         {
             if (_closing || _denied) return Task.FromResult(false);
             task = _tasks.FirstOrDefault(t => t.Id == id && t is { Ended: null, IsDraft: true });
             if (task == null) return Task.FromResult(false);
-            Launch(task);
+            starts = Launch(task);
         }
         Save();
         Changed?.Invoke();
-        Sending?.Invoke(task.Label);
         Log.Info($"Task {task.Id} dispatched from draft by user app={task.App}");
-        _ = RunAsync(task, stop => DeliverAsync(task, stop));
+        if (starts) Start(task);
         return Task.FromResult(true);
     }
 
@@ -174,7 +220,7 @@ public sealed partial class AgentTasks
     /// </summary>
     public void CheckPendingDispatches()
     {
-        List<AgentTask> toStart = [];
+        List<AgentTask> toStart = [], waiting = [];
         List<AgentTask> dropped = [];
         lock (_gate)
         {
@@ -200,13 +246,11 @@ public sealed partial class AgentTasks
             else
             {
                 var running = _tasks.Count(t => t is { Ended: null, Followed: false, ResumeAt: null, IsDraft: false } && !RunsApart(t));
-                // What has to queue behind work that began meanwhile needs no countdown for that. It can still be changed there.
-                foreach (var task in pending.Where(t => t.DispatchAt <= nowUtc || _countdownHold == CountdownHold.None && QueueBlocked(t)).OrderBy(t => t.DispatchAt ?? DateTime.MaxValue))
+                foreach (var task in pending.Where(t => t.DispatchAt <= nowUtc).OrderBy(t => t.DispatchAt))
                 {
                     if (running >= MostRunning) break;
                     running++;
-                    Launch(task);
-                    toStart.Add(task);
+                    (Launch(task) ? toStart : waiting).Add(task);
                 }
             }
         }
@@ -218,14 +262,17 @@ public sealed partial class AgentTasks
             ReportReady?.Invoke();
         }
 
-        foreach (var task in toStart)
-        {
-            Save();
-            Changed?.Invoke();
-            Sending?.Invoke(task.Label);
-            Log.Info($"Task {task.Id} auto-dispatched after countdown app={task.App}");
-            _ = RunAsync(task, stop => DeliverAsync(task, stop));
-        }
+        if (toStart.Count + waiting.Count == 0) return;
+        Save();
+        Changed?.Invoke();
+        foreach (var task in toStart.Concat(waiting)) Log.Info($"Task {task.Id} auto-dispatched after countdown app={task.App}");
+        foreach (var task in toStart) Start(task);
+    }
+
+    private void Start(AgentTask task)
+    {
+        Sending?.Invoke(task.Label);
+        _ = RunAsync(task, stop => DeliverAsync(task, stop));
     }
 
     private bool CancelDraft(AgentTask task)
@@ -289,8 +336,7 @@ public sealed partial class AgentTasks
 
     private async Task<ToolResult> LaunchAndSettleAsync(AgentTask task, bool side, IOtherAgent? other, CancellationToken token)
     {
-        Sending?.Invoke(task.Label);
-        _ = RunAsync(task, stop => DeliverAsync(task, stop));
+        Start(task);
         if (await SettleAsync(task, () => task.Delivery == Delivery.Active || !task.Now && task.Delivery == Delivery.Queued || task.ResumeAt != null || task.Ticket != null || task.WaitingForResume || Pending(task) && task.Delivery == Delivery.Queued, token) is { } failed)
             return failed == BecameBusy ? Busy(At(task.App, task.Chat, other), task.Title, task.Folder)
                 : new($"Task {task.Id} for \"{task.Title}\" ({AppName(task.App)}) failed. {failed}\n" + Details(task), true);

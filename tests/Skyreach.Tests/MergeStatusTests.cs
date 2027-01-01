@@ -37,7 +37,7 @@ public sealed class MergeStatusTests : ParallelWork
         Assert.Null(tasks.NextReport());
 
         // Only the chat with the worktree can go on, and pushing or merging by hand is not offered here.
-        Task<ToolResult> InReport(string tool, object args) => tasks.CallAsync(tool, JsonSerializer.SerializeToElement(args), false, default);
+        Task<ToolResult> InReport(string tool, object args) => tasks.AskAsync(tool, JsonSerializer.SerializeToElement(args), false, default);
         Assert.True((await InReport(AgentTools.Send, new { project = _project, continues = id, message = "Add the other file", summary = "Mend" })).Error);
         Assert.True((await InReport(AgentTools.Integrate, new { id })).Error);
         var sent = await InReport(AgentTools.Send, new { chat = run.Chat, continues = id, message = "Add the other file", summary = "Mend" });
