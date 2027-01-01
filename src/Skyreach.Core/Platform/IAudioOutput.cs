@@ -5,6 +5,8 @@ public interface IAudioStream : IDisposable
 {
     int SampleRate { get; }
     void Write(ReadOnlySpan<float> samples);
+    /// <summary>Mark the first audio after waiting for another sentence, for underrun accounting.</summary>
+    void Write(ReadOnlySpan<float> samples, bool startsSentence) => Write(samples);
     /// <summary>Seconds of audio written but not played yet.</summary>
     double BufferedSeconds { get; }
     /// <summary>Seconds of audio played so far.</summary>

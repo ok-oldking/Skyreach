@@ -151,6 +151,28 @@ public sealed class WindowsAudioOutput : IAudioOutput
         private long _next;
         public WaveFormat WaveFormat => source.WaveFormat;
 
+        private long _pending, _underrun, _between, _paused;
+        private int _underruns;
+        private bool _started;
+
+        // Under the stream lock. Only a subsequent write proves padding was a gap,
+        // rather than startup or the device playing out the end of the stream.
+        internal void Written(bool startsSentence)
+        {
+            if (startsSentence) _between += _pending;
+            else if (_pending > 0)
+            {
+                _underruns++;
+                _underrun += _pending;
+            }
+            _pending = 0;
+            _started = true;
+        }
+
+        internal string Diagnostics =>
+            $"underruns={_underruns} underrun_ms={Ms(_underrun)} between_sentences_ms={Ms(_between)} paused_ms={Ms(_paused)}";
+        private long Ms(long samples) => samples * 1000 / WaveFormat.SampleRate;
+
         public int Read(float[] buffer, int offset, int count)
         {
             var now = clock();
@@ -167,6 +189,7 @@ public sealed class WindowsAudioOutput : IAudioOutput
         {
             if (output.Paused)
             {
+                _paused += count;
                 for (var i = offset; i < offset + count; i++)
                 {
                     _last = Math.Abs(_last) < 1e-5f ? 0 : _last * 0.98f;
@@ -176,14 +199,19 @@ public sealed class WindowsAudioOutput : IAudioOutput
                 return count;
             }
             var read = source.Read(buffer, offset, count);
+            if (read < count)
+            {
+                if (_started) _pending += count - read;
+                buffer.AsSpan(offset + read, count - read).Clear();
+            }
             var step = 100f / WaveFormat.SampleRate;
-            for (var i = offset; i < offset + read; i++)
+            for (var i = offset; i < offset + count; i++)
             {
                 _volume = Math.Min(1, _volume + step);
                 buffer[i] *= _volume;
             }
-            if (read > 0) _last = buffer[offset + read - 1];
-            return read;
+            if (count > 0) _last = buffer[offset + count - 1];
+            return count;
         }
     }
 
@@ -223,7 +251,7 @@ public sealed class WindowsAudioOutput : IAudioOutput
             {
                 BufferDuration = TimeSpan.FromMinutes(10),
                 DiscardOnBufferOverflow = false,
-                ReadFully = true,
+                ReadFully = false, // Pauser counts and zero-fills short reads before rendering.
             };
             _endpoint = owner.Resolve();
             _output = new WasapiOut(_endpoint, AudioClientShareMode.Shared, useEventSync: true, latency: 30);
@@ -271,7 +299,9 @@ public sealed class WindowsAudioOutput : IAudioOutput
             }
         }
 
-        public void Write(ReadOnlySpan<float> samples)
+        public void Write(ReadOnlySpan<float> samples) => Write(samples, startsSentence: false);
+
+        public void Write(ReadOnlySpan<float> samples, bool startsSentence)
         {
             if (_disposed || samples.IsEmpty) return;
             var bytes = new byte[samples.Length * 4];
@@ -279,6 +309,7 @@ public sealed class WindowsAudioOutput : IAudioOutput
             lock (_gate)
             {
                 _buffer.AddSamples(bytes, 0, bytes.Length);
+                _source.Written(startsSentence);
                 _writtenBytes += bytes.Length;
             }
         }
@@ -303,6 +334,7 @@ public sealed class WindowsAudioOutput : IAudioOutput
             try { _output.Stop(); } catch (InvalidOperationException) { }
             _output.Dispose();
             _endpoint.Dispose();
+            Log.Info($"Windows playback {_source.Diagnostics}");
         }
     }
 }

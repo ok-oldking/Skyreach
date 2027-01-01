@@ -40,8 +40,11 @@ public sealed class PhoneMicBufferTests
         buffer.Insert(5, 1920, packet, start + 1410000);
         buffer.Drain(start + 1500000, Read);
         Assert.True(output[8].Voice);
+        Assert.Equal(20, buffer.GapMs);
+        buffer.Drain(start + 1700000, Read);
+        Assert.Equal(20, buffer.GapMs); // No packet after the last padding.
         buffer.Drain(start + 6_000_000, Read);
-        Assert.Equal(10, output.Count);
+        Assert.Equal(12, output.Count);
     }
 
     [Fact]

@@ -555,6 +555,7 @@ public sealed class LocalVoice : IDisposable
             {
                 if (_server == null) throw new InvalidOperationException("No local reader selected.");
                 await WaitForTurnAsync(ct);
+                var waiting = Stopwatch.GetTimestamp();
                 await foreach (var sentence in reader.ReadAllAsync(ct))
                 {
                     ct.ThrowIfCancellationRequested();
@@ -565,10 +566,16 @@ public sealed class LocalVoice : IDisposable
                     SentenceTiming? timing = null;
                     var audio = aligns ? new List<float>() : null;
                     var asked = Stopwatch.GetTimestamp();
+                    var previous = asked;
+                    double firstMs = 0, maxGapMs = 0;
                     await foreach (var chunk in _server.SynthesizeAsync(sentence, ct))
                     {
                         ct.ThrowIfCancellationRequested();
                         if (chunk.Length == 0) continue;
+                        var arrived = Stopwatch.GetTimestamp();
+                        if (timing == null) firstMs = Stopwatch.GetElapsedTime(asked, arrived).TotalMilliseconds;
+                        else maxGapMs = Math.Max(maxGapMs, Stopwatch.GetElapsedTime(previous, arrived).TotalMilliseconds);
+                        previous = arrived;
                         if (stream is null)
                         {
                             stream = _owner._output.Open(_server.SampleRate);
@@ -595,7 +602,7 @@ public sealed class LocalVoice : IDisposable
                         lock (audioGate)
                         {
                             ct.ThrowIfCancellationRequested();
-                            stream.Write(chunk);
+                            stream.Write(chunk, startsSentence: timing == null);
                         }
                         lock (timings)
                         {
@@ -606,9 +613,17 @@ public sealed class LocalVoice : IDisposable
                         audio?.AddRange(chunk);
                     }
                     _spokenCharacters += sentence.Length;
-                    if (timing is null) continue;
+                    if (timing is null)
+                    {
+                        waiting = Stopwatch.GetTimestamp();
+                        continue;
+                    }
                     lock (timings) timing.Complete();
+                    Log.Info($"Speech sentence characters={sentence.Length} text_wait_ms={Stopwatch.GetElapsedTime(waiting, asked).TotalMilliseconds:F0} " +
+                        $"first_ms={firstMs:F0} max_chunk_gap_ms={maxGapMs:F0} " +
+                        $"synthesis_ms={Stopwatch.GetElapsedTime(asked).TotalMilliseconds:F0} audio_ms={timing.Seconds * 1000:F0} quiet_tail_ms={timing.QuietTailMs}");
                     if (audio != null) aligning = AlignAsync(aligning, timing, sentence, audio.ToArray());
+                    waiting = Stopwatch.GetTimestamp();
                 }
                 ct.ThrowIfCancellationRequested();
                 if (stream is not null) await stream.DrainAsync(ct);

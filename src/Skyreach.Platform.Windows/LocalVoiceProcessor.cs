@@ -13,6 +13,9 @@ internal sealed class SpeakerTimeline
     /// <summary>In samples. Timestamps are off by up to 20 us, and a resampled packet by one sample more.</summary>
     private const int Rounding = 4;
     private long _end;
+    private long _missing;
+    // WASAPI can omit silence. These are timestamp holes, not proof of lost audio.
+    internal long GapMs => _missing * 1000 / LocalVoiceProcessor.Rate;
     private float _last;
     public long LatestEnd { get; private set; }
 
@@ -23,6 +26,7 @@ internal sealed class SpeakerTimeline
         var position = Position(time);
         // Packet times are rounded, so adjacent ones can leave out a sample. That is not a pause.
         var missing = position - _end;
+        if (_end != 0 && missing > Rounding && samples.Length > 0) _missing += missing;
         if (missing is > 0 and <= Rounding && samples.Length > 0)
             for (int i = 1; i <= missing; i++)
             {

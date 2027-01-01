@@ -21,7 +21,7 @@ public sealed class EchoPathTests(ITestOutputHelper log) : IDisposable
     /// <param name="Own">Skyreach reads it. Its samples are also known before they play, but louder, from before the volume of Windows.</param>
     /// <param name="Quiet">The second in which the sound goes on after a pause of four.</param>
     /// <param name="Leveled">The phone changes its level all the time, as its own voice processing does. No linear filter can follow that.</param>
-    private sealed record Setup(string Route, float Level = 0.5f, float Echo = 0.15f, double ShiftMs = 0, bool Talk = false, int Start = 3, double Stop = Seconds, bool Leveled = false, bool Own = false, double Quiet = 0, float Person = 0.3f);
+    private sealed record Setup(string Route, float Level = 0.5f, float Echo = 0.15f, double ShiftMs = 0, bool Talk = false, int Start = 3, double Stop = Seconds, bool Leveled = false, bool Own = false, double Quiet = 0, float Person = 0.3f, bool Dropouts = false);
 
     [SkippableTheory]
     // A player at a low volume, with the speakers turned up.
@@ -163,6 +163,18 @@ public sealed class EchoPathTests(ITestOutputHelper log) : IDisposable
         Assert.InRange(prompt, Rooms.Length - 1, Rooms.Length);
     }
 
+    [SkippableFact]
+    public async Task VirtualMicAndLoopbackGapsDoNotInterruptAReplyButTheNextWordsDo()
+    {
+        var rooms = await HearAsync(new("virtual", 0.15f, Talk: true, Own: true, Dropouts: true));
+        foreach (var room in rooms)
+        {
+            Assert.InRange(Assert.Single(room.Shown), 14, 14.6);
+            Assert.InRange(Assert.Single(room.From), 11.5, 14);
+            Assert.InRange(Assert.Single(room.Sent), 14, 14.6);
+        }
+    }
+
     [Fact]
     public void ASampleLostToRoundingIsNeitherSilenceNorSoundFromBeforeTheVolume()
     {
@@ -271,7 +283,11 @@ public sealed class EchoPathTests(ITestOutputHelper log) : IDisposable
             for (; setup.Own && submit.Frames < total / Frame && Origin + (submit.Frames - 3) * Tick <= now; submit.Frames++) stream.Read(new float[Frame], 0, Frame);
             // Packets of 10 ms with the timestamp noise of a real loopback, read a little after they end.
             for (; delivered < total / Frame && Origin + (delivered + 1) * Tick + 40_000 <= now; delivered++)
-                timeline.Add(Origin + delivered * Tick + random.Next(-200, 201), played.AsSpan(delivered * Frame, Frame));
+            {
+                var time = Origin + delivered * Tick + random.Next(-200, 201);
+                if (setup.Dropouts && delivered is >= 1100 and < 1106) continue; // 60 ms absent from loopback only.
+                timeline.Add(time, played.AsSpan(delivered * Frame, Frame));
+            }
             return true;
         }
         using var detector = new SileroDetector();
@@ -414,6 +430,7 @@ public sealed class EchoPathTests(ITestOutputHelper log) : IDisposable
             var late = 25 - 4 * Math.Log(1 - random.NextDouble()) + (random.Next(40) == 0 ? random.Next(30) : 0);
             if (i > 400) late += setup.ShiftMs;
             last = Math.Max(last + 1000, Origin + (i + 1) * 2 * Tick + (long)(late * TimeSpan.TicksPerMillisecond));
+            if (setup.Dropouts && i is 400 or 401) continue; // Two lost 20 ms uplink packets.
             packets.Add((last, (uint)i * 960, data[..length]));
         }
         return packets;

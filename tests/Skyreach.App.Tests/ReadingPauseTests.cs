@@ -343,6 +343,41 @@ public partial class CompanionOverlayTests
     }
 
     [Fact]
+    public void OnlyPaddingWithinASentenceCountsAsAnUnderrun()
+    {
+        var output = new WindowsAudioOutput();
+        var source = new BufferedWaveProvider(WaveFormat.CreateIeeeFloatWaveFormat(24000, 1)) { ReadFully = false };
+        var pauser = new WindowsAudioOutput.Pauser(source.ToSampleProvider(), output, "test", () => 10_000_000);
+        var buffer = new float[240];
+        void Read() => Assert.Equal(buffer.Length, pauser.Read(buffer, 0, buffer.Length));
+        void Write(int samples, bool first)
+        {
+            var bytes = new byte[samples * sizeof(float)];
+            source.AddSamples(bytes, 0, bytes.Length);
+            pauser.Written(first);
+        }
+
+        Read(); // Start before the first write.
+        Write(360, true); // 15 ms of actual PCM silence.
+        Read();
+        Array.Fill(buffer, 1f);
+        Read();
+        Assert.False(buffer.AsSpan().ContainsAnyExcept(0f));
+        output.Paused = true;
+        Read();
+        output.Paused = false;
+        Read();
+        Write(240, false);
+        Read();
+        Read();
+        Read();
+        Write(240, true);
+        Read();
+        Read(); // Final drain.
+        Assert.Equal("underruns=1 underrun_ms=15 between_sentences_ms=20 paused_ms=10", pauser.Diagnostics);
+    }
+
+    [Fact]
     public void PausedSpeakersReadNothingAndContinueAtTheNextSample()
     {
         var output = new WindowsAudioOutput();

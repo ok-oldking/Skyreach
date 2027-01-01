@@ -19,6 +19,8 @@ internal sealed class PhoneMicBuffer : IDisposable
     private uint _source, _origin;
     private long _position, _clock, _earliest = long.MaxValue, _lastArrival, _captured;
     private int _offset, _length, _observations;
+    private long _missing, _pendingGap;
+    internal long GapMs => _missing * 1000 / Rate;
     private bool _initialized, _playing;
     internal static long Now => (long)(Stopwatch.GetTimestamp() * (1e7 / Stopwatch.Frequency));
     private static long Ticks(long frames) => frames * TimeSpan.TicksPerSecond / Rate;
@@ -99,6 +101,7 @@ internal sealed class PhoneMicBuffer : IDisposable
                             int gap = _pending.Count == 0 ? Frame - filled :
                                 (int)Math.Min(Frame - filled, _pending.First().Key - _position);
                             frame.Slice(filled, gap).Clear();
+                            _pendingGap += gap;
                             filled += gap;
                             _position += gap;
                             continue;
@@ -106,6 +109,9 @@ internal sealed class PhoneMicBuffer : IDisposable
                         _offset = 0;
                         _length = _decoder.Decode(payload, _decoded, _decoded.Length, false);
                         if (_length <= 0) throw new IOException("Invalid iPhone audio.");
+                        // Only count inserted silence bounded by packets, never the final drain.
+                        _missing += _pendingGap;
+                        _pendingGap = 0;
                     }
                     int count = Math.Min(_length - _offset, Frame - filled);
                     _decoded.AsSpan(_offset, count).CopyTo(frame[filled..]);

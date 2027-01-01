@@ -11,6 +11,20 @@ public sealed class SpeechTimingTests
     private static float[] Silence(double seconds) => new float[(int)(Rate * seconds)];
 
     [Fact]
+    public void QuietTailExcludesInternalPausesAndKeepsSoftEndings()
+    {
+        var timing = new SentenceTiming("Done.", 0, 0, Rate, new());
+        timing.Add([.. Sound(0.2), .. Silence(1.5)]);
+        Assert.Equal(1500, timing.QuietTailMs);
+        timing.Add([0.005f]);
+        Assert.Equal(0, timing.QuietTailMs);
+        timing.Add([.. Enumerable.Repeat(0.005f, 39), .. Silence(0.18)]);
+        timing.Complete();
+        Assert.Equal(180, timing.QuietTailMs);
+        Assert.Equal(1.92, timing.Seconds);
+    }
+
+    [Fact]
     public void AnEstimateWaitsDuringSilenceAndMeetsTheComma()
     {
         // Silence, four characters in 0.8 s, a pause at the comma, and four slow ones in 1.6 s.

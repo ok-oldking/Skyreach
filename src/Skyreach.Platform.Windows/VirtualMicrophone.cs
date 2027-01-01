@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using NAudio.CoreAudioApi;
+using Skyreach.Core.Diagnostics;
 using Skyreach.Core.Platform;
 using static Skyreach.Platform.Windows.LocalAudioDevices;
 using static Skyreach.Platform.Windows.LocalVoiceProcessor;
@@ -61,6 +62,8 @@ public sealed class VirtualMicrophone : IVirtualMicrophone
             finally
             {
                 phone.Dispose();
+                if (_processor is { } processor)
+                    Log.Info($"Virtual mic ended mic_zero_fill_ms={phone.GapMs} loopback_gap_ms={processor.Speakers.GapMs}");
                 _started.TrySetResult(false);
                 _outputId = null;
                 _processor = null;
