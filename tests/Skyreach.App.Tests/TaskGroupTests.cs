@@ -31,8 +31,8 @@ public partial class CompanionOverlayTests
             vm.ShowTaskList([run, longName, run with { Id = "c", Effective = new(), Clock = null },
                 run with { Id = "d", Effective = new("", "medium"), Project = "", Clock = null }], Now);
             await Drawn();
-            Assert.Equal("Account name · web · Sonnet · High · 5 min", vm.VisibleTasks[0].Caption);
-            Assert.Equal("Account name · web", vm.VisibleTasks[2].Caption);
+            Assert.Equal("web · Account name · Sonnet · High · 5 min", vm.VisibleTasks[0].Caption);
+            Assert.Equal("web · Account name", vm.VisibleTasks[2].Caption);
             Assert.Equal("Account name · Medium", vm.VisibleTasks[3].Caption);
             var list = window.FindControl<ItemsControl>("ActiveTaskItems")!;
             var lines = list.GetVisualDescendants().OfType<TaskCardLine>().ToList();
@@ -40,11 +40,14 @@ public partial class CompanionOverlayTests
             foreach (var row in lines.Take(2))
             {
                 var fields = row.Children.OfType<TextBlock>().ToList();
-                Assert.Equal(" · 5 min", fields[1].Text);
+                Assert.StartsWith(" · Account name", fields[1].Text);
                 Assert.Equal(fields[0].Bounds.Right, fields[1].Bounds.Left, 1);
-                Assert.InRange(fields[1].Bounds.Right, 30, row.Bounds.Width + 1);
-                Assert.Single(fields[1].TextLayout.TextLines);
-                Assert.False(fields[1].TextLayout.TextLines.Single().HasCollapsed);
+                Assert.True(fields[0].Bounds.Width > 0 && fields[1].Bounds.Width > 80);
+                Assert.Equal(" · 5 min", fields[2].Text);
+                Assert.Equal(fields[1].Bounds.Right, fields[2].Bounds.Left, 1);
+                Assert.InRange(fields[2].Bounds.Right, 30, row.Bounds.Width + 1);
+                Assert.Single(fields[2].TextLayout.TextLines);
+                Assert.False(fields[2].TextLayout.TextLines.Single().HasCollapsed);
             }
             Picture(window, "time-inline");
             foreach (var block in lines.SelectMany(l => l.Children).OfType<TextBlock>()) block.FontSize = 20;
@@ -75,7 +78,7 @@ public partial class CompanionOverlayTests
         {
             vm.ShowTaskList([job with { Stage = AgentTaskStage.Working, AppName = name }], Now);
             Assert.Same(row, Assert.Single(vm.VisibleTasks));
-            Assert.Equal(name.Length == 0 ? "web" : name + " · web", row.Metadata);
+            Assert.Equal(name.Length == 0 ? "web" : "web · " + name, row.Metadata);
         }
         foreach (var main in new[] { true, false })
         {
@@ -222,13 +225,13 @@ public partial class CompanionOverlayTests
         Check(draft with { Effective = new("", "high") }, "web · Codex · High");
         Check(draft with { Stage = AgentTaskStage.Queued }, "Codex · requested · High");
         var run = draft with { Stage = AgentTaskStage.Working, NeverSent = false };
-        Check(run, "Codex · web");
+        Check(run, "web · Codex");
         Assert.DoesNotContain("requested", row.FullState);
         Assert.Empty(row.ModelSummary);
-        Check(run with { Effective = new("requested", "low"), ProposedEffort = false }, "Codex · web · Low");
-        Check(run with { Effective = new("actual", "high"), ProposedModel = false }, "Codex · web · actual");
+        Check(run with { Effective = new("requested", "low"), ProposedEffort = false }, "web · Codex · Low");
+        Check(run with { Effective = new("actual", "high"), ProposedModel = false }, "web · Codex · actual");
         var actual = run with { Effective = new("actual", "low"), ProposedModel = false, ProposedEffort = false };
-        Check(actual, "Codex · web · actual · Low");
+        Check(actual, "web · Codex · actual · Low");
         Assert.Contains("actual · Low", row.FullState);
         Check(run with { Stage = AgentTaskStage.NeedsUser }, "web");
         Check(actual with { Stage = AgentTaskStage.Completed, Ended = Now }, "web");
@@ -584,7 +587,7 @@ public partial class CompanionOverlayTests
             vm.ShowTaskList([
                 Task_("ask", AgentTaskStage.NeedsUser, S("录制演示视频", "Record the demo"), canStop: true, app: "claude") with { AppName = "Claude Code", Attention = S("请收起面板，完成四步，再说“好了”。", "Fold the panel, do the four steps, then say ready.") },
                 Task_("run", AgentTaskStage.Working, S("修复登录页报错，并为会话过期的情况补充测试", "Fix the login page and add tests for an expired session"), canStop: true) with { Step = new("Bash: dotnet test tests/Skyreach.Tests --filter Login", Now.AddMinutes(-7)) },
-                Task_("run2", AgentTaskStage.Working, S("审查 PR", "Review the pull request"), canStop: true, app: "claude@work") with { AppName = "Claude Code (work)" },
+                Task_("run2", AgentTaskStage.Working, S("审查 PR", "Review the pull request"), canStop: true, app: "claude@work") with { Project = new string('P', 120), AppName = "Claude Code (work)" },
                 Task_("limit", AgentTaskStage.WaitsForReset, S("重新设计任务展示", "Redesign the task area"), canStop: true, app: "claude") with { AppName = "Claude Code", ResumeAt = Now.AddMinutes(95) },
                 Task_("next", AgentTaskStage.WaitsForTask, S("准备发布", "Prepare the release"), canStop: true),
                 Task_("bad", AgentTaskStage.Failed, S("统计测试数量", "Count the tests"), problem: "The message was not delivered. stream disconnected before completion", ended: true, canRetry: true),
@@ -594,7 +597,7 @@ public partial class CompanionOverlayTests
             ], Now);
             await Drawn();
             var list = window.FindControl<ScrollViewer>("ActiveTaskList")!;
-            var account = list.GetVisualDescendants().OfType<TextBlock>().Single(b => b.Classes.Contains("taskState") && b.Text?.StartsWith("Claude Code (work)") == true);
+            var account = list.GetVisualDescendants().OfType<TextBlock>().Single(b => b.Classes.Contains("taskState") && b.Text?.StartsWith(" · Claude Code (work)") == true);
             Assert.False(account.TextLayout.TextLines.Single().HasCollapsed);
             Assert.All(list.GetVisualDescendants().OfType<Border>().Where(b => b.Classes.Contains("task")), card =>
                 Assert.All(card.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible), b => Assert.InRange(b.TranslatePoint(default, card)!.Value.X + b.Bounds.Width, 0, card.Bounds.Width + 0.5)));

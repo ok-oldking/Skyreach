@@ -173,7 +173,8 @@
               <Grid ColumnDefinitions="Auto,*">
                 <PathIcon Data="{StaticResource IconClock}" Width="11" Height="11" Margin="0,0,4,0" Foreground="{StaticResource MutedTextBrush}" IsVisible="{Binding IsScheduled}" />
                 <c:TaskCardLine Grid.Column="1">
-                  <TextBlock Classes="caption taskState" Text="{Binding InlineMetadata}" MaxLines="1" TextWrapping="NoWrap" />
+                  <TextBlock Classes="caption runningProject" Text="{Binding RunningProject}" TextTrimming="CharacterEllipsis" MaxLines="1" TextWrapping="NoWrap" />
+                  <TextBlock Classes="caption taskState" Text="{Binding InlineFields}" MaxLines="1" TextWrapping="NoWrap" />
                   <TextBlock Classes="caption inlineTime" Text="{Binding InlineTime}" FontFeatures="tnum" MaxLines="1" TextWrapping="NoWrap"
                              ToolTip.Tip="{Binding FinishedAt}" TextTrimming="CharacterEllipsis" />
                   <TextBlock Classes="caption cardNote" Text="{Binding CardNote}" FontFeatures="tnum" MaxLines="1" TextWrapping="NoWrap"

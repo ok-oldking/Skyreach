@@ -60,7 +60,7 @@ public sealed partial class TaskItem(string id) : ObservableObject
     [ObservableProperty] private bool _canChooseAgent;
     [ObservableProperty] private string _agentNotice = "";
     [ObservableProperty] private IReadOnlyList<Choice> _agentChoices = [];
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(InlineMetadata), nameof(InlineTime), nameof(CardNote))]
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(InlineMetadata), nameof(InlineFields), nameof(InlineTime), nameof(CardNote))]
     private Choice? _selectedAgent;
     [ObservableProperty] private AgentModelPicker? _draftPicker;
     [ObservableProperty] private string _modelSummary = "";
@@ -215,9 +215,9 @@ public sealed partial class TaskItem(string id) : ObservableObject
     [ObservableProperty] private MergeAction[] _mergeActions = [];
     [ObservableProperty] private string _mergeError = "";
     [ObservableProperty] private TaskReport? _finished;
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(InlineMetadata), nameof(InlineTime), nameof(CardNote))]
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(InlineMetadata), nameof(InlineFields), nameof(InlineTime), nameof(CardNote))]
     private string _metadata = "";
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(InlineMetadata), nameof(InlineTime), nameof(CardNote))]
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(InlineMetadata), nameof(InlineFields), nameof(InlineTime), nameof(CardNote))]
     private string _metadataWithoutAgent = "";
     [ObservableProperty, NotifyPropertyChangedFor(nameof(InlineTime), nameof(CardNote))]
     private string _cardTime = "";
@@ -225,6 +225,10 @@ public sealed partial class TaskItem(string id) : ObservableObject
     private string _cardReason = "";
     // Keep the complete caption. Only the visible row shares its account label with the picker.
     public string Caption => string.Join(" · ", new[] { Metadata, CardTime, CardReason }.Where(s => s.Length > 0));
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(InlineFields))]
+    private string _runningProject = "";
+    public string InlineFields => RunningProject.Length > 0 && InlineMetadata.StartsWith(RunningProject + " · ", StringComparison.Ordinal)
+        ? InlineMetadata[RunningProject.Length..] : InlineMetadata;
     public string InlineMetadata => SelectedAgent == null ? Metadata : MetadataWithoutAgent;
     public string InlineTime => CardTime.Length == 0 || InlineMetadata.Length == 0 ? CardTime : " · " + CardTime;
     public string CardNote => CardReason.Length == 0 || InlineMetadata.Length + CardTime.Length == 0 ? CardReason : " · " + CardReason;
@@ -478,7 +482,7 @@ public sealed partial class OverlayViewModel
             : string.Join(" · ", new[] { name, effort }.Where(t => t.Length > 0));
         var chosen = isDraftStage || task.Here ? "" : item.ModelSummary;
         var branch = task.IsUsualBranch ? "" : task.Branch;
-        var where = string.Join(" · ", new[] { task.AppName, chosen, task.Project, branch, isDraftStage && task.ChatId.Length > 0 && task.Title.Length > 0 ? Shorten(task.Title) : "" }.Where(t => t.Length > 0));
+        var where = string.Join(" · ", new[] { task.Project, task.AppName, chosen, branch, isDraftStage && task.ChatId.Length > 0 && task.Title.Length > 0 ? Shorten(task.Title) : "" }.Where(t => !string.IsNullOrWhiteSpace(t)).Distinct(StringComparer.CurrentCultureIgnoreCase));
         item.BranchDetail = branch.Length > 0 ? "" : task.ChoosesBranch ? T("Auto-select at start") : task.Branch;
         // Once it is over, only the work counts, and no time is better than a wrong one. How long it has waited tells nothing.
         // Neither the queue nor the wait for an approval is work.
@@ -486,8 +490,8 @@ public sealed partial class OverlayViewModel
         item.QueueTime = !waits && task.InQueue is { TotalMinutes: >= 1 } queued ? T("Waited {0} in the queue", Elapsed(queued)) : "";
         // For one that waits for its limit, when it goes on says more than how long ago it was sent.
         var when = task is { Stage: AgentTaskStage.WaitsForReset, ResumeAt: { } goesOn } && goesOn > now ? $" · {When(new DateTimeOffset(goesOn, TimeSpan.Zero), now)}" : time is { } spent ? $" · {Elapsed(spent)}" : "";
-        item.ShortPlace = $"{when} · {task.AppName}";
-        (item.Stage, item.Place) = (state, $"{when} · {where}");
+        item.ShortPlace = string.IsNullOrWhiteSpace(task.AppName) ? when : $"{when} · {task.AppName}";
+        (item.Stage, item.Place) = (state, where.Length == 0 ? when : $"{when} · {where}");
         item.State = item.Stage + item.Place;
         var joins = task.Joins.Select(j => new Choice(j.Id, $"#{j.Position} · {Shorten(j.Summary)}")).ToList();
         if (!item.JoinChoices.SequenceEqual(joins)) item.JoinChoices = joins;
@@ -613,12 +617,14 @@ public sealed partial class OverlayViewModel
         { Ended = task.Ended, Model = name, Effort = task.ProposedEffort ? "" : task.Effective.Effort };
         string Metadata(string account) => quotaBlock ? state : item.Finished != null ? task.Project : string.Join(" · ", new[]
         {
-            item.Tab == TaskTab.Running && !task.Here ? task.AppName : "",
             item.Tab == TaskTab.Queue ? "" : task.Project,
-            isDraftStage || item.Tab == TaskTab.Queue ? account : "", name, effort
+            isDraftStage || item.Tab == TaskTab.Queue || item.Tab == TaskTab.Running && !task.Here ? account : "", name, effort
         }
             .Where(s => !string.IsNullOrWhiteSpace(s)).Distinct(StringComparer.CurrentCultureIgnoreCase));
         item.Metadata = Metadata(task.AppName);
+        item.RunningProject = item.Tab == TaskTab.Running && !task.Here && !string.IsNullOrWhiteSpace(task.Project)
+            && !string.IsNullOrWhiteSpace(task.AppName) && !StringComparer.CurrentCultureIgnoreCase.Equals(task.AppName, task.Project)
+            ? task.Project : "";
         item.MetadataWithoutAgent = isDraftStage || item.Tab == TaskTab.Queue ? Metadata("") : item.Metadata;
         item.CardReason = reason.ReplaceLineEndings(" ");
         item.IsWaitingForReset = task.Stage == AgentTaskStage.WaitsForReset;

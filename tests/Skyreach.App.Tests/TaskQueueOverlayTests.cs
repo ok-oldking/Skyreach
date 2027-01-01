@@ -463,22 +463,22 @@ public partial class CompanionOverlayTests
                 Task_("done", AgentTaskStage.Completed, ended: true) with { Ran = TimeSpan.FromMinutes(12), Branch = "master", IsUsualBranch = true }], Now);
             TaskItem Row(string id) => vm.ActiveTasks.Concat(vm.EndedTasks).Single(t => t.Id == id);
             var name = Row("plain").AppName;
-            var project = Row("plain").Place.Split(" · ")[^1];
-            Assert.Equal(("#2 · Queued, not in effect yet", $" · {name} · {project}", $" · {name}"), (Row("plain").Stage, Row("plain").Line, Row("plain").ShortPlace));
-            Assert.Equal($" · {name} · claude-opus-5-6 · Extra high · {project} · topic", Row("both").Line);
-            Assert.Equal($" · {name} · Low · {project}", Row("effort").Line);
-            Assert.Equal($" · {name} · Flagship · {project}", Row("tier").Line);
+            var project = waiting.Project;
+            Assert.Equal(("#2 · Queued, not in effect yet", $" · {project} · {name}", $" · {name}"), (Row("plain").Stage, Row("plain").Line, Row("plain").ShortPlace));
+            Assert.Equal($" · {project} · {name} · claude-opus-5-6 · Extra high · topic", Row("both").Line);
+            Assert.Equal($" · {project} · {name} · Low", Row("effort").Line);
+            Assert.Equal($" · {project} · {name} · Flagship", Row("tier").Line);
             Assert.Contains("resumes in 28m", Row("reset").Stage);
-            Assert.StartsWith($" · {OverlayViewModel.When(new DateTimeOffset(Now.AddMinutes(28), TimeSpan.Zero), Now)} · {name}", Row("reset").Line);
+            Assert.StartsWith($" · {OverlayViewModel.When(new DateTimeOffset(Now.AddMinutes(28), TimeSpan.Zero), Now)} · {project} · {name}", Row("reset").Line);
             // What runs or is over keeps its time and its model.
-            Assert.Equal($" · 43 min · {name} · claude-opus-5-6 · Extra high · {project}", Row("running").Line);
-            Assert.StartsWith($" · 12 min · {name} · ", Row("done").Line);
+            Assert.Equal($" · 43 min · {project} · {name} · claude-opus-5-6 · Extra high", Row("running").Line);
+            Assert.StartsWith($" · 12 min · {project} · {name}", Row("done").Line);
             Assert.All(vm.ActiveTasks, t => Assert.DoesNotContain("master", t.Tip));
             // The details tell the branch in each case.
-            Assert.EndsWith($"{project} · Auto-select at start", Row("plain").FullState);
-            Assert.EndsWith($"{project} · topic", Row("both").FullState);
-            Assert.EndsWith($"{project} · master", Row("effort").FullState);
-            Assert.EndsWith($"{project} · master", Row("running").FullState);
+            Assert.EndsWith($"{project} · {name} · Auto-select at start", Row("plain").FullState);
+            Assert.EndsWith($"{project} · {name} · claude-opus-5-6 · Extra high · topic", Row("both").FullState);
+            Assert.EndsWith($"{project} · {name} · Low · master", Row("effort").FullState);
+            Assert.EndsWith($"{project} · {name} · claude-opus-5-6 · Extra high · master", Row("running").FullState);
         }
         await InChinese(() =>
         {

@@ -94,7 +94,7 @@ public partial class CompanionOverlayTests
         Assert.Equal(("需要你处理 2", "进行中 1", "队列 1"), (vm.NeedsTitle, vm.RunningTitle, vm.QueueTitle));
         Assert.Empty(vm.EndedTasks);
         var (desktop, waiting, own, failed) = (vm.Tasks[0], vm.Tasks[1], vm.Tasks[2], vm.Tasks[3]);
-        Assert.Equal("进行中 · 1 小时 15 分钟 · Codex · gpt-6-luna · 高 · web", desktop.State);
+        Assert.Equal("进行中 · 1 小时 15 分钟 · web · Codex · gpt-6-luna · 高", desktop.State);
         // Another app runs it, so Skyreach offers no button that would not work.
         Assert.Equal("更正尚未生效：版本改为 4.0\n只有你能在 Codex 中停止它。", desktop.Detail);
         Assert.Equal((false, false, false, true), (desktop.CanStop, desktop.CanRetry, desktop.CanDismiss, desktop.NeedsUser));
@@ -197,9 +197,9 @@ public partial class CompanionOverlayTests
                 vm.ShowTaskList(tasks, Now.AddMinutes(later));
                 vm.SelectedTab = TaskTab.Completed;
                 Dispatcher.UIThread.RunJobs();
-                Assert.StartsWith("Done · 12 min · Codex", vm.Tasks[0].State);
-                Assert.StartsWith("Done · Codex", vm.Tasks[1].State);
-                Assert.StartsWith("Done · under 1 min · Codex", vm.Tasks[2].State);
+                Assert.StartsWith("Done · 12 min · web · Codex", vm.Tasks[0].State);
+                Assert.StartsWith("Done · web · Codex", vm.Tasks[1].State);
+                Assert.StartsWith("Done · under 1 min · web · Codex", vm.Tasks[2].State);
                 var shown = window.GetVisualDescendants().OfType<TextBlock>().Where(t => t.IsEffectivelyVisible).Select(t => t.Inlines?.Text ?? t.Text ?? "").ToList();
                 Assert.Contains($"web · {later + 5} min ago", shown);
             }
@@ -207,7 +207,7 @@ public partial class CompanionOverlayTests
             {
                 await Task.CompletedTask;
                 vm.ShowTaskList(tasks, Now);
-                Assert.StartsWith("已完成 · 12 分钟 · Codex", vm.Tasks[0].State);
+                Assert.StartsWith("已完成 · 12 分钟 · web · Codex", vm.Tasks[0].State);
             });
         }
         finally { vm.ShowTaskList([], Now); window.Close(); }
@@ -234,7 +234,7 @@ public partial class CompanionOverlayTests
             Assert.Equal((0, 0, 0), (Lines("a").Length, Lines("b").Length, Lines("c").Length));
             // The step is in the line of the state, in place of the model and the project.
             Assert.StartsWith(" · 1 小时 15 分钟 · Codex · Bash: dotnet test", vm.Tasks.Single(t => t.Id == "a").Line);
-            Assert.EndsWith("· web", vm.Tasks.Single(t => t.Id == "c").Line);
+            Assert.Contains("· web · Codex", vm.Tasks.Single(t => t.Id == "c").Line);
             Assert.All(window.GetVisualDescendants().OfType<TextBlock>().Where(t => t.Classes.Contains("taskState") && t.DataContext is TaskItem { IsAttention: false }), t => Assert.Single(t.TextLayout.TextLines));
             Assert.All(Lines("b"), line => Assert.InRange(line.Bounds.Height, 1, 20));
             if (Environment.GetEnvironmentVariable("SKYREACH_RENDER") is { Length: > 0 } folder)
@@ -972,23 +972,23 @@ public partial class CompanionOverlayTests
         var running = Task_("a", AgentTaskStage.Working) with { Since = Now.AddMinutes(-56), Clock = new(TimeSpan.Zero, Now.AddMinutes(-6)), InQueue = TimeSpan.FromMinutes(50) };
         vm.ShowTaskList([running], Now);
         var item = vm.ActiveTasks.Single();
-        Assert.StartsWith("In progress · 6 min · Codex", item.State);
+        Assert.StartsWith("In progress · 6 min · web · Codex", item.State);
         Assert.DoesNotContain("queue", item.State + item.Line + item.Remark);
         Assert.Contains("Waited 50 min in the queue", item.FullState);
         // It stands still while the task waits for an approval, says so, and goes on from there.
         foreach (var later in new[] { 0, 30 })
         {
             vm.ShowTaskList([running with { Stage = AgentTaskStage.NeedsUser, Clock = new(TimeSpan.FromMinutes(6), null) }], Now.AddMinutes(later));
-            Assert.StartsWith("Needs you · 6 min · Codex", item.State);
+            Assert.StartsWith("Needs you · 6 min · web · Codex", item.State);
         }
         vm.ShowTaskList([running with { Clock = new(TimeSpan.Zero, Now.AddMinutes(24)) }], Now.AddMinutes(34));
-        Assert.StartsWith("In progress · 10 min · Codex", item.State);
+        Assert.StartsWith("In progress · 10 min · web · Codex", item.State);
         vm.ShowTaskList([running with { Stage = AgentTaskStage.Completed, Clock = null, Ran = TimeSpan.FromMinutes(10), Ended = Now.AddMinutes(34) }], Now.AddMinutes(50));
-        Assert.StartsWith("Done · 10 min · Codex", item.State);
+        Assert.StartsWith("Done · 10 min · web · Codex", item.State);
         Assert.Contains("Waited 50 min in the queue", item.FullState);
         // No time is better than a wrong one.
         vm.ShowTaskList([running with { Clock = null, InQueue = null }], Now);
-        Assert.StartsWith("In progress · Codex", vm.Tasks.Single().State);
+        Assert.StartsWith("In progress · web · Codex", vm.Tasks.Single().State);
         Assert.DoesNotContain("queue", vm.Tasks.Single().FullState);
         vm.ShowTaskList([], Now);
     });

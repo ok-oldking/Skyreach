@@ -51,11 +51,14 @@ public sealed class TaskCardLine : Panel
     protected override Size MeasureOverride(Size availableSize)
     {
         foreach (var child in Children) child.Measure(availableSize);
-        var (fields, time, note) = (Children[0], Children[1], Children[2]);
+        var (project, fields, time, note) = (Children[0], Children[1], Children[2], Children[3]);
         var room = Math.Max(0, availableSize.Width - time.DesiredSize.Width);
         var limit = Math.Max(0, room - Math.Min(note.DesiredSize.Width, room * 0.6));
-        fields.Measure(availableSize.WithWidth(limit));
-        note.Measure(availableSize.WithWidth(Math.Max(0, room - fields.DesiredSize.Width)));
+        // Trim the project first so a long folder name cannot push the running account off the card.
+        var reserve = Math.Min(fields.DesiredSize.Width, Math.Min(150, limit * 0.8));
+        project.Measure(availableSize.WithWidth(Math.Max(0, limit - reserve)));
+        fields.Measure(availableSize.WithWidth(Math.Max(0, limit - project.DesiredSize.Width)));
+        note.Measure(availableSize.WithWidth(Math.Max(0, room - project.DesiredSize.Width - fields.DesiredSize.Width)));
         return new Size(Children.Sum(c => c.DesiredSize.Width), Children.Max(c => c.DesiredSize.Height));
     }
 

@@ -263,7 +263,7 @@ public sealed class TaskReportCard : Border
             { IsScheduled: true, IsUnresolved: true } => "Scheduled task ended with something open", { IsUnresolved: true } or { IsIncomplete: true } => "Task ended with something open", { IsScheduled: true } => "Scheduled task failed", { IsDone: true } => "Task finished", { IsStopped: true } => "Task stopped", _ => "Task failed" });
         if (task?.Disposition != null) state = ViewModels.OverlayViewModel.ReviewedLabel(task);
         if (task?.Work != null) state = ViewModels.OverlayViewModel.OwnerLabel(task.Work.Owner);
-        var caption = string.Join(" · ", new[] { state, task?.App ?? "", task?.Model ?? "", ViewModels.AgentModelPicker.Level(task?.Effort ?? ""), task?.Project ?? "" }.Where(p => p.Length > 0));
+        var caption = string.Join(" · ", new[] { state, task?.Project ?? "", task?.App ?? "", task?.Model ?? "", ViewModels.AgentModelPicker.Level(task?.Effort ?? "") }.Where(p => !string.IsNullOrWhiteSpace(p)).Distinct(StringComparer.CurrentCultureIgnoreCase));
         var finished = task is { IsPrompt: false, IsHere: false };
         if (finished)
         {

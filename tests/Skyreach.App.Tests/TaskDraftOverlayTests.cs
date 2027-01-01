@@ -465,7 +465,7 @@ public partial class CompanionOverlayTests
                 var draftItem = vm.ActiveTasks[0];
                 Assert.Equal(("d1", "Awaiting confirmation", "Send", "Cancel", true, true),
                     (draftItem.Id, draftItem.Stage, draftItem.SendLabel, draftItem.StopLabel, draftItem.CanSend, draftItem.CanStop));
-                Assert.Contains("Claude Code · skyreach · Settings refactor", draftItem.Place);
+                Assert.Contains("skyreach · Claude Code · Settings refactor", draftItem.Place);
                 Assert.Contains("Split settings cards", draftItem.Notes);
                 var draftButtons = cards[0].GetVisualDescendants().OfType<WrapPanel>().Single(p => p.Classes.Contains("taskControls")).GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible && b.Classes.Contains("chip")).Select(b => b.Content?.ToString() ?? "").ToArray();
                 Assert.Equal(["Send", "Cancel"], draftButtons);
