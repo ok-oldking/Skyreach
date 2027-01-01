@@ -325,9 +325,9 @@ public sealed partial class AgentTasks
         if (refresh) Changed?.Invoke();
     }
 
-    private string? LockedTarget(AgentTask task)
+    private string? LockedTarget(AgentTask task, bool queued = false)
     {
-        if (!EditableDraft(task) || IsOwn(task.Folder) || !Directory.Exists(task.Folder))
+        if ((queued ? !EditableInQueue(task) || task.Scheduled != null || task.ResumeAt != null : !EditableDraft(task)) || IsOwn(task.Folder) || !Directory.Exists(task.Folder))
             return "This draft needs its original project or account.";
         if (task.InvestigationId != null || task.Earlier != null || task.ResumesAction != null || task.Repairs.Length > 0 ||
             task.Shares.Length > 0 || task.After != null || task.Awaited.Length > 0 || task.Place?.IsOwn == true ||
@@ -346,14 +346,16 @@ public sealed partial class AgentTasks
         return task.Pc && (!SupportsAccess(app) || IsCodex(app) && ConnectPc == null) ? "This provider has no private Skyreach task controls." : null;
     }
 
-    public DraftTargets? TargetsForDraft(string id)
+    public DraftTargets? TargetsForDraft(string id) => Targets(id, queued: false);
+
+    internal DraftTargets? Targets(string id, bool queued)
     {
         lock (_gate)
         {
-            if (_tasks.FirstOrDefault(t => t.Id == id && t.IsDraft) is not { } task) return null;
-            if (LockedTarget(task) is { } why) return new([], Localizer.T(why));
+            if (_tasks.FirstOrDefault(t => t.Id == id && t.IsDraft != queued) is not { } task) return null;
+            if (LockedTarget(task, queued) is { } why) return new([], Localizer.T(why));
             var choices = CodexAccounts.All.Select(a => a.App).Concat(_others.Select(o => o.App))
-                .Where(app => app != task.App).Distinct().Select(app => new DraftTarget(app, AppName(app),
+                .Where(app => queued || app != task.App).Distinct().Select(app => new DraftTarget(app, AppName(app),
                     Unavailable(task, app) is { } problem ? Localizer.T(problem) : "")).ToArray();
             var note = task.NewSession ? "New session in the same project. Only the draft and task requirements go with it."
                 : task.Chat.Length > 0 ? "Switching starts a new session in this project without the previous chat history."
@@ -371,9 +373,44 @@ public sealed partial class AgentTasks
             if (_closing || _denied || _tasks.FirstOrDefault(t => t.Id == id) is not { } task) return NotAllowed;
             if ((LockedTarget(task) ?? Unavailable(task, app)) is { } reason) return Localizer.T(reason);
             if (task.App == app) return null;
-            var before = (task.App, task.Chat, task.ClientId, task.Title, task.Overrides, task.Selection,
-                task.PickedAgent, task.NewSession, task.Actual, task.Run);
             HoldForReview(task);
+            if (!StoreAssignment(task, app, new())) return Localizer.T("Could not save this. The task stays in the queue.");
+        }
+        Changed?.Invoke();
+        return null;
+    }
+
+    // The picker only stages values. Recheck ownership and the start boundary under the
+    // same lock that claims a task. Never copy a request or a queue position back.
+    internal string? SaveAssignment(AgentTaskView original, string app, ModelChoice overrides, bool picked = false)
+    {
+        lock (_gate)
+        {
+            if (_closing || _denied) return NotAllowed;
+            if (_tasks.FirstOrDefault(t => t.Id == original.Id) is not { } task)
+            {
+                if (original.Schedule.Length > 0 && app == original.App)
+                    return Schedules.AssignQueuedRun(original.Schedule, original.Id, original.Overrides, overrides);
+                return Localizer.T("It has already started or ended.");
+            }
+            if (!EditableInQueue(task) || task.Composed && task.ResumeAt == null)
+                return Localizer.T("It has already started or ended.");
+            if (task.App != original.App || task.Chat != original.ChatId || task.Overrides != original.Overrides)
+                return Localizer.T("The queue changed. Reopen the editor to see the current request.");
+            if ((picked || app != task.App) && LockedTarget(task, queued: true) is { } locked) return Localizer.T(locked);
+            if (Unavailable(task, app) is { } problem) return Localizer.T(problem);
+            if (!StoreAssignment(task, app, overrides, picked)) return Localizer.T("Could not save this. The task stays in the queue.");
+        }
+        Changed?.Invoke();
+        return null;
+    }
+
+    private bool StoreAssignment(AgentTask task, string app, ModelChoice overrides, bool picked = false)
+    {
+        var before = (task.App, task.Chat, task.ClientId, task.Title, task.Overrides, task.Selection,
+            task.PickedAgent, task.NewSession, task.Actual, task.Run);
+        if (app != task.App)
+        {
             if (task.Chat.Length > 0)
             {
                 task.NewSession = true;
@@ -381,17 +418,14 @@ public sealed partial class AgentTasks
                 task.Title = ClaudeSessions.Preview(task.Message);
             }
             task.PickedAgent = true;
-            (task.Run, task.Actual) = (null, null);
             SetAgent(task, app);
-            if (!Save())
-            {
-                (task.App, task.Chat, task.ClientId, task.Title, task.Overrides, task.Selection,
-                    task.PickedAgent, task.NewSession, task.Actual, task.Run) = before;
-                return Localizer.T("Could not save this. The task stays in the queue.");
-            }
         }
-        Changed?.Invoke();
-        return null;
+        if (picked) (task.PickedAgent, task.Selection) = (true, YourChoice);
+        (task.Run, task.Actual, task.Overrides) = (null, null, overrides);
+        if (Save()) return true;
+        (task.App, task.Chat, task.ClientId, task.Title, task.Overrides, task.Selection,
+            task.PickedAgent, task.NewSession, task.Actual, task.Run) = before;
+        return false;
     }
 
     public bool ChangeDraftModel(string id, string app, ModelChoice overrides)

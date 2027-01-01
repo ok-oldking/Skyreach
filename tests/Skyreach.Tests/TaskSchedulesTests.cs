@@ -268,9 +268,13 @@ public sealed class TaskSchedulesTests : IDisposable
         var original = new QueuedRequest(run.Id, "Review", "Do it", null);
         var edited = original with { Message = "Only this time" };
         Assert.Null(_schedules.EditQueuedRun(id, original, edited));
+        var choice = new ModelChoice("model", "high");
+        Assert.Null(_schedules.AssignQueuedRun(id, run.Id, new(), choice));
         Restart();
         var due = Look()!;
         Assert.Equal((run.Id, "Only this time"), (due.Run.Id, due.Message));
+        Assert.Equal(choice, due.Run.Overrides);
+        Assert.NotNull(_schedules.AssignQueuedRun(id, run.Id, choice, new()));
         Assert.NotNull(_schedules.EditQueuedRun(id, edited, original));
         Assert.Equal("Do it", Assert.Single(_schedules.Known).Instructions);
     }

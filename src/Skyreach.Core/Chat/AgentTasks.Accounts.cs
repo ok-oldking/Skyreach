@@ -43,7 +43,8 @@ public sealed partial class AgentTasks
     /// <summary>Its account is not chosen yet, so the list must not name one as if it were.</summary>
     private bool AccountIsOpen(AgentTask task) => task is { IsDraft: false, Composed: false, ResumeAt: null } && ChoosesAccount(task);
 
-    private string ShownApp(AgentTask task) => AccountIsOpen(task) ? ClaudeCodeBackend.Name : AppName(task.App);
+    private string ShownApp(AgentTask task) => AccountIsOpen(task) ? ClaudeCodeBackend.Name :
+        IsCodex(task.App) || IsClaude(task.App) || _others.Any(o => o.App == task.App) ? AppName(task.App) : "";
     private string ShownSelection(AgentTask task)
     {
         var reason = AccountIsOpen(task) ? Localizer.T("The Claude account is chosen when the task starts, by the quota left then")

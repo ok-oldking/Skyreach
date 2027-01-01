@@ -64,15 +64,78 @@ public sealed partial class TaskItem(string id) : ObservableObject
     [ObservableProperty] private string _modelSummary = "";
     private (string Id, string App, ModelChoice Overrides, ModelChoice Effective)? _pickerKey;
 
-    internal void UpdatePicker(AgentTasks agents, AgentTaskView task, Action<string> error)
+    internal AgentTaskView? Editable;
+    private AgentTaskView? _original;
+    private string _selected = "";
+    private bool _picked;
+    private ModelChoice _pending = new();
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowAssignment))]
+    private bool _editingAssignment;
+    [ObservableProperty] private string _assignmentName = "";
+    public bool ShowAssignment => CanSend || EditingAssignment;
+
+    private void Options(DraftTargets? targets)
     {
-        var targets = task.CanSend ? agents.TargetsForDraft(task.Id) : null;
         var choices = targets?.Choices ?? [];
         var options = choices.Where(a => a.Reason.Length == 0).Select(a => new Choice(a.App, a.Name)).ToArray();
         CanChooseAgent = options.Length > 0;
         AgentNotice = string.Join("\n", choices.Where(a => a.Reason.Length > 0)
             .Select(a => $"{a.Name} · {a.Reason}").Prepend(targets?.Note ?? "").Where(s => s.Length > 0));
         if (!AgentChoices.SequenceEqual(options)) AgentChoices = options;
+    }
+
+    internal void BeginAssignment(AgentTasks agents)
+    {
+        if (!CanEdit || Editable == null) return;
+        _original = Editable;
+        EditingAssignment = true;
+        Options(agents.Targets(Id, queued: true));
+        if (_original.Schedule.Length > 0) AgentNotice = T("The schedule sets the agent for this run.");
+        SelectAssignment(agents, _original.App, picked: false);
+    }
+
+    internal void SelectAssignment(AgentTasks agents, string app, bool picked = true)
+    {
+        if (_original is not { } original || app != original.App && !AgentChoices.Any(c => c.Value == app)) return;
+        _picked = picked;
+        if (picked && _selected == app) return;
+        _selected = app;
+        AssignmentName = agents.AppName(app);
+        var initial = app == original.App ? original.Effective : agents.Choice(app);
+        var current = initial;
+        var basis = app == original.App ? original.Overrides : new ModelChoice();
+        _pending = basis;
+        DraftPicker = new(app, AssignmentName, agents, () => current, choice =>
+        {
+            if (_original != original || _selected != app) return;
+            static string Field(string value, string initial, string saved) =>
+                value == initial ? saved : value.Length == 0 ? "default" : value;
+            _pending = new(Field(choice.Model, initial.Model, basis.Model), Field(choice.Effort, initial.Effort, basis.Effort));
+            current = choice;
+        }, draft: true);
+        _ = DraftPicker.LoadAsync();
+    }
+
+    internal string? FinishAssignment(AgentTasks agents, bool save)
+    {
+        if (save && _original is { } original && agents.SaveAssignment(original, _selected, _pending, _picked) is { } error)
+            return error;
+        _original = null;
+        EditingAssignment = false;
+        DraftPicker = null;
+        Options(null);
+        return null;
+    }
+
+    internal void UpdatePicker(AgentTasks agents, AgentTaskView task, Action<string> error)
+    {
+        Editable = task.CanEditQueue ? task : null;
+        if (_original != null)
+        {
+            if (Editable?.Id == _original.Id && !task.CanSend) return;
+            FinishAssignment(agents, false);
+        }
+        Options(task.CanSend ? agents.TargetsForDraft(task.Id) : null);
         if (!task.CanSend)
         {
             _pickerKey = null;
@@ -196,7 +259,7 @@ public sealed partial class TaskItem(string id) : ObservableObject
     /// <summary>The countdown does not run now, because the user speaks or the reply is not over.</summary>
     [ObservableProperty] private bool _isCountdownHeld;
     /// <summary>User can click Send / Send now to dispatch directly in C#.</summary>
-    [ObservableProperty] private bool _canSend;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowAssignment))] private bool _canSend;
     [ObservableProperty] private bool _canEdit;
     [ObservableProperty] private bool _canEditProposal;
     [ObservableProperty] private TaskItem? _investigation;
@@ -425,6 +488,11 @@ public sealed partial class OverlayViewModel
         item.Fit = fit == null ? "" : T("Recommended: combine with #{0} · {1}", fit.Position, fit.Summary) + "\n" + fit.Reason;
         item.ChooseAgent ??= app =>
         {
+            if (item.EditingAssignment)
+            {
+                item.SelectAssignment(_host.Agents, app);
+                return;
+            }
             if (_host.Agents.SelectDraftAgent(item.Id, app) is { } error) ShowError(error);
             RefreshTasks();
         };
@@ -529,7 +597,11 @@ public sealed partial class OverlayViewModel
             AgentTaskStage.Stopped => "stopped", _ => "no longer followed"
         }, task.Summary, task.AppName, task.Project, "", "", task.Problem, false)
         { Ended = task.Ended, Model = name, Effort = task.ProposedEffort ? "" : task.Effective.Effort };
-        item.Metadata = quotaBlock ? state : item.Finished != null ? task.Project : string.Join(" · ", new[] { item.Tab == TaskTab.Queue ? "" : task.Project, isDraftStage || item.Tab == TaskTab.Queue ? task.AppName : "", name, effort }
+        item.Metadata = quotaBlock ? state : item.Finished != null ? task.Project : string.Join(" · ", new[]
+        {
+            item.Tab == TaskTab.Running && !task.Here ? task.AppName : "",
+            item.Tab == TaskTab.Queue ? "" : task.Project, isDraftStage || item.Tab == TaskTab.Queue ? task.AppName : "", name, effort
+        }
             .Where(s => !string.IsNullOrWhiteSpace(s)).Distinct(StringComparer.CurrentCultureIgnoreCase));
         item.InlineTime = item.CardTime.Length == 0 || item.Metadata.Length == 0 ? item.CardTime : " · " + item.CardTime;
         item.CardNote = reason.Length == 0 ? "" : (item.Metadata.Length + item.CardTime.Length == 0 ? "" : " · ") + reason.ReplaceLineEndings(" ");

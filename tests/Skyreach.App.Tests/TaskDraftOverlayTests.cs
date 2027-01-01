@@ -137,12 +137,17 @@ public partial class CompanionOverlayTests
     });
 
     [Fact]
-    public Task QueueEditorCancelsOrSavesTheWholePausedCardWithoutChangingItsAgent() => Run(async (host, vm, _) =>
+    public Task QueueEditorOnlyChangesAssignmentAndRejectsLateSaves() => Run(async (host, vm, _) =>
     {
         using var state = new TempState();
         var project = state.Directory.CreateSubdirectory("editor").FullName;
         var other = new UiFakeOther(project);
-        await using var agents = new AgentTasks(_ => Task.FromResult<ICodexAppServer>(new UiDummyCodex()), state.Directory.FullName, other);
+        var work = new UiFakeOther(project, "claude@work")
+        {
+            Catalog = ClaudeModels(Model_("opus", "Opus", "low", "high")),
+            Active = new(TaskCreationOptions.RunContinuationsAsynchronously)
+        };
+        await using var agents = new AgentTasks(_ => Task.FromResult<ICodexAppServer>(new UiDummyCodex()), state.Directory.FullName, other, work);
         host.Agents = agents;
         async Task Draft(string name, string into = "")
         {
@@ -171,46 +176,62 @@ public partial class CompanionOverlayTests
             Assert.True(row.CanEdit && !row.IsPendingDispatch && !row.CanSend);
             var edit = window.FindControl<ItemsControl>("ActiveTaskItems")!.GetVisualDescendants().OfType<Button>()
                 .Single(b => b.IsEffectivelyVisible && b.Content as string == "Edit");
-            var flyout = Assert.IsType<Flyout>(edit.Flyout);
-            var scroll = Assert.IsType<ScrollViewer>(flyout.Content);
-            Picture(window, "queue-edit");
-            TextBox[] Messages() => scroll.GetVisualDescendants().OfType<TextBox>().Where(t => t.Classes.Contains("queuedRequest")).ToArray();
-            async Task Press(string text)
+            Assert.Null(edit.Flyout);
+            var before = agents.QueuedRequests(first.Id);
+            var position = agents.Snapshot().Single().Position;
+            T Field<T>(string style) where T : Control => window.GetVisualDescendants().OfType<T>()
+                .Single(b => b.IsEffectivelyVisible && b.Classes.Contains(style));
+            async Task Press(Button button)
             {
-                var button = scroll.GetVisualDescendants().OfType<Button>().Single(b => b.Content as string == text);
-                button.Command!.Execute(null);
+                Click(window, button, new Rect(button.Bounds.Size).Center);
                 await Drawn();
             }
-            flyout.ShowAt(edit);
-            await Drawn();
-            Assert.Equal(["First", "Second"], Messages().Select(t => t.Text));
-            Messages()[0].SetCurrentValue(TextBox.TextProperty, "Discard");
-            await Press("Cancel");
-            Assert.False(flyout.IsOpen);
-            Assert.Equal("First", agents.Read(first.Id)!.Request);
-            flyout.ShowAt(edit);
-            await Drawn();
-            var boxes = Messages();
-            Assert.Equal("First", boxes[0].Text);
-            boxes[0].SetCurrentValue(TextBox.TextProperty, "One edited");
-            boxes[1].SetCurrentValue(TextBox.TextProperty, "Two edited");
-            vm.RefreshTasks();
-            await Drawn();
-            Assert.True(scroll.Extent.Height > scroll.Viewport.Height);
+            async Task Choose()
+            {
+                await Press(edit);
+                Assert.True(row.EditingAssignment);
+                var editor = Field<ContentControl>("draftEditor");
+                Assert.DoesNotContain(editor.GetVisualDescendants().OfType<TextBox>(), b => b.IsEffectivelyVisible);
+                Field<ComboBox>("draftAgent").SelectedItem = row.AgentChoices.Single(c => c.Value == work.App);
+                await Until(() => row.DraftPicker?.Busy == false);
+                var picker = row.DraftPicker!;
+                picker.Model = picker.Models.Single(m => m.Value == "opus");
+                await Drawn();
+                picker.Effort = picker.Efforts.Single(e => e.Value == "high");
+                vm.RefreshTasks();
+                await Drawn();
+                Assert.Equal(work.Name, row.AssignmentName);
+                Assert.Equal("high", picker.Effort!.Value);
+            }
+            await Choose();
             Picture(window, "queue-editor-dark");
+            await Press(Field<Button>("cancelAssignment"));
+            Assert.False(row.EditingAssignment);
+            Assert.Equal(other.App, agents.Snapshot().Single().App);
             window.RequestedThemeVariant = ThemeVariant.Light;
-            scroll.ScrollToEnd();
-            await Drawn();
+            await Choose();
             Picture(window, "queue-editor-light");
-            await Press("Save");
-            Assert.False(flyout.IsOpen);
+            await Press(Field<Button>("saveAssignment"));
+            var saved = agents.Snapshot().Single();
+            Assert.Equal((work.App, position, new ModelChoice("opus", "high")), (saved.App, saved.Position, saved.Overrides));
+            Assert.Contains(work.Name, row.Caption);
+            Assert.Equal(before, agents.QueuedRequests(first.Id));
+            Assert.Equal(0, other.Starts + work.Starts);
+            await Press(edit);
+            Assert.True(agents.SetQueuePaused(first.ProjectKey, false));
+            await Until(() => work.Starts == 1);
+            Assert.NotNull(agents.SaveAssignment(saved, other.App, new()));
             vm.RefreshTasks();
-            Assert.Equal(["One edited", "Two edited"], agents.QueuedRequests(first.Id)!.Select(r => r.Message));
-            Assert.Equal(first.App, Assert.Single(agents.Snapshot()).App);
-            Assert.Equal("Queue 1", vm.QueueTitle);
+            Assert.False(row.EditingAssignment);
+            Assert.Contains("First", work.Sent);
+            Assert.Contains("Check Second", work.Sent);
             Assert.Equal(0, other.Starts);
         }
-        finally { window.Close(); }
+        finally
+        {
+            work.Active.TrySetResult(new(true, null, "Done", ""));
+            window.Close();
+        }
     });
 
     [Fact]

@@ -77,7 +77,7 @@
       <StackPanel>
         <SelectableTextBlock Classes="draftFit" Text="{Binding Fit}" FontSize="12" LineHeight="17" TextWrapping="Wrap" Margin="0,0,8,6"
                              Foreground="{StaticResource AccentBrush}" IsVisible="{Binding !!Fit.Length}" />
-        <StackPanel IsVisible="{Binding CanSend}" Spacing="4" Margin="0,4,8,0">
+        <StackPanel IsVisible="{Binding ShowAssignment}" Spacing="4" Margin="0,4,8,0">
           <ContentControl Content="{Binding DraftPicker}" HorizontalContentAlignment="Stretch">
             <ContentControl.ContentTemplate>
               <DataTemplate x:DataType="vm:AgentModelPicker">
@@ -93,8 +93,10 @@
             </ContentControl.ContentTemplate>
           </ContentControl>
         </StackPanel>
+        <Panel IsVisible="{Binding !EditingAssignment}">
         <SelectableTextBlock Classes="draftNotes" Text="{Binding Notes}" FontSize="12" LineHeight="17" TextWrapping="Wrap" Margin="0,4,8,0"
                            Opacity="0.9" IsVisible="{Binding Notes, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+        </Panel>
       </StackPanel>
     </DataTemplate>
     <DataTemplate x:Key="TaskActions" x:DataType="vm:TaskItem">
@@ -138,14 +140,10 @@
     </DataTemplate>
     <DataTemplate x:Key="FinishedEntry" x:DataType="vm:TaskItem">
       <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,4">
-        <c:TaskReportCard Task="{Binding Finished}" Listed="True" Now="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).CardNow}"
+        <c:TaskReportCard Task="{Binding Finished}" Listed="True" DismissCommand="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).DismissTaskCommand}" Now="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).CardNow}"
                           Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).ShowReportCommand}"
                           Agents="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).UsageAgents}"
                           ListedFacts="{Binding Facts}" UsageCommand="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).LookAtUsageCommand}" />
-        <Button Grid.Column="1" Classes="icon" IsVisible="{Binding CanDismiss}" ToolTip.Tip="{Binding DismissTip}" AutomationProperties.Name="{l:Tr 'Remove from the list'}"
-                Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).DismissTaskCommand}" CommandParameter="{Binding}">
-          <PathIcon Data="{StaticResource IconClose}" Width="10" Height="10" />
-        </Button>
       </Grid>
     </DataTemplate>
     <DataTemplate x:Key="TaskEntry" x:DataType="vm:TaskItem">
@@ -179,18 +177,7 @@
             </StackPanel>
           </Button>
           <WrapPanel Classes="taskControls" ItemSpacing="4" LineSpacing="4" VerticalAlignment="Center">
-            <Button Classes="chip" Content="{l:Tr 'Edit'}" IsVisible="{Binding CanEdit}">
-              <Button.Flyout>
-                <Flyout FlyoutPresenterClasses="draftEditor" Opened="DraftEditorOpened" Closed="DraftEditorClosed">
-                  <ScrollViewer MaxHeight="280" Width="320" HorizontalScrollBarVisibility="Disabled"
-                                VerticalScrollBarVisibility="Auto" AllowAutoHide="False" Focusable="True">
-                    <StackPanel>
-                      <ContentControl Content="{Binding QueueEditor}" ContentTemplate="{StaticResource QueueOptions}" HorizontalContentAlignment="Stretch" IsVisible="{Binding QueueEditor, Converter={x:Static ObjectConverters.IsNotNull}}" />
-                    </StackPanel>
-                  </ScrollViewer>
-                </Flyout>
-              </Button.Flyout>
-            </Button>
+            <Button Classes="chip" Content="{l:Tr 'Edit'}" IsVisible="{Binding CanEdit}" Click="EditAssignment" />
             <ContentControl Content="{Binding}" ContentTemplate="{StaticResource TaskActions}" VerticalAlignment="Center" />
           </WrapPanel>
           <ContentControl Content="{Binding}" ContentTemplate="{StaticResource TaskLinks}" VerticalAlignment="Center" />
@@ -215,13 +202,20 @@
           </ItemsControl.ItemTemplate>
         </ItemsControl>
         <TextBlock Classes="caption error" Text="{Binding MergeError}" IsVisible="{Binding !!MergeError.Length}" TextWrapping="Wrap" />
-        <ContentControl HorizontalContentAlignment="Stretch" Classes="draftEditor" IsVisible="{Binding CanSend}" Margin="0,6,4,0">
+        <ContentControl HorizontalContentAlignment="Stretch" Classes="draftEditor" IsVisible="{Binding ShowAssignment}" Margin="0,6,4,0">
           <StackPanel Spacing="4" GotFocus="DraftFieldFocused">
             <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
               <Button Classes="chip editDraft" Content="{l:Tr 'Edit draft'}" IsVisible="{Binding CanEditProposal}" Click="EditDraftRequest" />
               <ComboBox Grid.Column="1" Classes="draftAgent" HorizontalAlignment="Stretch" IsVisible="{Binding CanChooseAgent}"
                         PlaceholderText="{l:Tr 'Change agent or account'}" AutomationProperties.Name="{l:Tr 'Change agent or account'}"
                         ItemsSource="{Binding AgentChoices}" DropDownOpened="DraftPickerOpened" SelectionChanged="DraftAgentSelected" />
+            </Grid>
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4" IsVisible="{Binding EditingAssignment}">
+              <TextBlock Text="{Binding AssignmentName}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+              <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right">
+                <Button Classes="chip cancelAssignment" Content="{l:Tr 'Cancel'}" Click="FinishAssignment" />
+                <Button Classes="chip saveAssignment" Content="{l:Tr 'Save'}" Click="FinishAssignment" />
+              </StackPanel>
             </Grid>
             <ScrollViewer Classes="draftScroll" MaxHeight="160" HorizontalScrollBarVisibility="Disabled"
                           VerticalScrollBarVisibility="Auto" AllowAutoHide="False" Focusable="True">
@@ -722,10 +716,21 @@
       <Setter Property="Foreground" Value="{DynamicResource ComboBoxForeground}" />
     </Style>
     <Style Selector="Border.task.compact">
+      <Setter Property="Background" Value="#14FFFFFF" />
       <Setter Property="Padding" Value="10,7,6,7" />
     </Style>
     <Style Selector="Border.task.compact Button.task">
       <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Grid#TaskHeader Button.taskAction TextBlock.actionLabel">
+      <Setter Property="IsVisible" Value="False" />
+    </Style>
+    <Style Selector="Grid#TaskHeader.wide Button.taskAction">
+      <Setter Property="Width" Value="NaN" />
+      <Setter Property="Padding" Value="6,0" />
+    </Style>
+    <Style Selector="Grid#TaskHeader.wide Button.taskAction TextBlock.actionLabel">
+      <Setter Property="IsVisible" Value="True" />
     </Style>
     <Style Selector="Button.taskTab">
       <Setter Property="FocusAdorner" Value="{x:Null}" />
@@ -1267,6 +1272,7 @@
         <!-- All tasks: at the top of the full view, and below the words in the small one. -->
         <ScrollViewer x:Name="TaskArea" Classes="part" Classes.full="{Binding IsExpanded}" IsVisible="{Binding ShowTasks}">
         <c:ShrinkStack x:Name="TaskList" Classes.full="{Binding IsExpanded}" Spacing="4" IsVisible="{Binding ShowTasks}">
+          <Grid x:Name="TaskHeader" ColumnDefinitions="*,Auto" ColumnSpacing="4" IsVisible="{Binding IsExpanded}">
           <UniformGrid x:Name="TaskTabs" Rows="1" IsVisible="{Binding ShowTaskTabs}">
             <Button IsVisible="{Binding !!RunningCount}" Classes="taskTab" Classes.selected="{Binding IsRunningTab}" Command="{Binding SelectTabCommand}"
                     CommandParameter="{x:Static vm:TaskTab.Running}" AutomationProperties.Name="{Binding RunningTitle}">
@@ -1285,7 +1291,38 @@
               <Viewbox StretchDirection="DownOnly"><TextBlock Text="{Binding CompletedTitle}" FontFeatures="tnum" /></Viewbox>
             </Button>
           </UniformGrid>
-          <Grid ColumnDefinitions="*,Auto,Auto" IsVisible="{Binding ShowQueueStrip}">
+          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
+            <Button x:Name="QueueAction" Classes="icon taskAction" IsVisible="{Binding ShowQueueAction}" Command="{Binding ToggleQueueCommand}"
+                    ToolTip.Tip="{Binding QueueAction}" AutomationProperties.Name="{Binding QueueAction}">
+              <StackPanel Orientation="Horizontal" Spacing="4">
+              <Panel>
+                <PathIcon IsVisible="{Binding !QueueHeld}" Data="M2 2h4v12H2z M10 2h4v12h-4z" />
+                <PathIcon IsVisible="{Binding QueueHeld}" Data="M3 1L15 8 3 15Z" />
+              </Panel>
+                <TextBlock Classes="actionLabel" Text="{Binding QueueAction}" FontSize="12" VerticalAlignment="Center" />
+              </StackPanel>
+            </Button>
+            <Button Classes="icon" x:Name="EmptyQueueAction" IsVisible="{Binding ShowEmptyQueues}" Click="OnEmptyQueues"
+                    ToolTip.Tip="{l:Tr 'Resume empty queue'}" AutomationProperties.Name="{l:Tr 'Resume empty queue'}">
+              <PathIcon Data="M2 2L12 8 2 14Z M14 2h2v12h-2z" />
+            </Button>
+            <Button x:Name="ClearProblems" Classes="icon taskAction" IsVisible="{Binding CanClearProblems}" AutomationProperties.Name="{l:Tr 'Remove ended'}"
+                    ToolTip.Tip="{l:Tr 'Remove the ended ones from the list. Their chats stay.'}" Command="{Binding ClearProblemsCommand}">
+              <StackPanel Orientation="Horizontal" Spacing="4">
+              <PathIcon Data="M1 2h14v2H1z M1 7h9v2H1z M1 12h6v2H1z M9 12l1.4 -1.4 2 2 2 -2 1.4 1.4 -3.4 3.4z" />
+                <TextBlock Classes="actionLabel" Text="{l:Tr 'Remove ended'}" FontSize="12" VerticalAlignment="Center" />
+              </StackPanel>
+            </Button>
+            <Button x:Name="ClearFinished" Classes="icon taskAction" IsVisible="{Binding CanClearTasks}" Command="{Binding ClearTasksCommand}"
+                    ToolTip.Tip="{l:Tr 'Clear finished'}" AutomationProperties.Name="{l:Tr 'Clear finished'}">
+              <StackPanel Orientation="Horizontal" Spacing="4">
+              <PathIcon Data="M1 2h14v2H1z M1 7h9v2H1z M1 12h6v2H1z M8 12l1.4 -1.4 2 2 4 -4 1.4 1.4 -5.4 5.4z" />
+                <TextBlock Classes="actionLabel" Text="{l:Tr 'Clear finished'}" FontSize="12" VerticalAlignment="Center" />
+              </StackPanel>
+            </Button>
+          </StackPanel>
+          </Grid>
+          <Grid IsVisible="{Binding ShowProjects}">
             <ScrollViewer x:Name="ProjectScroller" IsVisible="{Binding ShowProjects}" HorizontalScrollBarVisibility="Auto"
                           VerticalScrollBarVisibility="Disabled" PointerWheelChanged="ScrollProjects" KeyDown="ProjectKeyDown">
               <ItemsControl x:Name="ProjectTabs" ItemsSource="{Binding QueueProjects}">
@@ -1300,20 +1337,12 @@
                 </ItemsControl.ItemTemplate>
               </ItemsControl>
             </ScrollViewer>
-            <Button Grid.Column="1" x:Name="QueueAction" Classes="chip" Margin="4,0,0,0" MaxWidth="120"
-                    IsVisible="{Binding ShowQueueAction}" Command="{Binding ToggleQueueCommand}" AutomationProperties.Name="{Binding QueueAction}">
-              <Viewbox StretchDirection="DownOnly"><TextBlock Text="{Binding QueueAction}" /></Viewbox>
-            </Button>
-            <Button Grid.Column="2" Classes="chip" x:Name="EmptyQueueAction" IsVisible="{Binding ShowEmptyQueues}"
-                    Margin="4,0,0,0" Click="OnEmptyQueues" Content="{l:Tr 'Resume empty queue'}" />
           </Grid>
           <TextBlock Classes="caption" HorizontalAlignment="Center" Margin="0,3" IsVisible="{Binding EmptyTab}" Text="{l:Tr 'No tasks'}" />
           <c:TaskRows x:Name="ActiveTaskList" c:ShrinkStack.Least="0" IsVisible="{Binding !EmptyTab}" HorizontalScrollBarVisibility="Disabled">
             <ItemsControl x:Name="ActiveTaskItems" ItemsSource="{Binding VisibleTasks}" ItemTemplate="{StaticResource TaskEntry}" />
           </c:TaskRows>
-          <Button Classes="chip" HorizontalAlignment="Right" Content="{l:Tr 'Remove ended'}" IsVisible="{Binding CanClearProblems}"
-                  ToolTip.Tip="{l:Tr 'Remove the ended ones from the list. Their chats stay.'}" Command="{Binding ClearProblemsCommand}" />
-          <Button Classes="chip" HorizontalAlignment="Right" Content="{l:Tr 'Clear finished'}" IsVisible="{Binding CanClearTasks}" Command="{Binding ClearTasksCommand}" />
+          <Border x:Name="TaskDivider" IsVisible="{Binding IsExpanded}" Height="1" Margin="4,1,4,2" Background="#38FFFFFF" />
         </c:ShrinkStack>
         </ScrollViewer>
 

@@ -85,6 +85,7 @@ public partial class OverlayWindow : Window
         DataContext = vm;
         vm.OwnWindows = OwnHandles;
         MinimizeButton.Click += (_, _) => MinimizeOverlay();
+        TaskHeader.SizeChanged += (_, e) => TaskHeader.Classes.Set("wide", e.NewSize.Width >= 500);
         vm.RevealRequested += Reveal;
         vm.HideRequested += Hide;
         vm.HistoryChanged += () =>
@@ -588,7 +589,7 @@ public partial class OverlayWindow : Window
 
     /// <summary>Keep the full view while pinned, while a menu or the usage popup is open, or while a message is being written.</summary>
     internal bool KeepFullView() =>
-        _vm.KeepExpanded || _vm.EditingDraft || ModelMenu.IsOpen || _audioMenu.IsOpen || MicrophonePicker.Flyout?.IsOpen == true
+        _vm.KeepExpanded || _vm.EditingDraft || _vm.VisibleTasks.Any(t => t.EditingAssignment) || ModelMenu.IsOpen || _audioMenu.IsOpen || MicrophonePicker.Flyout?.IsOpen == true
         || Controls.UsageRing.Current != null || ImageViewerWindow.IsOpen
         || _vm.HasRecording || _vm.HasAttachments || _vm.ComposerText.Trim().Length > 0;
 

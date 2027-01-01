@@ -47,6 +47,10 @@ small screen, the pet makes room while the view is open and goes back afterwards
 Point at the pet to open the small view, and move on to that view to open the full one. A click on the pet opens the full view directly. The
 small view also opens by itself while something is going on, such as a reply or an error. The pet has no tooltip.
 
+Use **Minimize** beside Close to put the whole overlay, including the pet and captions, on the Windows taskbar.
+Speech, replies and task notifications stay in the background. Double-click the taskbar icon to restore the full view.
+The pin, microphone and idle-hide preferences stay as you set them. Window observation ends when its indicator disappears.
+
 Click the tray icon, or choose **Show Skyreach** in its menu, to open the full view on top of all windows, also when the overlay was
 minimized. It stays for ten seconds or until you pointed at it. When a borderless game covers the overlay, Skyreach puts it back on top by
 itself. After **Show desktop** (Win+D) it comes back once you continue in a window. A game in exclusive fullscreen mode can still
@@ -328,7 +332,7 @@ starts from 00:00 for each one and does not count the time in which free mic onl
 The button is blue in free mic mode and shows the waveform while it hears you. The sound waves of its icon pulse slowly while free mic
 can hear you. They are faint and still while it cannot, and they do not move when animations are turned off in Windows. The small view only
 says **Free mic**, or **Recording** while you speak. The tooltip of the button tells why free mic waits. Skyreach closes the microphone while the
-overlay is hidden or minimized, and after ten minutes without speech, mouse, keyboard or controller input. It opens
+overlay is hidden to the tray, and after ten minutes without speech, mouse, keyboard or controller input. It opens
 again when you are back. The overlay does not hide by itself while free mic listens. The talk keys keep working.
 If the microphone is disconnected while free mic is on, free mic waits for that same microphone and continues by itself
 within seconds after it is back. The tooltip of the button and a message above the message box name the microphone. Skyreach does not switch to another one meanwhile.
@@ -597,14 +601,12 @@ Skyreach starts a new chat with a note about the latest work and says so. A task
 Claude Code and Codex repeat a request themselves when the API of the provider fails for a moment, and the task list shows that. If such a turn still ends with an error that the provider calls temporary, Skyreach goes on in the same chat
 after 30 seconds, 2 minutes and 4 minutes, at most three times for a task. The task keeps its account and its place in the queue. Skyreach does not go on by itself when it is not certain how far a command or background work got, and then says so.
 
-**The task list.** In the full view it sits above the conversation, in three parts:
+**The task list.** The full view shows the tabs that have tasks above the conversation. Scroll the cards below the tabs. Actions for the selected tab are at the right of the tabs.
 
-- **What needs you** comes first, in amber or red, with the reason and the buttons: a question or approval, a task that waits to be sent, a missed schedule, a correction that has not taken effect, and work that failed,
-  ended without a final answer or left something open. An entry leaves by itself once the task goes on. What has ended stays until you remove it or try it again. Three of those are shown, and **Show more** has the rest.
-  You can also remove an entry that pauses a queue. The queue stays paused, and what is open stays open. **Resume queue** is then on the first task that waits for it.
-- **What runs or waits** takes two short lines each: what the agent does now and how long it has worked, or when the task goes on after a usage limit. The time starts when the agent begins and stands still while the task waits for you. The details tell how long it waited in the queue. Point at an entry to read all of it. Nothing is needed from you, and nothing folds it away.
-- **What is finished** is one line, such as “3 finished”. Click it to open or fold them. Completed tasks leave after an hour.
-  A task that left something open is not in the list unless you have to act. Its card in the conversation opens its details.
+- **Running** shows the agent and account doing the work, the project and the elapsed time. The timer pauses when the task waits for you.
+- **Needs you** shows questions, approvals, drafts, missed schedules and work that needs attention. Status icons and the text explain why. Removing an ended entry leaves any queue pause in place.
+- **Queue** shows the selected project's waiting tasks. Pause or resume the project at the top right. A paused empty queue can still be resumed after its tab disappears.
+- **Completed** shows the same results as the conversation. Use × to the left of the ring to dismiss one or **Clear finished** to dismiss the listed results. The conversations remain available.
 
 What a task left open closes by itself once it is settled, also when that happens in another chat: when a task that goes on with it is done, when a later task of the same project names it with the evidence that it checked,
 or when a public GitHub run, pull request or release that the task waited for is there. The chat can also close it after a check, or when you say that it is done. If only a part is settled, or nobody checked it, it stays open.
@@ -626,6 +628,8 @@ sources and the day they were checked, and are only updated with Skyreach. Extra
 way and when a task of this conversation runs. What overlaps counts once, breaks of up to three minutes count too, and longer ones do not. Chats that Skyreach only follows for you are not part of it. A rate needs at least a
 minute. At a number of tokens or a time, “≥” and “≈” mean that something could not be counted, such as tasks from before Skyreach kept their count. All of this comes from the files that the agents keep on your computer and from Skyreach's own clock.
 It uses no model and no tokens. Skyreach keeps the counts and times of tasks for 90 days in `chat-usage.json` in its settings folder, without any text.
+
+The header and task rings also show API cache hit rates when available. The session or task average divides all cached input tokens by all input tokens across requests, including those before compaction. The latest request appears separately. An incomplete history hides the average.
 
 **Usage and limits.** The ring left of the arrow of a task is about the account of its agent, not about the task. It fills with the part that is used of the account's most used limit.
 The card of a finished task in the conversation has the same ring. It is blue below 75%, amber from 75% and red from 90% on, and dashed while the limits are unknown. Point at it for a bar for each limit of that
@@ -697,13 +701,13 @@ The agent is asked to check and locally commit each finished change separately u
   positions you chose stay as they are. The same happens when a task ends and at least two others of the project have not
   started, with what that task changed. The queue does not wait for this. The agent can also add to a waiting request, but
   never drops anything from it, and tells you only when it changed something. Work in parallel still needs your word.
-- **Combine waiting tasks.** Say “do the login fix together with number 7” or click **Combine** on a waiting card and
-  choose the other one. That card keeps its position and takes over the full request with its own acceptance criteria.
+- **Combine waiting tasks.** Say “do the login fix together with number 7”. That card keeps its position and takes over the full request with its own acceptance criteria.
   A draft can join a queued task too, once your click or your word confirms it, and nothing starts because of it. Tasks for
   different agents, models, branches or prerequisites stay separate, and the agent tells you why. If one of them starts
   at that moment, both stay as they were.
 - **Change a waiting task.** Until a task starts, you can change its request, checks, agent or model by voice or text.
-  It keeps its position. A countdown comes before a task is sent, also when its project is busy. After that it waits in the
+  On the queued card, **Edit** opens the agent or account, model and thinking level selectors. **Save** applies the selection
+  to this task and **Cancel** discards it. Use chat to change the request. The task keeps its position. A countdown comes before a task is sent, also when its project is busy. After that it waits in the
   queue without one.
 - **Read a waiting row.** It shows the position, the account, a model or thinking level that was chosen, and a branch only
   when it is not the usual one of the project. The details name the branch, or say that it is selected at the start.

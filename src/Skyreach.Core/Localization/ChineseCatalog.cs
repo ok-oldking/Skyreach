@@ -908,6 +908,7 @@ public static class ChineseCatalog
 
         ["Name"] = "名称",
         ["Save or cancel the draft edit first."] = "请先保存或放弃草稿修改。",
+        ["The schedule sets the agent for this run."] = "本次运行的智能体由定时任务指定。",
         ["Edit draft"] = "编辑草稿",
         ["Change agent or account"] = "切换智能体或账号",
         ["This draft needs its original project or account."] = "此草稿需要原项目或账号，无法切换。",

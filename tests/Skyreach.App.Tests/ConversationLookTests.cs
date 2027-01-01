@@ -682,26 +682,28 @@ public partial class CompanionOverlayTests
     }
 
     [Fact]
-    public Task CardsThatWereNotSentHaveTheColorOfTheChat() => InConversation(new TalkingChat(), async (_, vm, window, _) =>
+    public Task DraftAndAttentionCardsUseTheStandardTaskSurface() => InConversation(new TalkingChat(), async (_, vm, window, _) =>
     {
         var now = DateTime.UtcNow;
         AgentTaskView Card(string id, AgentTaskStage stage, string title) => Task_(id, stage, title, canStop: true) with
             { AppName = "Codex", Project = "skyreach", CanSend = true, NeverSent = true, DispatchAt = now.AddSeconds(15), Notes = "- Split the settings cards" };
-        var chat = window.FindResource("SurfaceHoverBrush");
+        var surface = Color.Parse("#14FFFFFF");
         foreach (var (name, task) in new[] { ("draft", Card("d", AgentTaskStage.Draft, "重构设置页")), ("pending", Card("p", AgentTaskStage.PendingDispatch, "补单元测试")) })
         {
             vm.ShowTaskList([task], now);
             await Drawn();
             var card = window.FindControl<ScrollViewer>("ActiveTaskList")!.GetVisualDescendants().OfType<Border>().Single(b => b.Classes.Contains("task"));
-            Assert.Same(chat, card.Background);
+            Assert.Equal(surface, Assert.IsAssignableFrom<ISolidColorBrush>(card.Background).Color);
             Assert.All(card.GetVisualDescendants().OfType<ComboBox>(), b => Assert.Same(b.FindResource(b.ActualThemeVariant, "ComboBoxBackground"), b.Background));
             Picture(window, name);
         }
-        // One that needs the user for another reason still warns.
+        // Other requests for attention keep the status indicator on the same surface.
         vm.ShowTaskList([Task_("n", AgentTaskStage.NeedsUser)], now);
         await Drawn();
         var other = window.FindControl<ScrollViewer>("ActiveTaskList")!.GetVisualDescendants().OfType<Border>().Single(b => b.Classes.Contains("task"));
-        Assert.Equal(Color.Parse("#1FF0A04B"), Assert.IsAssignableFrom<ISolidColorBrush>(other.Background).Color);
+        Assert.Equal(surface, Assert.IsAssignableFrom<ISolidColorBrush>(other.Background).Color);
+        Assert.Contains(other.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Ellipse>(),
+            dot => dot.IsEffectivelyVisible && dot.Classes.Contains("needsUser"));
         vm.ShowTaskList([], now);
     });
 

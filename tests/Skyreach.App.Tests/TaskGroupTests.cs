@@ -31,9 +31,9 @@ public partial class CompanionOverlayTests
             vm.ShowTaskList([run, longName, run with { Id = "c", Effective = new(), Clock = null },
                 run with { Id = "d", Effective = new("", "medium"), Project = "", Clock = null }], Now);
             await Drawn();
-            Assert.Equal("web · Sonnet · High · 5 min", vm.VisibleTasks[0].Caption);
-            Assert.Equal("web", vm.VisibleTasks[2].Caption);
-            Assert.Equal("Medium", vm.VisibleTasks[3].Caption);
+            Assert.Equal("Account name · web · Sonnet · High · 5 min", vm.VisibleTasks[0].Caption);
+            Assert.Equal("Account name · web", vm.VisibleTasks[2].Caption);
+            Assert.Equal("Account name · Medium", vm.VisibleTasks[3].Caption);
             var list = window.FindControl<ItemsControl>("ActiveTaskItems")!;
             var lines = list.GetVisualDescendants().OfType<TaskCardLine>().ToList();
             Assert.Equal(4, lines.Count);
@@ -62,6 +62,29 @@ public partial class CompanionOverlayTests
             Assert.Equal("Account name · Sonnet · High · Waiting for files", Assert.Single(vm.VisibleTasks).Caption);
         }
         finally { window.Close(); }
+    });
+
+    [Fact]
+    public Task TaskMetadataTracksAccountWithoutGuessingAndOrdersCacheRows() => Run((_, vm, _) =>
+    {
+        vm.IsExpanded = true;
+        var job = Task_("one", AgentTaskStage.Queued) with { AppName = "Codex (pro)" };
+        vm.ShowTaskList([job], Now);
+        var row = Assert.Single(vm.ActiveTasks);
+        foreach (var name in new[] { "Codex (pro)", "Claude Code (work)", "" })
+        {
+            vm.ShowTaskList([job with { Stage = AgentTaskStage.Working, AppName = name }], Now);
+            Assert.Same(row, Assert.Single(vm.VisibleTasks));
+            Assert.Equal(name.Length == 0 ? "web" : name + " · web", row.Metadata);
+        }
+        foreach (var main in new[] { true, false })
+        {
+            var facts = OverlayViewModel.WithUsage(new("", [], ""), new(CacheHit: 1m, Average: .9m), main);
+            Assert.Equal([main ? "Session average cache hit" : "Task average cache hit", "Last request cache hit"], facts.Items.Select(f => f.Label));
+            Assert.Equal(["90%", "100%"], facts.Items.Select(f => f.Value));
+            Assert.Equal("0%", Assert.Single(OverlayViewModel.WithUsage(new("", [], ""), new(CacheHit: 0), main).Items).Value);
+        }
+        return Task.CompletedTask;
     });
 
     [Fact]
@@ -99,7 +122,11 @@ public partial class CompanionOverlayTests
                 }
             }
             var close = window.GetVisualDescendants().OfType<Button>().Single(b => b.IsEffectivelyVisible && b.Command == vm.DismissTaskCommand);
-            close.Command!.Execute(close.CommandParameter);
+            var listed = close.FindAncestorOfType<TaskReportCard>()!;
+            var ring = listed.GetVisualDescendants().OfType<UsageRing>().Single();
+            Assert.InRange(ring.TranslatePoint(default, listed)!.Value.X - close.TranslatePoint(default, listed)!.Value.X - close.Bounds.Width, 0, 8);
+            Click(window, close, new Rect(close.Bounds.Size).Center);
+            await Drawn();
             Assert.Null(vm.OpenTask);
             Assert.Empty(vm.VisibleTasks);
         }
@@ -195,13 +222,13 @@ public partial class CompanionOverlayTests
         Check(draft with { Effective = new("", "high") }, "web · Codex · High");
         Check(draft with { Stage = AgentTaskStage.Queued }, "Codex · requested · High");
         var run = draft with { Stage = AgentTaskStage.Working, NeverSent = false };
-        Check(run, "web");
+        Check(run, "Codex · web");
         Assert.DoesNotContain("requested", row.FullState);
         Assert.Empty(row.ModelSummary);
-        Check(run with { Effective = new("requested", "low"), ProposedEffort = false }, "web · Low");
-        Check(run with { Effective = new("actual", "high"), ProposedModel = false }, "web · actual");
+        Check(run with { Effective = new("requested", "low"), ProposedEffort = false }, "Codex · web · Low");
+        Check(run with { Effective = new("actual", "high"), ProposedModel = false }, "Codex · web · actual");
         var actual = run with { Effective = new("actual", "low"), ProposedModel = false, ProposedEffort = false };
-        Check(actual, "web · actual · Low");
+        Check(actual, "Codex · web · actual · Low");
         Assert.Contains("actual · Low", row.FullState);
         Check(run with { Stage = AgentTaskStage.NeedsUser }, "web");
         Check(actual with { Stage = AgentTaskStage.Completed, Ended = Now }, "web");
@@ -452,7 +479,23 @@ public partial class CompanionOverlayTests
             Assert.Equal("Needs you 6", vm.NeedsTitle);
             Assert.True(vm.CanClearProblems);
             Assert.False(vm.CanClearTasks);
+            var clear = window.FindControl<Button>("ClearFinished")!;
+            var problems = window.FindControl<Button>("ClearProblems")!;
+            var divider = window.FindControl<Border>("TaskDivider")!;
+            var list = window.FindControl<ScrollViewer>("ActiveTaskList")!;
+            var tabs = window.FindControl<Panel>("TaskTabs")!;
+            Assert.True(problems.IsEffectivelyVisible && !clear.IsEffectivelyVisible);
+            var y = divider.TranslatePoint(default, window)!.Value.Y;
+            list.ScrollToEnd();
+            await Drawn();
+            Assert.True(list.Offset.Y > 0);
+            Assert.Equal(y, divider.TranslatePoint(default, window)!.Value.Y);
+            Assert.True(problems.Focus(NavigationMethod.Tab));
+            Assert.True(problems.TranslatePoint(default, tabs)!.Value.X >= tabs.Bounds.Width);
             vm.SelectedTab = TaskTab.Completed;
+            await Drawn();
+            Assert.True(clear.IsEffectivelyVisible && !problems.IsEffectivelyVisible);
+            Assert.True(clear.Focus(NavigationMethod.Tab));
             Assert.True(vm.CanClearTasks);
             Assert.False(vm.CanClearProblems);
             vm.SelectedTab = TaskTab.NeedsYou;
@@ -464,6 +507,7 @@ public partial class CompanionOverlayTests
             // The small view only shows what asks now, without counts of what it does not show.
             vm.IsExpanded = false;
             Assert.Equal(["ask"], Ids(vm.ActiveTasks.Where(t => t.IsShown)));
+            Assert.False(divider.IsEffectivelyVisible);
             vm.IsExpanded = true;
             Assert.All(vm.ActiveTasks, t => Assert.True(t.IsShown));
         }
@@ -521,6 +565,7 @@ public partial class CompanionOverlayTests
 
     /// <summary>Pictures of the task area for a person to look at. Without the variable it only checks that every state fits.</summary>
     [Theory]
+    [InlineData(700, "en")]
     [InlineData(700, "zh")]
     [InlineData(520, "zh")]
     [InlineData(520, "en")]
@@ -539,7 +584,7 @@ public partial class CompanionOverlayTests
             vm.ShowTaskList([
                 Task_("ask", AgentTaskStage.NeedsUser, S("录制演示视频", "Record the demo"), canStop: true, app: "claude") with { AppName = "Claude Code", Attention = S("请收起面板，完成四步，再说“好了”。", "Fold the panel, do the four steps, then say ready.") },
                 Task_("run", AgentTaskStage.Working, S("修复登录页报错，并为会话过期的情况补充测试", "Fix the login page and add tests for an expired session"), canStop: true) with { Step = new("Bash: dotnet test tests/Skyreach.Tests --filter Login", Now.AddMinutes(-7)) },
-                Task_("run2", AgentTaskStage.Working, S("审查 PR", "Review the pull request"), canStop: true),
+                Task_("run2", AgentTaskStage.Working, S("审查 PR", "Review the pull request"), canStop: true, app: "claude@work") with { AppName = "Claude Code (work)" },
                 Task_("limit", AgentTaskStage.WaitsForReset, S("重新设计任务展示", "Redesign the task area"), canStop: true, app: "claude") with { AppName = "Claude Code", ResumeAt = Now.AddMinutes(95) },
                 Task_("next", AgentTaskStage.WaitsForTask, S("准备发布", "Prepare the release"), canStop: true),
                 Task_("bad", AgentTaskStage.Failed, S("统计测试数量", "Count the tests"), problem: "The message was not delivered. stream disconnected before completion", ended: true, canRetry: true),
@@ -549,6 +594,8 @@ public partial class CompanionOverlayTests
             ], Now);
             await Drawn();
             var list = window.FindControl<ScrollViewer>("ActiveTaskList")!;
+            var account = list.GetVisualDescendants().OfType<TextBlock>().Single(b => b.Classes.Contains("taskState") && b.Text?.StartsWith("Claude Code (work)") == true);
+            Assert.False(account.TextLayout.TextLines.Single().HasCollapsed);
             Assert.All(list.GetVisualDescendants().OfType<Border>().Where(b => b.Classes.Contains("task")), card =>
                 Assert.All(card.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible), b => Assert.InRange(b.TranslatePoint(default, card)!.Value.X + b.Bounds.Width, 0, card.Bounds.Width + 0.5)));
             if (Environment.GetEnvironmentVariable("SKYREACH_RENDER") is { Length: > 0 } folder)

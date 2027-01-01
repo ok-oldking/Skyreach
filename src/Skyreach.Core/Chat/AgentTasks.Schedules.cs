@@ -175,7 +175,7 @@ public sealed partial class AgentTasks
             _tasks.LastOrDefault(t => t.ProjectKey.Length > 0 && t.Folder.Equals(s.Project, StringComparison.OrdinalIgnoreCase));
         return new AgentTaskView(r.Id, app, AppName(app), "", s.Name, s.IsMain || s.Project == AgentTools.Side ? "" : Path.GetFileName(s.Project), r.Request(s).Summary,
             r.State == ScheduleRunState.Asking ? AgentTaskStage.Missed : r.State == ScheduleRunState.Queued ? AgentTaskStage.Queued : AgentTaskStage.Sending,
-            "", "", "", r.Due.UtcDateTime, null, false, r.State == ScheduleRunState.Queued, false, []) { CanEditQueue = r.State == ScheduleRunState.Queued, ProjectKey = project?.ProjectKey ?? "", Schedule = s.Id, NeverSent = true, Effective = Merge(s.Project == AgentTools.Side ? SideChoice(app) : Choice(app), r.Overrides ?? new()) };
+            "", "", "", r.Due.UtcDateTime, null, false, r.State == ScheduleRunState.Queued, false, []) { CanEditQueue = r.State == ScheduleRunState.Queued && !s.IsMain && !s.IsAutomatic, Overrides = r.Overrides ?? new(), ProjectKey = project?.ProjectKey ?? "", Schedule = s.Id, NeverSent = true, Effective = Merge(s.Project == AgentTools.Side ? SideChoice(app) : Choice(app), r.Overrides ?? new()) };
     })).ToList();
 
     private AgentTaskContent? ReadWaiting(string run) => Schedules.FindRun(run) is { } found ? new(found.Run.Request(found.Schedule).Message, "", false, false) : null;

@@ -425,6 +425,12 @@ public sealed class TaskSchedules
         : s.Asking is { } asking ? (Change(s, asking.Id, r => r with { State = ScheduleRunState.Queued, ByUser = true, Overrides = overrides }), null)
         : (Add(s, new ScheduleRun(NewId(), Now, ScheduleRunState.Queued) { ByUser = true, Overrides = overrides }), null));
 
+    internal string? AssignQueuedRun(string schedule, string id, ModelChoice before, ModelChoice after) => Edit(schedule, s =>
+        !s.IsMain && !s.IsAutomatic && s.Runs.FirstOrDefault(r => r.Id == id) is { State: ScheduleRunState.Queued } run &&
+        (run.Overrides ?? new()) == before
+            ? (Change(s, id, r => r with { Overrides = after }), null)
+            : (null, Localization.Localizer.T("It has already started or ended.")));
+
     // A one-off edit must never rewrite the recurring schedule or a claimed run.
     internal string? EditQueuedRun(string schedule, QueuedRequest before, QueuedRequest after) => Edit(schedule, s =>
         s.Runs.FirstOrDefault(r => r.Id == before.Id) is { State: ScheduleRunState.Queued } run && run.Request(s) == before

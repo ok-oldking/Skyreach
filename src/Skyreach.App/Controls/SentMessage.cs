@@ -138,6 +138,9 @@ public sealed class TaskReportCard : Border
 {
     public static readonly StyledProperty<DateTime> NowProperty = AvaloniaProperty.Register<TaskReportCard, DateTime>(nameof(Now));
     public DateTime Now { get => GetValue(NowProperty); set => SetValue(NowProperty, value); }
+    public static readonly StyledProperty<System.Windows.Input.ICommand?> DismissCommandProperty =
+        AvaloniaProperty.Register<TaskReportCard, System.Windows.Input.ICommand?>(nameof(DismissCommand));
+    public System.Windows.Input.ICommand? DismissCommand { get => GetValue(DismissCommandProperty); set => SetValue(DismissCommandProperty, value); }
     public static readonly StyledProperty<bool> ListedProperty = AvaloniaProperty.Register<TaskReportCard, bool>(nameof(Listed));
     public bool Listed { get => GetValue(ListedProperty); set => SetValue(ListedProperty, value); }
     public static readonly StyledProperty<ViewModels.UsageFacts?> ListedFactsProperty = AvaloniaProperty.Register<TaskReportCard, ViewModels.UsageFacts?>(nameof(ListedFacts));
@@ -188,7 +191,7 @@ public sealed class TaskReportCard : Border
             if (prompt.Check?.Task is { IsCompleted: false } check) _ = RefreshWhenReadyAsync(prompt, check);
         }
         if (change.Property == NowProperty && Task?.Ended != null && _time != FinishTime(Task)) Build();
-        if (change.Property == ListedProperty || change.Property == ListedFactsProperty || change.Property == ReviewProperty || change.Property == HeadingProperty || change.Property == TaskProperty || change.Property == CommandProperty
+        if (change.Property == DismissCommandProperty || change.Property == ListedProperty || change.Property == ListedFactsProperty || change.Property == ReviewProperty || change.Property == HeadingProperty || change.Property == TaskProperty || change.Property == CommandProperty
             || change.Property == AgentsProperty || change.Property == UsageCommandProperty || change.Property == FactsProperty || change.Property == DecideProperty
             || change.Property == NeedsProperty && IsSettled != _isSettled) Build();
     }
@@ -278,10 +281,9 @@ public sealed class TaskReportCard : Border
         row.Children.Add(words);
         // An old report does not name its agent.
         var agent = Agents?.FirstOrDefault(a => a.Name == task?.App);
-        if (agent != null)
+        if (agent != null || Listed)
         {
-            // Room for the ring, which lies over it.
-            var room = new Border { Width = 30, Height = 30 };
+            var room = new Border { Width = (agent == null ? 0 : 30) + (Listed ? 34 : 0), Height = 30 };
             Grid.SetColumn(room, 2);
             row.Children.Add(room);
         }
@@ -304,10 +306,29 @@ public sealed class TaskReportCard : Border
     }
 
     /// <summary>The ring is left of the arrow. It lies over the button that opens the result and not in it, so it does not look like a part to click.</summary>
-    private Control WithRing(Control card, ViewModels.UsageAgent? agent, double right) => agent == null ? card : new Panel
+    private Control WithRing(Control card, ViewModels.UsageAgent? agent, double right)
     {
-        Children = { card, new UsageRing { Agent = agent, Looking = UsageCommand, Facts = ListedFacts ?? (Task is { } task ? Facts?.Invoke(task) : null), HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 0, right, 0) } }
-    };
+        if (agent == null && !Listed) return card;
+        var actions = new StackPanel
+        {
+            Orientation = Orientation.Horizontal, Spacing = 4, HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, right, 0)
+        };
+        if (Listed && DataContext is ViewModels.TaskItem { CanDismiss: true } item)
+        {
+            var dismiss = new Button
+            {
+                Classes = { "icon" }, Command = DismissCommand, CommandParameter = item,
+                Content = new PathIcon { Data = Application.Current?.FindResource("IconClose") as Geometry, Width = 10, Height = 10 }
+            };
+            ToolTip.SetTip(dismiss, item.DismissTip);
+            Avalonia.Automation.AutomationProperties.SetName(dismiss, T("Remove from the list"));
+            actions.Children.Add(dismiss);
+        }
+        if (agent != null)
+            actions.Children.Add(new UsageRing { Agent = agent, Looking = UsageCommand, Facts = ListedFacts ?? (Task is { } task ? Facts?.Invoke(task) : null) });
+        return new Panel { Children = { card, actions } };
+    }
 }
 
 internal static class TranscriptParent

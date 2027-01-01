@@ -44,6 +44,7 @@ public sealed partial class OverlayViewModel
     private string? _selectedProject;
     private bool _hadDraft, _revealDraft;
     [ObservableProperty] private string _queueAction = "";
+    [ObservableProperty] private bool _queueHeld;
     [ObservableProperty] private bool _showQueueAction;
 
     [RelayCommand]
@@ -161,7 +162,8 @@ public sealed partial class OverlayViewModel
         ShowProjects = IsExpanded && IsQueueTab && selection != null;
         ShowQueueStrip = ShowEmptyQueues || ShowProjects;
         ShowQueueAction = ShowProjects && selection?.CanPause == true;
-        QueueAction = T(selection?.Held == true ? "Resume queue" : "Pause queue");
+        QueueHeld = selection?.Held == true;
+        QueueAction = T(QueueHeld ? "Resume queue" : "Pause queue");
         CanClearTasks = IsExpanded && IsCompletedTab && FinishedTasks.Count() > 1;
         CanClearProblems = IsExpanded && SelectedTab == TaskTab.NeedsYou && ActiveTasks.Count(t => t.IsAttention && t.CanDismiss) > 1;
         foreach (var item in ActiveTasks.Concat(EndedTasks))
