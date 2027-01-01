@@ -2143,7 +2143,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         }
         return task == null ? NextQuestion() : AgentReport.Create(task.Id, task.State, task.Title, task.Folder, task.Message + added, task.Result, task.Problem, task.Followed, task.Label, next, Optional(task.ModelNote), AppName(task.App),
             task is { Followed: false, Ended: "failed" or "stopped" or Unverified, Delivery: not Delivery.NotSent } or { CanGoOn: true } ? task.Chat : "", About(task.Scheduled), Moved(task), simple ? task.Say : null, task.Chat, DisplayChoice(task), Apart(task), task.IsOpen ? task.Attention : null, task.Waiting,
-            meanwhile.Select(p => (object)new { id = p.Id, request = p.Label, reminder = p.Attention }).ToList(), work, care, queue, task.Heard);
+            meanwhile.Select(p => (object)new { id = p.Id, request = p.Label, reminder = p.Attention }).ToList(), work, care, queue, task.Heard, task.EndedAt);
     }
 
     private const string PromptId = "prompt:";

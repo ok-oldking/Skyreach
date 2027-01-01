@@ -98,7 +98,9 @@ public partial class OverlayWindow
                     card.DataContext is not TaskItem { Movable: true } item || item.Id == source) continue;
                 var point = e.GetPosition(card);
                 if (!new Rect(card.Bounds.Size).Contains(point)) continue;
-                Mark(card, point.Y >= card.Bounds.Height / 2);
+                // A long inline editor can extend below the viewport. Both drop targets stay in the header.
+                var header = card.GetVisualDescendants().OfType<Controls.TaskCardPanel>().FirstOrDefault();
+                Mark(card, header == null ? point.Y >= card.Bounds.Height / 2 : e.GetPosition(header).Y >= header.Bounds.Height / 2);
                 return;
             }
             Mark(null);

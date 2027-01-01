@@ -138,6 +138,13 @@ public sealed class AccountChoiceTests : QueuedAgents
         var waiting = View(tasks, id);
         Assert.Equal((Work, _clock.Utc.AddMinutes(122), 1), (waiting.App, waiting.ResumeAt, waiting.Position));
         Assert.Contains("resets first", waiting.Selection);
+        Assert.Equal([View(tasks, last).Summary], waiting.QuotaBlocks);
+        Assert.True(tasks.SetQueuePaused(waiting.ProjectKey, true));
+        Assert.Single(View(tasks, id).QuotaBlocks);
+        Assert.True(await tasks.StopTaskAsync(last));
+        await UntilAsync(() => View(tasks, id).QuotaBlocks.Length == 0);
+        tasks.Snapshot(out var pauses);
+        Assert.Contains(waiting.ProjectKey, pauses.Keys);
         Assert.Equal(3, _runs.Count);
     }
 

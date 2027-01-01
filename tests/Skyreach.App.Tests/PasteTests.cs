@@ -252,7 +252,7 @@ public partial class CompanionOverlayTests
 
         var card = window.GetVisualDescendants().OfType<TaskReportCard>().Single(c => c.IsEffectivelyVisible);
         Assert.Contains("done", card.Classes);
-        Assert.Equal(["Fix it", "Task finished · Codex · gpt-6-luna · High · website"], card.GetVisualDescendants().OfType<SelectableTextBlock>().Select(b => b.Text));
+        Assert.Equal(["Fix it", "website"], card.GetVisualDescendants().OfType<SelectableTextBlock>().Select(b => b.Text));
         // Hit tests use the last frame.
         static async Task Settle()
         {

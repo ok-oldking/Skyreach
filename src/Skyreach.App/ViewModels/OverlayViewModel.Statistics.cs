@@ -36,8 +36,10 @@ public sealed partial class OverlayViewModel
 
     [ObservableProperty] private UsageFacts? _chatFacts;
     /// <summary>For the card of a task that ended.</summary>
-    public Func<TaskReport, UsageFacts?> ReportFacts => report => report.IsHere ? TaskFacts(null, T(CountsHere), ended: true) : TaskFacts(_log.TokensOf(report.Id) ?? MadeUpTokens?.Invoke(report),
-        _log.Knows(report.Id) ? T("{0} did not tell how many tokens this task used.", report.App) : T("This task is from before Skyreach kept its count."), ended: true);
+    public Func<TaskReport, UsageFacts?> ReportFacts => report => (report.IsHere ? TaskFacts(null, T(CountsHere), ended: true) : TaskFacts(_log.TokensOf(report.Id) ?? MadeUpTokens?.Invoke(report),
+        _log.Knows(report.Id) ? T("{0} did not tell how many tokens this task used.", report.App) : T("This task is from before Skyreach kept its count."), ended: true)) with { Title = TaskHeading(report.App, report.Model, AgentModelPicker.Level(report.Effort)) };
+
+    internal static string TaskHeading(params string[] fields) => string.Join(" · ", fields.Where(s => !string.IsNullOrWhiteSpace(s)).Distinct(StringComparer.CurrentCultureIgnoreCase));
 
     private const string CountsHere = "The conversation did this task, so its tokens are counted there.";
 
@@ -148,7 +150,7 @@ public sealed partial class OverlayViewModel
         var (number, tip) = use == null ? (TaskItem.NoTokens, unknown) : Tokens(use, ended);
         // While it runs, the model of a call may not be known yet.
         if (use != null && (ended || use.Cost != null)) tip += "\n" + CostNote(use);
-        return new(T("This task"), [new(T("Tokens used"), number, use == null ? "" : Cost(use))], tip);
+        return new("", [new(T("Tokens used"), number, use == null ? "" : Cost(use))], tip);
     }
 
     /// <summary>For the snapshots.</summary>

@@ -136,6 +136,12 @@ public sealed class SentMessage : StackPanel
 /// <summary>Skyreach tells that a task ended: how, which one and where, with its result one click on the card away.</summary>
 public sealed class TaskReportCard : Border
 {
+    public static readonly StyledProperty<DateTime> NowProperty = AvaloniaProperty.Register<TaskReportCard, DateTime>(nameof(Now));
+    public DateTime Now { get => GetValue(NowProperty); set => SetValue(NowProperty, value); }
+    public static readonly StyledProperty<bool> ListedProperty = AvaloniaProperty.Register<TaskReportCard, bool>(nameof(Listed));
+    public bool Listed { get => GetValue(ListedProperty); set => SetValue(ListedProperty, value); }
+    public static readonly StyledProperty<ViewModels.UsageFacts?> ListedFactsProperty = AvaloniaProperty.Register<TaskReportCard, ViewModels.UsageFacts?>(nameof(ListedFacts));
+    public ViewModels.UsageFacts? ListedFacts { get => GetValue(ListedFactsProperty); set => SetValue(ListedFactsProperty, value); }
     public static readonly StyledProperty<string?> HeadingProperty = AvaloniaProperty.Register<TaskReportCard, string?>(nameof(Heading));
     public static readonly StyledProperty<TaskReport?> TaskProperty = AvaloniaProperty.Register<TaskReportCard, TaskReport?>(nameof(Task));
     public static readonly StyledProperty<System.Windows.Input.ICommand?> CommandProperty = AvaloniaProperty.Register<TaskReportCard, System.Windows.Input.ICommand?>(nameof(Command));
@@ -181,7 +187,8 @@ public sealed class TaskReportCard : Border
             if (!finished.IsCompleted) _ = RefreshWhenReadyAsync(prompt, finished);
             if (prompt.Check?.Task is { IsCompleted: false } check) _ = RefreshWhenReadyAsync(prompt, check);
         }
-        if (change.Property == ReviewProperty || change.Property == HeadingProperty || change.Property == TaskProperty || change.Property == CommandProperty
+        if (change.Property == NowProperty && Task?.Ended != null && _time != FinishTime(Task)) Build();
+        if (change.Property == ListedProperty || change.Property == ListedFactsProperty || change.Property == ReviewProperty || change.Property == HeadingProperty || change.Property == TaskProperty || change.Property == CommandProperty
             || change.Property == AgentsProperty || change.Property == UsageCommandProperty || change.Property == FactsProperty || change.Property == DecideProperty
             || change.Property == NeedsProperty && IsSettled != _isSettled) Build();
     }
@@ -224,6 +231,9 @@ public sealed class TaskReportCard : Border
         return stack;
     }
 
+    private string _time = "";
+    private string FinishTime(TaskReport report) => ViewModels.OverlayViewModel.CompletionTime(report.Ended, Now == default ? DateTime.UtcNow : Now);
+
     private void Build()
     {
         var task = Task is { IsUnresolved: true } original && Review != null ? Review(original) : Task;
@@ -240,19 +250,24 @@ public sealed class TaskReportCard : Border
         if (task?.Disposition != null) state = ViewModels.OverlayViewModel.ReviewedLabel(task);
         if (task?.Work != null) state = ViewModels.OverlayViewModel.OwnerLabel(task.Work.Owner);
         var caption = string.Join(" · ", new[] { state, task?.App ?? "", task?.Model ?? "", ViewModels.AgentModelPicker.Level(task?.Effort ?? ""), task?.Project ?? "" }.Where(p => p.Length > 0));
-        var canOpen = task != null && (task.Result.Length > 0 || task.Request.Length > 0);
+        var finished = task is { IsPrompt: false, IsHere: false };
+        if (finished)
+        {
+            _time = FinishTime(task!);
+            caption = string.Join(" · ", new[] { task!.Project, _time, task.IsIncomplete || task.IsUnresolved ? T("Something is still open") : "" }.Where(p => p.Length > 0));
+            title = task.Title.ReplaceLineEndings(" ");
+        }
+        var canOpen = task != null && (Listed || task.Result.Length > 0 || task.Request.Length > 0);
         // On a card that opens something, a press on the words is a click. A selection of the conversation still includes them.
         var words = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = !canOpen };
         void Add(string kind, string text, int lines) => words.Children.Add(new SelectableTextBlock
         {
             Classes = { kind }, Text = text, TextWrapping = TextWrapping.Wrap, MaxLines = lines, TextTrimming = TextTrimming.CharacterEllipsis
         });
-        Add("title", title, 3);
-        Add("where", caption, 2);
-        if (task is { ModelNote.Length: > 0 }) Add("where", task.ModelNote, 3);
-        if (task is { Problem.Length: > 0 }) Add("problem", Skyreach.Core.Localization.UserErrors.Explain(task.Problem, task.App), 3);
-        // A running task's prompt is already the reply immediately below this card.
-        if (task is { IsUnresolved: true, IsPrompt: false, Attention.Length: > 0 }) Add("open", task.VisibleAttention!, 3);
+        Add("title", title, finished ? 1 : 3);
+        Add("where", caption, finished ? 1 : 2);
+        if (!finished && task is { ModelNote.Length: > 0 }) Add("where", task.ModelNote, 3);
+        if (!finished && task is { Problem.Length: > 0 }) Add("problem", Skyreach.Core.Localization.UserErrors.Explain(task.Problem, task.App), 3);
         var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto"), ColumnSpacing = 10, Margin = new Thickness(10, 8) };
         row.Children.Add(new Border
         {
@@ -291,7 +306,7 @@ public sealed class TaskReportCard : Border
     /// <summary>The ring is left of the arrow. It lies over the button that opens the result and not in it, so it does not look like a part to click.</summary>
     private Control WithRing(Control card, ViewModels.UsageAgent? agent, double right) => agent == null ? card : new Panel
     {
-        Children = { card, new UsageRing { Agent = agent, Looking = UsageCommand, Facts = Task is { } task ? Facts?.Invoke(task) : null, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 0, right, 0) } }
+        Children = { card, new UsageRing { Agent = agent, Looking = UsageCommand, Facts = ListedFacts ?? (Task is { } task ? Facts?.Invoke(task) : null), HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 0, right, 0) } }
     };
 }
 

@@ -114,6 +114,7 @@ public sealed partial class TaskItem(string id) : ObservableObject
     internal string ProjectKey = "", Project = "";
     internal bool Paused, HasQueue;
     internal TaskTab? Tab;
+    [ObservableProperty] private TaskReport? _finished;
     [ObservableProperty] private string _metadata = "";
     [ObservableProperty] private string _inlineTime = "";
     [ObservableProperty] private string _cardNote = "";
@@ -178,6 +179,7 @@ public sealed partial class TaskItem(string id) : ObservableObject
 /// <summary>The work that other chats do for the user. It stays visible until it is done, whatever the open chat shows.</summary>
 public sealed partial class OverlayViewModel
 {
+    [ObservableProperty] private DateTime _cardNow = DateTime.UtcNow;
     private const int TaskRefreshSeconds = 15;
 
     public ObservableCollection<TaskItem> Tasks { get; } = [];
@@ -213,7 +215,8 @@ public sealed partial class OverlayViewModel
         ExpireTaskNotice(DateTime.UtcNow);
         UpdateCountdownHold(DateTime.UtcNow);
         _host.Agents.CheckPendingDispatches();
-        if (Tasks.Count > 0 && (HasPendingDispatch || ++_taskTicks % TaskRefreshSeconds == 0)) RefreshTasks();
+        if (++_taskTicks % TaskRefreshSeconds == 0) CardNow = DateTime.UtcNow;
+        if (Tasks.Count > 0 && (HasPendingDispatch || _taskTicks % TaskRefreshSeconds == 0)) RefreshTasks();
         // What a task writes raises no event, so that a fast one does not keep the overlay busy.
         else if (IsExpanded)
         {
@@ -239,6 +242,7 @@ public sealed partial class OverlayViewModel
 
     internal void ShowTaskList(IReadOnlyList<AgentTaskView> tasks, DateTime now)
     {
+        CardNow = now;
         var version = string.Join(' ', tasks.Where(t => t.Work != null).Select(t => $"{t.Id}:{t.Work!.Revision}:{t.Work.Handling}"));
         if (version != _workVersion)
         {
@@ -382,9 +386,15 @@ public sealed partial class OverlayViewModel
         FillStep(item, task.Stage == AgentTaskStage.Working ? task.Step : null, now);
         item.Tokens = task.Tokens is { } use ? TokensAndCost(use, task.Ended != null) : task.Ended == null || task.NeverSent || task.Here ? "" : TaskItem.NoTokens;
         var facts = task.NeverSent ? null : TaskFacts(task.Tokens, task.Here ? T(CountsHere) : task.Ended == null ? T("Nothing is counted yet.") : T("{0} did not tell how many tokens this task used.", task.AppName), task.Ended != null);
+        var heading = TaskHeading(task.AppName, name, effort);
+        if (facts != null) facts = facts with { Title = heading };
+        else if (heading.Length > 0) facts = new(heading, [], "");
         if (facts?.Text != item.Facts?.Text) item.Facts = facts;
         item.Usage = UsageOf(task.App);
         List<string> details = [];
+        var quotaBlock = task.Stage == AgentTaskStage.WaitsForReset && task.QuotaBlocks.Length > 0;
+        var blocked = quotaBlock ? T("Blocks queued work: {0}", string.Join(", ", task.QuotaBlocks)) : "";
+        if (quotaBlock) details.Add(blocked);
         if (task.Blocked.Length > 0) details.Add(task.Blocked);
         if (task.Repairs.Length > 0) details.Add(T("Takes over: {0}", task.Repairs));
         if (task.StillOpen.Length > 0) details.Add(T("Open there until this is done:") + "\n" + task.StillOpen);
@@ -420,8 +430,8 @@ public sealed partial class OverlayViewModel
         item.Tracked = task.Stage == AgentTaskStage.Unresolved;
         var uncertainChange = task.Ended == null && task.Changes.Any(c => c.State is Delivery.NotSent or Delivery.Unconfirmed);
         var asks = item.Tracked && (task.RequiresAttention || !task.Waiting && task.Work?.Owner is null or "user");
-        item.NeedsUser = task.CanRetry || task.Stage is AgentTaskStage.NeedsUser or AgentTaskStage.Missed or AgentTaskStage.Draft or AgentTaskStage.Quiet or AgentTaskStage.Unconfirmed or AgentTaskStage.Unverified || asks || uncertainChange;
-        item.IsAttention = task.PausedProject || task.Stage is AgentTaskStage.NeedsUser or AgentTaskStage.Missed or AgentTaskStage.Draft or AgentTaskStage.PendingDispatch or AgentTaskStage.Failed or AgentTaskStage.Unverified
+        item.NeedsUser = quotaBlock || task.CanRetry || task.Stage is AgentTaskStage.NeedsUser or AgentTaskStage.Missed or AgentTaskStage.Draft or AgentTaskStage.Quiet or AgentTaskStage.Unconfirmed or AgentTaskStage.Unverified || asks || uncertainChange;
+        item.IsAttention = quotaBlock || task.PausedProject || task.Stage is AgentTaskStage.NeedsUser or AgentTaskStage.Missed or AgentTaskStage.Draft or AgentTaskStage.PendingDispatch or AgentTaskStage.Failed or AgentTaskStage.Unverified
             || task is { Stage: AgentTaskStage.Unconfirmed, Ended: not null } || asks || uncertainChange;
         item.IsWaiting = task.Stage is AgentTaskStage.WaitsForTask or AgentTaskStage.WaitsForReset or AgentTaskStage.Queued;
         item.WaitsForOutside = item.Tracked && task.Waiting && task.Work?.Handling == null;
@@ -444,13 +454,26 @@ public sealed partial class OverlayViewModel
         var reason = item.Tab switch
         {
             TaskTab.Queue => task.Blocked.Length > 0 ? task.Blocked : state,
+            TaskTab.NeedsYou when quotaBlock => state + " · " + blocked,
             TaskTab.NeedsYou => state,
-            TaskTab.Completed when !item.IsDone => state,
+            TaskTab.Completed when task.Stage == AgentTaskStage.Unfinished => T("Something is still open"),
             _ => ""
         };
-        if (item.Tab == TaskTab.Queue && held && !task.BlockedByPause)
+        if (quotaBlock && task.ResumeAt is { } reset)
+        {
+            state = T("Usage limit · {0} · resumes at {1}", task.App, When(new DateTimeOffset(reset, TimeSpan.Zero), now));
+            reason = blocked;
+            item.State = state + " · " + task.Project;
+        }
+        if ((item.Tab == TaskTab.Queue || quotaBlock) && held && !task.BlockedByPause)
             reason = T("Queue paused") + " · " + reason;
-        item.Metadata = string.Join(" · ", new[] { item.Tab == TaskTab.Queue ? "" : task.Project, isDraftStage || item.Tab == TaskTab.Queue ? task.AppName : "", name, effort }
+        item.Finished = item.Tab != TaskTab.Completed ? null : new TaskReport(task.Id, task.Stage switch
+        {
+            AgentTaskStage.Completed => "completed", AgentTaskStage.Unfinished => "incomplete",
+            AgentTaskStage.Stopped => "stopped", _ => "no longer followed"
+        }, task.Summary, task.AppName, task.Project, "", "", task.Problem, false)
+        { Ended = task.Ended, Model = name, Effort = task.ProposedEffort ? "" : task.Effective.Effort };
+        item.Metadata = quotaBlock ? state : item.Finished != null ? task.Project : string.Join(" · ", new[] { item.Tab == TaskTab.Queue ? "" : task.Project, isDraftStage || item.Tab == TaskTab.Queue ? task.AppName : "", name, effort }
             .Where(s => !string.IsNullOrWhiteSpace(s)).Distinct(StringComparer.CurrentCultureIgnoreCase));
         item.InlineTime = item.CardTime.Length == 0 || item.Metadata.Length == 0 ? item.CardTime : " · " + item.CardTime;
         item.CardNote = reason.Length == 0 ? "" : (item.Metadata.Length + item.CardTime.Length == 0 ? "" : " · ") + reason.ReplaceLineEndings(" ");
@@ -459,7 +482,7 @@ public sealed partial class OverlayViewModel
         item.IsPendingDispatch = task.Stage == AgentTaskStage.PendingDispatch;
         item.IsCountdownHeld = task.CountdownLeft != null;
         item.CanSend = task.CanSend;
-        item.CanEdit = item.Tab == TaskTab.Queue && task.CanEditQueue;
+        item.CanEdit = (item.Tab == TaskTab.Queue || quotaBlock) && task.CanEditQueue;
         item.CanEditProposal = task.CanSend && task.InvestigationId != null;
         if (item.CanEditProposal)
         {

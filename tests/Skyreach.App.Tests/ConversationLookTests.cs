@@ -694,7 +694,7 @@ public partial class CompanionOverlayTests
             await Drawn();
             var card = window.FindControl<ScrollViewer>("ActiveTaskList")!.GetVisualDescendants().OfType<Border>().Single(b => b.Classes.Contains("task"));
             Assert.Same(chat, card.Background);
-            Assert.All(card.GetVisualDescendants().OfType<ComboBox>(), b => Assert.Same(chat, b.Background));
+            Assert.All(card.GetVisualDescendants().OfType<ComboBox>(), b => Assert.Same(b.FindResource(b.ActualThemeVariant, "ComboBoxBackground"), b.Background));
             Picture(window, name);
         }
         // One that needs the user for another reason still warns.

@@ -684,6 +684,8 @@ public static class ChineseCatalog
         ["Active time is speaking, replies and running tasks, with breaks of up to {0} minutes."] = "活跃时长包括说话、回复和任务运行的时间，以及不超过 {0} 分钟的间隔。",
         ["Some tasks are from before Skyreach kept their count."] = "部分任务早于 Skyreach 开始记录用量，未计入。",
         ["This conversation"] = "本次对话",
+        ["Something is still open"] = "仍有待处理事项",
+        ["Usage limit · {0} · resumes at {1}"] = "额度已用完 · {0} · {1} 恢复",
         ["This task"] = "此任务",
         ["Tokens used"] = "token 用量",
         ["This task is from before Skyreach kept its count."] = "这个任务早于 Skyreach 开始记录用量。",

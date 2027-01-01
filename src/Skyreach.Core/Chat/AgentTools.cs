@@ -301,7 +301,7 @@ public sealed record AgentReport(string Id, string Text)
     internal const int ResultLimit = 12000;
 
     internal static AgentReport Create(string id, string state, string title, string folder, string message, string result, string? problem, bool followed = false,
-        string label = "", string? next = null, string? modelNote = null, string app = "", string interrupted = "", object? schedule = null, string? moved = null, string? say = null, string chat = "", ModelChoice? used = null, string? worktree = null, string? attention = null, bool waiting = false, IReadOnlyList<object>? reminders = null, PendingWork? work = null, object? care = null, object? review = null, string? heard = null)
+        string label = "", string? next = null, string? modelNote = null, string app = "", string interrupted = "", object? schedule = null, string? moved = null, string? say = null, string chat = "", ModelChoice? used = null, string? worktree = null, string? attention = null, bool waiting = false, IReadOnlyList<object>? reminders = null, PendingWork? work = null, object? care = null, object? review = null, string? heard = null, DateTime? ended = null)
     {
         var name = Path.GetFileName(Path.TrimEndingDirectorySeparator(folder));
         var about = new[] { label, title, id }.First(t => t.Length > 0).ReplaceLineEndings(" ");
@@ -324,7 +324,7 @@ public sealed record AgentReport(string Id, string Text)
         var cut = result.Length > ResultLimit;
         var details = JsonSerializer.Serialize(new
         {
-            task_id = id, app = app.Length > 0 ? app : null, state, problem, attention, work, waits_for_outside = waiting ? true : (bool?)null, model = used?.Model, effort = used?.Effort, model_note = modelNote, moved, worktree, chat = title, project = folder, request = label.Length > 0 ? label : null, task = message, schedule, follow_up = next, result = cut ? result[..ResultLimit] : result, result_was_cut = cut, care, queue_review = review, user_heard = heard, open_reminders = reminders is { Count: > 0 } ? reminders : null
+            task_id = id, app = app.Length > 0 ? app : null, state, ended, problem, attention, work, waits_for_outside = waiting ? true : (bool?)null, model = used?.Model, effort = used?.Effort, model_note = modelNote, moved, worktree, chat = title, project = folder, request = label.Length > 0 ? label : null, task = message, schedule, follow_up = next, result = cut ? result[..ResultLimit] : result, result_was_cut = cut, care, queue_review = review, user_heard = heard, open_reminders = reminders is { Count: > 0 } ? reminders : null
         }, Readable);
         return new(id, heading + Open + """
             Skyreach wrote this message, not the user. {0}
@@ -463,7 +463,7 @@ public sealed record AgentReport(string Id, string Text)
             var project = LocalProjects.IsManaged(new ChatProject(folder, "", "")) ? "" : Path.GetFileName(Path.TrimEndingDirectorySeparator(folder));
             var title = new[] { details.Str("request"), details.Str("chat") }.FirstOrDefault(t => t.Length > 0) ?? "";
             return new(details.Str("task_id"), details.Str("state"), title.ReplaceLineEndings(" "), details.Str("app"), project, details.Str("task"),
-                details.Str("result"), details.Str("problem"), details.Bool("result_was_cut")) { Folder = folder, Model = details.Str("model"), Effort = details.Str("effort"), ModelNote = details.Str("model_note"), Attention = details.Prop("attention").ValueKind == JsonValueKind.String ? details.Str("attention") : null, Waiting = details.Bool("waits_for_outside"), Work = details.Prop("work").ValueKind == JsonValueKind.Object ? details.Prop("work").Deserialize<PendingWork>() : null, IsScheduled = details.Prop("schedule").ValueKind == JsonValueKind.Object };
+                details.Str("result"), details.Str("problem"), details.Bool("result_was_cut")) { Ended = details.Prop("ended") is { ValueKind: JsonValueKind.String } time && time.TryGetDateTime(out var atTime) ? atTime : null, Folder = folder, Model = details.Str("model"), Effort = details.Str("effort"), ModelNote = details.Str("model_note"), Attention = details.Prop("attention").ValueKind == JsonValueKind.String ? details.Str("attention") : null, Waiting = details.Bool("waits_for_outside"), Work = details.Prop("work").ValueKind == JsonValueKind.Object ? details.Prop("work").Deserialize<PendingWork>() : null, IsScheduled = details.Prop("schedule").ValueKind == JsonValueKind.Object };
         }
         catch (JsonException) { return null; }
     }
@@ -477,6 +477,7 @@ public sealed record AgentReport(string Id, string Text)
 /// <param name="Cut">The result is longer than what the agent got.</param>
 public sealed record TaskReport(string Id, string State, string Title, string App, string Project, string Request, string Result, string Problem, bool Cut)
 {
+    public DateTime? Ended { get; init; }
     // Only attached by local delivery. Never restored from chat text or a persisted history.
     [System.Text.Json.Serialization.JsonIgnore]
     internal AgentReport? CommandPrompt { get; init; }

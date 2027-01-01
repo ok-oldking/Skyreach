@@ -142,9 +142,10 @@ public partial class OverlayWindow : Window
             if (e.PropertyName is nameof(OverlayViewModel.ModelState) or nameof(OverlayViewModel.ModelLoadError)) BuildModelMenu();
             else if (e.PropertyName == nameof(OverlayViewModel.ComposerHint)) UpdateKeycaps();
             else if (e.PropertyName == nameof(OverlayViewModel.KeepExpanded)) FollowPin();
-            else if (e.PropertyName == nameof(OverlayViewModel.IsExpanded))
+            else if (e.PropertyName is nameof(OverlayViewModel.IsExpanded) or nameof(OverlayViewModel.IsCompletedTab))
             {
-                ActiveTaskItems.ItemTemplate = (Avalonia.Controls.Templates.IDataTemplate)Resources[vm.IsExpanded ? "TaskEntry" : "SmallTaskEntry"]!;
+                ActiveTaskItems.ItemTemplate = (Avalonia.Controls.Templates.IDataTemplate)Resources[!vm.IsExpanded ? "SmallTaskEntry" : vm.IsCompletedTab ? "FinishedEntry" : "TaskEntry"]!;
+                if (e.PropertyName != nameof(OverlayViewModel.IsExpanded)) return;
                 FitConversation();
                 ShapeSmallView();
             }

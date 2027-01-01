@@ -410,18 +410,22 @@ public partial class CompanionOverlayTests
             var handles = list.GetVisualDescendants().OfType<Border>().Where(b => b.Classes.Contains("queueHandle") && b.IsEffectivelyVisible).ToList();
             Assert.Equal(2, handles.Count);
             var scroller = window.FindControl<ScrollViewer>("ActiveTaskList")!;
-            // Center the gap between the two drop points, even with a short viewport.
-            Point Start() => handles[0].TranslatePoint(new Point(8, handles[0].Bounds.Height - 10), window)!.Value;
+            // A single expanded draft can fill the viewport. Drag to the edge and scroll
+            // until the next card's handle is in reach, keeping the pointer captured.
             Point End() => handles[1].TranslatePoint(new Point(8, handles[1].Bounds.Height / 2 + 8), window)!.Value;
-            var middle = scroller.TranslatePoint(new Rect(scroller.Bounds.Size).Center, window)!.Value;
-            scroller.Offset += new Vector(0, (Start().Y + End().Y) / 2 - middle.Y);
-            await Drawn();
-            var (from, to) = (Start(), End());
+            var from = handles[0].TranslatePoint(new Point(8, 12), window)!.Value;
+            var edge = scroller.TranslatePoint(new Point(20, scroller.Bounds.Height - 5), window)!.Value;
             var hit = window.InputHitTest(from) as Visual;
-            var diagnostic = $"{from} to {to}, hit {hit}, viewport {scroller.Bounds} at {scroller.TranslatePoint(default, window)}, handles {handles[0].Bounds} {handles[1].Bounds}";
+            var diagnostic = $"{from} to {End()}, hit {hit}, viewport {scroller.Bounds} at {scroller.TranslatePoint(default, window)}, handles {handles[0].Bounds} {handles[1].Bounds}";
             Assert.True(hit?.GetSelfAndVisualAncestors().Contains(handles[0]) == true, diagnostic);
-            Assert.True((window.InputHitTest(to) as Visual)?.GetSelfAndVisualAncestors().Contains(handles[1]) == true, diagnostic);
             window.MouseDown(from, MouseButton.Left);
+            for (int i = 0; i < 10 && End().Y > edge.Y - 16; i++)
+            {
+                window.MouseMove(edge.WithX(edge.X + i), RawInputModifiers.LeftMouseButton);
+                await Drawn();
+            }
+            var to = End();
+            Assert.True(to.Y <= edge.Y, diagnostic);
             window.MouseMove(to, RawInputModifiers.LeftMouseButton);
             Assert.True(list.GetVisualDescendants().OfType<Border>().Any(b => b.Classes.Contains("insertAfter")), diagnostic);
             window.MouseUp(to, MouseButton.Left);

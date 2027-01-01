@@ -42,7 +42,7 @@ public partial class CompanionOverlayTests
                 // The entry stays clean. The number is in the tip of its ring. What failed is first, then the active tasks.
                 var list = window.FindControl<StackPanel>("TaskList")!.GetVisualDescendants().ToList();
                 Assert.DoesNotContain(list.OfType<TextBlock>(), t => t.IsEffectivelyVisible && t.Text is "184k" or "≥2.4M" or "–");
-                Assert.Equal(vm.VisibleTasks.Select(t => t.Facts?.Items.Single().Value), list.OfType<UsageRing>().Select(r => r.Facts?.Items.Single().Value));
+                Assert.Equal(vm.VisibleTasks.Select(t => t.Facts?.Items.FirstOrDefault()?.Value), list.OfType<UsageRing>().Select(r => r.Facts?.Items.FirstOrDefault()?.Value));
             }
             // The details have no other place for the number, and say nothing about an unknown one.
             Assert.EndsWith(" · 184k", vm.Tasks[0].FullState);
@@ -304,7 +304,7 @@ public partial class CompanionOverlayTests
             Assert.Equal([30d, 80], tip.GetVisualDescendants().OfType<UsageMeter>().Where(m => m.IsBar).Select(m => m.Used));
             var words = tip.GetVisualDescendants().OfType<TextBlock>().Where(t => t.IsEffectivelyVisible).Select(t => t.Text ?? "").ToList();
             Assert.Contains("Claude Code", words);
-            Assert.Contains("This task", words);
+            Assert.DoesNotContain("This task", words);
             Assert.Contains("≥2.4M", words);
             Assert.Contains("$2.54", words);
             // Only the agent of the task.

@@ -144,9 +144,8 @@ public partial class CompanionOverlayTests
         await Task.Delay(50);
         Dispatcher.UIThread.RunJobs();
         var colour = Colour(Application.Current!.FindResource(brush));
-        var detail = card.GetVisualDescendants().OfType<SelectableTextBlock>().Single(t => t.Classes.Contains("open") || t.Classes.Contains("problem"));
-        Assert.Equal(open ?? "It broke.", detail.Text);
-        Assert.Equal(colour, Colour(detail.Foreground));
+        Assert.Equal(["Release it", open == null ? "web" : "web · Something is still open"],
+            card.GetVisualDescendants().OfType<SelectableTextBlock>().Select(b => b.Text));
         Assert.Equal(colour, Colour(card.GetVisualDescendants().OfType<Border>().Single(b => b.Classes.Contains("state")).GetVisualDescendants().OfType<PathIcon>().Single().Foreground));
         window.Content = content;
         if (open == null) { window.Close(); return; }
@@ -202,7 +201,7 @@ public partial class CompanionOverlayTests
                 Assert.StartsWith("Done · Codex", vm.Tasks[1].State);
                 Assert.StartsWith("Done · under 1 min · Codex", vm.Tasks[2].State);
                 var shown = window.GetVisualDescendants().OfType<TextBlock>().Where(t => t.IsEffectivelyVisible).Select(t => t.Inlines?.Text ?? t.Text ?? "").ToList();
-                Assert.Contains($" · {later + 5} min ago", shown);
+                Assert.Contains($"web · {later + 5} min ago", shown);
             }
             await InChinese(async () =>
             {
@@ -748,7 +747,7 @@ public partial class CompanionOverlayTests
                 vm.SelectedTab = id == "old" ? TaskTab.Completed : TaskTab.Running;
                 await Drawn();
                 input.Focus();
-                Click(window.GetVisualDescendants().OfType<Button>().First(b => b.Classes.Contains("task") && b.IsEffectivelyVisible && b.DataContext is TaskItem t && t.Id == id));
+                Click(window.GetVisualDescendants().OfType<Button>().First(b => b.Classes.Contains(id == "old" ? "report" : "task") && b.IsEffectivelyVisible && b.DataContext is TaskItem t && t.Id == id));
                 await Drawn();
                 Assert.Equal(id, vm.OpenTask?.Id);
                 Assert.False(input.IsFocused);
@@ -1473,7 +1472,7 @@ public partial class CompanionOverlayTests
             Assert.StartsWith($"{name} has reached its usage limit.", vm.OpenTask!.Detail);
             vm.CloseTaskCommand.Execute(null);
             var card = new Skyreach.App.Controls.TaskReportCard { Task = new TaskReport("gone", "failed", "Fix it", name, "web", "Fix it", "", limit, false) };
-            Assert.Contains(card.GetLogicalDescendants().OfType<SelectableTextBlock>(), t => t.Text!.StartsWith($"{name} has reached its usage limit."));
+            Assert.Equal(["Fix it", "web"], card.GetLogicalDescendants().OfType<SelectableTextBlock>().Select(b => b.Text));
         }
         // Only Codex reads aloud by itself, whoever answers.
         vm.ShowError(Skyreach.Core.Voice.CodexReadAloud.LimitedAtStart);

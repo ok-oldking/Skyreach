@@ -65,6 +65,71 @@ public partial class CompanionOverlayTests
     });
 
     [Fact]
+    public Task FinishedRowsShareReportPresentationAndKeepDismissSeparate() => Run(async (host, vm, _) =>
+    {
+        var window = new OverlayWindow(host, vm) { KeepPosition = true };
+        try
+        {
+            window.Show();
+            vm.IsExpanded = true;
+            var task = Task_("done", AgentTaskStage.Completed, "Title", ended: true) with
+                { AppName = "Codex", Effective = new("GPT-6", "high") };
+            vm.ShowTaskList([task], Now);
+            var item = Assert.Single(vm.VisibleTasks);
+            Assert.Equal("Codex · GPT-6 · High", item.Facts?.Title);
+            Assert.Equal("GPT-6", OverlayViewModel.TaskHeading("", "GPT-6", " "));
+            Assert.Empty(OverlayViewModel.TaskHeading("", "", ""));
+            vm.Prompt = "Hi";
+            vm.History.Add(new ChatMessage(ChatMessage.ReportRole, "Task finished") { Task = item.Finished! with { Result = "Result" } });
+            vm.ReadTask = _ => new("Request", "Result", true, true);
+            foreach (var minutes in new[] { 0, 8 })
+            {
+                vm.ShowTaskList([task], Now.AddMinutes(minutes));
+                await Drawn();
+                var cards = window.GetVisualDescendants().OfType<TaskReportCard>().Where(r => r.IsEffectivelyVisible && r.Task?.Id == task.Id).ToList();
+                Assert.Equal(2, cards.Count);
+                foreach (var card in cards)
+                {
+                    Assert.Contains("done", card.Classes);
+                    Assert.Equal(["Title", $"web · {5 + minutes} min ago"], card.GetVisualDescendants().OfType<SelectableTextBlock>().Select(b => b.Text));
+                    Assert.Same(vm.ShowReportCommand, card.Command);
+                    card.Command!.Execute(card.Task);
+                    Assert.Same(item, vm.OpenTask);
+                    vm.CloseTaskCommand.Execute(null);
+                }
+            }
+            var close = window.GetVisualDescendants().OfType<Button>().Single(b => b.IsEffectivelyVisible && b.Command == vm.DismissTaskCommand);
+            close.Command!.Execute(close.CommandParameter);
+            Assert.Null(vm.OpenTask);
+            Assert.Empty(vm.VisibleTasks);
+        }
+        finally { window.Close(); }
+    });
+
+    [Fact]
+    public Task OnlyBlockingQuotaHoldsLeaveQueue() => Run((_, vm, _) =>
+    {
+        vm.IsExpanded = true;
+        var held = Task_("held", AgentTaskStage.WaitsForReset, canStop: true) with
+        {
+            App = "claude@work", ProjectKey = "p", Position = 1, ResumeAt = Now.AddHours(1),
+            CanEditQueue = true, QuotaBlocks = ["Second"]
+        };
+        var next = Task_("next", AgentTaskStage.Queued, "Second") with { ProjectKey = "p", Position = 2 };
+        vm.ShowTaskList([next, held], Now);
+        vm.SelectedTab = TaskTab.NeedsYou;
+        var row = Assert.Single(vm.VisibleTasks);
+        Assert.True(row.CanEdit && row.CanStop);
+        Assert.Contains("claude@work", row.Caption);
+        Assert.Contains("Second", row.Caption);
+        Assert.Equal((1, 1, 2), (vm.NeedsCount, vm.QueueCount, vm.Tasks.Count));
+        vm.ShowTaskList([held with { QuotaBlocks = [] }], Now);
+        Assert.Equal((0, 1), (vm.NeedsCount, vm.QueueCount));
+        Assert.DoesNotContain("Second", Assert.Single(vm.VisibleTasks).Tip);
+        return Task.CompletedTask;
+    });
+
+    [Fact]
     public Task TaskTabsFollowNonemptyGroupsAndProjects() => Run(async (host, vm, _) =>
     {
         var window = new OverlayWindow(host, vm) { KeepPosition = true, Width = 520 };
@@ -139,7 +204,7 @@ public partial class CompanionOverlayTests
         Check(actual, "web · actual · Low");
         Assert.Contains("actual · Low", row.FullState);
         Check(run with { Stage = AgentTaskStage.NeedsUser }, "web");
-        Check(actual with { Stage = AgentTaskStage.Completed, Ended = Now }, "web · actual · Low");
+        Check(actual with { Stage = AgentTaskStage.Completed, Ended = Now }, "web");
         Check(run with { Stage = AgentTaskStage.Unresolved, Ended = Now, Work = new("user", 1, [new(1, "user", "Review")], null) }, "web");
         return Task.CompletedTask;
     });

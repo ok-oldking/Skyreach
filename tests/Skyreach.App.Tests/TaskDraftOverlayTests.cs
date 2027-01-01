@@ -539,7 +539,7 @@ public partial class CompanionOverlayTests
                 await Until(() => agents.Snapshot().Single().Ended != null);
                 vm.RefreshTasks();
                 Assert.True(vm.IsCompletedTab);
-                Assert.Contains("Sonnet · Low", card.Caption);
+                Assert.DoesNotContain("Sonnet", card.Caption);
                 Assert.Same(card, Assert.Single(vm.VisibleTasks));
                 Assert.Single(vm.Tasks, t => t.Id == card.Id);
                 Assert.Empty(chat.Sent);

@@ -143,6 +143,18 @@
         </Button>
       </StackPanel>
     </DataTemplate>
+    <DataTemplate x:Key="FinishedEntry" x:DataType="vm:TaskItem">
+      <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,4">
+        <c:TaskReportCard Task="{Binding Finished}" Listed="True" Now="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).CardNow}"
+                          Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).ShowReportCommand}"
+                          Agents="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).UsageAgents}"
+                          ListedFacts="{Binding Facts}" UsageCommand="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).LookAtUsageCommand}" />
+        <Button Grid.Column="1" Classes="icon" IsVisible="{Binding CanDismiss}" ToolTip.Tip="{Binding DismissTip}" AutomationProperties.Name="{l:Tr 'Remove from the list'}"
+                Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).DismissTaskCommand}" CommandParameter="{Binding}">
+          <PathIcon Data="{StaticResource IconClose}" Width="10" Height="10" />
+        </Button>
+      </Grid>
+    </DataTemplate>
     <DataTemplate x:Key="TaskEntry" x:DataType="vm:TaskItem">
       <Border Classes="task compact" Classes.draft="{Binding IsDraft}" Classes.running="{Binding IsRunning}" Classes.ended="{Binding IsEnded}" Classes.needsUser="{Binding NeedsUser}" Classes.pendingDispatch="{Binding IsPendingDispatch}"
               Classes.routine="{Binding !IsAttention}" Classes.failed="{Binding HasFailed}">
@@ -191,7 +203,7 @@
           <ContentControl Content="{Binding}" ContentTemplate="{StaticResource TaskLinks}" VerticalAlignment="Center" />
         </c:TaskCardPanel>
         <ContentControl HorizontalContentAlignment="Stretch" Classes="draftEditor" IsVisible="{Binding CanSend}" Margin="0,6,4,0">
-          <ScrollViewer Classes="draftScroll" MaxHeight="280" HorizontalScrollBarVisibility="Disabled"
+          <ScrollViewer Classes="draftScroll" MaxHeight="160" HorizontalScrollBarVisibility="Disabled"
                         VerticalScrollBarVisibility="Auto" AllowAutoHide="False" Focusable="True">
             <StackPanel>
               <ContentControl Content="{Binding}" ContentTemplate="{StaticResource DraftOptions}" HorizontalContentAlignment="Stretch" />
@@ -1175,7 +1187,7 @@
                       <DataTemplate x:DataType="chat:ChatMessage">
                         <Panel Margin="0,0,0,10">
                           <c:SentMessage IsVisible="{Binding IsUser}" Text="{Binding Text}" OriginalText="{Binding OriginalText}" Attachments="{Binding Attachments}" />
-                          <c:TaskReportCard IsVisible="{Binding IsReport}" Heading="{Binding Text}" Task="{Binding Task}"
+                          <c:TaskReportCard Now="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).CardNow}" IsVisible="{Binding IsReport}" Heading="{Binding Text}" Task="{Binding Task}"
                                             Decide="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).DecideCommand}"
                                             Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).ShowReportCommand}"
                                             Agents="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).UsageAgents}"
@@ -1200,7 +1212,7 @@
                     </ItemsControl.ItemsPanel>
                   </ItemsControl>
                   <c:SentMessage IsVisible="{Binding ShowPromptBubble}" Text="{Binding DisplayPrompt}" OriginalText="{Binding OriginalPrompt}" Attachments="{Binding PromptAttachments}" Margin="0,0,0,2" />
-                  <c:TaskReportCard IsVisible="{Binding ShowPromptReport}" Heading="{Binding Prompt}" Task="{Binding PromptTask}" Margin="0,0,6,2"
+                  <c:TaskReportCard Now="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).CardNow}" IsVisible="{Binding ShowPromptReport}" Heading="{Binding Prompt}" Task="{Binding PromptTask}" Margin="0,0,6,2"
                                     Decide="{Binding DecideCommand}"
                                     Command="{Binding ShowReportCommand}" Agents="{Binding UsageAgents}" Facts="{Binding ReportFacts}" Review="{Binding ReviewReport}" Needs="{Binding TasksWithNeeds}" UsageCommand="{Binding LookAtUsageCommand}" />
                   <ItemsControl ItemsSource="{Binding InterimReplies}" IsVisible="{Binding !!InterimReplies.Count}" ItemTemplate="{StaticResource InterimReply}">
