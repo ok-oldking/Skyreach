@@ -32,6 +32,24 @@ public partial class CompanionOverlayTests
         return new OverlayWindow(host, vm) { KeepPosition = true, Width = width, RequestedThemeVariant = ThemeVariant.Dark, CursorSource = () => (5, 5), ForegroundSource = () => 0 };
     }
 
+    /// <summary>Only empty room is between the tasks, or the card that is pinned in their place, and the chat.</summary>
+    private static void NoLineAboveTheChat(Window window, Control last)
+    {
+        var (top, chat) = (On(last, window).Bottom, On(window.FindControl<Panel>("Conversation")!, window));
+        Assert.InRange(chat.Top - top, 6, 18);
+        using var picture = window.CaptureRenderedFrame()!;
+        var (pixels, scale) = (PetSpriteTests.Pixels(picture), window.RenderScaling);
+        // The middle, without the round corners and the scroll bar.
+        var (left, right) = ((int)((chat.Left + chat.Width / 4) * scale), (int)((chat.Left + chat.Width * 3 / 4) * scale));
+        for (var y = (int)Math.Ceiling(top * scale) + 1; y < (int)(chat.Top * scale) - 1; y++)
+            for (var x = left; x < right; x++)
+                for (var i = 0; i < 3; i++)
+                {
+                    var at = (y * picture.PixelSize.Width + x) * 4 + i;
+                    Assert.True(Math.Abs(pixels[at] - pixels[at + picture.PixelSize.Width * 4]) < 8, $"something is drawn at {x},{y} between {top} and {chat.Top}");
+                }
+    }
+
     [Theory]
     [InlineData(700, "zh")]
     [InlineData(700, "en")]
@@ -78,6 +96,7 @@ public partial class CompanionOverlayTests
             Assert.DoesNotContain("First MCP", vm.ReplyText);
             Assert.Empty(vm.History);
             Look(window, $"pinned-mcp-{width}-{language}");
+            NoLineAboveTheChat(window, panel);
             window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
             window.KeyReleaseQwerty(PhysicalKey.Enter, RawInputModifiers.None);
             await Drawn();
@@ -117,6 +136,7 @@ public partial class CompanionOverlayTests
             Assert.True(send.Focus());
             Assert.True(On(send, area).Bottom <= area.Bounds.Height + 1);
             Look(window, $"pinned-draft-{width}-{language}");
+            NoLineAboveTheChat(window, scroll);
             vm.ShowTaskList([.. rows, b], Now);
             await Drawn();
             Assert.Equal("d2", Assert.Single(vm.PresentedTasks).Id);
@@ -145,6 +165,7 @@ public partial class CompanionOverlayTests
             Assert.True(On(allow, area).Bottom <= area.Bounds.Height + 1);
             Assert.Single(window.GetVisualDescendants().OfType<TaskReportCard>(), c => c.IsEffectivelyVisible);
             Look(window, $"pinned-command-{width}-{language}");
+            NoLineAboveTheChat(window, panel);
             vm.RemovePermission(commandPanel);
             var closing = Ask("Closed", lifetime.Token);
             await Drawn();
@@ -216,6 +237,7 @@ public partial class CompanionOverlayTests
                 var shown = Visible();
                 Assert.True(On(shown[^1], scroll).Bottom <= scroll.Bounds.Height + 1, $"{count} {On(shown[^1], scroll)} in {scroll.Bounds} at {scroll.Offset}");
                 if (count == 4 || count == 7) Look(window, $"unified-{width}-{language}-{count}");
+                NoLineAboveTheChat(window, scroll);
             }
             Assert.Equal(["run","side","ask","draft","other","later","last"], Ids(vm.VisibleTasks));
             Assert.False(vm.VisibleTasks[2].IsWorking);

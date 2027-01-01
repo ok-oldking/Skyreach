@@ -365,12 +365,8 @@ public partial class CompanionOverlayTests
         await Drawn();
         Picture(s.Window, $"list-short-{(pinned ? "pinned" : "free")}");
         ChatKeepsItsShare(s, "short");
-        // The divider is outside the scrolling rows. It only belongs to a visible task section.
+        // Only empty room separates the rows from the chat.
         Assert.Equal(active.Extent.Height, active.Bounds.Height, 1.0);
-        var divider = Part(s, "TaskDivider");
-        Assert.Equal(1, divider.Height);
-        Assert.True(divider.Y > Part(s, "ActiveTaskList").Bottom);
-        Assert.True(divider.Bottom < Part(s, "Conversation").Y);
         Assert.InRange(Part(s, "Conversation").Y - Part(s, "ActiveTaskList").Bottom, 8, 18);
 
         foreach (var (name, open) in new[] { ("long", false), ("long-open", true) })
@@ -394,7 +390,6 @@ public partial class CompanionOverlayTests
         vm.ShowTaskList([], Now);
         await Drawn();
         Assert.Null(s.Window.FindControl<Control>("TaskTabs"));
-        Assert.False(s.Window.FindControl<Border>("TaskDivider")!.IsEffectivelyVisible);
         Assert.Equal(0, Part(s, "TaskArea").Height);
         Assert.True(vm.EmptyTab);
     });

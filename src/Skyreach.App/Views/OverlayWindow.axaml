@@ -533,7 +533,7 @@
       <Setter Property="Margin" Value="4,4,4,0" />
     </Style>
     <Style Selector="StackPanel#TaskList.full">
-      <Setter Property="Margin" Value="6,0,6,0" />
+      <Setter Property="Margin" Value="6,0,6,8" />
     </Style>
     <Style Selector="Border#Panel.fit.pill StackPanel#SmallView, Border#Panel.fit.pill StackPanel#Notices">
       <Setter Property="Margin" Value="0" />
@@ -1291,7 +1291,6 @@
               </DataTemplate>
             </ItemsControl.ItemTemplate>
           </ItemsControl>
-          <Border x:Name="TaskDivider" IsVisible="{Binding IsExpanded}" Height="1" Margin="4,1,4,2" Background="#38FFFFFF" />
         </c:ShrinkStack>
         </ScrollViewer>
 
