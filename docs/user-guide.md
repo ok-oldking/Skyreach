@@ -700,6 +700,13 @@ The agent is asked to check and locally commit each finished change separately u
   run. A task for an existing chat or a named branch, and one that belongs to another waiting task, stays in the queue.
   When such a task is done, its commits are merged as described under **Merging completed tasks**. A failure there does not
   pause the queue.
+- **Start from the latest main branch.** Before new work starts from a project's main branch, Skyreach itself fetches the
+  branch that it follows on the remote. If yours is only behind, Skyreach moves it forward first. Local commits stay as
+  they are and are never pushed. A task for a worktree of its own waits while another task uses the project's folder, when
+  the branch has to move. If both sides have new commits, uncommitted or other local files are in the way, or the remote
+  cannot be reached, the task does not start, and the chat tells you why. Skyreach merges, resets and stashes nothing for
+  this and does not try again by itself. Ask for a repair, or solve it and continue the task. This does not apply to
+  read-only and scheduled tasks, another branch that you name, work that has already begun, and projects without a remote.
 - **Repair blocked work.** Ask for a fix of a failed task or a blocked merge, in the same chat or a new one. The agent links
   the two. While the fix waits, the blocked card stays in the list. Once the fix has started, its card replaces the blocked
   one, names what it takes over and shows everything that follows: the merge that is tried again, another failure, or

@@ -56,7 +56,7 @@ public sealed partial class AgentTasks
     private bool IsAuto(BranchMerge merge) => _merges.IsAuto(merge.ProjectTop);
 
     /// <summary>A new worktree from the last commit of the main branch, or null when automatic mode is off or not for the state of this project.</summary>
-    private async Task<WorkPlace?> CreateCommittedAsync(AgentTask task, RepoWorktrees.Repository repo, CancellationToken token)
+    private async Task<WorkPlace?> CreateCommittedAsync(AgentTask task, RepoWorktrees.Repository repo, string upstream, CancellationToken token)
     {
         if (!_merges.IsAuto(repo.Top)) return null;
         if (await BranchMerges.TargetAsync(repo.Top, token) is not { } target)
@@ -69,7 +69,7 @@ public sealed partial class AgentTasks
         {
             Id = work.Id, Repo = work.Repo, Project = work.Project, ProjectTop = work.ProjectTop, Top = work.Top, Branch = work.Branch, Target = target, Start = start,
             Missing = missing.Take(20).ToList(), Label = task.Label, State = MergeState.Working, Hold = task.HoldMerge ? AskedToHold : null
-        }))).Place;
+        }), upstream)).Place;
     }
     private const string NoCheck = "Skyreach found no build or test that it can run for this project. Look at the changes on {0} and choose Merge in Settings under Other chats, or enter a check command there.";
     private const string MergedUnchecked = "Skyreach knows no build or test for this project, so none ran before this was merged.";
@@ -414,9 +414,7 @@ public sealed partial class AgentTasks
             return Wait("It waits until the project's folder is free.");
         }
         // A writer that waits for its usage limit, or is about to go on after it, still owns the folder with its half-done work.
-        lock (_gate)
-            if (_tasks.Any(t => t is { Ended: null, Read: false, Followed: false, Place: { IsOwn: false } at } && (t.ResumeAt != null || t.ResumeCount > 0 && t.Turn == null)
-                && at.Top.Equals(whole.ProjectTop, StringComparison.OrdinalIgnoreCase))) return Wait("It waits until the project's folder is free.");
+        if (HeldWriter(whole.ProjectTop) != null) return Wait("It waits until the project's folder is free.");
         if (await BranchMerges.NotReadyAsync(whole, token) is { } early) return Later(early);
         if (await OutsiderAsync(whole.ProjectTop, token) is { } outsider) return Wait("Another chat is working in the project's folder now ({0}).", outsider);
         List<WorkQueue<AgentTask>.Ticket> ours = [];

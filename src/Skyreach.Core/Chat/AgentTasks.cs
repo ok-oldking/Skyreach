@@ -193,6 +193,8 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         public string Awaited = "";
         /// <summary>Where it works in a Git repository. It stays the same for all that goes on with the task.</summary>
         public volatile WorkPlace? Place;
+        /// <summary>Why the main branch is not up to date although this task starts, for its message, or "".</summary>
+        public volatile string SyncNote = "";
         /// <summary>Its place in the queue, while it waits for its turn.</summary>
         public volatile WorkQueue<AgentTask>.Ticket? Ticket;
         /// <summary>What it holds until its outcome is known.</summary>

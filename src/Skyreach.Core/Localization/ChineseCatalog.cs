@@ -481,6 +481,7 @@ public static class ChineseCatalog
         ["“{0}” and “{1}” use the same key. Change one of them."] = "“{0}”和“{1}”使用了相同的按键，请更改其中一个。",
         ["The answer above may be incomplete. {0}"] = "上面的回答可能不完整。{0}",
         ["The message was not delivered."] = "消息未送达。",
+        ["Skyreach did not start this task, because the project's main branch could not be brought up to date."] = "Skyreach 没有启动此任务，因为项目的主分支无法更新到最新。",
         ["It is not certain whether the message was delivered. Look into the chat before anything is sent again."] = "不确定消息是否送达。重新发送前请先查看该对话。",
         ["Codex could not do this:"] = "Codex 无法完成此操作：",
         ["The message was still waiting there, so it may never have been read."] = "消息当时仍在排队，可能从未被读取。",

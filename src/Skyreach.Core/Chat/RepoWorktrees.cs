@@ -198,9 +198,11 @@ internal sealed partial class RepoWorktrees
 
     /// <summary>A new worktree on its own branch, with the project as it is in <paramref name="start"/> or now, and what is not committed there. Call it inside the <see cref="Gate"/>.</summary>
     /// <param name="committed">Only takes what is committed. It gets the new worktree and the commit, and saves them, or the worktree is taken back.</param>
-    public async Task<TaskWorktree> CreateAsync(Repository repo, string id, string project, string? start, CancellationToken token, Func<TaskWorktree, string, bool>? committed = null)
+    /// <param name="upstream">The commit that the worktree has to have, or "". See <see cref="SyncAsync"/>.</param>
+    public async Task<TaskWorktree> CreateAsync(Repository repo, string id, string project, string? start, CancellationToken token, Func<TaskWorktree, string, bool>? committed = null, string upstream = "")
     {
-        if (committed != null)
+        // A running task can have updated the branch itself, so what was there when it started is too old.
+        if (committed != null || start != null && upstream.Length > 0 && !await BranchMerges.HasAsync(repo.Top, upstream, start, token))
         {
             var head = (await MustAsync(repo.Top, token, "rev-parse", "HEAD")).Trim();
             start = await CommitAsync(repo.Top, (await MustAsync(repo.Top, token, "rev-parse", head + "^{tree}")).Trim(), head, token);
@@ -230,6 +232,7 @@ internal sealed partial class RepoWorktrees
         if (top.Length == 0) throw new AgentError("Git could not create a worktree. " + Short(problem));
         try
         {
+            if (upstream.Length > 0 && !await BranchMerges.HasAsync(top, upstream, "HEAD", token)) throw new AgentError("The new worktree does not have the latest commit of its upstream.");
             await ApplyAsync(top, start + "^1", start, token);
             var folder = Path.Combine(top, Path.GetRelativePath(repo.Top, project) is var inside and not "." ? inside : "");
             Directory.CreateDirectory(folder);
@@ -480,7 +483,7 @@ internal sealed partial class RepoWorktrees
 
     internal static Task<(int Code, string Output, string Error)> GitAsync(string folder, CancellationToken token, params string[] arguments) => GitAsync(folder, token, null, null, arguments);
 
-    private static async Task<(int Code, string Output, string Error)> GitAsync(string folder, CancellationToken token, string? index, string? input, string[] arguments)
+    private static async Task<(int Code, string Output, string Error)> GitAsync(string folder, CancellationToken token, string? index, string? input, string[] arguments, Action<IDictionary<string, string?>>? environment = null)
     {
         var info = CliProcess.Command("git", folder, arguments);
         // Set when a Git hook started Skyreach.
@@ -489,6 +492,7 @@ internal sealed partial class RepoWorktrees
         // The agent of another chat may be using Git there.
         info.Environment["GIT_OPTIONAL_LOCKS"] = "0";
         info.Environment["GIT_TERMINAL_PROMPT"] = "0";
+        environment?.Invoke(info.Environment);
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
         stop.CancelAfter(GitLimit);
         try

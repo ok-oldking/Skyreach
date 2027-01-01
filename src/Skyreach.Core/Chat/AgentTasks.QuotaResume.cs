@@ -55,7 +55,8 @@ public sealed partial class AgentTasks
     {
         if (result.Error == null || result.Unsure || task.Followed || task.Integrates.Length > 0 || task.Here != null || task.Stop.IsCancellationRequested || _denied) return false;
         var errorText = task.Problem ?? result.Error;
-        if (!UserErrors.IsLimit(errorText)) return false;
+        // A server that refuses a fetch says nothing about the agent's usage.
+        if (!UserErrors.IsLimit(errorText) || WasHeld(errorText)) return false;
         if (task.Message.Length == 0 && task.Chat.Length == 0) return false;
 
         IReadOnlyList<UsageLimit>? limits = null;
