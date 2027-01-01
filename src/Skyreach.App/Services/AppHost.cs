@@ -34,7 +34,12 @@ public sealed class AppHost : IAsyncDisposable
             else _undelivered = true;
         };
         Localizer.Instance.SetLanguage(Settings.Language);
-        Agents = new AgentTasks { PendingProjectRules = () => Guide.ProjectRules, CleanBuildOutputs = platform.CleanBuildOutputs };
+        Agents = new AgentTasks
+        {
+            PendingProjectRules = () => Guide.ProjectRules,
+            CleanBuildOutputs = platform.CleanBuildOutputs,
+            CreateScratch = platform.CreateScratch
+        };
         Limits = new UsageLimits((app, token) => Agents.CodexLimitsAsync(app, token), (app, token) => Agents.CodexResetsAsync(app, token));
         Agents.UsageLimits = Limits;
         Agents.AnnouncedReset = (app, now) => GlobalResets.Known(app, now);

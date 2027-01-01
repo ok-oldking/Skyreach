@@ -210,6 +210,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         public volatile AgentStep? IntegrationStep;
         public ProjectLookup? Lookup;
         public CodexMcpHost? PcHost;
+        public TaskScratch? Scratch;
         public ModelChoice Overrides = new();
         public volatile ModelUse? Actual;
         public volatile ModelRun? Run;
@@ -398,6 +399,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
     }
 
     internal Func<CodexAccount, CodexMcpHost, CancellationToken, Task<ICodexAppServer>>? ConnectPc { get; init; }
+    internal CreateScratch? CreateScratch { get; init; }
 
     private CodexAppServerBackend TaskBackend(AgentTask task)
     {
@@ -551,8 +553,12 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         var privateWriter = task.Integrates.Length == 0 && (!IsCodex(task.App) ||
             ConnectPc != null && (task.Chat.Length == 0 || task.Now && IsOpen?.Invoke(task.Chat) == false));
         var lookup = privateWriter && !IsOwn(task.Folder) && AllowSideChats;
+        // Never transfer cleanup authority across a retry, a different writer or a worktree change.
+        task.Scratch?.Dispose();
+        task.Scratch = null;
+        var scratch = privateWriter && !task.Read && !task.Followed && !IsOwn(task.Folder) && CreateScratch != null;
         var request = privateWriter && Desktop is ITaskControlSource && SupportsAccess(task.App) && task.Scheduled == null;
-        if (!task.Pc && !lookup && !request) return await DispatchAsync(task, message, token);
+        if (!task.Pc && !lookup && !request && !scratch) return await DispatchAsync(task, message, token);
         await using var host = new CodexMcpHost(lifetime: Timeout.InfiniteTimeSpan);
         lock (_gate)
         {
@@ -567,6 +573,15 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             host.RequiresDesktop = task.Pc;
             if (request) OfferAdminMcp(task, host);
             if (lookup) host.Lookup = task.Lookup ??= NewLookup(task.App, task.Stop.Token);
+            if (scratch)
+            {
+                var folder = FolderOf(task);
+                host.Scratch = task.Scratch = new(folder, CreateScratch!, () =>
+                {
+                    lock (_gate) return !_closing && !_denied && !token.IsCancellationRequested &&
+                        task.PcHost == host && task.Ended == null && FolderOf(task) == folder;
+                });
+            }
             task.PcHost = host;
         }
         using var stop = token.Register(() => { lock (_gate) host.Desktop = null; });
@@ -1862,6 +1877,8 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         // The next one looks at how this one ended.
         finally
         {
+            task.Scratch?.Dispose();
+            task.Scratch = null;
             // Reserve pending merges before a writer hands off its checkout. A finished
             // worktree, on the other hand, must be free when the merge examines it.
             var writer = task is { Read: false, Place.IsOwn: false };
@@ -1929,6 +1946,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         if (await TryHoldForLimitResetAsync(task, result)) return;
         task.FinalUsage = task.Usage;
         bool report, looks;
+        TaskScratch? disposable = null;
         List<AgentTask> next;
         lock (_gate)
         {
@@ -1965,7 +1983,15 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             report = task is { Reported: false, Answering: false };
             looks = !task.Reported && task.Development != null && (Paused(task) || Memory.Reviews.Contains(task.Id));
             task.Settling |= looks;
+            if (task is { Ended: "completed", Done: true, IsOpen: false, Waiting: false, Problem: null, Delivery: Delivery.Active }
+                && result is { Sent: true, Unsure: false, Failure: null } && task.Added.All(a => a.State == Delivery.Active))
+                disposable = task.Scratch;
         }
+        disposable?.Complete(result.Answer, () =>
+        {
+            lock (_gate) return !_closing && !_denied && !task.Stop.IsCancellationRequested && task.Scratch == disposable
+                ? FolderOf(task) : null;
+        });
         // Saved before the task is, so a restart finds the result.
         EndRun(task);
         if (task is { Scheduled: { } run, PromptAnswer: not null, Reported: true }) Schedules.Told([run.Run]);

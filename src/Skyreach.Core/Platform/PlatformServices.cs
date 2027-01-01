@@ -21,4 +21,5 @@ public sealed record PlatformServices(
     internal Func<Phone.IPhoneBeacon>? PhoneBeacon { get; init; }
     internal Func<Phone.PhoneAudioOutput, Action<float[]>, Phone.IPhoneVoice>? PhoneVoice { get; init; }
     internal Chat.BuildOutputCleanup? CleanBuildOutputs { get; init; }
+    internal Chat.CreateScratch? CreateScratch { get; init; }
 }

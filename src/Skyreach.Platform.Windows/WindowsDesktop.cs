@@ -20,7 +20,8 @@ public sealed partial class WindowsDesktop : IDesktopIntegration
         {
             PhoneRadio = () => new WindowsPhoneRadio(), PhoneBeacon = () => new WindowsPhoneBeacon(),
             PhoneVoice = (output, deliver) => new PhoneVoice(output, deliver),
-            CleanBuildOutputs = WindowsBuildOutputs.CleanAsync
+            CleanBuildOutputs = WindowsBuildOutputs.CleanAsync,
+            CreateScratch = WindowsScratch.Create
         };
     }
 

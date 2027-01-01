@@ -137,7 +137,8 @@ public sealed class CodexMcpHost : IAsyncDisposable
     /// <summary>Ends with this task's access: what it waits for, and the server that was started for it.</summary>
     internal IDisposable? Admin { set => Interlocked.Exchange(ref _admin, value)?.Dispose(); }
     private IDisposable? _admin;
-    internal bool TaskAvailable => Desktop is TaskAccess { Closed: false } || !RequiresDesktop && (Lookup != null || RequestAccess != null || StartAdmin != null);
+    internal bool TaskAvailable => Desktop is TaskAccess { Closed: false } || !RequiresDesktop && (Lookup != null || RequestAccess != null || StartAdmin != null || Scratch != null);
+    internal TaskScratch? Scratch { get; set; }
     internal ProjectLookup? Lookup { get; set; }
     internal IAgentTools? Agents { get => _agents; set => _agents = value; }
     private volatile IAgentTools? _agents;
@@ -197,6 +198,14 @@ public sealed class CodexMcpHost : IAsyncDisposable
             offered.Add(name, (tool.Description, tool.Properties, tool.Required));
         if (Lookup != null)
             offered.Add(ProjectLookup.Tool, (ProjectLookup.Instructions, new { question = new { type = "string", maxLength = 1500 } }, new[] { "question" }));
+        if (Scratch != null)
+        {
+            offered.Add(TaskScratch.Allocate, ("Create a private disposable directory for this project task. Returns path and handle. Cleaned on verified success. Keep deliverables and evidence elsewhere.",
+                new { scope = new { type = "string", @enum = new[] { "temp", "project_cache" } } }, new[] { "scope" }));
+            var handle = new { handle = new { type = "string" } };
+            offered.Add(TaskScratch.Release, ("Release disposable scratch by handle once all users have finished and no evidence or output is needed. Refusal consumes the handle.", handle, new[] { "handle" }));
+            offered.Add(TaskScratch.Keep, ("Preserve scratch for active users, evidence or deliverables. Disables cleanup permanently for this handle.", handle, new[] { "handle" }));
+        }
         if (VoiceFix != null)
             foreach (var (name, spec) in offered.ToArray())
             {
@@ -326,6 +335,7 @@ public sealed class CodexMcpHost : IAsyncDisposable
 
     private async Task<object> InvokeAsync(JsonElement parameters, string caller, CancellationToken token)
     {
+        var binding = Volatile.Read(ref _turn);
         var thread = _thread;
         var name = parameters.Str("name");
         var args = parameters.Prop("arguments");
@@ -339,7 +349,13 @@ public sealed class CodexMcpHost : IAsyncDisposable
         }
         var held = bound ? OnDemandTools.Check(Groups(), name, args) : null;
         (name, args) = OnDemandTools.Unwrap(name, args);
-        if (bound && Lookup is { } lookup && name == ProjectLookup.Tool)
+        if (bound && Scratch is { } scratch && parameters.Str("name") == name &&
+            name is TaskScratch.Allocate or TaskScratch.Release or TaskScratch.Keep)
+        {
+            using var turn = CancellationTokenSource.CreateLinkedTokenSource(token, binding.Token);
+            answer = scratch.Call(name, args, turn.Token);
+        }
+        else if (bound && Lookup is { } lookup && name == ProjectLookup.Tool)
         {
             using var turn = CancellationTokenSource.CreateLinkedTokenSource(token, _turn.Token);
             answer = await lookup.AskAsync(args.Str("question"), turn.Token);
