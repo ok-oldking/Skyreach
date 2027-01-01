@@ -181,6 +181,7 @@ public sealed partial class OverlayViewModel
         }
     }
     private bool _overlayShown = true;
+    internal bool MinimizedToTaskbar { get; set; }
 
     /// <summary>Continue with the user's last choice when the app starts.</summary>
     internal void StartSavedFreeMic()
@@ -303,7 +304,7 @@ public sealed partial class OverlayViewModel
     /// <summary>Open or close the microphone to match the mode, the chat, the settings and hold-to-talk.</summary>
     private void SyncFreeMic(bool restart = false)
     {
-        var options = !PcAudio || !FreeMicOn || !(OverlayShown || InSetupTest) || _freeMicAway || Session == null || IsDictating || !_host.HasSpeechDetector ? null : _host.FreeMicOptions();
+        var options = !PcAudio || !FreeMicOn || !(OverlayShown || MinimizedToTaskbar || InSetupTest) || _freeMicAway || Session == null || IsDictating || !_host.HasSpeechDetector ? null : _host.FreeMicOptions();
         if (options != _freeOptions || (restart && options != null))
         {
             // Stop first. The microphone raises no event after it, so old events carry the old number.

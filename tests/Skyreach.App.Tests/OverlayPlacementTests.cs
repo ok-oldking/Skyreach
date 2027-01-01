@@ -774,6 +774,66 @@ public partial class CompanionOverlayTests
         await Until(() => s.Host.Settings.WindowGeometry[0] == x);
     }, geometry: [200, 300, 700, 300], wasOnRight: wasOnRight);
 
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public Task ExplicitMinimizeOnlyReturnsOnManualRestore(bool idle, bool pinned) => OnStage(async s =>
+    {
+        s.Window.ShowFull();
+        s.Vm.AutoHide = idle;
+        s.Vm.KeepExpanded = pinned;
+        var mic = s.Vm.FreeMicOn;
+        var viewer = new Window();
+        s.Window.TrackViewer(viewer);
+        viewer.Show();
+        for (var cycle = 0; cycle < 2; cycle++)
+        {
+            if (cycle == 1) s.Vm.IsExpanded = false;
+            if (cycle == 0)
+            {
+                await Drawn();
+                var minimize = s.Window.FindControl<Button>("MinimizeButton")!;
+                Click(s.Window, minimize, new Rect(minimize.Bounds.Size).Center);
+            }
+            else s.Window.MinimizeOverlay();
+            Assert.False(viewer.IsVisible);
+            var raised = s.Desktop.Raised;
+            s.Vm.Prompt = "New message";
+            s.Vm.IsReading = true;
+            s.Vm.PendingAudio = [1, 2];
+            s.Vm.ShowTaskList([Task_("wait", AgentTaskStage.NeedsUser, "Pending action")], Now);
+            s.Vm.SpokenText = "Synthetic reply";
+            s.Vm.SpokenCharacters = 3;
+            s.Front = 9;
+            s.Desktop.Covered = true;
+            s.Window.Reveal();
+            await s.Look();
+            await s.Look();
+            Assert.True(s.Window.ShowInTaskbar && s.Vm.MinimizedToTaskbar);
+            Assert.Equal(WindowState.Minimized, s.Window.WindowState);
+            Assert.Equal(raised, s.Desktop.Raised);
+            Assert.Equal((idle, pinned, mic), (s.Vm.AutoHide, s.Vm.KeepExpanded, s.Vm.FreeMicOn));
+            if (cycle == 0)
+            {
+                s.Window.WindowState = WindowState.Normal;
+                s.Window.WindowState = WindowState.Minimized;
+            }
+            else
+            {
+                s.Window.ShowFull();
+                s.Window.ShowFull();
+            }
+            await Drawn();
+            Assert.True(s.Vm.IsExpanded && s.Window.IsVisible);
+            Assert.False(s.Vm.MinimizedToTaskbar || s.Window.ShowInTaskbar);
+            Assert.Equal(WindowState.Normal, s.Window.WindowState);
+            Assert.Equal("Synthetic reply", s.Vm.SpokenText);
+            Assert.True(viewer.IsVisible && s.Vm.HasRecording && s.Vm.IsReading);
+            Assert.Equal("Pending action", Assert.Single(s.Vm.ActiveTasks).Summary);
+        }
+        viewer.Close();
+    });
+
     [Fact]
     public Task TheTrayAlwaysShowsTheOverlayInFrontAndOnTheScreen() => OnStage(async s =>
     {

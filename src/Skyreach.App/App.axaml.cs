@@ -158,7 +158,7 @@ public partial class App : Application
         if (asks || working || schedules > 0)
         {
             // The tray can ask to quit while the overlay is hidden, and a dialog needs a visible owner.
-            _overlay.Reveal();
+            _overlay.ShowFull();
             _choosingClose = true;
             try
             {

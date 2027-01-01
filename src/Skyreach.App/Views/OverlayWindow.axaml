@@ -7,7 +7,7 @@
         xmlns:platform="using:Skyreach.Core.Platform"
         x:Class="Skyreach.App.Views.OverlayWindow"
         x:DataType="vm:OverlayViewModel"
-        Title="Skyreach"
+        Title="Skyreach" Icon="/Assets/skyreach.ico"
         Width="700" MinWidth="520" MaxWidth="1400"
         SizeToContent="Height"
         WindowDecorations="None"
@@ -1026,6 +1026,9 @@
               </ToggleButton>
               <Button x:Name="SettingsButton" Classes="icon" Command="{Binding OpenSettingsCommand}" ToolTip.Tip="{l:Tr 'Settings'}">
                 <PathIcon Data="{StaticResource IconGear}" />
+              </Button>
+              <Button x:Name="MinimizeButton" Classes="icon" ToolTip.Tip="{l:Tr 'Minimize'}" AutomationProperties.Name="{l:Tr 'Minimize'}">
+                <PathIcon Data="{StaticResource IconMinimize}" />
               </Button>
               <Button x:Name="CloseButton" Classes="icon" Command="{Binding CloseCommand}" ToolTip.Tip="{l:Tr 'Close'}">
                 <PathIcon Data="{StaticResource IconClose}" />

@@ -95,7 +95,7 @@ public sealed partial class ImageViewerWindow : Window
     /// <summary>Shows <paramref name="pictures"/> in the open viewer, or in a new one on the screen of <paramref name="owner"/>.</summary>
     internal static void Open(Window owner, IReadOnlyList<ChatPicture> pictures, int index, LinkMenu links)
     {
-        if (pictures.Count == 0) return;
+        if (pictures.Count == 0 || owner is OverlayWindow { DataContext: ViewModels.OverlayViewModel { MinimizedToTaskbar: true } }) return;
         if (_current is not { } viewer)
         {
             // Without an owner: it stays when the overlay hides or the document that it came from is closed.
@@ -111,6 +111,7 @@ public sealed partial class ImageViewerWindow : Window
             }
             viewer.Show();
         }
+        if (owner is OverlayWindow overlay) overlay.TrackViewer(viewer);
         viewer._pictures = pictures;
         viewer.Show(Math.Clamp(index, 0, pictures.Count - 1));
         if (viewer.WindowState == WindowState.Minimized) viewer.WindowState = WindowState.Normal;

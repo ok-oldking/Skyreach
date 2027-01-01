@@ -67,13 +67,24 @@ public partial class OverlayWindow : Window
         _vm = vm;
         PropertyChanged += (_, e) =>
         {
-            if (e.Property == WindowStateProperty && WindowState == WindowState.Minimized) vm.StopWatching();
+            if (e.Property == WindowStateProperty)
+            {
+                if (WindowState == WindowState.Minimized)
+                {
+                    if (!vm.MinimizedToTaskbar && DateTime.UtcNow < _ignoreSecondClickUntil)
+                        WindowState = WindowState.Normal;
+                    // Window observation must never continue without its visible indicator.
+                    else vm.StopWatching();
+                }
+                else if (vm.MinimizedToTaskbar) ShowFull();
+            }
             if (e.Property == WindowStateProperty || e.Property == IsVisibleProperty) FollowOverlay();
         };
         void FollowOverlay() => vm.OverlayShown = IsVisible && WindowState != WindowState.Minimized;
         FollowOverlay();
         DataContext = vm;
         vm.OwnWindows = OwnHandles;
+        MinimizeButton.Click += (_, _) => MinimizeOverlay();
         vm.RevealRequested += Reveal;
         vm.HideRequested += Hide;
         vm.HistoryChanged += () =>
@@ -129,14 +140,20 @@ public partial class OverlayWindow : Window
         links.Install(this);
         vm.ViewFileRequested += path =>
         {
-            if (LinkTarget.IsMarkdown(path)) new MarkdownViewerWindow(path, links).Show();
+            if (vm.MinimizedToTaskbar) return;
+            if (LinkTarget.IsMarkdown(path))
+            {
+                var viewer = new MarkdownViewerWindow(path, links);
+                TrackViewer(viewer);
+                viewer.Show();
+            }
             else ImageViewerWindow.OpenFile(this, vm.HasOpenTask ? TaskTranscript : Transcript, path, links);
         };
         AddHandler(Controls.ReplyView.LinkClickedEvent, (_, e) => vm.OpenLink(e.Url));
         AddHandler(Controls.ChatPictures.ViewRequestedEvent, (_, e) => ImageViewerWindow.Open(this, e.Pictures, e.Index, links));
         // Give focus back to the app the user typed from, but only if the overlay still has it:
         // a send can take seconds, and the user may have switched windows meanwhile.
-        vm.RestoreFocusRequested += () => { if (IsActive) _host.Platform.Desktop.RestoreForegroundWindow(); };
+        vm.RestoreFocusRequested += () => { if (!_vm.MinimizedToTaskbar && IsActive) _host.Platform.Desktop.RestoreForegroundWindow(); };
         vm.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName is nameof(OverlayViewModel.ModelState) or nameof(OverlayViewModel.ModelLoadError)) BuildModelMenu();
@@ -303,8 +320,44 @@ public partial class OverlayWindow : Window
         base.OnClosed(e);
     }
 
+    private DateTime _ignoreSecondClickUntil;
+    private readonly HashSet<Window> _viewers = [];
+    private readonly List<Window> _hiddenViewers = [];
+
+    internal void TrackViewer(Window viewer)
+    {
+        if (!_viewers.Add(viewer)) return;
+        viewer.Closed += (_, _) =>
+        {
+            _viewers.Remove(viewer);
+            _hiddenViewers.Remove(viewer);
+        };
+    }
+
+    // Unlike hiding to the tray this keeps the microphone, pin and background work intact.
+    internal void MinimizeOverlay()
+    {
+        if (_closed || IsHeld || _vm.MinimizedToTaskbar) return;
+        _vm.MinimizedToTaskbar = true;
+        _autoHideTimer.Stop();
+        Controls.UsageRing.Current?.Close();
+        ModelMenu.Hide();
+        _audioMenu.Close();
+        MicrophonePicker.Flyout?.Hide();
+        foreach (var box in this.GetVisualDescendants().OfType<ComboBox>().Where(b => b.IsDropDownOpen).ToList())
+            box.IsDropDownOpen = false;
+        foreach (var viewer in _viewers.Where(v => v.IsVisible && v.WindowState != WindowState.Minimized))
+        {
+            _hiddenViewers.Add(viewer);
+            viewer.Hide();
+        }
+        ShowInTaskbar = true;
+        WindowState = WindowState.Minimized;
+    }
+
     public new void Hide()
     {
+        if (_vm.MinimizedToTaskbar) return;
         _vm.StopWatching();
         _vm.KeepExpanded = false;
         _focusTimer.Stop();
@@ -316,7 +369,7 @@ public partial class OverlayWindow : Window
 
     public void Reveal()
     {
-        if (IsHeld) return;
+        if (IsHeld || _vm.MinimizedToTaskbar) return;
         // A reply that ends while Skyreach quits still reports its result.
         if (_closed) return;
         _autoHideTimer.Stop();
@@ -334,7 +387,19 @@ public partial class OverlayWindow : Window
     public void ShowFull()
     {
         if (IsHeld || _closed) return;
+        if (_vm.MinimizedToTaskbar)
+        {
+            // Native activation can restore on the first click of a double-click.
+            _ignoreSecondClickUntil = DateTime.UtcNow.AddMilliseconds(800);
+            _vm.MinimizedToTaskbar = false;
+            WindowState = WindowState.Normal;
+            ShowInTaskbar = false;
+            foreach (var viewer in _hiddenViewers.ToArray()) viewer.Show();
+            _hiddenViewers.Clear();
+            _frontWhileMinimized = 0;
+        }
         Reveal();
+        if (_vm.AutoHide) ScheduleAutoHide((int)AskedLinger.TotalMilliseconds);
         // First the place of the pet, then the view beside it.
         SetView(expanded: true, content: true);
         var now = DateTime.UtcNow;
@@ -394,7 +459,7 @@ public partial class OverlayWindow : Window
 
     private void ScheduleAutoHide(int delayMs)
     {
-        if (!_vm.AutoHide) return;
+        if (_vm.MinimizedToTaskbar || !_vm.AutoHide) return;
         _autoHideTimer.Stop();
         _autoHideTimer.Interval = TimeSpan.FromMilliseconds(Math.Max(delayMs, 1));
         _autoHideTimer.Start();
@@ -402,7 +467,7 @@ public partial class OverlayWindow : Window
 
     private void TryAutoHide()
     {
-        if (!_vm.AutoHide || !IsVisible) return;
+        if (_vm.MinimizedToTaskbar || !_vm.AutoHide || !IsVisible) return;
         if (!_vm.CanAutoHide || IsPointerOver || Controls.UsageRing.Current != null || IsActive || ImageViewerWindow.IsOpen) { ScheduleAutoHide(3_000); return; }
         Hide();
     }
@@ -439,7 +504,7 @@ public partial class OverlayWindow : Window
     {
         // A minimized window (Show desktop) reports no real position; changing views then
         // would move the bottom edge.
-        if (!IsVisible || _resizeStart is not null || _move is not null) return;
+        if (_vm.MinimizedToTaskbar || !IsVisible || _resizeStart is not null || _move is not null) return;
         var foreground = ForegroundSource?.Invoke() ?? _host.Platform.Desktop.ForegroundWindow();
         if (!KeepPosition) StayVisible(foreground);
         if (WindowState == WindowState.Minimized) return;
