@@ -86,9 +86,7 @@ public partial class OverlayWindow : Window
         DataContext = vm;
         vm.OwnWindows = OwnHandles;
         MinimizeButton.Click += (_, _) => MinimizeOverlay();
-        TaskList.SizeChanged += (_, e) => QueueRow.Classes.Set("wide", e.NewSize.Width >= 440);
-        // On a phone-sized panel the name of the agent needs the room.
-        Header.SizeChanged += (_, e) => PinButton.IsVisible = e.NewSize.Width >= 380;
+        Header.SizeChanged += (_, e) => Header.Classes.Set("narrow", e.NewSize.Width < 420);
         vm.RevealRequested += Reveal;
         vm.HideRequested += Hide;
         vm.HistoryChanged += () =>
@@ -350,7 +348,6 @@ public partial class OverlayWindow : Window
         _autoHideTimer.Stop();
         Controls.UsageRing.Current?.Close();
         ModelMenu.Hide();
-        MoreButton.Flyout?.Hide();
         _audioMenu.Close();
         MicrophonePicker.Flyout?.Hide();
         foreach (var box in this.GetVisualDescendants().OfType<ComboBox>().Where(b => b.IsDropDownOpen).ToList())
@@ -597,7 +594,7 @@ public partial class OverlayWindow : Window
 
     /// <summary>Keep the full view while pinned, while a menu or the usage popup is open, or while a message is being written.</summary>
     internal bool KeepFullView() =>
-        _vm.KeepExpanded || _vm.EditingDraft || _vm.VisibleTasks.Any(t => t.EditingAssignment) || ModelMenu.IsOpen || MoreButton.Flyout?.IsOpen == true || _audioMenu.IsOpen || MicrophonePicker.Flyout?.IsOpen == true
+        _vm.KeepExpanded || _vm.EditingDraft || _vm.VisibleTasks.Any(t => t.EditingAssignment) || ModelMenu.IsOpen || _audioMenu.IsOpen || MicrophonePicker.Flyout?.IsOpen == true
         || Controls.UsageRing.Current != null || ImageViewerWindow.IsOpen
         || _vm.HasRecording || _vm.HasAttachments || _vm.ComposerText.Trim().Length > 0;
 

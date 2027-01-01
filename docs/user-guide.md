@@ -47,7 +47,7 @@ small screen, the pet makes room while the view is open and goes back afterwards
 Drag the edges away from the pet to resize the full view, down to the width of a phone (360). Below a width of 520, the pet stands under the panel, or
 over it near the top of the screen, and the panel has all of the width. The settings window also gets that narrow, and then lists its pages as symbols at the top.
 
-The **⋯** menu of the header has **Hide the overlay when idle** and **Lock position**, and in a narrow view also **Keep expanded**, which otherwise is the pin.
+The header has a button each for **Keep expanded** (the pin), **Hide the overlay when idle** (the eye) and **Lock position** (the lock). They are lit while on, and there at every width.
 **Offline** in red means that the agent of the chat is not connected. Point at it to see why.
 
 Point at the pet to open the small view, and move on to that view to open the full one. A click on the pet opens the full view directly. The
@@ -621,7 +621,7 @@ after 30 seconds, 2 minutes and 4 minutes, at most three times for a task. The t
 
 - **Running** shows the agent and account doing the work, the project and the elapsed time. The timer pauses when the task waits for you. When nothing new has come for a while, it says for how long.
 - **Needs you** shows questions, approvals, drafts, missed schedules and work that needs attention. Each card says what is needed, such as the question or the next open point. Removing an ended entry leaves any queue pause in place.
-- **Queue** shows the selected project's waiting tasks. The button right after the project names pauses or resumes the queue of the selected project only. A paused project stays there without tasks, so that you can resume it.
+- **Queue** shows the selected project's waiting tasks. The button at the right end of the row of projects pauses or resumes the queue of the selected project only. A paused project stays there without tasks, so that you can resume it.
 - **Completed** shows the same results as the conversation. Use × to the left of the ring to dismiss one. The conversations remain available.
 
 What a task left open closes by itself once it is settled, also when that happens in another chat: when a task that goes on with it is done, when a later task of the same project names it with the evidence that it checked,

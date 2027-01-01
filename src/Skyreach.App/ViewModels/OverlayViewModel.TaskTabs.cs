@@ -156,7 +156,8 @@ public sealed partial class OverlayViewModel
         ShowQueueAction = ShowProjects && selection?.CanPause == true;
         QueueHeld = selection?.Held == true;
         var name = selection == null ? "" : QueueName(selection);
-        QueueAction = QueueProjects.Count > 1 ? T(QueueHeld ? "Resume {0}" : "Pause {0}", name) : T(QueueHeld ? "Resume queue" : "Pause queue");
+        // Short enough to be read whole beside the projects. The tip names the project.
+        QueueAction = T(QueueHeld ? "Resume queue" : "Pause queue");
         QueueActionTip = T(QueueHeld ? "Resume the queue of {0}" : "Pause the queue of {0}", name);
         foreach (var item in ActiveTasks.Concat(EndedTasks))
         {

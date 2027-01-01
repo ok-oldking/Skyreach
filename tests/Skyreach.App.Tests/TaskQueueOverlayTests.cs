@@ -75,7 +75,7 @@ public partial class CompanionOverlayTests
             Assert.Same(vm.ToggleQueueCommand, button.Command);
             vm.SelectProjectCommand.Execute(b.ProjectKey);
             await Drawn();
-            Assert.Equal(("Resume " + b.Project, "Resume the queue of " + b.Project), (vm.QueueAction, Avalonia.Automation.AutomationProperties.GetName(button)));
+            Assert.Equal(("Resume queue", "Resume the queue of " + b.Project), (vm.QueueAction, Avalonia.Automation.AutomationProperties.GetName(button)));
             Assert.Equal(b.Id, Assert.Single(vm.VisibleTasks).Id);
             Picture(window, "paused-project");
             Assert.True(await agents.StopTaskAsync(b.Id));

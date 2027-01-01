@@ -2,6 +2,7 @@ using System.Text.Json;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Media;
@@ -122,6 +123,139 @@ public partial class CompanionOverlayTests
         {
             one.Active!.TrySetResult(new(true, null, "Done", ""));
             two.Active!.TrySetResult(new(true, null, "Done", ""));
+            window.Close();
+        }
+    });
+
+    /// <summary>Widths in pixels of the layout: two phones, the usual ones, and a window of 1333 pixels at 150 %.</summary>
+    public static TheoryData<int, double, string, bool> QueueRows()
+    {
+        var rows = new TheoryData<int, double, string, bool>();
+        foreach (var (width, scale) in new[] { (390, 1.0), (360, 1.0), (520, 1.0), (700, 1.0), (889, 1.5) })
+            foreach (var language in new[] { "zh", "en" })
+                foreach (var many in new[] { false, true }) rows.Add(width, scale, language, many);
+        return rows;
+    }
+
+    [Theory]
+    [MemberData(nameof(QueueRows))]
+    public Task TheWholePauseButtonIsAtTheRightEndOfTheProjects(int width, double scale, string language, bool many) => Run(async (host, vm, _) =>
+    {
+        using var state = new TempState();
+        string[] names = many ? ["skyreach-desktop", "ok-wuthering-waves-assistant-with-a-long-name", "skyreach-client", "another-project-with-a-long-name"] : ["skyreach-desktop"];
+        string[] apps = ["claude", "claude@work", "dsh", "antigravity"];
+        var others = names.Select((n, i) => new UiFakeOther(state.Directory.CreateSubdirectory(n).FullName, apps[i]) { Active = new(TaskCreationOptions.RunContinuationsAsynchronously) }).ToArray();
+        await using var agents = new AgentTasks(_ => Task.FromResult<ICodexAppServer>(new UiDummyCodex()), state.Directory.FullName, others);
+        host.Agents = agents;
+        var window = Overlay(host, vm, width, language);
+        try
+        {
+            window.Show();
+            window.SetRenderScaling(scale);
+            window.Width = width;
+            vm.IsExpanded = true;
+            await Drawn();
+            foreach (var other in others)
+                foreach (var part in new[] { "first", "second" })
+                    Assert.False((await agents.AskAsync(AgentTools.Send, JsonSerializer.SerializeToElement(new
+                    {
+                        project = other.Project, app = other.App, message = part, summary = Say(language, "检查设置页 ", "Check the settings ") + part, dispatch = "immediate"
+                    }), true, default)).Error);
+            await Until(() => others.All(o => o.Starts == 1));
+            vm.RefreshTasks();
+            vm.SelectedTab = TaskTab.Queue;
+            await Drawn();
+            Assert.Equal(names.Length, vm.QueueProjects.Count);
+            var (row, button, scroller) = (window.FindControl<Control>("QueueRow")!, window.FindControl<Button>("QueueAction")!, window.FindControl<ScrollViewer>("ProjectScroller")!);
+            Button[] Projects() => window.FindControl<ItemsControl>("ProjectTabs")!.GetVisualDescendants().OfType<Button>().ToArray();
+            string Words(bool held) => held ? Say(language, "恢复队列", "Resume queue") : Say(language, "暂停队列", "Pause queue");
+            // Everything of the button can be seen, and not only is there.
+            void Whole(bool held, string name)
+            {
+                Look(window, $"ui-pause-{(many ? "many" : "one")}-{name}-{width}-{language}");
+                var label = Assert.Single(button.GetVisualDescendants().OfType<TextBlock>(), t => t.IsEffectivelyVisible);
+                var icon = Assert.Single(button.GetVisualDescendants().OfType<Avalonia.Controls.PathIcon>(), p => p.IsEffectivelyVisible);
+                Assert.Equal(Words(held), label.Text);
+                Assert.False(label.TextLayout.TextLines.Single().HasCollapsed);
+                Assert.True(label.TextLayout.Width <= label.Bounds.Width + 0.5, $"{label.TextLayout.Width} in {label.Bounds.Width}");
+                foreach (var part in new Visual[] { icon, label })
+                    Assert.True(On(part, button).X >= 4 && On(part, button).Right <= button.Bounds.Width - 4 && On(part, button).Y >= 0 && On(part, button).Bottom <= button.Bounds.Height, $"{part} {On(part, button)} in {button.Bounds}");
+                var (at, line, list, tabs) = (On(button, window), On(row, window), On(window.FindControl<Control>("TaskList")!, window), On(scroller, window));
+                Assert.Equal(line.Right, at.Right, 0.5);
+                Assert.Equal(list.Right, line.Right, 0.5);
+                Assert.True(at.Right <= On(window.FindControl<Border>("Panel")!, window).Right);
+                // The projects have all the rest, and never lie under it.
+                Assert.InRange(at.X - tabs.Right, 4, 8);
+                Assert.Equal(line.X, tabs.X, 0.5);
+                Assert.All(Projects(), p => Assert.InRange(On(p, window).Center.Y - at.Center.Y, -3, 3));
+            }
+            async Task Press(Point at)
+            {
+                window.MouseMove(at);
+                window.MouseDown(at, MouseButton.Left);
+                window.MouseUp(at, MouseButton.Left);
+                await Drawn();
+            }
+            string[] Held() { agents.Snapshot(out var held); return held.Select(h => h.Key).ToArray(); }
+
+            Whole(false, "running");
+            if (many)
+            {
+                // The last one is reached with the wheel, and a click on it selects it without pausing anything.
+                var place = On(button, window);
+                Assert.Equal(width < 800, scroller.Extent.Width > scroller.Viewport.Width);
+                var middle = On(scroller, window).Center;
+                for (var i = 0; i < 8; i++) window.MouseWheel(middle, new Vector(0, -1));
+                await Drawn();
+                var last = Projects()[^1];
+                Assert.True(On(last, window).X >= On(scroller, window).X - 0.5 && On(last, window).Right <= On(scroller, window).Right + 0.5);
+                Assert.Equal(place, On(button, window));
+                // The bar below does not cover any of it.
+                foreach (var y in new[] { 2, last.Bounds.Height / 2, last.Bounds.Height - 2 })
+                    Assert.Contains(last, (window.InputHitTest(On(last, window).TopLeft + new Point(last.Bounds.Width / 2, y)) as Visual).GetSelfAndVisualAncestors());
+                await Press(On(last, window).Center);
+                Assert.True(vm.QueueProjects[^1].Selected);
+                Assert.Empty(Held());
+                // The bar below can be dragged as well.
+                if (width < 800)
+                {
+                    var bar = Assert.Single(scroller.GetVisualDescendants().OfType<Thumb>(), t => t.IsEffectivelyVisible);
+                    var (from, before) = (On(bar, window).Center, scroller.Offset.X);
+                    window.MouseMove(from);
+                    window.MouseDown(from, MouseButton.Left);
+                    window.MouseMove(from - new Point(20, 0));
+                    window.MouseUp(from - new Point(20, 0), MouseButton.Left);
+                    await Drawn();
+                    Assert.True(scroller.Offset.X < before - 10, $"{before} to {scroller.Offset.X}");
+                }
+                // The keyboard goes back and brings each one into view.
+                window.KeyPress(Key.Left, RawInputModifiers.None, PhysicalKey.ArrowLeft, null);
+                window.KeyRelease(Key.Left, RawInputModifiers.None, PhysicalKey.ArrowLeft, null);
+                await Drawn();
+                Assert.True(vm.QueueProjects[^2].Selected && Projects()[^2].IsFocused);
+                Assert.InRange(On(Projects()[^2], window).X, On(scroller, window).X - 0.5, On(scroller, window).Right);
+            }
+            var selected = vm.QueueProjects.Single(p => p.Selected).Key;
+            // The last pixels of the label are the button as well.
+            await Press(On(button, window).TopRight + new Point(-5, button.Bounds.Height / 2));
+            Assert.Equal([selected], Held());
+            Assert.Contains(names.Single(n => selected.EndsWith(n, StringComparison.OrdinalIgnoreCase)), AutomationProperties.GetName(button));
+            Whole(true, "paused");
+            // Empty, it can still be resumed, here with the keyboard.
+            foreach (var waiting in vm.VisibleTasks.ToList()) Assert.True(await agents.StopTaskAsync(waiting.Id));
+            vm.RefreshTasks();
+            await Drawn();
+            Assert.True(vm.EmptyTab && vm.QueueHeld && vm.QueueProjects.Single(p => p.Selected).Key == selected);
+            Whole(true, "empty");
+            Assert.True(button.Focus(NavigationMethod.Tab));
+            window.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+            window.KeyRelease(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+            await Drawn();
+            Assert.Empty(Held());
+        }
+        finally
+        {
+            foreach (var other in others) other.Active!.TrySetResult(new(true, null, "Done", ""));
             window.Close();
         }
     });
@@ -372,20 +506,37 @@ public partial class CompanionOverlayTests
             await Drawn();
             Assert.True(ring.IsEffectivelyVisible && lost.IsEffectivelyVisible);
             Assert.Equal(Say(language, "未连接", "Offline"), lost.Text);
-            var parts = new Visual[] { lost, window.FindControl<Button>("AgentButton")!, ring, window.FindControl<Button>("MoreButton")!,
-                window.FindControl<Button>("SettingsButton")!, window.FindControl<Button>("MinimizeButton")!, window.FindControl<Button>("CloseButton")! };
-            for (var i = 1; i < parts.Length; i++) Assert.True(On(parts[i - 1], header).Right <= On(parts[i], header).X + 0.5, parts[i].Name);
-            Assert.True(On(parts[^1], header).Right <= header.Bounds.Width + 0.5 && parts[1].Bounds.Width >= 90);
+            var agent = window.FindControl<Button>("AgentButton")!;
+            var name = window.FindControl<TextBlock>("AgentName")!;
+            string[] toggles = ["PinButton", "AutoHideButton", "LockButton"];
+            Visual[] parts = [lost, agent, ring, .. toggles.Concat(["SettingsButton", "MinimizeButton", "CloseButton"]).Select(n => window.FindControl<Button>(n)!)];
+            // All of them are there next to each other, and the agent can be read.
+            void Fits()
+            {
+                var shown = parts.Where(p => p.IsEffectivelyVisible).ToArray();
+                Assert.Equal(parts.Length - (vm.IsConnected ? 1 : 0), shown.Length);
+                for (var i = 1; i < shown.Length; i++) Assert.True(On(shown[i - 1], header).Right <= On(shown[i], header).X + 0.5, $"{shown[i].Name}: {On(shown[i - 1], header)} {On(shown[i], header)}");
+                Assert.True(On(shown[^1], header).Right <= header.Bounds.Width + 0.5);
+                Assert.Equal(vm.ChatHeading, name.Text);
+                Assert.True(name.TextLayout.TextLines[0].Length >= 5 && name.Bounds.Width >= 36, $"{name.Text}: {name.Bounds.Width} in {agent.Bounds.Width}");
+                Assert.Equal(agent.Bounds.Width, parts[1].Bounds.Width);
+            }
+            Fits();
             Look(window, $"ui-header-lost-{width}-{language}");
             vm.IsConnected = true;
-            var more = window.FindControl<Button>("MoreButton")!;
-            Click(window, more, new Rect(more.Bounds.Size).Center);
             await Drawn();
-            Assert.True(window.FindControl<MenuItem>("LockItem")!.IsEffectivelyVisible);
-            // The pin is in one of the two places.
-            Assert.Equal(width >= 520, window.FindControl<Control>("PinButton")!.IsEffectivelyVisible);
-            Assert.Equal(width < 520, window.FindControl<MenuItem>("PinItem")!.IsEffectivelyVisible);
-            Look(window, $"ui-header-menu-{width}-{language}");
+            Fits();
+            Look(window, $"ui-header-off-{width}-{language}");
+            foreach (var toggle in toggles)
+            {
+                var button = window.FindControl<ToggleButton>(toggle)!;
+                Click(window, button, new Rect(button.Bounds.Size).Center);
+                await Drawn();
+                Assert.True(button.IsChecked);
+            }
+            Assert.True(vm.KeepExpanded && vm.AutoHide && vm.IsLocked);
+            Fits();
+            Look(window, $"ui-header-on-{width}-{language}");
         }
         finally { window.Close(); }
     });

@@ -275,7 +275,9 @@ public partial class CompanionOverlayTests
     [Theory]
     [InlineData(700)]
     [InlineData(520)]
-    public Task TopRightHeaderKeepsWhatIsUsedOftenAndHasTheRestInAMenu(int width) => Run(async (host, vm, _) =>
+    [InlineData(390)]
+    [InlineData(360)]
+    public Task TopRightHeaderHasStandaloneIconTogglesWithoutAMenuAtEveryWidth(int width) => Run(async (host, vm, _) =>
     {
         var window = new OverlayWindow(host, vm) { KeepPosition = true, Width = width };
         try
@@ -288,17 +290,19 @@ public partial class CompanionOverlayTests
             var header = window.FindControl<Grid>("Header")!;
             var agent = window.FindControl<Button>("AgentButton")!;
             var pin = window.FindControl<ToggleButton>("PinButton")!;
-            var more = window.FindControl<Button>("MoreButton")!;
-            var autoHide = window.FindControl<MenuItem>("AutoHideItem")!;
-            var lockPos = window.FindControl<MenuItem>("LockItem")!;
+            Assert.Null(window.FindControl<Button>("MoreButton"));
+            var autoHide = window.FindControl<ToggleButton>("AutoHideButton")!;
+            var lockPos = window.FindControl<ToggleButton>("LockButton")!;
             var settings = window.FindControl<Button>("SettingsButton")!;
             var close = window.FindControl<Button>("CloseButton")!;
 
             vm.ModelLabel = "GPT-5 · Thinking";
             await Drawn();
-            var rightButtons = new Button[] { pin, more, settings, close };
-            Assert.All(rightButtons, b => Assert.True(b.IsEffectivelyVisible));
-            Assert.True(agent.Bounds.Width >= 120, $"AgentButton width too narrow: {agent.Bounds.Width}");
+            var rightButtons = new Button[] { pin, autoHide, lockPos, settings, window.FindControl<Button>("MinimizeButton")!, close };
+            Assert.All(rightButtons, b => Assert.True(b.IsEffectivelyVisible && b.Bounds.Width >= 24 && b.Bounds.Height >= 24));
+            Assert.All(rightButtons, b => Assert.Null(b.Flyout));
+            Assert.Equal(rightButtons, header.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible && b.Classes.Contains("icon")));
+            Assert.True(agent.Bounds.Width >= (width < 520 ? 90 : 120), $"AgentButton width too narrow: {agent.Bounds.Width}");
 
             // Header buttons sit left-to-right without overlapping each other or the agent picker.
             var agentRight = agent.TranslatePoint(new Point(agent.Bounds.Width, 0), header)!.Value.X;
@@ -311,25 +315,27 @@ public partial class CompanionOverlayTests
                     <= rightButtons[i].TranslatePoint(default, header)!.Value.X);
 
             // Check English tooltips & accessible names, then Chinese localization.
-            (string, string, string, string) Words() => ((string)ToolTip.GetTip(pin)!, (string)ToolTip.GetTip(more)!, (string)autoHide.Header!, (string)lockPos.Header!);
-            Assert.Equal(("Keep expanded", "More window options", "Hide the overlay when idle", "Lock position"), Words());
-            Assert.Equal(("Keep expanded", "More window options"), (AutomationProperties.GetName(pin), AutomationProperties.GetName(more)));
+            var toggles = new[] { pin, autoHide, lockPos };
+            void Named(params string[] words)
+            {
+                Assert.Equal(words, toggles.Select(t => (string)ToolTip.GetTip(t)!));
+                Assert.Equal(words, toggles.Select(t => AutomationProperties.GetName(t)!));
+            }
+            Named("Keep expanded", "Hide the overlay when idle", "Lock position");
 
             Skyreach.Core.Localization.Localizer.Instance.SetLanguage("zh");
             await Drawn();
-            Assert.Equal(("固定展开", "更多窗口选项", "空闲时隐藏悬浮窗", "锁定位置"), Words());
-            Assert.Equal(("固定展开", "更多窗口选项"), (AutomationProperties.GetName(pin), AutomationProperties.GetName(more)));
+            Named("固定展开", "空闲时隐藏悬浮窗", "锁定位置");
             Skyreach.Core.Localization.Localizer.Instance.SetLanguage("en");
             await Drawn();
 
             // Clicking each of them updates ViewModel, settings, and visual state.
             void Click(Control control)
             {
-                var top = TopLevel.GetTopLevel(control)!;
-                var at = control.TranslatePoint(new Point(control.Bounds.Width / 2, control.Bounds.Height / 2), top)!.Value;
-                top.MouseMove(at);
-                top.MouseDown(at, MouseButton.Left);
-                top.MouseUp(at, MouseButton.Left);
+                var at = control.TranslatePoint(new Point(control.Bounds.Width / 2, control.Bounds.Height / 2), window)!.Value;
+                window.MouseMove(at);
+                window.MouseDown(at, MouseButton.Left);
+                window.MouseUp(at, MouseButton.Left);
             }
 
             Assert.False(vm.KeepExpanded);
@@ -338,23 +344,27 @@ public partial class CompanionOverlayTests
             Assert.True(vm.KeepExpanded && pin.IsChecked == true);
 
             Assert.False(vm.AutoHide);
-            // The full view stays while the menu is open.
-            vm.KeepExpanded = false;
-            Click(more);
-            await Drawn();
-            Assert.True(more.Flyout!.IsOpen && window.KeepFullView());
             Click(autoHide);
             await Drawn();
-            // The choice closes the menu.
-            Assert.True(vm.AutoHide && host.Settings.AutoHide && !more.Flyout.IsOpen);
+            Assert.True(vm.AutoHide && autoHide.IsChecked == true && host.Settings.AutoHide);
 
             Assert.False(vm.IsLocked);
-            if (!more.Flyout.IsOpen) Click(more);
-            await Drawn();
-            Assert.True(autoHide.IsChecked);
+            var open = Assert.Single(lockPos.GetVisualDescendants().OfType<PathIcon>(), i => i.IsVisible);
             Click(lockPos);
             await Drawn();
-            Assert.True(vm.IsLocked && host.Settings.WindowLocked && vm.AutoHide);
+            Assert.True(vm.IsLocked && lockPos.IsChecked == true && host.Settings.WindowLocked && vm.AutoHide && vm.KeepExpanded);
+            Assert.NotSame(open, Assert.Single(lockPos.GetVisualDescendants().OfType<PathIcon>(), i => i.IsVisible));
+
+            // The keyboard turns each of them off again.
+            foreach (var toggle in toggles)
+            {
+                Assert.True(toggle.Focus(NavigationMethod.Tab));
+                window.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+                window.KeyRelease(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+                await Drawn();
+                Assert.False(toggle.IsChecked);
+            }
+            Assert.False(vm.KeepExpanded || vm.AutoHide || vm.IsLocked || host.Settings.AutoHide || host.Settings.WindowLocked);
         }
         finally
         {
@@ -407,12 +417,8 @@ public partial class CompanionOverlayTests
                 Assert.True(window.IsVisible);
                 Assert.Equal(pinned, vm.IsExpanded);
                 var pin = window.FindControl<ToggleButton>("PinButton")!;
-                var more = window.FindControl<Button>("MoreButton")!;
-                var idle = window.FindControl<MenuItem>("AutoHideItem")!;
-                var position = window.FindControl<MenuItem>("LockItem")!;
-                if (!pinned) window.ShowFull();
-                more.Flyout!.ShowAt(more);
-                await Drawn();
+                var idle = window.FindControl<ToggleButton>("AutoHideButton")!;
+                var position = window.FindControl<ToggleButton>("LockButton")!;
                 Assert.Equal(pinned, pin.IsChecked);
                 Assert.Equal(autoHide, idle.IsChecked);
                 Assert.Equal(locked, position.IsChecked);

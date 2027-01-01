@@ -71,10 +71,15 @@ public partial class OverlayWindow
         if (e.Key is not (Key.Left or Key.Right)) return;
         _vm.StepProjectCommand.Execute(e.Key == Key.Right ? "next" : "previous");
         e.Handled = true;
-        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
-            ProjectTabs.GetVisualDescendants().OfType<Button>()
-                .FirstOrDefault(b => b.DataContext is QueueProject { Selected: true })?.Focus(NavigationMethod.Directional));
+        FocusProject(NavigationMethod.Directional);
     }
+
+    /// <summary>A choice makes the tabs anew. The chosen one keeps the focus, so that the arrow keys go on from there.</summary>
+    private void OnProjectClick(object? sender, RoutedEventArgs e) => FocusProject(NavigationMethod.Unspecified);
+
+    private void FocusProject(NavigationMethod method) => Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        ProjectTabs.GetVisualDescendants().OfType<Button>()
+            .FirstOrDefault(b => b.DataContext is QueueProject { Selected: true })?.Focus(method));
 
     private void OnCombineTask(object? sender, RoutedEventArgs e)
     {

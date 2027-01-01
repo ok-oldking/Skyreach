@@ -253,15 +253,12 @@ public partial class CompanionOverlayTests
             Dispatcher.UIThread.RunJobs();
             await Task.Delay(100);
             Assert.Null(window.FindControl<TextBox>("NotesInput"));
-            var more = window.FindControl<Button>("MoreButton")!;
-            more.Flyout!.ShowAt(more);
-            Dispatcher.UIThread.RunJobs();
-            var autoHide = window.FindControl<MenuItem>("AutoHideItem")!;
-            var lockItem = window.FindControl<MenuItem>("LockItem")!;
+            Assert.Null(window.FindControl<Button>("MoreButton"));
+            var autoHide = window.FindControl<ToggleButton>("AutoHideButton")!;
+            var lockButton = window.FindControl<ToggleButton>("LockButton")!;
             Assert.Equal(host.Settings.AutoHide, autoHide.IsChecked);
-            lockItem.IsChecked = !vm.IsLocked;
-            Assert.Equal(lockItem.IsChecked, vm.IsLocked);
-            more.Flyout.Hide();
+            lockButton.IsChecked = !vm.IsLocked;
+            Assert.Equal(lockButton.IsChecked, vm.IsLocked);
             Assert.False(window.FindControl<ToggleButton>("AutoScreenshotsSwitch")!.IsVisible);
             Assert.True(window.FindControl<Button>("Mic")!.IsVisible);
         }

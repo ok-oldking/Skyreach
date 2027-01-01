@@ -731,19 +731,25 @@
     <Style Selector="Border.task.compact Button.task">
       <Setter Property="VerticalContentAlignment" Value="Center" />
     </Style>
-    <!-- Beside the projects. Without room for the words, its symbol stays as large to click. -->
-    <Style Selector="Button#QueueAction">
+    <!-- At the right end of the projects, always with its words. The class is needed to come before the width of the other icon buttons. -->
+    <Style Selector="Button.icon#QueueAction">
       <Setter Property="Width" Value="NaN" />
       <Setter Property="Height" Value="26" />
       <Setter Property="MinWidth" Value="32" />
       <Setter Property="Padding" Value="8,0" />
+      <Setter Property="CornerRadius" Value="13" />
       <Setter Property="Background" Value="{StaticResource SurfaceHoverBrush}" />
     </Style>
-    <Style Selector="DockPanel#QueueRow TextBlock.actionLabel">
+    <!-- Slim, and without the arrows at its ends. -->
+    <Style Selector="ScrollViewer#ProjectScroller /template/ ScrollBar#PART_HorizontalScrollBar">
+      <Setter Property="Height" Value="8" />
+      <Setter Property="MinHeight" Value="0" />
+    </Style>
+    <Style Selector="ScrollViewer#ProjectScroller /template/ ScrollBar#PART_HorizontalScrollBar /template/ RepeatButton#PART_LineUpButton">
       <Setter Property="IsVisible" Value="False" />
     </Style>
-    <Style Selector="DockPanel#QueueRow.wide TextBlock.actionLabel">
-      <Setter Property="IsVisible" Value="True" />
+    <Style Selector="ScrollViewer#ProjectScroller /template/ ScrollBar#PART_HorizontalScrollBar /template/ RepeatButton#PART_LineDownButton">
+      <Setter Property="IsVisible" Value="False" />
     </Style>
     <Style Selector="Button.taskTab">
       <Setter Property="FocusAdorner" Value="{x:Null}" />
@@ -977,6 +983,26 @@
       <Setter Property="Width" Value="17" />
       <Setter Property="Height" Value="17" />
     </Style>
+    <!-- On a phone-sized panel all of the buttons stay, closer together, and leave the room to the name of the agent. -->
+    <Style Selector="StackPanel#HeaderButtons">
+      <Setter Property="Spacing" Value="2" />
+    </Style>
+    <Style Selector="Grid#Header.narrow StackPanel#HeaderButtons">
+      <Setter Property="Spacing" Value="0" />
+    </Style>
+    <Style Selector="Grid#Header.narrow StackPanel#HeaderButtons > :is(Button).icon">
+      <Setter Property="Width" Value="24" />
+      <Setter Property="CornerRadius" Value="12" />
+    </Style>
+    <Style Selector="Button#AgentButton">
+      <Setter Property="Padding" Value="10,0" />
+    </Style>
+    <Style Selector="Grid#Header.narrow Button#AgentButton">
+      <Setter Property="Padding" Value="8,0" />
+    </Style>
+    <Style Selector="Grid#Header.narrow PathIcon#AgentMark">
+      <Setter Property="IsVisible" Value="False" />
+    </Style>
     <Style Selector="ToggleButton#PinButton PathIcon">
       <Setter Property="RenderTransform" Value="rotate(45deg)" />
     </Style>
@@ -1025,15 +1051,15 @@
             </StackPanel>
             <!-- The conversation goes on when the agent changes, so there is nothing else to choose here. -->
             <Button Grid.Column="1" x:Name="AgentButton" Classes="chip" IsEnabled="{Binding CanNavigate}"
-                    HorizontalAlignment="Left" HorizontalContentAlignment="Stretch" Padding="10,0"
+                    HorizontalAlignment="Left" HorizontalContentAlignment="Stretch"
                     ToolTip.Tip="{l:Tr 'Change the agent or the model'}" AutomationProperties.Name="{l:Tr 'Agent and model'}">
-              <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
-                <PathIcon Data="{StaticResource IconSparkle}" Width="13" Height="13" Foreground="{StaticResource AccentBrush}" />
-                <TextBlock Grid.Column="1" Text="{Binding ChatHeading}" TextTrimming="CharacterEllipsis" MaxLines="1" FontWeight="SemiBold" VerticalAlignment="Center" />
-                <PathIcon Grid.Column="2" Data="{StaticResource IconChevronDown}" Width="10" Height="10" Foreground="{StaticResource MutedTextBrush}" />
+              <Grid ColumnDefinitions="Auto,*,Auto">
+                <PathIcon x:Name="AgentMark" Data="{StaticResource IconSparkle}" Width="13" Height="13" Margin="0,0,8,0" Foreground="{StaticResource AccentBrush}" />
+                <TextBlock x:Name="AgentName" Grid.Column="1" Text="{Binding ChatHeading}" TextTrimming="CharacterEllipsis" MaxLines="1" FontWeight="SemiBold" VerticalAlignment="Center" />
+                <PathIcon Grid.Column="2" Data="{StaticResource IconChevronDown}" Width="10" Height="10" Margin="6,0,0,0" Foreground="{StaticResource MutedTextBrush}" />
               </Grid>
             </Button>
-            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+            <StackPanel x:Name="HeaderButtons" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
               <!-- The ring is about the agent of the chat, and its tip about the conversation and all agents. -->
               <c:UsageRing x:Name="ChatUsageRing" Agent="{Binding ChatUsage}" All="{Binding UsageAgents}" Facts="{Binding ChatFacts}" Looking="{Binding LookAtUsageCommand}"
                             TakeOver="{Binding TakeOverCommand}" Problem="{Binding TakeOverError}" IsVisible="{Binding ShowChatUsage}" />
@@ -1041,18 +1067,17 @@
                             ToolTip.Tip="{l:Tr 'Keep expanded'}">
                 <PathIcon Data="{StaticResource IconPin}" />
               </ToggleButton>
-              <!-- What is set once and rarely changed. -->
-              <Button x:Name="MoreButton" Classes="icon" ToolTip.Tip="{l:Tr 'More window options'}" AutomationProperties.Name="{l:Tr 'More window options'}">
-                <PathIcon Data="{StaticResource IconMore}" />
-                <Button.Flyout>
-                  <MenuFlyout Placement="BottomEdgeAlignedRight">
-                    <!-- In the place of the button, which a narrow header has no room for. -->
-                    <MenuItem x:Name="PinItem" ToggleType="CheckBox" IsVisible="{Binding !#PinButton.IsVisible}" IsChecked="{Binding KeepExpanded, Mode=TwoWay}" Header="{l:Tr 'Keep expanded'}" />
-                    <MenuItem x:Name="AutoHideItem" ToggleType="CheckBox" IsChecked="{Binding AutoHide, Mode=TwoWay}" Header="{l:Tr 'Hide the overlay when idle'}" />
-                    <MenuItem x:Name="LockItem" ToggleType="CheckBox" IsChecked="{Binding IsLocked, Mode=TwoWay}" Header="{l:Tr 'Lock position'}" />
-                  </MenuFlyout>
-                </Button.Flyout>
-              </Button>
+              <ToggleButton x:Name="AutoHideButton" Classes="icon" IsChecked="{Binding AutoHide, Mode=TwoWay}"
+                            ToolTip.Tip="{l:Tr 'Hide the overlay when idle'}">
+                <PathIcon Data="{StaticResource IconEyeOff}" />
+              </ToggleButton>
+              <ToggleButton x:Name="LockButton" Classes="icon" IsChecked="{Binding IsLocked, Mode=TwoWay}"
+                            ToolTip.Tip="{l:Tr 'Lock position'}">
+                <Panel>
+                  <PathIcon Data="{StaticResource IconLock}" IsVisible="{Binding IsLocked}" />
+                  <PathIcon Data="{StaticResource IconLockOpen}" IsVisible="{Binding !IsLocked}" />
+                </Panel>
+              </ToggleButton>
               <Button x:Name="SettingsButton" Classes="icon" Command="{Binding OpenSettingsCommand}" ToolTip.Tip="{l:Tr 'Settings'}">
                 <PathIcon Data="{StaticResource IconGear}" />
               </Button>
@@ -1324,8 +1349,8 @@
               <Viewbox StretchDirection="DownOnly"><TextBlock Text="{Binding CompletedTitle}" FontFeatures="tnum" /></Viewbox>
             </Button>
           </c:TaskTabStrip>
-          <!-- The projects, and right after them the one button for the selected project. It keeps its place while they scroll. -->
-          <DockPanel x:Name="QueueRow" HorizontalAlignment="Left" HorizontalSpacing="6" IsVisible="{Binding ShowProjects}">
+          <!-- The projects, and at the right end the one button for the selected project. They scroll in what it leaves. -->
+          <DockPanel x:Name="QueueRow" HorizontalSpacing="6" IsVisible="{Binding ShowProjects}">
             <Button x:Name="QueueAction" DockPanel.Dock="Right" Classes="icon" VerticalAlignment="Top" IsVisible="{Binding ShowQueueAction}" Command="{Binding ToggleQueueCommand}"
                     ToolTip.Tip="{Binding QueueActionTip}" AutomationProperties.Name="{Binding QueueActionTip}">
               <StackPanel Orientation="Horizontal" Spacing="5">
@@ -1333,16 +1358,17 @@
                   <PathIcon IsVisible="{Binding !QueueHeld}" Width="12" Height="12" Data="M2 2h4v12H2z M10 2h4v12h-4z" />
                   <PathIcon IsVisible="{Binding QueueHeld}" Width="12" Height="12" Data="M3 1L15 8 3 15Z" />
                 </Panel>
-                <TextBlock Classes="actionLabel" Text="{Binding QueueAction}" FontSize="12" MaxWidth="170" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                <TextBlock Text="{Binding QueueAction}" FontSize="12" VerticalAlignment="Center" />
               </StackPanel>
             </Button>
-            <ScrollViewer x:Name="ProjectScroller" HorizontalScrollBarVisibility="Auto"
+            <!-- The bar has a place of its own below the tabs, where it does not take their clicks. -->
+            <ScrollViewer x:Name="ProjectScroller" HorizontalScrollBarVisibility="Auto" AllowAutoHide="False"
                           VerticalScrollBarVisibility="Disabled" PointerWheelChanged="ScrollProjects" KeyDown="ProjectKeyDown">
               <ItemsControl x:Name="ProjectTabs" ItemsSource="{Binding QueueProjects}">
                 <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="4" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
                 <ItemsControl.ItemTemplate>
                   <DataTemplate x:DataType="vm:QueueProject">
-                    <Button Classes="taskTab project" Classes.selected="{Binding Selected}" MaxWidth="170" ToolTip.Tip="{Binding Key}"
+                    <Button Classes="taskTab project" Classes.selected="{Binding Selected}" MaxWidth="170" Click="OnProjectClick" ToolTip.Tip="{Binding Key}"
                             AutomationProperties.Name="{Binding Label}" Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).SelectProjectCommand}" CommandParameter="{Binding Key}">
                       <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" />
                     </Button>
