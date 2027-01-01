@@ -408,7 +408,16 @@ public class PhoneTests : IDisposable
         public List<(PhoneOrigin Origin, string Text)> Sent = [];
         public string? Problem;
         public JsonObject TurnNow = new() { ["state"] = "idle" };
-        public PhoneView Look() => new([.. Messages], false, [], new() { ["agents"] = new JsonArray() }, (JsonObject)TurnNow.DeepClone(), []);
+        public List<string> Board = [];
+        public JsonArray Projects = [];
+        public List<string> Asked = [];
+        public Func<string?>? Answer;
+        public PhoneView Look() => new([.. Messages], false, [.. Board.Select(t => (t, new JsonObject { ["id"] = t, ["title"] = t, ["stage"] = "queued" }))],
+            new() { ["agents"] = new JsonArray() }, (JsonObject)TurnNow.DeepClone(), []) { Projects = (JsonArray)Projects.DeepClone() };
+        private string? Ask(string what) { Asked.Add(what); return Answer?.Invoke(); }
+        public string? PauseQueue(string project, bool paused) => Ask($"pause {project} {paused}");
+        public string? MoveTask(string project, string id, string neighbor, bool after) => Ask($"move {project} {id} {neighbor} {after}");
+        public string? SelectDraft(string id, string field, string value) => Ask($"select {id} {field} {value}");
         public (IReadOnlyList<PhoneMessage>, bool)? History(string beforeId, int limit) => null;
         public JsonObject? TaskDetail(string id) => null;
         public string? Send(PhoneOrigin origin, string text)
@@ -533,6 +542,94 @@ public class PhoneTests : IDisposable
         session.Detach(null);
         current.Say("options.set", "old", new() { ["audioChoices"] = new JsonObject { ["seen"] = 3 } });
         Assert.Equal(2, (int)desk.AudioChoices!["seen"]!);
+    }
+
+    private static JsonArray Queue(bool paused) => [new JsonObject { ["key"] = "k", ["name"] = "Empty", ["paused"] = paused, ["canPause"] = true }];
+
+    [Fact]
+    public void QueuesAndDraftsAreOnlyForAPhoneThatCanShowThem()
+    {
+        var desk = new Desk { Board = ["a", "b"], Projects = Queue(true) };
+        using var session = new PhoneSession(Phone.Id, "PC", desk, action => action(), () => _now);
+        var peer = new Peer();
+        session.Attach(peer);
+        // Nobody has said hello yet, and then somebody else does.
+        peer.Say("queue.pause", "early", new() { ["projectKey"] = "k", ["paused"] = false });
+        Assert.Equal("bad_message", (string?)peer.Last("error")["data"]!["code"]);
+        peer = Connect(session, device: "not-paired");
+        peer.Say("queue.pause", "foreign", new() { ["projectKey"] = "k", ["paused"] = false });
+        Assert.Empty(desk.Asked);
+        // An older app.
+        peer = Connect(session);
+        Assert.DoesNotContain("queuePause", peer.Last("welcome").ToJsonString());
+        foreach (var type in new[] { "queue.pause", "queue.move", "draft.select" })
+        {
+            peer.Say(type, "old-" + type, new() { ["projectKey"] = "k", ["paused"] = false });
+            Assert.Equal("unavailable", (string?)peer.Last("error")["data"]!["code"]);
+        }
+        (desk.Board, desk.Projects) = (["b", "a"], Queue(false));
+        session.Tick();
+        Assert.DoesNotContain("board.changed", peer.Types);
+        Assert.Empty(desk.Asked);
+    }
+
+    [Fact]
+    public void AQueueChangeIsToldBeforeItsAnswerAndAgainAfterABreak()
+    {
+        var desk = new Desk { Board = ["a", "b"], Projects = Queue(true) };
+        using var session = new PhoneSession(Phone.Id, "PC", desk, action => action(), () => _now);
+        Peer Hello(string? stream = null, long? last = null)
+        {
+            var peer = new Peer();
+            session.Attach(peer);
+            peer.Say("hello", "h", new() { ["deviceId"] = Phone.Id, ["board"] = true, ["stream"] = stream, ["lastSeq"] = last });
+            return peer;
+        }
+        var peer = Hello();
+        var capabilities = peer.Last("welcome")["data"]!["capabilities"]!.AsArray().Select(c => (string)c!).ToList();
+        Assert.Empty(new[] { "queuePause", "queueMove", "draftAssignment" }.Except(capabilities));
+        // A paused project without a single task is there as well.
+        Assert.True((bool)peer.Last("snapshot")["data"]!["projects"]![0]!["paused"]!);
+
+        desk.Answer = () => { desk.Projects = Queue(false); return null; };
+        peer.Say("queue.pause", "p", new() { ["projectKey"] = "k", ["paused"] = false });
+        Assert.Equal(["board.changed", "ack"], peer.Types.TakeLast(2));
+        Assert.False((bool)peer.Last("board.changed")["data"]!["projects"]![0]!["paused"]!);
+        desk.Answer = () => { desk.Board = ["b", "a"]; return null; };
+        peer.Say("queue.move", "m", new() { ["projectKey"] = "k", ["taskId"] = "b", ["relative"] = "a", ["after"] = false });
+        Assert.Equal(["board.changed", "ack"], peer.Types.TakeLast(2));
+        Assert.Equal(["b", "a"], peer.Last("board.changed")["data"]!["order"]!.AsArray().Select(i => (string)i!));
+        // What made it impossible comes before the refusal.
+        desk.Answer = () => { desk.Board = ["b"]; return "conflict"; };
+        peer.Say("queue.move", "late", new() { ["projectKey"] = "k", ["taskId"] = "b", ["relative"] = "a", ["after"] = true });
+        Assert.Equal(["task.removed", "error"], peer.Types.TakeLast(2));
+        desk.Answer = null;
+        peer.Say("draft.select", "d", new() { ["taskId"] = "b", ["field"] = "effort", ["value"] = "" });
+        Assert.Equal(["pause k False", "move k b a False", "move k b a True", "select b effort "], desk.Asked);
+        // The same message again is answered and not carried out again.
+        peer.Say("queue.move", "m", new() { ["projectKey"] = "k", ["taskId"] = "b", ["relative"] = "a", ["after"] = false });
+        Assert.Equal(("ack", "m", 4), (peer.Types.Last(), (string)peer.Got[^1]["replyTo"]!, desk.Asked.Count));
+
+        foreach (var (type, data) in new (string, JsonObject)[]
+        {
+            ("queue.pause", new() { ["projectKey"] = "k" }), ("queue.pause", new() { ["projectKey"] = "k", ["paused"] = "yes" }),
+            ("queue.move", new() { ["projectKey"] = "k", ["taskId"] = "b", ["relative"] = "a" }), ("queue.move", new() { ["taskId"] = "b", ["relative"] = "a", ["after"] = true }),
+            ("draft.select", new() { ["taskId"] = "b", ["field"] = "project", ["value"] = "x" }), ("draft.select", new() { ["taskId"] = "b", ["field"] = "effort" })
+        })
+        {
+            peer.Say(type, Guid.NewGuid().ToString("N"), data);
+            Assert.Equal("bad_message", (string?)peer.Last("error")["data"]!["code"]);
+        }
+        Assert.Equal(4, desk.Asked.Count);
+
+        // Only what has changed meanwhile, and the whole board when the phone knows too little.
+        var (stream, seen) = ((string)peer.Got[0]["data"]!["stream"]!, (long)peer.Got.Last(g => g["seq"] != null)["seq"]!);
+        session.Detach(null);
+        (desk.Board, desk.Projects) = (["c", "b"], Queue(true));
+        peer = Hello(stream, seen);
+        Assert.Equal(["welcome", "task.changed", "board.changed"], peer.Types);
+        Assert.Equal(["c", "b"], peer.Last("board.changed")["data"]!["order"]!.AsArray().Select(i => (string)i!));
+        Assert.Equal(["welcome", "snapshot"], Hello("old", 1).Types);
     }
 
     [Fact]

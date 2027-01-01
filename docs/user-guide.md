@@ -568,6 +568,10 @@ The next way is tried only when one is unreachable or does not answer. A refusal
   along with it. If the iPhone is away or cannot play, the replies stay silent until you choose another device.
 - **What stays apart.** A phone uses the same conversation, but not your draft, microphone or speakers. Speech from the phone is transcribed or sent as you chose in
   **Settings → Recording**. Whether replies are read on the phone is set there, with the voice of this PC or a Windows voice, and this PC stays quiet for them.
+- **Tasks on the phone.** The phone shows the same tabs, order and project queues as this PC. It can pause or resume the queue of one project,
+  move waiting tasks within their project, and choose the agent, account, model and effort of a draft. This PC checks each change again and
+  refuses it when the task has moved on. Nothing is sent to an agent until you send the draft or its countdown ends.
+- **Sound devices on the phone.** The device menu of the phone chooses where you record and where replies are read, like the audio menu here. It asks before it ends a recording.
 - A paired phone can have the agents work on this PC, with the same rights as you have in Skyreach. Pair only your own.
 - Free mic and automatic screenshots are not available from the phone.
 

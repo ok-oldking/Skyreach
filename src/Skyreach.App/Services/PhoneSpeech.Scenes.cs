@@ -66,6 +66,10 @@ internal sealed partial class PhoneSpeech
         ["input"] = _vm.PcInput, ["output"] = _vm.PcOutput,
         ["inputs"] = new JsonArray(_vm.Inputs.Select(n => (JsonNode?)JsonValue.Create(n)).ToArray()),
         ["outputs"] = new JsonObject(_vm.Outputs.Select(p => KeyValuePair.Create(p.Key, (JsonNode?)JsonValue.Create(p.Value)))),
+        // The two halves of the device menu. Only the phone that records can read aloud.
+        ["recordOn"] = Side(_vm.RecordingPhone), ["readOn"] = _vm.ReadingOnPhone ? Side(_vm.RecordingPhone) : "pc",
+        ["inputMissing"] = _vm.RecordingPhone == null && _vm.RecordingDevice.Disconnected,
+        ["missingOutput"] = _vm.PcSpeaker is { Disconnected: true } gone ? gone.Name : null,
         ["requested"] = _requestedOutput, ["read"] = _vm.Narrating,
         ["free"] = _vm.ListeningState,
         ["capture"] = _desktopTurn != null && _turn == _desktopTurn && Recording,
@@ -73,6 +77,21 @@ internal sealed partial class PhoneSpeech
         ["hasDraft"] = _pendingDraft != null,
         ["draftText"] = _pendingDraft?.Text,
     };
+
+    private string Side(PhoneSpeech? phone) => phone == null ? "pc" : phone == this ? "phone" : "other";
+
+    /// <summary>One device of the menu, with the rules of the menu on this PC: the other half and the read-aloud switch stay as they are where that is possible.</summary>
+    private string? Pick(JsonObject data)
+    {
+        if (data.Text("side") is not ("phone" or "pc") || data.Text("part") is not ("input" or "output") || data["id"] != null && data.Text("id") == null) return "bad_message";
+        var phone = data.Text("side") == "phone" ? this : null;
+        var (id, confirmed) = (data.Text("id"), data.Flag("confirmed") == true);
+        // The menu here offers this again after asking, and so does the phone. Another speaker of this PC ends no recording.
+        var cancels = phone != null || data.Text("part") == "input" || _vm.ReadingOnPhone;
+        if (!confirmed && cancels && (_vm.RecordingNow || _host.MicPanel.Busy)) return "busy";
+        var done = data.Text("part") == "input" ? _vm.PickInput(phone, phone == null ? id ?? "" : "", confirmed) : _vm.PickReading(phone, phone == null ? id ?? "" : id, confirmed);
+        return done ? null : _vm.SwitchingAudio || _vm.RecordingNow || _host.MicPanel.Busy ? "busy" : "unavailable";
+    }
 
     public string? SceneAction(JsonObject data)
     {
@@ -94,6 +113,7 @@ internal sealed partial class PhoneSpeech
             return null;
         }
         if (AudioOwner == "other") return "conflict";
+        if (data["pick"] is JsonObject pick) return Pick(pick);
         if (data.Flag("share") == true)
         {
             if (!SupportsVirtualMic || _vm.SwitchingAudio || _host.MicPanel.Active) return "unavailable";

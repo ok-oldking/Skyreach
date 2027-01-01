@@ -327,7 +327,7 @@ public sealed partial class OverlayViewModel
     internal PhoneDesk CreateDesk() => Desk ??= new PhoneDesk(this, _host);
 
     /// <summary>Translates between the overlay and the phone protocol.</summary>
-    internal sealed class PhoneDesk : IPhoneDesk
+    internal sealed partial class PhoneDesk : IPhoneDesk
     {
         private const int Shown = 30, MostCharacters = 200_000;
         private static readonly TimeSpan UsageLasts = TimeSpan.FromMinutes(10);
@@ -448,7 +448,7 @@ public sealed partial class OverlayViewModel
             var start = Math.Max(0, _vm.History.Count - Shown);
             var all = Messages(start, int.MaxValue);
             var messages = Fitting(all);
-            return new(messages, start > 0 || messages.Count < all.Count, Tasks(), Agents(), Turn(), Notice());
+            return new(messages, start > 0 || messages.Count < all.Count, Tasks(), Agents(), Turn(), Notice()) { Projects = Projects() };
         }
 
         public (IReadOnlyList<PhoneMessage> Messages, bool HasMore)? History(string beforeId, int limit)
@@ -470,7 +470,7 @@ public sealed partial class OverlayViewModel
             return _tasks = _host.Agents.Snapshot().Where(t => items.ContainsKey(t.Id)).Take(200).Select(t => (t.Id, TaskOf(t, items[t.Id]))).ToList();
         }
 
-        private static JsonObject TaskOf(AgentTaskView task, TaskItem item)
+        private JsonObject TaskOf(AgentTaskView task, TaskItem item)
         {
             var actions = new JsonArray();
             if (item.CanSend) actions.Add("send");
@@ -486,6 +486,7 @@ public sealed partial class OverlayViewModel
             };
             if (task.Ended is { } ended) json["endedAt"] = PhoneTime.Text(ended);
             if (task.DispatchAt is { } at) json["dispatchAt"] = PhoneTime.Text(at);
+            AddBoard(json, task, item);
             return json;
         }
 
@@ -567,7 +568,7 @@ public sealed partial class OverlayViewModel
             var chosen = _host.ChatModel;
             var selection = new JsonObject { ["agentId"] = IdOf(_host.Provider), ["modelId"] = chosen.Model };
             if (chosen.Effort.Length > 0) selection["effort"] = chosen.Effort;
-            return new() { ["agents"] = agents, ["selection"] = selection };
+            return new() { ["agents"] = agents, ["selection"] = selection, ["assistantName"] = ProductName.Current };
         }
 
         private static string IdOf(ChatProvider provider) => provider.Id;

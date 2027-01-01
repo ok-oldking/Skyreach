@@ -987,6 +987,7 @@ public partial class CompanionOverlayTests
         public int Starts;
         public Action<ModelUse>? ReportModel;
         public TaskCompletionSource<RelayResult>? Active;
+        public AgentStep? Step;
         public string Project => project;
         public Task<List<OtherChat>> ChatsAsync(CancellationToken token) => Task.FromResult<List<OtherChat>>([new(App, "c1", "Chat", project, DateTime.UtcNow)]);
         public Task<IReadOnlyList<ChatMessage>> HistoryAsync(OtherChat chat, CancellationToken token)
@@ -1003,11 +1004,12 @@ public partial class CompanionOverlayTests
 
         private sealed class Relay(UiFakeOther owner) : IOtherRelay
         {
-            public bool OwnsRunningTask => false;
+            public bool OwnsRunningTask => owner.Step != null;
             public bool RunsElsewhere => false;
             public bool CanSteer => false;
             public string Written => "";
             public TokenUse? Tokens => null;
+            public AgentStep? Step => owner.Step;
             public ModelRun? Run { get; set; }
             public event Action<ModelUse>? Used;
             public event Action<string>? Note { add { } remove { } }

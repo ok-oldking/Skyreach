@@ -28,6 +28,8 @@ internal sealed class PhoneSession : IDisposable
     private IPhonePeer? _peer;
     private PhoneFrames _frames = new();
     private bool _greeted;
+    // The phone can show queues and drafts, and reads "board.changed". An older one gets the tasks alone, as before.
+    private bool _board;
     private int _badFrames;
     private DateTime _heard;
     private double _tokens = Burst;
@@ -151,12 +153,21 @@ internal sealed class PhoneSession : IDisposable
         foreach (var (id, _) in before.Tasks.Where(t => view.Tasks.All(n => n.Id != t.Id))) Event("task.removed", new() { ["taskId"] = id });
         foreach (var (id, task) in view.Tasks)
             if (!JsonNode.DeepEquals(before.Tasks.FirstOrDefault(t => t.Id == id).Task, task)) Event("task.changed", new() { ["task"] = task.DeepClone() });
+        // A phone adds a new task at the end. Tell the order whenever that is not where it belongs.
+        if (_board && (!JsonNode.DeepEquals(before.Projects, view.Projects) || !KeepsOrder(before, view)))
+            Event("board.changed", new() { ["projects"] = view.Projects.DeepClone(), ["order"] = new JsonArray(view.Tasks.Select(t => (JsonNode)JsonValue.Create(t.Id)).ToArray()) });
         if (!JsonNode.DeepEquals(before.Agents, view.Agents)) Event("agents.changed", view.Agents);
         if (!JsonNode.DeepEquals(before.Notice, view.Notice)) Event("notice.changed", view.Notice);
         if (_options != Options.ToJsonString()) Event("options.changed", Options);
         if (_voice != _speech.Voice.ToJsonString()) Event("voice.changed", _speech.Voice);
         if (_spoken != _speech.Speech.ToJsonString()) Event("speech.changed", _speech.Speech);
         Remember();
+    }
+
+    private static bool KeepsOrder(PhoneView before, PhoneView view)
+    {
+        var (old, now) = (before.Tasks.Select(t => t.Id).ToList(), view.Tasks.Select(t => t.Id).ToList());
+        return old.Intersect(now).Concat(now.Except(old)).SequenceEqual(now);
     }
 
     private void Remember() => (_options, _voice, _spoken) = (Options.ToJsonString(), _speech.Voice.ToJsonString(), _speech.Speech.ToJsonString());
@@ -197,7 +208,7 @@ internal sealed class PhoneSession : IDisposable
         var json = new JsonObject
         {
             ["messages"] = new JsonArray(view.Messages.Select(m => (JsonNode)m.ToJson()).ToArray()), ["hasMore"] = view.HasMore,
-            ["tasks"] = new JsonArray(view.Tasks.Select(t => t.Task.DeepClone()).ToArray()),
+            ["tasks"] = new JsonArray(view.Tasks.Select(t => t.Task.DeepClone()).ToArray()), ["projects"] = view.Projects.DeepClone(),
             ["options"] = Options, ["turn"] = view.Turn.DeepClone(), ["voice"] = _speech.Voice, ["speech"] = _speech.Speech
         };
         foreach (var part in new[] { view.Agents, view.Notice })
@@ -282,6 +293,8 @@ internal sealed class PhoneSession : IDisposable
             Log.Error($"Phone access: {type.Length switch { > 20 => "a message", _ => type }} could not be carried out", error);
             answer = Error("internal");
         }
+        // The answer to a change of the board comes after the change, or after what made it impossible.
+        if (type is "queue.pause" or "queue.move" or "draft.select") Update();
         _done[id] = (_now(), answer.Type, (JsonObject?)answer.Data?.DeepClone());
         Send(answer.Type, answer.Data, id);
         Update();
@@ -316,6 +329,7 @@ internal sealed class PhoneSession : IDisposable
         if (data.Text("deviceId") != Device) { Send("error", new() { ["code"] = "unauthorized" }, id); Detach(null); return; }
         var last = data.Number("lastSeq");
         var knows = data.Text("stream") == _stream && last is { } seq && seq <= _seq && (seq == _seq || _events.Count > 0 && _events.Peek().Seq <= seq + 1);
+        _board = data.Flag("board") == true;
         _speech.SupportsRelease = data.Text("app") == "skyreach-client/2";
         var virtualMic = data.Text("app") == "skyreach-client/2" &&
             data.Text("platform") == "iOS" && data.Flag("virtualMic2") == true;
@@ -326,7 +340,8 @@ internal sealed class PhoneSession : IDisposable
         // What has happened since becomes events, so the phone only gets what it missed.
         Compare();
         var capabilities = new JsonArray("wifiHandoff");
-        if (_speech.Scenes != null) capabilities.Add("scenes");
+        if (_board) foreach (var name in new[] { "queuePause", "queueMove", "draftAssignment" }) capabilities.Add(name);
+        if (_speech.Scenes != null) { capabilities.Add("scenes"); capabilities.Add("audioPick"); }
         if (_speech.AudioChoices != null) capabilities.Add("audioChoices");
         if (virtualMic) capabilities.Add("virtualMic2");
         if (_speech.AudioEpoch.Length > 0 && data.Text("app") == "skyreach-client/2") capabilities.Add("audioRoute");
@@ -369,6 +384,15 @@ internal sealed class PhoneSession : IDisposable
             case "task.action":
                 return (data.Text("taskId"), data.Text("action")) is ({ } task, "send" or "run" or "skip" or "retry" or "stop" or "dismiss")
                     ? Result(_desk.TaskAction(task, data.Text("action")!)) : Error("bad_message");
+            case "queue.pause" or "queue.move" or "draft.select" when !_board: return Error("unavailable");
+            case "queue.pause":
+                return (data.Text("projectKey"), data.Flag("paused")) is ({ } queue, { } paused) ? Result(_desk.PauseQueue(queue, paused)) : Error("bad_message");
+            case "queue.move":
+                return (data.Text("projectKey"), data.Text("taskId"), data.Text("relative"), data.Flag("after")) is ({ } line, { } moved, { } neighbor, { } after)
+                    ? Result(_desk.MoveTask(line, moved, neighbor, after)) : Error("bad_message");
+            case "draft.select":
+                return (data.Text("taskId"), data.Text("field"), data.Text("value")) is ({ } draft, "hold" or "agentId" or "accountId" or "modelId" or "effort", { } value)
+                    ? Result(_desk.SelectDraft(draft, data.Text("field")!, value)) : Error("bad_message");
             case "tasks.clear":
                 if (data["taskIds"] is not JsonArray { Count: <= 500 } ids) return Error("bad_message");
                 _desk.ClearTasks(ids.Select(i => i is JsonValue value && value.TryGetValue<string>(out var one) ? one : "").ToList());

@@ -37,6 +37,13 @@ test to another agent, which then really answers. The checks with real agents tu
 
 Release builds and GitHub Actions run `Skyreach.Tests` only. `Skyreach.App.Tests` runs on a developer's computer and during requested integrated regressions.
 
+`TheAppForPhonesWorksWithThisDesk` connects the real session of Skyreach Client to the real phone session, desk and tasks of this PC. Only the agents
+are fake. It needs a checkout of the client and Flutter in the `PATH`. The two talk over loopback, so WebRTC, pairing and real devices are not covered.
+
+```powershell
+dotnet test tests/Skyreach.App.Tests --filter FullyQualifiedName~TheAppForPhonesWorksWithThisDesk --environment SKYREACH_CLIENT=<path of skyreach-client>
+```
+
 ### Administrator rights of agents
 
 `CliProcess` gives agents a copy of Skyreach's token without administrator rights. Windows still counts that copy as a full token

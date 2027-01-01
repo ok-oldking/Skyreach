@@ -19,7 +19,11 @@ internal sealed record PhoneMessage(string Id, string Text, string Status, JsonO
 /// <param name="Tasks">By their ID, in the order of the list.</param>
 /// <param name="Agents">With "agents" and "selection".</param>
 /// <param name="Notice">With "notice", or empty.</param>
-internal sealed record PhoneView(IReadOnlyList<PhoneMessage> Messages, bool HasMore, IReadOnlyList<(string Id, JsonObject Task)> Tasks, JsonObject Agents, JsonObject Turn, JsonObject Notice);
+internal sealed record PhoneView(IReadOnlyList<PhoneMessage> Messages, bool HasMore, IReadOnlyList<(string Id, JsonObject Task)> Tasks, JsonObject Agents, JsonObject Turn, JsonObject Notice)
+{
+    /// <summary>The projects with a queue, also a paused one without any task. Their keys mean nothing outside this connection.</summary>
+    public JsonArray Projects { get; init; } = [];
+}
 
 /// <summary>A message from a phone. It goes with the message through the app, so that the phone recognizes it, and a failure is told there and not in the draft on this PC.</summary>
 /// <param name="ClientId">What the phone calls the message, or null for speech.</param>
@@ -41,6 +45,12 @@ internal interface IPhoneDesk
     string? DismissNotice(string noticeId);
     string? TaskAction(string id, string action);
     void ClearTasks(IReadOnlyList<string> ids);
+    /// <param name="project">The key that the phone was given, and never a folder.</param>
+    string? PauseQueue(string project, bool paused);
+    /// <summary>Puts a waiting task behind or before its neighbor. Any other task as the neighbor means that the phone shows an old order.</summary>
+    string? MoveTask(string project, string id, string neighbor, bool after);
+    /// <param name="field">"hold", "agentId", "accountId", "modelId" or "effort".</param>
+    string? SelectDraft(string id, string field, string value);
     string? Select(string agent, string model, string? effort);
     /// <summary>A part of what the phone uses for itself: speech in both directions. One for each phone.</summary>
     IPhoneSpeech CreateSpeech(string device);

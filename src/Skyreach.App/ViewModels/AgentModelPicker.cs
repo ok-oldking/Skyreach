@@ -99,6 +99,11 @@ public sealed partial class AgentModelPicker(string app, string name, AgentTasks
         ? option.Available ? T("{0}: {1}", TierName(tier), option.Label) : T("{0}: not available", TierName(tier))
         : option.Id.Length == 0 && option.Label.Length == 0 ? T("Default") : option.Available ? option.Label : T("{0} (not available)", option.Label);
 
+    /// <summary>What can really be chosen now with the levels of each, for a phone. Without the entries that only tell that something is missing.</summary>
+    internal IReadOnlyList<(string Id, string Name, IReadOnlyList<string> Efforts)> Offered => _list is not { } list ? [] :
+        Models.Where(m => m.Value.Length == 0 ? list.DefaultAvailable : list.Find(m.Value) != null)
+            .Select(m => (m.Value, m.Label, (IReadOnlyList<string>)[.. list.Find(m.Value)?.NeedsEffort == true ? Array.Empty<string>() : [""], .. list.Efforts(m.Value) ?? []])).ToList();
+
     private string Label(string tier) => _list == null ? TierName(tier)
         : _list.Tiers.TryGetValue(tier, out var model) ? T("{0}: {1}", TierName(tier), model.Name) : T("{0}: not available", TierName(tier));
 
