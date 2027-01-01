@@ -329,6 +329,8 @@ public sealed class AppHost : IAsyncDisposable
         if (Chat is IToolChat tools)
         {
             tools.Desktop = Settings.PcControl ? Platform.Control : null;
+            if (!Settings.PcControl && tools.App is AppControl { Connections: { } mcp } control)
+                control.ShowMcp(mcp.Scope, reset: true);
             tools.Agents = Settings.AgentTasks ? Agents : null;
             Agents.Allow(Settings.AgentTasks);
         }

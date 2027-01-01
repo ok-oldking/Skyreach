@@ -180,7 +180,11 @@ public sealed class CodexMcpHost : IAsyncDisposable
     }
 
     /// <summary>The tools that wait behind more_tools now.</summary>
-    internal IReadOnlyList<OnDemandTools.Group> Groups() => StartAdmin == null ? OtherGroups() : [.. OtherGroups(), AdminMcp.Group];
+    private bool MainMcp => App is IMainMcp && !RequiresDesktop && Desktop is not TaskAccess
+        && RequestAccess == null && StartAdmin == null && Scratch == null && Lookup == null;
+
+    internal IReadOnlyList<OnDemandTools.Group> Groups() => StartAdmin != null ? [.. OtherGroups(), AdminMcp.Group]
+        : MainMcp ? [.. OtherGroups(), McpConnections.Group] : OtherGroups();
 
     private IReadOnlyList<OnDemandTools.Group> OtherGroups() => Desktop switch
     {
@@ -230,7 +234,7 @@ public sealed class CodexMcpHost : IAsyncDisposable
                 url = Url, required = projectTask, bearer_token_env_var = TokenVariable,
                 enabled_tools = names,
                 tools = names.ToDictionary(name => name, _ => new { approval_mode = "approve" }),
-                tool_timeout_sec = Lookup != null || RequestAccess != null || StartAdmin != null ? 120 : Desktop != null ? DesktopTools.TimeoutSeconds : Agents != null || History != null ? AgentTools.TimeoutSeconds : 10
+                tool_timeout_sec = MainMcp || Lookup != null || RequestAccess != null || StartAdmin != null ? 120 : Desktop != null ? DesktopTools.TimeoutSeconds : Agents != null || History != null ? AgentTools.TimeoutSeconds : 10
             }
         };
         return config;
@@ -300,6 +304,7 @@ public sealed class CodexMcpHost : IAsyncDisposable
             if (id.ValueKind == JsonValueKind.Undefined) { response.StatusCode = 202; return; }
             var args = json.Prop("params");
             var called = json.Str("method") == "tools/call" ? OnDemandTools.Unwrap(args.Str("name"), args.Prop("arguments")).Tool : "";
+            if (MainMcp && McpConnections.Group.Tools.ContainsKey(called)) limit.CancelAfter(TimeSpan.FromSeconds(110));
             if (Lookup != null && called == ProjectLookup.Tool || called == TaskAccess.Request && RequestAccess != null || called == AdminMcp.Tool && StartAdmin != null) limit.CancelAfter(TimeSpan.FromSeconds(110));
             if (Desktop != null && (DesktopTools.All.ContainsKey(called) || called is TaskAccess.Click or TaskAccess.InspectTab))
                 limit.CancelAfter(DesktopLimit + TimeSpan.FromSeconds(5));
@@ -361,6 +366,12 @@ public sealed class CodexMcpHost : IAsyncDisposable
             answer = await lookup.AskAsync(args.Str("question"), turn.Token);
         }
         else if (held != null) answer = held;
+        else if (bound && !IsReport && MainMcp && parameters.Str("name") == OnDemandTools.Use
+            && McpConnections.Group.Tools.ContainsKey(name) && App is IMainMcp { Connections: { } connections })
+        {
+            using var turn = CancellationTokenSource.CreateLinkedTokenSource(token, binding.Token);
+            answer = await connections.InvokeAsync(name, args, Desktop != null, turn.Token);
+        }
         else if (bound && parameters.Str("name") == OnDemandTools.Use && name == TaskAccess.Request && RequestAccess is { } request)
         {
             using var turn = CancellationTokenSource.CreateLinkedTokenSource(token, _turn.Token);

@@ -17,8 +17,19 @@ namespace Skyreach.App.Services;
 /// Skyreach's own chat reads and controls Skyreach through this. See <see cref="AppTools"/>. Everything here runs on the UI thread. Nothing opens a
 /// dialog: what needs a yes says so in its answer, and the chat asks.
 /// </summary>
-internal sealed class AppControl : IAppTools
+internal sealed class AppControl : IAppTools, IMainMcp
 {
+    private volatile McpConnections? _connections;
+    public McpConnections? Connections => _connections;
+
+    internal void ShowMcp(string? line, bool reset = false)
+    {
+        if (!reset && line == _connections?.Scope) return;
+        var next = string.IsNullOrEmpty(line) ? null : new McpConnections(Path.Combine(AppPaths.ConfigDirectory, "mcp"),
+            line, McpApproval.AskAsync, _host.Platform.OwnsMcpListener);
+        Interlocked.Exchange(ref _connections, next)?.Dispose();
+    }
+
     private const int RememberedResults = 6;
     /// <summary>Below the limit of the tool server, so that a slow answer still says that something has started.</summary>
     internal TimeSpan Patience = TimeSpan.FromSeconds(5);
@@ -53,6 +64,7 @@ internal sealed class AppControl : IAppTools
     public AppControl(AppHost host, OverlayViewModel vm)
     {
         _host = host;
+        host.Closing += () => ShowMcp(null);
         _vm = vm;
         Catalog = new(host, vm, () => _codexVoices, voice => _ = LoadCodexVoicesAsync(voice));
     }

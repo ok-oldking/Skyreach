@@ -11,8 +11,9 @@ namespace Skyreach.Tests;
 /// <summary>What every message of Skyreach's own chat costs before anyone says a word: the tools and the instructions.</summary>
 public class ChatBaselineTests(ITestOutputHelper output)
 {
-    private sealed class Everything : IDesktopControl, IAgentTools, ISnapshotTools, IAppTools, IHistoryTools
+    private sealed class Everything : IDesktopControl, IAgentTools, ISnapshotTools, IAppTools, IHistoryTools, IMainMcp
     {
+        public McpConnections? Connections => null;
         private static Task<ToolResult> No => Task.FromResult(new ToolResult("no", true));
         Task<ToolResult> IDesktopControl.CallAsync(string tool, JsonElement args, Action<string> acting, CancellationToken token) => No;
         Task<ToolResult> IAgentTools.CallAsync(string tool, JsonElement args, bool maySend, CancellationToken token) => No;
