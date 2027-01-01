@@ -84,6 +84,31 @@ public sealed partial class OverlayViewModel
         OnPropertyChanged(nameof(FreeMicNotice));
     }
 
+    // Why the last press of the talk key was not heard, and whether opening the app on the phone settles it.
+    private (string Text, bool OpenApp)? _pressNotice;
+
+    /// <summary>The phone recorded nothing for the talk key. This stays until the next press, or until the user has done what it says.</summary>
+    internal void ShowPressProblem(PhoneSpeech phone, string problem)
+    {
+        ShowError(problem switch
+        {
+            PhoneSpeech.Denied => T("Allow microphone access in iPhone Settings."),
+            PhoneSpeech.Closed => T("The {0} cannot open its microphone in the background. Open Skyreach Client on the phone, then hold to talk again.", phone.Kind),
+            PhoneSpeech.Failed => T("The {0} could not open its microphone. Check Skyreach Client on the phone, then hold to talk again.", phone.Kind),
+            _ => T("No sound arrived from the {0}. Open Skyreach Client on the phone, then hold to talk again.", phone.Kind)
+        }, 8_000, explain: false);
+        _pressNotice = (Status, problem is PhoneSpeech.Closed or PhoneSpeech.NoAudio);
+    }
+
+    /// <param name="opened">The app on the phone is in front now. Otherwise the next press begins.</param>
+    internal void EndPressProblem(bool opened = false)
+    {
+        if (_pressNotice is not { } notice || opened && !notice.OpenApp) return;
+        _pressNotice = null;
+        // Take back only this message.
+        if (StatusIsError && Status == notice.Text) SetStatus("");
+    }
+
     /// <summary>What the chat is told: whether what the user says arrives.</summary>
     internal bool HearsUser => AudioOwner is { } phone ? phone.Hears : SpeakFreely && (OverlayShown || MinimizedToTaskbar) && !WaitingForInput;
 

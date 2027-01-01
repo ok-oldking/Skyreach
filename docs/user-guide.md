@@ -343,6 +343,9 @@ again when you are back. The overlay does not hide by itself while free mic list
 With an iPhone as the microphone, free mic can be on while the iPhone has closed its microphone, which iOS does not open again in the
 background. After a few seconds without sound a message and the tooltip of the button say so. Open Skyreach Client on the iPhone, and free
 mic continues by itself. Skyreach does not use the microphone of this PC instead.
+With the talk key, Skyreach shows a recording only once sound from the phone's open microphone arrives for this press. If the iPhone cannot
+open its microphone in the background, a message says so at once. Open Skyreach Client on the iPhone, then hold the key again. The message also
+comes when nothing arrives within five seconds, and nothing is sent.
 
 If the microphone is disconnected while free mic is on, free mic waits for that same microphone and continues by itself
 within seconds after it is back. The tooltip of the button and a message above the message box name the microphone. Skyreach does not switch to another one meanwhile.

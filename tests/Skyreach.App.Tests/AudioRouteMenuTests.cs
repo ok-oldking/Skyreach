@@ -96,7 +96,7 @@ public partial class CompanionOverlayTests
                 await Until(() => speakers.Heard.Length > 0);
                 Assert.Equal(0, peer.Packets);
                 vm.BeginTalk();
-                peer.Feed(new float[320]);
+                peer.Feed([0.01f]);
                 await Until(() => phone.State == "listening");
                 await HearsNothing(speakers);
                 vm.EndTalk("cancel");
@@ -137,7 +137,7 @@ public partial class CompanionOverlayTests
         peer.Feed(new float[320]);
         vm.BeginTalk();
         Assert.True(phone.Scenes["capture"]!.GetValue<bool>());
-        await Until(() => phone.RecordingLevel > double.NegativeInfinity);
+        await Until(() => { peer.Feed(new float[320]); return !double.IsNaN(phone.RecordingLevel); });
         for (var i = 0; i < 25; i++)
         {
             peer.Feed(new float[320]);
@@ -159,7 +159,14 @@ public partial class CompanionOverlayTests
             Assert.Equal("transcribing", phone.State);
             return;
         }
-        if (proof == "report") phone.ReportProcessing(true);
+        if (proof == "report")
+        {
+            phone.ReportProcessing(true);
+            await Task.Delay(50);
+            // The report alone is not sound. What follows it can be very quiet.
+            Assert.Equal("starting", phone.State);
+            peer.Feed(new float[320]);
+        }
         else peer.Feed(Enumerable.Repeat(0.01f, 320).ToArray());
         await Until(() => vm.IsTakingSpeech);
         Assert.Equal("Hold Right Alt to talk", vm.MicLabel);
@@ -168,7 +175,7 @@ public partial class CompanionOverlayTests
     }, services => services with { PhoneVoice = null }, Fake(new SkilledChat()));
 
     [Fact]
-    public Task ASilentPhoneMicrophoneIsShownAfterItsOpeningTime() => Run(async (_, vm, _) =>
+    public Task NoTimeThatPassesShowsASilentPhoneMicrophoneAsListening() => Run(async (_, vm, _) =>
     {
         var clock = new HandClock();
         vm.RecordingClock = clock;
@@ -180,17 +187,21 @@ public partial class CompanionOverlayTests
         peer.Feed(new float[320]);
         await Until(() => phone.State == "listening");
         Assert.Null(phone.Stop("phone", false));
-        // At the PC, a quiet room must not keep the user waiting.
+        // At the PC, silence can come from a phone whose microphone is closed.
         peer.Feed(new float[320]);
         vm.BeginTalk();
-        await Until(() => phone.RecordingLevel > double.NegativeInfinity);
+        await Until(() => { peer.Feed(new float[320]); return !double.IsNaN(phone.RecordingLevel); });
         peer.Feed(new float[320]);
-        clock.Advance(1.999);
+        clock.Advance(4.999);
         await Task.Delay(250);
         Assert.Equal("starting", phone.State);
+        Assert.False(vm.IsTakingSpeech);
         clock.Advance(0.001);
-        await Until(() => phone.State == "listening");
-        vm.EndTalk("cancel");
+        await Until(() => phone.State == "idle");
+        Assert.Equal("no_audio", phone.Voice["error"]!.GetValue<string>());
+        Assert.Equal("No sound arrived from the iPhone. Open Skyreach Client on the phone, then hold to talk again.", vm.Status);
+        vm.EndTalk("send");
+        Assert.True(vm.StatusIsError);
     }, services => services with { PhoneVoice = null }, Fake(new SkilledChat()));
 
     [Theory]
@@ -256,7 +267,7 @@ public partial class CompanionOverlayTests
             for (var i = 0; i < 2; i++)
             {
                 vm.BeginTalk();
-                peer.Feed(new float[320]);
+                peer.Feed([0.01f]);
                 await Until(() => vm.IsTakingSpeech);
                 Assert.Equal("0:00", vm.ElapsedTime);
                 peer.Feed(Enumerable.Repeat(0.4f, 320).ToArray());

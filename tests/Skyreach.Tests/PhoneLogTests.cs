@@ -92,6 +92,8 @@ public class PhoneLogTests
     [InlineData("""{"foreground":true,"power":true,"mic":"held"}""", "app=foreground power=on mic=held hold=unlimited", false)]
     [InlineData("""{"foreground":false,"power":false,"mic":"closed","reason":"timer"}""", "app=background power=off mic=closed reason=timer", false)]
     [InlineData("""{"foreground":false,"mic":"closed","reason":"background"}""", "app=background power=unknown mic=closed reason=background", true)]
+    // Why it was closed before the app came to the front.
+    [InlineData("""{"foreground":true,"mic":"closed","reason":"background"}""", "app=foreground power=unknown mic=closed reason=background", false)]
     [InlineData("""{"foreground":true,"mic":"closed","reason":"local.activation"}""", "app=foreground power=unknown mic=closed reason=local.activation", true)]
     // Nothing that the phone writes gets into the log as it is.
     [InlineData("""{"foreground":"yes","power":1,"mic":"Private words","reason":"Private words","openMs":-4,"holdMs":"x"}""", "app=unknown power=unknown mic=unknown reason=other", false)]

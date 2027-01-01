@@ -55,7 +55,9 @@ writes what was said.
 - `Phone press <n>`: one press of hold to talk, with the time since the key went down in `after_ms`: `key down`, `open requested`,
   `phone confirmed`, `first audio`, `listening shown`, `released`, `recording ended` and `done`. The last line repeats `first_audio_ms`.
   The first audio is the first block that is not silent, because a microphone that stays open sends silence. A press that could not
-  start is `Phone press refused`.
+  start is `Phone press refused`. `listening shown` tells what proved that the microphone is open: `microphone_open` is audio after the phone
+  reported it, `sound` is a block that is not silent, and `stream_started` is the first block of a turn from the phone. No time that passes
+  does. `phone cannot open its microphone` ends a press from the PC with `done result=no_audio`, as five seconds without proof do.
 - `Phone state`: what the iPhone app reports about itself with `phoneState`: `app`, `power` and `mic`. Apps that do not send it show as
   `phone=unreported`.
 - `Free mic possible` and `Free mic utterance`: `playback` tells whether the PC or phone played something during the turn, `route` which way

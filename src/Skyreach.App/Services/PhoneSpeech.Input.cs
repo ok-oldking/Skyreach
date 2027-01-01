@@ -8,7 +8,7 @@ internal sealed partial class PhoneSpeech
 {
     /// <summary>A change of the route closes the microphone for a moment.</summary>
     private static readonly TimeSpan ClosedFor = TimeSpan.FromSeconds(3), SilentFor = TimeSpan.FromSeconds(5);
-    internal const string Closed = "closed", Denied = "denied", NoAudio = "no_audio";
+    internal const string Closed = "closed", Denied = "denied", Failed = "failed", NoAudio = "no_audio";
     private readonly DispatcherTimer _inputTimer = new() { Interval = TimeSpan.FromSeconds(1) };
     private long? _closedSince;
     private long _openSince;

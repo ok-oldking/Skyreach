@@ -214,6 +214,7 @@ public sealed partial class OverlayViewModel
             return;
         }
         if (remote != null && !PcAudio) return;
+        EndPressProblem();
         _remoteTalk = remote;
         if (AudioOwner is { } phone)
         {

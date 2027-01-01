@@ -64,6 +64,10 @@ public partial class CompanionOverlayTests
                     phone.ReportState(Phone("opening"));
                     Assert.Equal("starting", phone.State);
                     phone.ReportState(Phone("open", openMs: 60));
+                    Assert.Equal("starting", phone.State);
+                    // A quiet room sounds like silence, but now it comes from the open microphone.
+                    Silence();
+                    Avalonia.Threading.Dispatcher.UIThread.RunJobs();
                     // Not only at the next tick or after two seconds.
                     Assert.Equal("listening", phone.State);
                     Assert.NotEqual("Starting…", vm.MicLabel);
@@ -105,11 +109,10 @@ public partial class CompanionOverlayTests
             Assert.DoesNotContain(lines, l => l.Level == LogLevel.Warning);
             vm.BeginTalk();
             phone.ReportState(Phone("closed", foreground: false, reason: "background"));
-            Assert.Equal("starting", phone.State);
+            Assert.Equal("idle", phone.State);
             Assert.Contains(lines, l => l.Level == LogLevel.Warning && l.Text.Contains("phone cannot open its microphone reason=background"));
             vm.EndTalk("cancel");
-            await Until(() => phone.State == "idle");
-            Assert.Contains(lines, l => l.Text.Contains("done result=cancelled") && l.Text.EndsWith("first_audio_ms=none"));
+            Assert.Contains(lines, l => l.Text.Contains("done result=no_audio") && l.Text.EndsWith("first_audio_ms=none"));
             // What the last phone said is not about the next connection.
             phone.Peer = null;
             Assert.Equal(PhoneState.Unreported, phone.StateText);

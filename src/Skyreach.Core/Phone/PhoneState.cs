@@ -27,8 +27,11 @@ internal sealed record PhoneState(bool? Foreground, bool? Power, string Mic, str
     /// <summary>Nothing of what the user says arrives. A microphone that is held sends silence.</summary>
     public bool IsClosed => Mic is "closed" or "held";
 
-    /// <summary>The microphone could not be opened. The other reasons say why it was closed before.</summary>
-    public bool CannotOpen => Mic == "closed" && Reason is not (null or "timer" or "manual" or "input_changed" or "disconnected" or "interrupted" or "released");
+    /// <summary>
+    /// The microphone could not be opened. The other reasons say why it was closed before. So does "background" once the app is in front,
+    /// because iOS only refuses it behind other apps.
+    /// </summary>
+    public bool CannotOpen => Mic == "closed" && !(Reason == "background" && Foreground == true) && Reason is not (null or "timer" or "manual" or "input_changed" or "disconnected" or "interrupted" or "released");
 
     /// <summary>For the lines of other events.</summary>
     public string Short => $"app={Foreground switch { true => "foreground", false => "background", _ => "unknown" }} " +
