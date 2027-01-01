@@ -83,6 +83,7 @@ public sealed partial class OverlayViewModel
         _unnamedHuman = null;
         SaveEarlierMessages();
         ShowEarlierMessages();
+        RestoreResults();
     }
 
     internal void OnChatLeft()

@@ -60,7 +60,7 @@ public sealed class ParallelQueueTests : ParallelWork
         await Advice(other, true, true, "old.txt");
         // The running task changes a file that nobody had named.
         Write(_project, "old.txt", "changed\n");
-        (await StartedAsync("Also change shared.txt")).Finish();
+        End(await StartedAsync("Also change shared.txt"));
         await StartedAsync("Make it nicer");
         await Advice(other, true, false, "same files: old.txt");
     }
@@ -156,7 +156,7 @@ public sealed class ParallelQueueTests : ParallelWork
         Assert.Empty(ready.Passed);
         Assert.Equal(before, Main);
         Assert.False(File.Exists(Path.Combine(_project, "apart.txt")));
-        serial.Finish();
+        End(serial);
         await StartedAsync("Next");
         Assert.True(InMain(commit));
         Assert.Empty(ready.Candidate);
@@ -267,7 +267,7 @@ public sealed class ParallelQueueTests : ParallelWork
         End(run);
         await MergeAsync(tasks, id, MergeState.Waiting);
         Assert.Null(tasks.HoldMerge(id));
-        serial.Finish();
+        End(serial);
         await StartedAsync("Serial 1");
         Assert.Equal(MergeNeed.Hold, tasks.Merges.Find(id)!.Need);
     }

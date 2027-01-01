@@ -3,6 +3,8 @@ using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
+using Skyreach.App.Controls;
+using Skyreach.App.ViewModels;
 using Skyreach.Core.Chat;
 using Skyreach.Core.Localization;
 
@@ -11,10 +13,10 @@ namespace Skyreach.App.Services;
 /// <summary>A local, fail-closed decision. Never sent through a chat, an agent approval mode or a transcript.</summary>
 internal static class McpApproval
 {
-    internal static Task<string?> AskAsync(McpPrompt prompt, CancellationToken token) =>
-        Dispatcher.UIThread.InvokeAsync(() => ShowAsync(prompt, token));
+    internal static Task<string?> AskAsync(OverlayViewModel vm, McpPrompt prompt, CancellationToken token) =>
+        Dispatcher.UIThread.InvokeAsync(() => ShowAsync(vm, prompt, token));
 
-    private static async Task<string?> ShowAsync(McpPrompt prompt, CancellationToken token)
+    private static async Task<string?> ShowAsync(OverlayViewModel vm, McpPrompt prompt, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         string Say(string english, string chinese) => Localizer.Instance.Language == "zh" ? chinese : english;
@@ -42,53 +44,80 @@ internal static class McpApproval
         {
             PasswordChar = '●', MaxLength = 4096, IsVisible = prompt.EnterBearer,
             PlaceholderText = prompt.SavedBearer ? Say("Leave blank to reuse saved bearer", "留空沿用已保存的令牌")
-                : Say("Optional bearer token, saved encrypted for this user", "可选 Bearer 令牌，为当前用户加密保存")
+                : Say("Optional bearer token", "可选 Bearer 令牌")
         };
-        var cancel = new Button { Content = Say("Cancel", "取消"), IsCancel = true };
-        var accept = new Button { Content = Say("Approve", "确认") };
-        var panel = new StackPanel { Margin = new Thickness(22), Spacing = 14 };
+        var cancel = new Button { Classes = { "chip" }, Content = Say("Cancel", "取消") };
+        var accept = new Button { Classes = { "chip" }, Content = Say("Approve", "确认") };
+        var panel = new StackPanel { Spacing = 6 };
         void Label(string text, int size) => panel.Children.Add(new TextBlock { Text = text, FontSize = size, TextWrapping = TextWrapping.Wrap });
-        Label(heading, 19);
+        Label("MCP · " + heading, 16);
         if (prompt.Fallback.Length > 0) Label(prompt.Fallback, 14);
         Label(warning, 14);
-        panel.Children.Add(new ScrollViewer
-        {
-            MaxHeight = 265, Content = new TextBlock
-            {
-                Text = prompt.Target + (prompt.Details.Length == 0 ? "" : "\n\n" + prompt.Details),
-                TextWrapping = TextWrapping.Wrap, FontFamily = new FontFamily("Consolas")
-            }
-        });
-        panel.Children.Add(secret);
-        panel.Children.Add(new StackPanel
+        if (prompt.EnterBearer) Label(Say("Tokens are saved encrypted for this user.", "令牌为当前用户加密保存。"), 14);
+        Label(prompt.Target + (prompt.Details.Length == 0 ? "" : "\n\n" + prompt.Details), 14);
+        var controls = new StackPanel { Spacing = 4 };
+        controls.Children.Add(secret);
+        controls.Children.Add(new StackPanel
         {
             Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 12,
             Children = { cancel, accept }
         });
-        var window = new Window
-        {
-            Title = $"{Core.Localization.ProductName.Current} · MCP", Width = 600, SizeToContent = SizeToContent.Height, Topmost = true,
-            WindowStartupLocation = WindowStartupLocation.CenterScreen, Content = panel
-        };
+        var card = Panel(panel, controls);
         var completion = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        string? decision = null;
-        cancel.Click += (_, _) => window.Close();
-        accept.Click += (_, _) =>
+        void Finish(bool allow)
         {
-            if (!token.IsCancellationRequested) decision = secret.Text ?? "";
-            window.Close();
-        };
-        void RefreshTitle() => window.Title = $"{Core.Localization.ProductName.Current} · MCP";
-        Core.Localization.Localizer.Instance.LanguageChanged += RefreshTitle;
-        window.Closed += (_, _) =>
-        {
-            Core.Localization.Localizer.Instance.LanguageChanged -= RefreshTitle;
+            if (allow && (!ReferenceEquals(vm.PermissionPanel, card) || token.IsCancellationRequested)) return;
+            if (!completion.TrySetResult(allow ? secret.Text ?? "" : null)) return;
             secret.Text = "";
-            completion.TrySetResult(decision);
+            vm.RemovePermission(card);
+        }
+        cancel.Click += (_, _) => Finish(false);
+        accept.Click += (_, _) => Finish(true);
+        card.KeyDown += (_, e) =>
+        {
+            if (e.Key != Avalonia.Input.Key.Escape) return;
+            e.Handled = true;
+            Finish(false);
         };
-        using var registration = token.Register(() => Dispatcher.UIThread.Post(window.Close));
-        window.Show();
-        cancel.Focus();
-        return await completion.Task;
+        using var registration = token.Register(() => Dispatcher.UIThread.Post(() => Finish(false)));
+        void Close() => Finish(false);
+        vm.PermissionHostClosed += Close;
+        try
+        {
+            vm.AddPermission(card);
+            return await completion.Task;
+        }
+        finally { vm.PermissionHostClosed -= Close; }
+    }
+
+    internal static Control CommandPanel(OverlayViewModel vm, AgentReport report)
+    {
+        var content = new ReplyView
+        {
+            IsApproval = true, IsCompact = true, Text = report.CommandReview ?? report.Say,
+            Html = report.CommandReviewHtml
+        };
+        if (report.CommandReview == null)
+            return Panel(content, new TextBlock { Text = Localizer.T("Reply in the message box"), TextWrapping = TextWrapping.Wrap });
+        var actions = new TaskReportCard
+        {
+            Heading = AgentReport.Visible(report.Text), Decide = vm.DecideCommand,
+            Task = AgentReport.Task(report.Text)! with { CommandPrompt = report }
+        };
+        return Panel(content, actions);
+    }
+
+    // The potentially long literal text scrolls independently. Actions stay in view.
+    private static Control Panel(Control text, Control actions)
+    {
+        var grid = new Grid { RowDefinitions = new RowDefinitions("*,Auto"), RowSpacing = 4 };
+        Grid.SetRow(actions, 1);
+        text.Margin = new Thickness(0, 0, 14, 0);
+        grid.Children.Add(new ScrollViewer
+        {
+            Content = text, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled
+        });
+        grid.Children.Add(actions);
+        return grid;
     }
 }

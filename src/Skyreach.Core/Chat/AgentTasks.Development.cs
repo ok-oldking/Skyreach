@@ -22,15 +22,24 @@ public sealed partial class AgentTasks
 
     private static bool SameProject(Development a, Development b) => a.Key.Equals(b.Key, StringComparison.OrdinalIgnoreCase);
 
-    private static bool Paused(AgentTask task) => task is { Development: { Released: false, Claimed: true, Parallel: false } entry, Problem: not BecameBusy }
-        && (entry.Git || entry.Requests != null)
-        && (task.Ended is "failed" or Unverified || task.Delivery == Delivery.Unconfirmed && task.Ended != null
-            || task.IsOpen && Criteria(task).Any(c => ReportsError(c.Text)));
+    // A finished turn proves neither success nor exclusive ownership of the checkout.
+    private static bool Verified(AgentTask task) => task is
+        { Ended: "completed", Done: true, Delivery: Delivery.Active, Attention: null, Problem: null or "" }
+        && task.Work?.Open is not { Length: > 0 }
+        && task.Development?.Requests?.All(r => r.Outcome == "pass") != false;
+
+    private static bool NeedsInspection(AgentTask task) => task is
+        { Ended: not null, Development: { Released: false, Claimed: true, Parallel: false }, Problem: not BecameBusy }
+        && (task.Delivery == Delivery.Unconfirmed || task.Development.Git && !Verified(task)
+            && (task.Delivery != Delivery.NotSent || task.ResumeDelivered));
+
+    private bool Paused(AgentTask task) => task.Development is { Released: false, Parallel: false } && WasHeld(task.Problem) || NeedsInspection(task) &&
+        (task.Delivery == Delivery.Unconfirmed || Memory.Left.GetValueOrDefault(task.Id) is not { Length: 0 });
 
     // Resuming independent work does not discharge an unsatisfied dependency. Keep even
     // a pre-dispatch failure (no chat id) until its last dependent is cancelled or transferred.
     private bool NeededByQueue(AgentTask task) => Paused(task) || IsNeeded(task) ||
-        task.Ended != null && _tasks.Any(t => t.Ended == null && t.After == task.Id);
+        task.Ended != null && _tasks.Any(t => t.Ended == null && (t.After == task.Id || t.Shares == task.Id));
 
     private static bool Pending(AgentTask task) => task is { Ended: null, Development: { Claimed: false, Parallel: false } };
 
@@ -58,6 +67,7 @@ public sealed partial class AgentTasks
         {
             if (ManuallyPaused(task) && (Pending(task) || task.WaitingForResume)) return "waiting for the user to resume the project queue";
             if (Blocker(task) is not { } first) return null;
+            if (first == task) return $"waiting for missing prerequisite {Memory.Needs[task.Id]}";
             var shown = Front(first.Id) ?? first;
             return Paused(first) && (shown == first || shown.Ended != null) ? $"paused by task {first.Id}: {PauseReason(first)}"
                 : $"waiting for task {shown.Id} ({shown.Label})";
@@ -139,7 +149,9 @@ public sealed partial class AgentTasks
             follow.After = next.Id;
             if (follow.Shares == previous.Id) follow.Shares = next.Id;
         }
-        foreach (var waiting in Memory.Needs.Where(n => n.Value == previous.Id).Select(n => n.Key).ToList()) Memory.Needs[waiting] = next.Id;
+        var affected = Memory.Needs.Where(n => n.Value == previous.Id).Select(n => n.Key).ToArray();
+        foreach (var waiting in affected) Memory.Needs[waiting] = next.Id;
+        if (affected.Length > 0) Remember();
     }
 
     private static void Number(List<AgentTask> pending)
@@ -161,7 +173,7 @@ public sealed partial class AgentTasks
             var at = pending.FindIndex(t => t.Id == relative);
             if (at < 0) return false;
             pending.Insert(after ? at + 1 : at, task);
-            if (pending.Where((t, i) => pending.Skip(i + 1).Any(p => p.Id == t.After || p.Id == t.Shares)).Any()) return false;
+            if (pending.Where((t, i) => pending.Skip(i + 1).Any(p => p.Id == t.After || p.Id == t.Shares || p.Id == Memory.Needs.GetValueOrDefault(t.Id))).Any()) return false;
             if (optimize && !pending.TakeWhile(t => t != task).Where(t => t.Development!.Manual).SequenceEqual(ahead)) return false;
             var old = pending.Select(t => t.Development).ToArray();
             Number(pending);
@@ -176,9 +188,34 @@ public sealed partial class AgentTasks
         return true;
     }
 
+    private bool CanDetach(AgentTask task) => task is { Ended: null, After: { } id } &&
+        _tasks.All(t => t.Id != id || t.Ended != null && t.Delivery != Delivery.Unconfirmed && !Paused(t));
+
+    private bool Detach(string id)
+    {
+        AgentTask task;
+        lock (_gate)
+        {
+            if (_closing || _denied || _tasks.FirstOrDefault(t => t.Id == id) is not { } found || !CanDetach(found)) return false;
+            task = found;
+            var old = (task.After, task.Shares, task.Delivery);
+            if (task.Shares == task.After) task.Shares = "";
+            task.After = null;
+            if (!task.IsDraft) task.Delivery = Delivery.Sending;
+            if (!Save())
+            {
+                (task.After, task.Shares, task.Delivery) = old;
+                return false;
+            }
+            if (!task.IsDraft) StartFollowUps([task]);
+        }
+        Changed?.Invoke();
+        return true;
+    }
+
     public bool ResumeProject(string id, bool verifiedIdle = false)
     {
-        if (LetGo(id)) return true;
+        if (LetGo(id) || Detach(id)) return true;
         lock (_gate)
         {
             if (_closing || _denied || _tasks.FirstOrDefault(t => t.Id == id) is not { } card || (PausedBy(card) ?? HiddenPause(card) ?? card) is not { Development: { } entry } task
@@ -194,14 +231,6 @@ public sealed partial class AgentTasks
         return true;
     }
 
-    // Reviewed work can meet an explicit prerequisite even after the original report.
-    private void SaveReview(AgentTask task)
-    {
-        ReconcileChecks(task);
-        var ready = task is { Ended: "completed", IsOpen: false, ResolvedBy: not null } ? SettleFollowUps(task) : [];
-        if (Save()) StartFollowUps(ready);
-    }
-
     private object? QueueInfo(AgentTask task) => task.Development is not { } d ? null : new
     {
         position = Line(d).ToList().IndexOf(task) + 1, movable = Pending(task), manual = d.Manual,
@@ -214,6 +243,6 @@ public sealed partial class AgentTasks
 
     // Save a reviewed investigation with its draft in the same snapshot. Even if cancelled
     // before the report is announced, startup must never rejoin and offer the result again.
-    private static DevelopmentResult? OutcomeOf(AgentTask t) => (t.Development != null || t.OptimizationKey != null) && t.EndedAt is { } at && t.Ended != null
+    private static DevelopmentResult? OutcomeOf(AgentTask t) => t.EndedAt is { } at && t.Ended != null
         ? new(t.Ended, at, t.Delivery, t.Problem, t.Result, t.Attention, t.Waiting, t.Done, t.Work, t.PublicRun) : null;
 }

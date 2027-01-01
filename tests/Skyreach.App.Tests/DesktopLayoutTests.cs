@@ -41,235 +41,131 @@ public partial class CompanionOverlayTests
     [InlineData(390, "en")]
     [InlineData(360, "zh")]
     [InlineData(360, "en")]
-    public Task PauseAndResumeStandBesideTheProjectsAndOnlyMoveTheSelectedOne(int width, string language) => Run(async (host, vm, _) =>
+    public Task PermissionsAndDraftsReplaceTheBoardUntilResolved(int width, string language) => Run(async (host, vm, _) =>
     {
-        using var state = new TempState();
-        string Folder(string name) => state.Directory.CreateSubdirectory(name).FullName;
-        UiFakeOther Busy(string folder, string app) => new(Folder(folder), app) { Active = new(TaskCreationOptions.RunContinuationsAsynchronously) };
-        var (one, two) = (Busy("skyreach-desktop", "claude"), Busy("ok-wuthering-waves-assistant", "dsh"));
-        await using var agents = new AgentTasks(_ => Task.FromResult<ICodexAppServer>(new UiDummyCodex()), state.Directory.FullName, one, two);
-        host.Agents = agents;
         var window = Overlay(host, vm, width, language);
+        var list = window.FindControl<ItemsControl>("ActiveTaskItems")!;
+        var area = window.FindControl<ScrollViewer>("TaskArea")!;
+        var scroll = window.FindControl<ScrollViewer>("ActiveTaskList")!;
+        using var lifetime = new CancellationTokenSource();
+        Task<string?> Ask(string name, CancellationToken token) => Services.McpApproval.AskAsync(vm,
+            new(McpAction.Connect, name, string.Join("\n", Enumerable.Repeat("https://localhost/example", 18)), EnterBearer: true), token);
         try
         {
             window.Show();
-            vm.IsExpanded = true;
-            foreach (var other in new[] { one, two })
-                foreach (var part in new[] { "first", "second" })
-                {
-                    var sent = await agents.AskAsync(AgentTools.Send, JsonSerializer.SerializeToElement(new
-                    {
-                        project = other.Project, app = other.App, message = part, summary = Say(language, "检查设置页 ", "Check the settings ") + part, dispatch = "immediate"
-                    }), true, default);
-                    Assert.False(sent.Error, sent.Text);
-                }
-            await Until(() => one.Starts + two.Starts == 2);
-            vm.RefreshTasks();
-            vm.SelectedTab = TaskTab.Queue;
+            (vm.IsContentVisible, vm.IsExpanded) = (true, true);
+            vm.Prompt = "Question";
+            vm.ReplyText = string.Join("\n", Enumerable.Repeat("Chat history", 50));
+            var empty = Ask("First MCP", lifetime.Token);
             await Drawn();
-            Assert.Equal(2, vm.QueueProjects.Count);
-            var button = window.FindControl<Button>("QueueAction")!;
-            var tabs = window.FindControl<Panel>("TaskTabs")!;
-            Button[] Projects() => window.FindControl<ItemsControl>("ProjectTabs")!.GetVisualDescendants().OfType<Button>().ToArray();
-            void OneRow(string name)
-            {
-                var (row, action) = (Projects(), On(button, window));
-                Assert.True(action.Y >= On(tabs, window).Bottom && button.IsEffectivelyVisible);
-                Assert.All(row, p => Assert.InRange(On(p, window).Center.Y - action.Center.Y, -3, 3));
-                var shown = window.FindControl<ScrollViewer>("ProjectScroller")!;
-                Assert.InRange(action.X - On(shown, window).Right, 0, 12);
-                Assert.InRange(action.Right, 0, window.Bounds.Width);
-                Assert.True(action.Width >= 30 && action.Height >= 24);
-                Look(window, $"ui-queue-{name}-{width}-{language}");
-            }
-            OneRow("running");
-            // The keyboard changes the project, and the button follows.
-            var second = vm.QueueProjects[1];
-            Assert.True(Projects()[0].Focus(NavigationMethod.Tab));
-            window.KeyPress(Key.Right, RawInputModifiers.None, PhysicalKey.ArrowRight, null);
-            window.KeyRelease(Key.Right, RawInputModifiers.None, PhysicalKey.ArrowRight, null);
+            Assert.True(vm.ShowTasks && vm.HasPermission);
+            Assert.Equal(0, list.ItemCount);
+            var panel = window.FindControl<ContentControl>("PinnedPermission")!;
+            Button Action(string name) => Assert.Single(panel.GetVisualDescendants().OfType<Button>(), b => b.IsEffectivelyVisible && b.Content as string == name);
+            var cancel = Action(Say(language, "取消", "Cancel"));
+            var approve = Action(Say(language, "确认", "Approve"));
+            var secret = Assert.Single(panel.GetVisualDescendants().OfType<TextBox>(), b => b.IsEffectivelyVisible);
+            Assert.Equal('●', secret.PasswordChar);
+            Assert.True(cancel.Focus());
+            var chat = window.FindControl<ScrollViewer>("ReplyScroller")!;
+            var top = On(area, window).Top;
+            chat.ScrollToHome();
             await Drawn();
-            Assert.True(vm.QueueProjects[1].Selected && Projects()[1].IsFocused);
-            Assert.Contains(second.Label, AutomationProperties.GetName(button));
-            Click(window, button, new Rect(button.Bounds.Size).Center);
+            Assert.Equal(top, On(area, window).Top);
+            Assert.True(On(area, window).Bottom <= On(window.FindControl<Panel>("Conversation")!, window).Top + 1);
+            Assert.True(On(approve, area).Bottom <= area.Bounds.Height + 1);
+            Assert.True(On(approve, area).Right <= area.Bounds.Width + 1);
+            Assert.DoesNotContain("First MCP", vm.ReplyText);
+            Assert.Empty(vm.History);
+            Look(window, $"pinned-mcp-{width}-{language}");
+            window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+            window.KeyReleaseQwerty(PhysicalKey.Enter, RawInputModifiers.None);
             await Drawn();
-            agents.Snapshot(out var held);
-            Assert.Equal(second.Key, Assert.Single(held).Key);
-            Assert.Equal([false, true], vm.QueueProjects.Select(p => p.Held));
-            OneRow("paused");
-            // Empty and paused, it is still there to be resumed.
-            foreach (var waiting in vm.VisibleTasks.ToList()) Assert.True(await agents.StopTaskAsync(waiting.Id));
-            vm.RefreshTasks();
+            Assert.True(empty.IsCompleted);
+            Assert.Null(await empty);
+            Assert.False(vm.HasPinnedPrompt || vm.ShowTasks);
+            var rows = Enumerable.Range(1, 8).Select(i => Task_("run" + i, AgentTaskStage.Working, "Work " + i)).ToArray();
+            vm.ShowTaskList(rows, Now);
             await Drawn();
-            Assert.True(vm.EmptyTab && vm.QueueHeld && vm.QueueProjects[1].Selected);
-            OneRow("empty");
-            Assert.True(button.Focus(NavigationMethod.Tab));
-            window.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
-            window.KeyRelease(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+            scroll.ScrollToEnd();
             await Drawn();
-            agents.Snapshot(out held);
-            Assert.Empty(held);
-            Assert.True(Assert.Single(vm.QueueProjects).Selected && !vm.QueueHeld);
-            Assert.Equal(Say(language, "暂停队列", "Pause queue"), vm.QueueAction);
-            OneRow("single");
-            foreach (var tab in Enum.GetValues<TaskTab>().Where(t => t != TaskTab.Queue))
-            {
-                vm.SelectTabCommand.Execute(tab);
-                await Drawn();
-                if (!vm.IsQueueTab) Assert.False(button.IsEffectivelyVisible);
-            }
-        }
-        finally
-        {
-            one.Active!.TrySetResult(new(true, null, "Done", ""));
-            two.Active!.TrySetResult(new(true, null, "Done", ""));
+            var offset = scroll.Offset.Y;
+            Assert.True(offset > 0);
+            using var withdrawn = new CancellationTokenSource();
+            var first = Ask("Pending", withdrawn.Token);
+            var second = Ask("Next", lifetime.Token);
+            await Drawn();
+            Assert.False(scroll.IsEffectivelyVisible);
+            Assert.Equal(0, list.ItemCount);
+            var stale = Action(Say(language, "确认", "Approve"));
+            withdrawn.Cancel();
+            await Drawn();
+            Assert.Null(await first);
+            stale.RaiseEvent(new(Button.ClickEvent));
+            Assert.False(second.IsCompleted);
+            var a = Task_("d1", AgentTaskStage.Draft, "First draft", canStop: true) with { CanSend = true };
+            var b = a with { Id = "d2", Summary = "Second draft" };
+            vm.ShowTaskList([.. rows, a, b], Now);
+            Assert.True(vm.HasPermission);
+            Action(Say(language, "确认", "Approve")).RaiseEvent(new(Button.ClickEvent));
+            await Drawn();
+            Assert.Equal("", await second);
+            Assert.False(panel.IsEffectivelyVisible);
+            Assert.Equal("d1", Assert.Single(vm.PresentedTasks).Id);
+            Assert.Equal(1, list.ItemCount);
+            var send = Assert.Single(area.GetVisualDescendants().OfType<Button>(), btn => btn.IsEffectivelyVisible && btn.Classes.Contains("sendDraft"));
+            Assert.True(send.Focus());
+            Assert.True(On(send, area).Bottom <= area.Bounds.Height + 1);
+            Look(window, $"pinned-draft-{width}-{language}");
+            vm.ShowTaskList([.. rows, b], Now);
+            await Drawn();
+            Assert.Equal("d2", Assert.Single(vm.PresentedTasks).Id);
+            vm.ShowTaskList(rows, Now);
+            await Drawn();
+            Assert.False(vm.HasPinnedPrompt);
+            Assert.Equal(8, list.ItemCount);
+            Assert.Equal(offset, scroll.Offset.Y, 1);
+            vm.ShowTaskList([a], Now);
+            await Drawn();
+            Assert.Equal("d1", Assert.Single(vm.PresentedTasks).Id);
+            vm.ShowTaskList([], Now);
+            await Drawn();
+            Assert.False(vm.ShowTasks);
+            var command = AgentReport.Prompt("prompt:1", "1", "Codex", "Check", "", "", "web", "Check", "Approval")
+                .ForCommand("Write-Output " + new string('x', 240), cancelsTurn: true, assessed: false);
+            var commandPanel = Services.McpApproval.CommandPanel(vm, command);
+            vm.AddPermission(commandPanel);
+            await Drawn();
+            Assert.True(vm.ShowTasks && vm.HasPermission);
+            var deny = Action(Say(language, "拒绝并停止本轮", "Deny and stop turn"));
+            Assert.True(deny.Focus());
+            var allow = Action(Say(language, "仅批准这一次", "Approve once"));
+            Assert.True(On(deny, area).Bottom <= area.Bounds.Height + 1);
+            Assert.True(On(deny, area).Right <= area.Bounds.Width + 1);
+            Assert.True(On(allow, area).Bottom <= area.Bounds.Height + 1);
+            Assert.Single(window.GetVisualDescendants().OfType<TaskReportCard>(), c => c.IsEffectivelyVisible);
+            Look(window, $"pinned-command-{width}-{language}");
+            vm.RemovePermission(commandPanel);
+            var closing = Ask("Closed", lifetime.Token);
+            await Drawn();
+            Assert.True(vm.HasPermission);
             window.Close();
+            Assert.Null(await closing);
+            Assert.False(vm.HasPermission);
         }
-    });
-
-    /// <summary>Widths in pixels of the layout: two phones, the usual ones, and a window of 1333 pixels at 150 %.</summary>
-    public static TheoryData<int, double, string, bool> QueueRows()
-    {
-        var rows = new TheoryData<int, double, string, bool>();
-        foreach (var (width, scale) in new[] { (390, 1.0), (360, 1.0), (520, 1.0), (700, 1.0), (889, 1.5) })
-            foreach (var language in new[] { "zh", "en" })
-                foreach (var many in new[] { false, true }) rows.Add(width, scale, language, many);
-        return rows;
-    }
-
-    [Theory]
-    [MemberData(nameof(QueueRows))]
-    public Task TheWholePauseButtonIsAtTheRightEndOfTheProjects(int width, double scale, string language, bool many) => Run(async (host, vm, _) =>
-    {
-        using var state = new TempState();
-        string[] names = many ? ["skyreach-desktop", "ok-wuthering-waves-assistant-with-a-long-name", "skyreach-client", "another-project-with-a-long-name"] : ["skyreach-desktop"];
-        string[] apps = ["claude", "claude@work", "dsh", "antigravity"];
-        var others = names.Select((n, i) => new UiFakeOther(state.Directory.CreateSubdirectory(n).FullName, apps[i]) { Active = new(TaskCreationOptions.RunContinuationsAsynchronously) }).ToArray();
-        await using var agents = new AgentTasks(_ => Task.FromResult<ICodexAppServer>(new UiDummyCodex()), state.Directory.FullName, others);
-        host.Agents = agents;
-        var window = Overlay(host, vm, width, language);
-        try
-        {
-            window.Show();
-            window.SetRenderScaling(scale);
-            window.Width = width;
-            vm.IsExpanded = true;
-            await Drawn();
-            foreach (var other in others)
-                foreach (var part in new[] { "first", "second" })
-                    Assert.False((await agents.AskAsync(AgentTools.Send, JsonSerializer.SerializeToElement(new
-                    {
-                        project = other.Project, app = other.App, message = part, summary = Say(language, "检查设置页 ", "Check the settings ") + part, dispatch = "immediate"
-                    }), true, default)).Error);
-            await Until(() => others.All(o => o.Starts == 1));
-            vm.RefreshTasks();
-            vm.SelectedTab = TaskTab.Queue;
-            await Drawn();
-            Assert.Equal(names.Length, vm.QueueProjects.Count);
-            var (row, button, scroller) = (window.FindControl<Control>("QueueRow")!, window.FindControl<Button>("QueueAction")!, window.FindControl<ScrollViewer>("ProjectScroller")!);
-            Button[] Projects() => window.FindControl<ItemsControl>("ProjectTabs")!.GetVisualDescendants().OfType<Button>().ToArray();
-            string Words(bool held) => held ? Say(language, "恢复队列", "Resume queue") : Say(language, "暂停队列", "Pause queue");
-            // Everything of the button can be seen, and not only is there.
-            void Whole(bool held, string name)
-            {
-                Look(window, $"ui-pause-{(many ? "many" : "one")}-{name}-{width}-{language}");
-                var label = Assert.Single(button.GetVisualDescendants().OfType<TextBlock>(), t => t.IsEffectivelyVisible);
-                var icon = Assert.Single(button.GetVisualDescendants().OfType<Avalonia.Controls.PathIcon>(), p => p.IsEffectivelyVisible);
-                Assert.Equal(Words(held), label.Text);
-                Assert.False(label.TextLayout.TextLines.Single().HasCollapsed);
-                Assert.True(label.TextLayout.Width <= label.Bounds.Width + 0.5, $"{label.TextLayout.Width} in {label.Bounds.Width}");
-                foreach (var part in new Visual[] { icon, label })
-                    Assert.True(On(part, button).X >= 4 && On(part, button).Right <= button.Bounds.Width - 4 && On(part, button).Y >= 0 && On(part, button).Bottom <= button.Bounds.Height, $"{part} {On(part, button)} in {button.Bounds}");
-                var (at, line, list, tabs) = (On(button, window), On(row, window), On(window.FindControl<Control>("TaskList")!, window), On(scroller, window));
-                Assert.Equal(line.Right, at.Right, 0.5);
-                Assert.Equal(list.Right, line.Right, 0.5);
-                Assert.True(at.Right <= On(window.FindControl<Border>("Panel")!, window).Right);
-                // The projects have all the rest, and never lie under it.
-                Assert.InRange(at.X - tabs.Right, 4, 8);
-                Assert.Equal(line.X, tabs.X, 0.5);
-                Assert.All(Projects(), p => Assert.InRange(On(p, window).Center.Y - at.Center.Y, -3, 3));
-            }
-            async Task Press(Point at)
-            {
-                window.MouseMove(at);
-                window.MouseDown(at, MouseButton.Left);
-                window.MouseUp(at, MouseButton.Left);
-                await Drawn();
-            }
-            string[] Held() { agents.Snapshot(out var held); return held.Select(h => h.Key).ToArray(); }
-
-            Whole(false, "running");
-            if (many)
-            {
-                // The last one is reached with the wheel, and a click on it selects it without pausing anything.
-                var place = On(button, window);
-                Assert.Equal(width < 800, scroller.Extent.Width > scroller.Viewport.Width);
-                var middle = On(scroller, window).Center;
-                for (var i = 0; i < 8; i++) window.MouseWheel(middle, new Vector(0, -1));
-                await Drawn();
-                var last = Projects()[^1];
-                Assert.True(On(last, window).X >= On(scroller, window).X - 0.5 && On(last, window).Right <= On(scroller, window).Right + 0.5);
-                Assert.Equal(place, On(button, window));
-                // The bar below does not cover any of it.
-                foreach (var y in new[] { 2, last.Bounds.Height / 2, last.Bounds.Height - 2 })
-                    Assert.Contains(last, (window.InputHitTest(On(last, window).TopLeft + new Point(last.Bounds.Width / 2, y)) as Visual).GetSelfAndVisualAncestors());
-                await Press(On(last, window).Center);
-                Assert.True(vm.QueueProjects[^1].Selected);
-                Assert.Empty(Held());
-                // The bar below can be dragged as well.
-                if (width < 800)
-                {
-                    var bar = Assert.Single(scroller.GetVisualDescendants().OfType<Thumb>(), t => t.IsEffectivelyVisible);
-                    var (from, before) = (On(bar, window).Center, scroller.Offset.X);
-                    window.MouseMove(from);
-                    window.MouseDown(from, MouseButton.Left);
-                    window.MouseMove(from - new Point(20, 0));
-                    window.MouseUp(from - new Point(20, 0), MouseButton.Left);
-                    await Drawn();
-                    Assert.True(scroller.Offset.X < before - 10, $"{before} to {scroller.Offset.X}");
-                }
-                // The keyboard goes back and brings each one into view.
-                window.KeyPress(Key.Left, RawInputModifiers.None, PhysicalKey.ArrowLeft, null);
-                window.KeyRelease(Key.Left, RawInputModifiers.None, PhysicalKey.ArrowLeft, null);
-                await Drawn();
-                Assert.True(vm.QueueProjects[^2].Selected && Projects()[^2].IsFocused);
-                Assert.InRange(On(Projects()[^2], window).X, On(scroller, window).X - 0.5, On(scroller, window).Right);
-            }
-            var selected = vm.QueueProjects.Single(p => p.Selected).Key;
-            // The last pixels of the label are the button as well.
-            await Press(On(button, window).TopRight + new Point(-5, button.Bounds.Height / 2));
-            Assert.Equal([selected], Held());
-            Assert.Contains(names.Single(n => selected.EndsWith(n, StringComparison.OrdinalIgnoreCase)), AutomationProperties.GetName(button));
-            Whole(true, "paused");
-            // Empty, it can still be resumed, here with the keyboard.
-            foreach (var waiting in vm.VisibleTasks.ToList()) Assert.True(await agents.StopTaskAsync(waiting.Id));
-            vm.RefreshTasks();
-            await Drawn();
-            Assert.True(vm.EmptyTab && vm.QueueHeld && vm.QueueProjects.Single(p => p.Selected).Key == selected);
-            Whole(true, "empty");
-            Assert.True(button.Focus(NavigationMethod.Tab));
-            window.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
-            window.KeyRelease(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
-            await Drawn();
-            Assert.Empty(Held());
-        }
-        finally
-        {
-            foreach (var other in others) other.Active!.TrySetResult(new(true, null, "Done", ""));
-            window.Close();
-        }
+        finally { lifetime.Cancel(); if (window.IsVisible) window.Close(); }
     });
 
     [Theory]
-    [InlineData(700, "zh")]
-    [InlineData(700, "en")]
-    [InlineData(520, "zh")]
-    [InlineData(520, "en")]
-    [InlineData(390, "zh")]
-    [InlineData(390, "en")]
-    [InlineData(360, "zh")]
     [InlineData(360, "en")]
-    public Task CardsTellWhatIsNeededAndHowLongNothingCame(int width, string language) => Run(async (host, vm, _) =>
+    [InlineData(360, "zh")]
+    [InlineData(390, "en")]
+    [InlineData(390, "zh")]
+    [InlineData(520, "en")]
+    [InlineData(520, "zh")]
+    [InlineData(700, "en")]
+    [InlineData(700, "zh")]
+    public Task UnifiedTasksFitFourAcrossProjectsAndScrollToActions(int width, string language) => Run(async (host, vm, _) =>
     {
         string S(string zh, string en) => Say(language, zh, en);
         var window = Overlay(host, vm, width, language);
@@ -277,60 +173,80 @@ public partial class CompanionOverlayTests
         {
             window.Show();
             vm.IsExpanded = true;
-            // The other language reads the tasks again.
             await Drawn();
             (vm.Prompt, vm.ReplyText) = (S("现在进度如何？", "How is it going?"), S("两项任务正在运行。", "Two tasks are running."));
-            AgentTaskView Mine(string id, AgentTaskStage stage, string zh, string en, bool ended = false, string problem = "", bool retry = false) =>
-                Task_(id, stage, S(zh, en), problem: problem, ended: ended, canStop: !ended, canRetry: retry, app: "claude@work") with { AppName = "Claude Code (work)", Project = "skyreach-desktop", Effective = new("claude-opus-5-6", "high") };
-            vm.ShowTaskList([
-                Mine("run", AgentTaskStage.Working, "修复登录页在高缩放比例下的布局错位", "Fix the sign-in layout at high scaling") with { Step = new("Bash: dotnet test", Now.AddMinutes(-23)) },
-                Mine("fine", AgentTaskStage.Working, "审查合并请求", "Review the pull request") with { Step = new("Read: a.cs", Now.AddMinutes(-1)) },
-                Mine("choose", AgentTaskStage.Unresolved, "发布 Windows 版本", "Release the Windows version", ended: true) with
-                    { Work = new("user", 1, [new(1, "external", S("构建仍在运行", "The build still runs")), new(2, "user", S("选择稳定版或测试版渠道", "Choose the stable or the beta channel"))], null) },
-                Mine("ask", AgentTaskStage.NeedsUser, "更新依赖", "Update the dependencies") with { Attention = S("允许访问包管理源吗？", "May it use the package feed?") },
-                Mine("bad", AgentTaskStage.Failed, "统计测试数量", "Count the tests", ended: true, problem: "stream disconnected before completion", retry: true),
-                Mine("outside", AgentTaskStage.WaitsForReset, "整理文档", "Tidy the documents") with { ResumeAt = Now.AddMinutes(95), ProjectKey = "p" },
-                Mine("ok", AgentTaskStage.Completed, "整理提交", "Sum up the commits", ended: true), Mine("ok2", AgentTaskStage.Completed, "复查", "Review it", ended: true)], Now);
-            vm.SelectedTab = TaskTab.Running;
-            await Drawn();
             var list = window.FindControl<ItemsControl>("ActiveTaskItems")!;
-            TextBlock Part(string id, string name) => list.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Classes.Contains(name) && t.DataContext is TaskItem item && item.Id == id);
-            void TwoLines() => Assert.All(list.GetVisualDescendants().OfType<Border>().Where(b => b.Classes.Contains("task")), card =>
+            var scroll = window.FindControl<ScrollViewer>("ActiveTaskList")!;
+            var rows = new[]
             {
-                Assert.All(card.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible), b => Assert.InRange(On(b, card).Right, 0, card.Bounds.Width + 0.5));
-                Assert.Equal(2, card.GetVisualDescendants().OfType<Button>().First(b => b.Classes.Contains("task")).GetVisualDescendants().OfType<TextBlock>().Select(t => Math.Round(On(t, card).Center.Y / 8)).Distinct().Count());
-            });
-            TwoLines();
-            var stalled = Part("run", "cardAlert");
-            Assert.Equal(S(" · 23 分钟没有进展", " · no progress for 23 min"), stalled.Text);
-            Assert.False(stalled.TextLayout.TextLines.Single().HasCollapsed);
-            Assert.Equal(Color.Parse("#F0A04B"), ((ISolidColorBrush)stalled.Foreground!).Color);
-            Assert.Equal("", Part("fine", "cardAlert").Text);
-            // It is no failure, and its agent is still named.
-            Assert.True(vm.Tasks[0] is { IsRunning: true, HasFailed: false, NeedsUser: false });
-            Assert.Contains("Claude Code (work)", Part("run", "taskState").Text);
-            Look(window, $"ui-running-{width}-{language}");
-
-            vm.SelectedTab = TaskTab.NeedsYou;
+                Task_("run", AgentTaskStage.Working, S("检查登录页布局", "Check the login page"), canStop: true),
+                Task_("side", AgentTaskStage.Working, S("查询设备兼容性", "Check device support")) with { Project = S("侧聊", "Side chat") },
+                Task_("ask", AgentTaskStage.NeedsUser, S("更新依赖", "Update dependencies"), canStop: true) with { Attention = S("允许访问包管理源吗？", "Allow access to the package feed?") },
+                Task_("later", AgentTaskStage.Queued, S("检查设置", "Check settings"), canStop: true) with { ProjectKey = "web", Position = 2, Movable = true },
+                Task_("other", AgentTaskStage.Queued, S("检查通知", "Check notifications"), canStop: true) with { ProjectKey = "desktop", Project = "Desktop", Position = 1, Movable = true },
+                Task_("draft", AgentTaskStage.PendingDispatch, S("修改配置", "Change configuration"), canStop: true) with { ProjectKey = "web", Position = 1, CanSend = true, Movable = true },
+                Task_("last", AgentTaskStage.WaitsForReset, S("整理文档", "Organize docs"), canStop: true) with { ResumeAt = Now.AddMinutes(35) }
+            };
+            Control[] Visible()
+            {
+                var visible = Enumerable.Range(0, list.ItemCount).Select(i => list.ContainerFromIndex(i)!)
+                    .Where(c => On(c, scroll).Bottom > 0.5 && On(c, scroll).Top < scroll.Bounds.Height - 0.5 && On(c, list).Top < (list.Clip?.Bounds.Bottom ?? double.MaxValue) - 0.5).ToArray();
+                Assert.InRange(visible.Length, 1, 4);
+                Assert.True(scroll.Extent.Width <= scroll.Viewport.Width + 1);
+                foreach (var card in visible)
+                {
+                    foreach (var button in card.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible))
+                        Assert.InRange(On(button, card).Right, 0, card.Bounds.Width + 0.5);
+                    var dot = Assert.Single(card.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Ellipse>(), d => d.Classes.Contains("task"));
+                    var item = (TaskItem)card.DataContext!;
+                    Assert.Equal(item.QueuedOnDesktop, dot.Classes.Contains("queued"));
+                    Assert.Equal(item.QueuedOnDesktop, dot.Stroke != null);
+                    Assert.Contains(item.Project, item.AccessibleName);
+                }
+                return visible;
+            }
+            for (int count = 0; count <= rows.Length; count++)
+            {
+                vm.ShowTaskList(rows.Take(count).ToArray(), Now);
+                await Drawn();
+                scroll.ScrollToHome();
+                await Drawn();
+                Assert.Equal(count, vm.VisibleTasks.Count);
+                if (count == 0) { Assert.False(scroll.IsEffectivelyVisible); continue; }
+                var shown = Visible();
+                Assert.True(On(shown[^1], scroll).Bottom <= scroll.Bounds.Height + 1, $"{count} {On(shown[^1], scroll)} in {scroll.Bounds} at {scroll.Offset}");
+                if (count == 4 || count == 7) Look(window, $"unified-{width}-{language}-{count}");
+            }
+            Assert.Equal(["run","side","ask","draft","other","later","last"], Ids(vm.VisibleTasks));
+            Assert.False(vm.VisibleTasks[2].IsWorking);
+            Assert.True(vm.VisibleTasks[3].CanSend);
+            for (var i = 1; i <= 3; i++)
+            {
+                scroll.Offset = new Vector(0, (scroll.Extent.Height - scroll.Viewport.Height) * i / 4);
+                await Drawn();
+                Visible();
+            }
+            scroll.ScrollToEnd();
             await Drawn();
-            TwoLines();
-            Assert.Equal(S(" · 选择稳定版或测试版渠道（另有 1 项）", " · Choose the stable or the beta channel (+1 more)"), Part("choose", "cardNote").Text);
-            Assert.Equal(S(" · 允许访问包管理源吗？", " · May it use the package feed?"), Part("ask", "cardNote").Text);
-            Assert.StartsWith(S(" · 未送达 · ", " · Not delivered · "), Part("bad", "cardNote").Text);
-            Assert.All(vm.VisibleTasks, t => Assert.True(Part(t.Id, "cardNote").Bounds.Width >= 90, t.Id + Part(t.Id, "cardNote").Bounds.Width));
-            Assert.All(vm.VisibleTasks, t => Assert.StartsWith("skyreach-desktop", Part(t.Id, "taskState").Text));
-            Look(window, $"ui-needs-{width}-{language}");
-
-            // What only waits stays quiet.
-            vm.SelectedTab = TaskTab.Queue;
+            Assert.Equal("last", ((TaskItem)Visible()[^1].DataContext!).Id);
+            Look(window, $"unified-end-{width}-{language}");
+            Assert.Null(window.FindControl<Control>("TaskTabs"));
+            vm.ShowTaskList(rows.Where(t => t.Id != "side").ToArray(), Now);
+            vm.IsReplyPending = true;
+            vm.SearchChanged("lookup", true, Now);
+            vm.UpdateSearch(Now.AddSeconds(10));
+            scroll.ScrollToHome();
             await Drawn();
-            Assert.DoesNotContain("stands", Part("outside", "cardNote").Classes);
-            Look(window, $"ui-queue-{width}-{language}");
-            vm.SelectedTab = TaskTab.Completed;
+            Assert.Equal(7, vm.VisibleTasks.Count);
+            var query = Assert.Single(vm.VisibleTasks, t => t.IsSearch);
+            var queryCard = list.ContainerFromIndex(vm.VisibleTasks.IndexOf(query))!;
+            scroll.Offset = new Vector(0, On(queryCard, list).Top);
             await Drawn();
-            Assert.DoesNotContain(window.GetVisualDescendants().OfType<Button>(), b => b.Command == vm.ClearTasksCommand);
-            Assert.Equal(2, list.GetVisualDescendants().OfType<Button>().Count(b => b.IsEffectivelyVisible && b.Command == vm.DismissTaskCommand));
-            Look(window, $"ui-completed-{width}-{language}");
+            Look(window, $"unified-search-{width}-{language}");
+            Assert.Contains(queryCard, Visible());
+            vm.SearchChanged("lookup", false, Now.AddSeconds(11));
+            vm.IsReplyPending = false;
+            Assert.DoesNotContain(vm.VisibleTasks, row => row.IsSearch);
         }
         finally { vm.ShowTaskList([], Now); window.Close(); }
     });
@@ -362,10 +278,9 @@ public partial class CompanionOverlayTests
             }
             await Until(() => other.Starts == 1 && agents.Snapshot().Any(t => t.Stage == AgentTaskStage.Working));
             vm.RefreshTasks();
-            vm.SelectedTab = TaskTab.Running;
             await Drawn();
-            var row = Assert.Single(vm.VisibleTasks);
-            Button Named(string name) => window.FindControl<ItemsControl>("ActiveTaskItems")!.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains(name));
+            var row = vm.VisibleTasks.First();
+            Button Named(string name) => window.FindControl<ItemsControl>("ActiveTaskItems")!.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains(name) && b.DataContext == row);
             async Task Press(string name)
             {
                 Assert.True(Named(name).IsEffectivelyVisible);
@@ -387,22 +302,26 @@ public partial class CompanionOverlayTests
             window.KeyRelease(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
             await Drawn();
             Assert.True(!row.AskingStop && vm.IsExpanded && Named("askStop").IsFocused);
-            // A double click stops nothing, and a question does not wait on another tab.
+            // If layout runs between the clicks the second can hit Keep running.
+            // Without an intervening layout the confirmation may still be open.
             var at = On(Named("askStop"), window).Center;
             for (var i = 0; i < 2; i++) { window.MouseDown(at, MouseButton.Left); window.MouseUp(at, MouseButton.Left); }
             await Drawn();
             Assert.Null(agents.Snapshot().Single(t => t.Id == row.Id).Ended);
-            Assert.True(row.AskingStop && !vm.HasOpenTask);
-            vm.SelectedTab = TaskTab.Queue;
+            Assert.False(vm.HasOpenTask);
+            if (row.AskingStop) await Press("keepRunning");
             await Drawn();
-            Assert.False(row.AskingStop);
+            Assert.True(!row.AskingStop && Named("askStop").IsEffectivelyVisible);
+            Assert.False(other.Active!.Task.IsCompleted);
+            Assert.Null(agents.Snapshot().Single(t => t.Id == row.Id).Ended);
             // What has not begun is cancelled at once.
-            var next = Assert.Single(vm.VisibleTasks);
+            var next = vm.VisibleTasks.Last();
+            row = next;
             Assert.Equal(Say(language, "取消", "Cancel"), Named("stopTask").Content);
             await Press("stopTask");
             await Until(() => agents.Snapshot().All(t => t.Id != next.Id || t.Ended != null));
             vm.RefreshTasks();
-            vm.SelectedTab = TaskTab.Running;
+            row = vm.VisibleTasks.First();
             await Drawn();
             await Press("askStop");
             await Press("confirmStop");
@@ -455,13 +374,16 @@ public partial class CompanionOverlayTests
             vm.RefreshTasks();
             await Until(() => vm.VisibleTasks.Count == 3 && vm.VisibleTasks.All(t => t.DraftPicker?.Busy == false));
             await Drawn();
-            Assert.True(vm.IsNeedsYouTab && vm.DraftsFillChat && !empty.IsEffectivelyVisible);
+            Assert.True(vm.DraftsFillChat && !empty.IsEffectivelyVisible);
             Look(window, $"ui-drafts-{width}-{language}");
             var list = window.FindControl<ScrollViewer>("ActiveTaskList")!;
             var view = new Rect(list.Bounds.Size);
             bool Whole(Visual part) => view.Contains(On(part, list).TopLeft) && On(part, list).Bottom <= view.Height + 0.5;
             var shown = list.GetVisualDescendants().OfType<TextBlock>().Where(t => t.Classes.Contains("taskTitle") && Whole(t)).Select(t => t.Text).ToArray();
-            Assert.True(shown.Length >= 2, $"{shown.Length} titles in {view.Height}");
+            Assert.NotEmpty(shown);
+            Assert.Single(shown);
+            Assert.True(vm.HasPinnedPrompt);
+            Assert.Equal(titles[1], Assert.Single(vm.PresentedTasks).Summary);
             var first = list.GetVisualDescendants().OfType<Button>().First(b => b.Classes.Contains("sendDraft"));
             Assert.True(Whole(first));
             // The composer keeps its place below them.

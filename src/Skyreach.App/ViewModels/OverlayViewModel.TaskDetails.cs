@@ -60,6 +60,7 @@ public sealed partial class OverlayViewModel
     [RelayCommand]
     private void ShowTask(TaskItem task)
     {
+        if (task == _searchCard) return;
         ClosePanels();
         _reported = null;
         _lastOpened = (task, null);
@@ -100,6 +101,7 @@ public sealed partial class OverlayViewModel
     {
         OpenTask = null;
         _reported = null;
+        Arrange();
     }
 
     /// <summary>The details that were open last, and the report that they came from. The entry takes the ID of whatever goes on with its task.</summary>

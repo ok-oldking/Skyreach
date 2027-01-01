@@ -546,7 +546,7 @@ public sealed partial class AgentTasksTests : IDisposable
             await ready.Task.WaitAsync(Timeout);
             var first = tasks.NextReport()!;
             Assert.True(AgentReport.Task(first.Text) is { IsPrompt: true, App: "Codex" });
-            Assert.DoesNotContain("not for speech", first.Text + first.News);
+            Assert.DoesNotContain("not for speech", first.Text);
             tasks.Reported(first.Id);
             Assert.Null(tasks.NextReport());
             File.AppendAllText(file, CodexActivityTests.Output("q1") + Question("q2"));
@@ -572,7 +572,7 @@ public sealed partial class AgentTasksTests : IDisposable
         Assert.Equal("Select the file.", prompt.Say);
         tasks.Reported(prompt.Id);
         codex.Status = "completed";
-        await UntilAsync(() => tasks.Snapshot().Count == 0);
+        await UntilAsync(() => tasks.Snapshot().All(t => t.Ended != null));
         Assert.Null(tasks.NextReport());
     }
 
@@ -772,8 +772,8 @@ public sealed partial class AgentTasksTests : IDisposable
         var connections = new ConcurrentQueue<Codex>();
         await using var tasks = Many(connections);
         var first = Id(await Call(tasks, "send_task", new { project = _wow, message = "one" }));
-        // The agent decides whether they fit together, so it has to know.
-        Assert.Contains(first, (await Call(tasks, "send_task", new { project = _wow, message = "two", work = "read" })).Text);
+        // An unrelated read does not need the first task in the tool result.
+        Assert.DoesNotContain(first, (await Call(tasks, "send_task", new { project = _wow, message = "two", work = "read" })).Text);
         await UntilAsync(() => connections.Count(c => c.Sent != null) == 2);
         foreach (var message in new[] { "two", "one" })
         {
@@ -1183,7 +1183,7 @@ public sealed partial class AgentTasksTests : IDisposable
 
         codex.Status = "completed";
         var report = await ReportAsync(tasks);
-        Assert.Contains("asked you to follow", report.Text);
+        Assert.Contains("\"followed\": true", report.Text);
         Assert.Contains("\"state\": \"completed\"", report.Text);
         Assert.Contains("\"result\": \"All tests pass.\"", report.Text);
         tasks.Reported(report.Id);
@@ -1237,7 +1237,7 @@ public sealed partial class AgentTasksTests : IDisposable
         Assert.True(Parse(await Call(after, "read_chat", new { chat = ChatId, follow = true })).Bool("already_tracked"));
         codex.Status = "completed";
         var report = await ReportAsync(after);
-        Assert.Contains("asked you to follow", report.Text);
+        Assert.Contains("\"followed\": true", report.Text);
         Assert.Contains("Fix the login page", report.Text);
         Assert.All(codex.Calls, c => Assert.Contains(c.Method, Reading));
     }

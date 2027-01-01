@@ -18,7 +18,6 @@ public sealed partial class AgentTasks
         foreach (var task in past)
         {
             if (task is not { Scheduled: null, Ended: "completed", Delivery: Delivery.Active }) continue;
-            var reviewed = false;
             if (task.Earlier == null)
             {
                 var candidates = links.Where(l => l is { Chat.Length: > 0 } && l.Chat == task.Chat && l.Task == task.Id)
@@ -29,14 +28,11 @@ public sealed partial class AgentTasks
                 if (candidates is [{ Prior: { } prior, Link: var link }] &&
                     (task.ResumesAction == null || task.ResumesAction == prior))
                 {
-                    reviewed = link.VerifiedDone || task.IsOpen;
                     changed |= task.ResumesAction == null;
                     task.ResumesAction = prior;
                     if (task.Done == null && !task.IsOpen && link.VerifiedDone) task.Done = true;
                 }
             }
-            // Only explicit legacy repair files, never a bare done footer on restart.
-            if (reviewed && task.ResumesAction?.Work == null) changed |= ResolveAction(task);
         }
         return changed;
     }
@@ -53,19 +49,6 @@ public sealed partial class AgentTasks
             first = earlier;
         }
         return first.ResumesAction is { CanGoOn: true } prior && SameLine(first, prior) ? first : null;
-    }
-
-    private bool ResolveAction(AgentTask task)
-    {
-        if (task is not { Ended: "completed", Delivery: Delivery.Active, Scheduled: null } ||
-            !task.IsOpen && task.Done != true) return false;
-        if (ActionAttempt(task) is not { ResumesAction: { } prior } first) return false;
-        // Waiting for the same thing again settles nothing. After what the user had to do, it does.
-        var superseded = task.IsOpen && (!task.Waiting || prior.Waiting);
-        if (superseded && task.Attention == "") task.Attention = prior.Attention;
-        Settle(prior, task.Id, null, superseded);
-        (first.Earlier, first.ResumesAction) = (prior, null);
-        return true;
     }
 
     /// <summary>Tells the same message again after a restart, without keeping its words.</summary>
@@ -99,8 +82,8 @@ public sealed partial class AgentTasks
         }
     }
 
-    private ToolResult AlreadySent(AgentTask task) => new(task.WeighUntil != null ? WeighNote(task, $"A draft for this task already exists. Its id is {task.Id}.") : task.IsDraft
-        ? $"A draft for this task already exists. Its id is {task.Id}. Use steer_task to update or send it, or stop_task to cancel it."
+    private ToolResult AlreadySent(AgentTask task) => new(task.IsDraft
+        ? $"A draft for this task already exists. Its id is {task.Id}. Use steer_task to update or send it, or stop_task to cancel it.\n" + Details(task)
         : $"This task was already sent. Its id is {task.Id}. Its delivery is {Name(task.Delivery)}.");
 
     /// <summary>The last task of the same work, which is the one to go on from. Call it inside the lock.</summary>

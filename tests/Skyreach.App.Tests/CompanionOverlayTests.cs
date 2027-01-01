@@ -699,7 +699,7 @@ public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop)
             Assert.DoesNotContain("skyreach_report", vm.Prompt);
             Assert.Contains(vm.History, m => m.Text == "Partial");
             Assert.Equal("My draft", vm.ComposerText);
-            Assert.True(vm.IsReplyPending);
+            Assert.False(vm.IsReplyPending);
             Assert.Equal((true, true, false), (vm.PromptIsReport, vm.ShowPromptReport, vm.ShowPromptBubble));
             Assert.StartsWith("Skyreach task notification\n", vm.SubtitlePrompt);
             Assert.DoesNotContain(vm.History, m => m.IsReport);

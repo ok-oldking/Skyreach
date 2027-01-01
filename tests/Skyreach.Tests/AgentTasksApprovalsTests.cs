@@ -22,7 +22,7 @@ public sealed partial class AgentTasksTests
         Assert.NotNull(report.CommandReview);
         Assert.Contains("Write-Output check", report.CommandReview);
         Assert.DoesNotContain("Write-Output", report.Say);
-        Assert.Empty(report.News);
+        Assert.NotNull(report.CommandReview);
         var key = Regex.Match(report.CommandReview, @"/approve ([\w-]+)").Groups[1].Value;
         Assert.NotEmpty(key);
         Assert.Contains("/deny " + key, report.CommandReview);

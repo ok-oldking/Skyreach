@@ -44,23 +44,20 @@ public sealed class TaskFitTests : QueuedAgents
     public async Task TheFirstCardAlreadyRecommendsTheWaitingTaskAndAClickCombinesThem()
     {
         await using var tasks = Tasks(Account("claude"));
-        var (running, waiting) = await BusyAsync(tasks);
+        var (running, waiting) = await BusyAsync(tasks, files: "TaskCard.cs");
         var before = Rows(tasks, "");
         List<AgentTaskView> seen = [];
         tasks.Changed += () => { lock (seen) seen.AddRange(tasks.Snapshot().Where(t => t.Summary == Finished)); };
 
-        var asked = await Ask(tasks, Finished);
+        var asked = await Ask(tasks, Finished, files: "TaskCard.cs");
         var id = IdOf(asked);
         Assert.False(asked.Error);
-        foreach (var part in new[] { waiting, "\"request\":\"" + Cards, "Check: " + Cards, "AGENTS.md is no reason" }) Assert.Contains(part, asked.Text);
-        Assert.Empty(seen);
-        Assert.False(Shown(tasks, id));
-        Assert.False(tasks.HasPendingDispatch);
-
-        var judged = await Judge(tasks, id, waiting);
-        Assert.False(judged.Error, judged.Text);
-        Assert.Contains(Why, judged.Text);
-        Assert.Equal(new TaskFit(waiting, 2, Cards, Why), seen[0].Fit);
+        Assert.DoesNotContain("First judge", asked.Text);
+        Assert.DoesNotContain("Check: " + Cards, asked.Text);
+        Assert.True(Shown(tasks, id));
+        Assert.Equal(waiting, seen[0].Fit?.Into);
+        Assert.False((await Judge(tasks, id, waiting)).Error);
+        Assert.Equal(new TaskFit(waiting, 2, Cards, Why), View(tasks, id).Fit);
         Assert.True(seen[0].CanSend);
         Assert.Equal(before, Rows(tasks, id));
         Assert.Single(_runs);
@@ -101,9 +98,7 @@ public sealed class TaskFitTests : QueuedAgents
         await using var tasks = Tasks(Account("claude"));
         var (_, waiting) = await BusyAsync(tasks);
         var id = IdOf(await Ask(tasks, Finished));
-        _clock.Advance(TimeSpan.FromSeconds(40));
-        tasks.CheckPendingDispatches();
-        Assert.False(Shown(tasks, id));
+        Assert.True(Shown(tasks, id));
         Assert.Contains("sent separately when its countdown ends", (await Judge(tasks, id, waiting)).Text);
         Assert.Equal((AgentTaskStage.PendingDispatch, _clock.Utc.AddSeconds(30)), (View(tasks, id).Stage, View(tasks, id).DispatchAt));
         _clock.Advance(TimeSpan.FromSeconds(31));
@@ -120,7 +115,7 @@ public sealed class TaskFitTests : QueuedAgents
         var before = Rows(tasks, "");
         var id = IdOf(await Ask(tasks, "Describe the phone pairing in AGENTS.md", files: "AGENTS.md", risk: "risky"));
         // The same file decides nothing by itself.
-        Assert.False(Shown(tasks, id));
+        Assert.True(Shown(tasks, id));
         Assert.False((await Judge(tasks, id, "none", "")).Error);
         Assert.Equal((AgentTaskStage.Draft, null), (View(tasks, id).Stage, View(tasks, id).Fit));
         Assert.NotNull(tasks.JoinRecommended(id, waiting));
@@ -159,16 +154,15 @@ public sealed class TaskFitTests : QueuedAgents
         var before = Rows(tasks, "");
         // The reply ends, the next one begins, or it goes on without a word about it.
         var ended = IdOf(await Ask(tasks, "Ended"));
-        tasks.ShowUndecided();
         Assert.Equal(AgentTaskStage.PendingDispatch, View(tasks, ended).Stage);
         Assert.True(await tasks.StopTaskAsync(ended));
         var replaced = IdOf(await Ask(tasks, "Replaced", risk: "risky"));
         tasks.BeginTurn();
         Assert.Equal((AgentTaskStage.Draft, null), (View(tasks, replaced).Stage, View(tasks, replaced).Fit));
         var silent = IdOf(await Ask(tasks, "Silent", risk: "risky"));
-        _clock.Advance(AgentTasks.WeighLimit - TimeSpan.FromSeconds(1));
+        _clock.Advance(TimeSpan.FromMinutes(1) - TimeSpan.FromSeconds(1));
         tasks.CheckPendingDispatches();
-        Assert.False(Shown(tasks, silent));
+        Assert.True(Shown(tasks, silent));
         _clock.Advance(TimeSpan.FromSeconds(1));
         tasks.CheckPendingDispatches();
         Assert.Null(View(tasks, silent).Fit);
@@ -180,7 +174,7 @@ public sealed class TaskFitTests : QueuedAgents
     }
 
     [Fact]
-    public async Task ARepeatedOrHastyCallNeitherDoublesNorSendsTheHiddenDraft()
+    public async Task ARepeatedOrHastyCallNeitherDoublesNorSendsTheVisibleDraft()
     {
         await using var tasks = Tasks(Account("claude"));
         var (_, waiting) = await BusyAsync(tasks);
@@ -189,18 +183,18 @@ public sealed class TaskFitTests : QueuedAgents
         var again = await Ask(tasks, Finished, newReply: false);
         Assert.Equal(id, IdOf(again));
         Assert.Contains("already exists", again.Text);
-        Assert.Contains(waiting, again.Text);
+        Assert.DoesNotContain("First judge", again.Text);
         Assert.True((await Judge(tasks, id, waiting, dispatch: "immediate")).Error);
         Assert.True((await Raw(tasks, AgentTools.Steer, new { id, dispatch = "immediate" })).Error);
         // A change keeps the question open.
-        Assert.Contains("Waiting: ", (await Raw(tasks, AgentTools.Steer, new { id, message = Finished + " too" })).Text);
-        Assert.False(Shown(tasks, id));
+        Assert.DoesNotContain("Waiting: ", (await Raw(tasks, AgentTools.Steer, new { id, message = Finished + " too" })).Text);
+        Assert.True(Shown(tasks, id));
         // Neither does an answer that cannot be used lose it.
         var wrong = await Judge(tasks, id, "nothing");
         Assert.True(wrong.Error);
-        Assert.Contains(waiting, wrong.Text);
+        Assert.DoesNotContain("First judge", wrong.Text);
         Assert.True((await Judge(tasks, id, waiting, reason: "")).Error);
-        Assert.False(Shown(tasks, id));
+        Assert.True(Shown(tasks, id));
         Assert.False((await Judge(tasks, id, waiting)).Error);
         Assert.Equal(waiting, View(tasks, id).Fit!.Into);
         Assert.Equal(3, tasks.Snapshot().Count);
@@ -216,10 +210,10 @@ public sealed class TaskFitTests : QueuedAgents
         var id = IdOf(await Ask(tasks, Finished, into: waiting, reason: Why));
         Assert.NotEqual(waiting, id);
         Assert.Equal((waiting, Why), (View(tasks, id).Fit!.Into, View(tasks, id).Fit!.Reason));
-        // A target that it remembers wrongly is asked about again.
+        // A stale target leaves the draft visible.
         var stale = await Ask(tasks, "Something else", into: "gone", reason: Why);
-        Assert.False(Shown(tasks, IdOf(stale)));
-        Assert.Contains("gone cannot take it in", stale.Text);
+        Assert.True(Shown(tasks, IdOf(stale)));
+        Assert.Contains("Not grouped:", stale.Text);
         // The word of the user confirms it as well as a click.
         tasks.BeginTurn();
         tasks.UserSaid("Yes, do both together");
@@ -321,7 +315,7 @@ public sealed class TaskFitTests : QueuedAgents
             Assert.True(tasks.SetQueuePaused(View(tasks, waiting).ProjectKey, true));
             recommended = IdOf(await Ask(tasks, Finished, into: waiting, reason: Why));
             hidden = IdOf(await Ask(tasks, "Not judged yet", newReply: false));
-            Assert.False(Shown(tasks, hidden));
+            Assert.True(Shown(tasks, hidden));
         }
         await using var later = Tasks(Account("claude"));
         later.Start();

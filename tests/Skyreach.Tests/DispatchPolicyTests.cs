@@ -26,8 +26,6 @@ public sealed class DispatchPolicyTests : QueuedAgents
             ? new { chat, app, message, when = "now", summary = message, dispatch, workload, assessment = facts }
             : new { project = _project, app, message, when = "now", summary = message, dispatch, workload, after, continues, assessment = facts });
         Assert.False(result.Error, result.Text);
-        // The reply ends without comparing it with the queue.
-        tasks.ShowUndecided();
         return JsonSerializer.Deserialize<JsonElement>(result.Text[(result.Text.LastIndexOf('\n') + 1)..]).Str("id");
     }
 
@@ -268,7 +266,7 @@ public sealed class DispatchPolicyTests : QueuedAgents
         Counts(tasks, id, 30);
         if (endsFirst)
         {
-            (await RunAsync(1)).Finish();
+            (await RunAsync(1)).Finish("OK\nSKYREACH: done | First complete.");
             await UntilAsync(() => View(tasks, first).Ended != null);
             Counts(tasks, id, 30);
             Assert.Single(_runs);
@@ -279,7 +277,7 @@ public sealed class DispatchPolicyTests : QueuedAgents
             Pass(tasks, 30);
             Assert.Null(View(tasks, id).DispatchAt);
             Assert.Single(_runs);
-            (await RunAsync(1)).Finish();
+            (await RunAsync(1)).Finish("OK\nSKYREACH: done | First complete.");
         }
         var next = await RunAsync(2);
         Assert.Contains("Next", next.Message);
@@ -293,7 +291,7 @@ public sealed class DispatchPolicyTests : QueuedAgents
         Say(tasks, "Let Claude build it, and then publish it");
         var first = await Send(tasks, "First", Facts(very: true, words: "Claude"));
         var id = await Send(tasks, "Publish", Facts(risk: "risky"), after: first);
-        (await RunAsync(1)).Finish();
+        (await RunAsync(1)).Finish("OK\nSKYREACH: done | First complete.");
         await UntilAsync(() => View(tasks, first).Ended != null);
         Pass(tasks, 200);
         Waits(tasks, id);

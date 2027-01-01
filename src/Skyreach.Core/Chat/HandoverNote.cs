@@ -10,7 +10,7 @@ public static class HandoverNote
 {
     internal const string Tag = "skyreach_handover";
     private const string Open = $"<{Tag}>\n", Close = $"\n</{Tag}>";
-    private const int Exchanges = 6, Limit = 8_000, MessageLimit = 2_000, Tasks = 6;
+    private const int Exchanges = 6, Limit = 8_000, MessageLimit = 2_000;
 
     private const string Intro = """
         Skyreach wrote this note. The conversation goes on in a new session, and you have not seen what came before. Here is its latest part. The user
@@ -39,12 +39,10 @@ public static class HandoverNote
     /// <returns>"" when there is nothing to tell.</returns>
     public static string Compose(IReadOnlyList<ChatMessage> messages, IReadOnlyList<AgentTaskView> tasks, int session = 0)
     {
-        var lines = Latest(messages);
-        var work = tasks.OrderBy(t => t.Ended != null).Take(Tasks).Select(t => $"- {t.Title.ReplaceLineEndings(" ")} ({t.AppName}, id {t.Id}): {(t.Ended != null ? "ended, " : "")}{t.Stage}").ToList();
-        if (lines.Count == 0 && work.Count == 0) return "";
+        var lines = Latest(messages.Where((m, i) => !m.IsReport && !(m.IsReply && i > 0 && messages[i - 1].IsReport)).ToList());
+        if (lines.Count == 0) return "";
         var note = new StringBuilder(Intro).Append('\n').Append(session > 0 ? LookUp(session) : AskUser);
         if (lines.Count > 0) note.Append("\n\n").AppendJoin("\n\n", lines);
-        if (work.Count > 0) note.Append("\n\nTasks in other chats that this conversation started or shows:\n").AppendJoin("\n", work);
         return Closed(note);
     }
 

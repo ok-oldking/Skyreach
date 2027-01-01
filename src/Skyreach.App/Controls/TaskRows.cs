@@ -11,13 +11,36 @@ public sealed class TaskRows : ScrollViewer
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
-        // A constrained viewport can keep its desired size while the text inside grows.
-        if (change.Property == ExtentProperty && _limit != int.MaxValue) InvalidateMeasure();
+        if (change.Property == ExtentProperty) InvalidateMeasure();
+        if (change.Property == OffsetProperty || change.Property == ViewportProperty) ClipRows();
     }
 
-    private const double Title = 56;
-    internal static int Cap(double height) => height switch { < 520 => 2, < 640 => 3, < 760 => 4, _ => 5 };
-    private int _limit = int.MaxValue;
+    // Only the visible portion of the first card counts. Never expose a sliver of
+    // another one during wheel, keyboard, drag or touch scrolling between rows.
+    private void ClipRows()
+    {
+        if (Content is not ItemsControl items) return;
+        var bottom = 0d;
+        var count = 0;
+        for (var i = 0; i < items.ItemCount && count < _limit; i++)
+        {
+            if (items.ContainerFromIndex(i) is not { } row) break;
+            bottom += row.DesiredSize.Height;
+            if (bottom > Offset.Y + 0.01) count++;
+        }
+        items.Clip = bottom < Offset.Y + Viewport.Height - 0.01 && count == _limit
+            ? new Avalonia.Media.RectangleGeometry(new Rect(0, 0, Viewport.Width, bottom)) : null;
+    }
+
+    protected override Size ArrangeOverride(Size finalSize)
+    {
+        var size = base.ArrangeOverride(finalSize);
+        ClipRows();
+        return size;
+    }
+
+    internal static int Cap(double height) => height switch { < 520 => 2, < 640 => 3, _ => 4 };
+    private int _limit = 4;
     internal int RowLimit
     {
         get => _limit;
@@ -32,49 +55,30 @@ public sealed class TaskRows : ScrollViewer
     protected override Size MeasureOverride(Size availableSize)
     {
         var size = base.MeasureOverride(availableSize);
-        if (_limit == int.MaxValue || Content is not ItemsControl items) return size;
-        double rows = 0;
-        var most = Math.Min(_limit, items.ItemCount);
-        for (var i = 0; i < most; i++)
+        if (Content is not ItemsControl items) return size;
+        // Keep the extent and viewport stable as cards scroll. The last page
+        // must also fit without a fifth card or ScrollToEnd loses its anchor.
+        var room = Math.Min(size.Height, availableSize.Height);
+        var heights = new List<double>();
+        for (var i = 0; i < items.ItemCount; i++)
+            if (items.ContainerFromIndex(i) is { } item) heights.Add(item.DesiredSize.Height);
+        if (heights.Count == 0) return size;
+        var span = heights.Take(_limit).Sum();
+        var cap = span;
+        for (var i = _limit; i < heights.Count; ++i)
         {
-            if (items.ContainerFromIndex(i) is not { } item) break;
-            var next = rows + item.DesiredSize.Height;
-            var room = Math.Min(size.Height, availableSize.Height);
-            if (next > room + 0.01)
-            {
-                // A tall one, such as a draft, shows at least its title when that fits.
-                if (room - rows >= Title) return size;
-                break;
-            }
-            rows = next;
+            span += heights[i] - heights[i - _limit];
+            cap = Math.Min(cap, span);
         }
-        return rows > 0 && rows < size.Height ? base.MeasureOverride(availableSize.WithHeight(rows)) : size;
-    }
-}
-
-/// <summary>Each tab gets its label and action width first. Share the remaining space,
-/// shrinking only the labels (inside their Viewboxes) if the strip is crowded.</summary>
-public sealed class TaskTabStrip : Panel
-{
-    protected override Size MeasureOverride(Size availableSize)
-    {
-        foreach (var child in Children) child.Measure(availableSize.WithWidth(double.PositiveInfinity));
-        return new Size(Math.Min(availableSize.Width, Children.Sum(c => c.DesiredSize.Width)), Children.Max(c => c.DesiredSize.Height));
-    }
-
-    protected override Size ArrangeOverride(Size finalSize)
-    {
-        var tabs = Children.Where(c => c.IsVisible).ToArray();
-        if (tabs.Length == 0) return finalSize;
-        var extra = (finalSize.Width - tabs.Sum(c => c.DesiredSize.Width)) / tabs.Length;
-        double left = 0;
-        foreach (var tab in tabs)
+        var rows = 0d;
+        foreach (var height in heights.Take(_limit))
         {
-            var width = Math.Max(0, tab.DesiredSize.Width + extra);
-            tab.Arrange(new Rect(left, 0, width, finalSize.Height));
-            left += width;
+            if (rows + height > Math.Min(room, cap) + 0.01) break;
+            rows += height;
         }
-        return finalSize;
+        // One oversized card must remain scrollable, including all its actions.
+        var target = rows > 0 ? rows : Math.Min(room, cap);
+        return target > 0 && target < size.Height ? base.MeasureOverride(availableSize.WithHeight(target)) : size;
     }
 }
 

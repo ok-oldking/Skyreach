@@ -276,7 +276,7 @@ public sealed partial class AgentTasksTests
     public async Task NoToolOfAnAgentTurnsItOn()
     {
         await using var run = await new SafeRun(this).StartAsync(on: false);
-        foreach (var tool in new[] { AgentTools.Send, AgentTools.Steer, AgentTools.Order, AgentTools.Settle, AgentTools.Integrate, AgentTools.Stop, AgentTools.Create }) await run.Tasks.AskAsync(tool, Json(new { approve_safe_commands = true, id = "x", action = "x" }), true, default);
+        foreach (var tool in new[] { AgentTools.Send, AgentTools.Steer, AgentTools.Order, AgentTools.Integrate, AgentTools.Stop, AgentTools.Create }) await run.Tasks.AskAsync(tool, Json(new { approve_safe_commands = true, id = "x", action = "x" }), true, default);
         Assert.False(run.Tasks.ApproveSafeCommands);
     }
 }

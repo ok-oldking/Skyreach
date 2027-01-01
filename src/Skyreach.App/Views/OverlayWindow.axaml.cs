@@ -163,9 +163,9 @@ public partial class OverlayWindow : Window
             if (e.PropertyName is nameof(OverlayViewModel.ModelState) or nameof(OverlayViewModel.ModelLoadError)) BuildModelMenu();
             else if (e.PropertyName == nameof(OverlayViewModel.ComposerHint)) UpdateKeycaps();
             else if (e.PropertyName == nameof(OverlayViewModel.KeepExpanded)) FollowPin();
-            else if (e.PropertyName is nameof(OverlayViewModel.IsExpanded) or nameof(OverlayViewModel.IsCompletedTab))
+            else if (e.PropertyName is nameof(OverlayViewModel.IsExpanded))
             {
-                ActiveTaskItems.ItemTemplate = (Avalonia.Controls.Templates.IDataTemplate)Resources[!vm.IsExpanded ? "SmallTaskEntry" : vm.IsCompletedTab ? "FinishedEntry" : "TaskEntry"]!;
+                ActiveTaskItems.ItemTemplate = (Avalonia.Controls.Templates.IDataTemplate)Resources[!vm.IsExpanded ? "SmallTaskEntry" : "TaskEntry"]!;
                 if (e.PropertyName != nameof(OverlayViewModel.IsExpanded)) return;
                 FitConversation();
                 ShapeSmallView();
@@ -173,12 +173,6 @@ public partial class OverlayWindow : Window
             else if (e.PropertyName is nameof(OverlayViewModel.HasConversation) or nameof(OverlayViewModel.HasOpenTask) or
                 nameof(OverlayViewModel.IsDictating) or nameof(OverlayViewModel.HasRecording) or nameof(OverlayViewModel.BoxIsEmpty) or
                 nameof(OverlayViewModel.HasAttachments) or nameof(OverlayViewModel.IsTakingSpeech)) FitConversation();
-            else if (e.PropertyName is nameof(OverlayViewModel.SelectedTab) or nameof(OverlayViewModel.QueueProjects))
-            {
-                if (e.PropertyName == nameof(OverlayViewModel.SelectedTab)) ActiveTaskList.ScrollToHome();
-                Dispatcher.UIThread.Post(() => ProjectTabs.GetVisualDescendants().OfType<Button>()
-                    .FirstOrDefault(b => b.DataContext is QueueProject { Selected: true })?.BringIntoView(), DispatcherPriority.Loaded);
-            }
             else if (e.PropertyName == nameof(OverlayViewModel.IsReplyPending) && vm.IsReplyPending) Transcript.ClearSelection();
             else if (e.PropertyName == nameof(OverlayViewModel.FitsText)) ShapeSmallView();
             else if (e.PropertyName == nameof(OverlayViewModel.Caption))
@@ -221,8 +215,33 @@ public partial class OverlayWindow : Window
         };
         AddHandler(Controls.SentMessage.AttachmentClickedEvent, (_, e) => vm.ShowAttachment(e.Attachment));
         EnableTaskReordering();
-        vm.FirstDraftShown += ActiveTaskList.ScrollToHome;
-        vm.ProjectSelected += ActiveTaskList.ScrollToHome;
+        vm.FirstDraftShown += () => Dispatcher.UIThread.Post(() =>
+        {
+            if (vm.VisibleTasks.FirstOrDefault(t => t.CanSend) is { } draft)
+                ActiveTaskItems.ContainerFromItem(draft)?.BringIntoView();
+        }, DispatcherPriority.Loaded);
+        Vector listOffset = default;
+        var promptVersion = 0;
+        vm.PromptChanging += (wasPinned, willPin) =>
+        {
+            if (!wasPinned) listOffset = ActiveTaskList.Offset;
+            var version = ++promptVersion;
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (_closed || version != promptVersion) return;
+                if (willPin && !vm.MinimizedToTaskbar && !IsHeld) SetView(expanded: true, content: true);
+                UpdateLayout();
+                ActiveTaskList.Offset = willPin ? default : listOffset;
+                if (!willPin || Input.IsFocused) return;
+                // Never focus an affirmative action when a request replaces another.
+                var target = vm.PermissionPanel?.GetVisualDescendants().OfType<Button>().FirstOrDefault(b =>
+                    b.IsEffectivelyVisible && b.Content is string text &&
+                    (text == Core.Localization.Localizer.T("Cancel") || text == Core.Localization.Localizer.T("Deny") ||
+                     text == Core.Localization.Localizer.T("Deny and stop turn")))
+                    ?? ActiveTaskItems.GetVisualDescendants().OfType<Button>().FirstOrDefault(b => b.IsEffectivelyVisible && b.Classes.Contains("task"));
+                target?.Focus();
+            }, DispatcherPriority.Loaded);
+        };
         PanelContent.Tasks = TaskList;
         PanelContent.Rows = ActiveTaskList;
         Conversation.SizeChanged += (_, e) => { if (e.HeightChanged) vm.FixedReplyHeight = e.NewSize.Height; };
@@ -321,6 +340,7 @@ public partial class OverlayWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         _closed = true;
+        _vm?.ClosePermissionHost();
         _autoHideTimer.Stop();
         _focusTimer.Stop();
         base.OnClosed(e);
@@ -594,7 +614,7 @@ public partial class OverlayWindow : Window
 
     /// <summary>Keep the full view while pinned, while a menu or the usage popup is open, or while a message is being written.</summary>
     internal bool KeepFullView() =>
-        _vm.KeepExpanded || _vm.EditingDraft || _vm.VisibleTasks.Any(t => t.EditingAssignment) || ModelMenu.IsOpen || _audioMenu.IsOpen || MicrophonePicker.Flyout?.IsOpen == true
+        _vm.HasPinnedPrompt || _vm.KeepExpanded || _vm.EditingDraft || _vm.VisibleTasks.Any(t => t.EditingAssignment) || ModelMenu.IsOpen || _audioMenu.IsOpen || MicrophonePicker.Flyout?.IsOpen == true
         || Controls.UsageRing.Current != null || ImageViewerWindow.IsOpen
         || _vm.HasRecording || _vm.HasAttachments || _vm.ComposerText.Trim().Length > 0;
 

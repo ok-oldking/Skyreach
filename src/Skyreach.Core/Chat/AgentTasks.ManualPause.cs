@@ -29,6 +29,33 @@ public sealed partial class AgentTasks
         return true;
     }
 
+    private ToolResult ManualQueue(string target, bool pause)
+    {
+        lock (_gate)
+        {
+            if (_closing || _denied) return new(NotAllowed, true);
+            var names = _tasks.Where(t => t.ProjectKey.Length > 0 && (t.Ended == null || t.Id == target))
+                .DistinctBy(t => t.ProjectKey, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(t => t.ProjectKey, t => Path.GetFileName(Path.TrimEndingDirectorySeparator(t.Folder)), StringComparer.OrdinalIgnoreCase);
+            foreach (var pair in _manualPauses) names.TryAdd(pair.Key, pair.Value);
+            var all = target == "all";
+            var keys = names.Keys.Where(key => all || target.Length == 0 ||
+                key.Equals(target, StringComparison.OrdinalIgnoreCase) || names[key].Equals(target, StringComparison.OrdinalIgnoreCase) ||
+                _tasks.Any(t => t.ProjectKey == key && (t.Id == target || t.Folder.Equals(target, StringComparison.OrdinalIgnoreCase)))).ToArray();
+            if (keys.Length == 0 || !all && keys.Length != 1)
+                return new("Ask which project. Specify a unique name, path or task id. Projects: " + string.Join(", ", names.Values), true);
+            var next = new Dictionary<string, string>(_manualPauses, StringComparer.OrdinalIgnoreCase);
+            foreach (var key in keys)
+                if (pause) next[key] = names[key];
+                else next.Remove(key);
+            if (!SavedFile.Write(_pausePath, next)) return new("Could not save the project queue.", true);
+            _manualPauses = next;
+            WakeDevelopment();
+        }
+        Changed?.Invoke();
+        return new(pause ? "Project starts paused." : "Manual pause removed. Safety checks still apply.");
+    }
+
     private bool ManuallyPaused(AgentTask task) => _manualPauses.ContainsKey(task.ProjectKey);
     private bool QueueBlocked(AgentTask task) => ManuallyPaused(task) || Blocker(task) != null;
 

@@ -37,7 +37,6 @@ public sealed partial class AgentTasks
     /// <returns>Tells what they did, one line for each. A task is described as it is at that moment.</returns>
     public Func<IReadOnlyList<string>> BeginTurn()
     {
-        ShowUndecided();
         List<TaskCall> calls = [];
         lock (_gate) (_calls, _userWords) = (calls, "");
         return () =>
@@ -52,7 +51,7 @@ public sealed partial class AgentTasks
     }
 
     private static bool Changes(string tool) => tool is AgentTools.Send or AgentTools.Steer or AgentTools.Order or AgentTools.Stop or AgentTools.Integrate or AgentTools.Create
-        or AgentTools.Grant or AgentTools.Settle or ScheduleTools.Save or ScheduleTools.Delete or ScheduleTools.Run;
+        or AgentTools.Grant or ScheduleTools.Save or ScheduleTools.Delete or ScheduleTools.Run;
 
     public async Task<ToolResult> CallAsync(string tool, JsonElement args, bool maySend, CancellationToken token)
     {

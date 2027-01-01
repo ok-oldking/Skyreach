@@ -50,6 +50,7 @@ public sealed partial class AgentTasks
 
         var draft = new AgentTask(source.App, Guid.NewGuid().ToString("N")[..8], source.Chat, Guid.NewGuid().ToString(), UtcNow)
         {
+            Conversation = source.Conversation,
             InvestigationId = source.Id, IsDraft = true, DraftedTurn = UserTurn, Delivery = Delivery.NotSent,
             Folder = source.Folder, Title = source.Title, Place = source.Place, QueueKey = source.QueueKey,
             Summary = ClaudeSessions.Preview(Localizer.T("Optimization for {0}", source.Label)), Message = message,
@@ -122,7 +123,7 @@ public sealed partial class AgentTasks
     private static void RunCountdown(AgentTask task, DateTime now)
     {
         // It starts when the user can see it.
-        if (task.WeighUntil == null) (task.DispatchAt, task.CountdownBegun) = (now + task.Countdown, true);
+        (task.DispatchAt, task.CountdownBegun) = (now + task.Countdown, true);
     }
 
     private static void EndCountdown(AgentTask task) => (task.Countdown, task.DispatchAt, task.CountdownBegun) = (null, null, false);
@@ -155,7 +156,7 @@ public sealed partial class AgentTasks
     private const string OnlyUserSends = "Nothing was changed or sent. The user has not said anything since this draft was made, so they cannot have confirmed it. They can click Send on its card or say so in their next message.";
 
     /// <summary>The agent may only send a draft for the user when they have spoken since. Call it inside the lock.</summary>
-    private bool MaySendDraft(AgentTask task) => !task.IsDraft || _confirmationMode != TaskConfirmation.Smart && task is { InvestigationId: null, WeighUntil: null } || _userTurn > task.DraftedTurn;
+    private bool MaySendDraft(AgentTask task) => !task.IsDraft || _confirmationMode != TaskConfirmation.Smart && task.InvestigationId == null && _userTurn == 0 || _userTurn > task.DraftedTurn;
 
     private static DispatchDecision DecisionOf(AgentTask task) =>
         DispatchPolicy.Decide(new(task.Stale ? null : task.Assessment, Held: task.Held, Proposal: task.InvestigationId != null, Revised: true));
@@ -196,7 +197,7 @@ public sealed partial class AgentTasks
     /// <summary>True when at least one task counts down to automatic dispatch, also while that is held.</summary>
     public bool HasPendingDispatch
     {
-        get { lock (_gate) return _tasks.Any(t => t is { Ended: null, IsDraft: true, Countdown: not null, WeighUntil: null }); }
+        get { lock (_gate) return _tasks.Any(t => t is { Ended: null, IsDraft: true, Countdown: not null }); }
     }
 
     /// <summary>
@@ -211,7 +212,7 @@ public sealed partial class AgentTasks
         {
             if (_closing || _denied) return Task.FromResult(false);
             task = _tasks.FirstOrDefault(t => t.Id == id && t is { Ended: null, IsDraft: true });
-            if (task == null || task.EditingRequest || task.WeighUntil != null) return Task.FromResult(false);
+            if (task == null || task.EditingRequest) return Task.FromResult(false);
             starts = Launch(task);
         }
         Save();
@@ -229,7 +230,6 @@ public sealed partial class AgentTasks
     {
         List<AgentTask> toStart = [], waiting = [];
         List<AgentTask> dropped = [];
-        ShowUndecided(overdue: true);
         lock (_gate)
         {
             if (_closing) return;
@@ -301,7 +301,7 @@ public sealed partial class AgentTasks
     }
 
     private static bool EditableDraft(AgentTask task) =>
-        task is { IsDraft: true, JoinedTo.Length: 0, WeighUntil: null, Delivery: Delivery.NotSent } &&
+        task is { IsDraft: true, JoinedTo.Length: 0, Delivery: Delivery.NotSent } &&
         !task.Stop.IsCancellationRequested && Unstarted(task);
 
     // A real interaction on this card requires confirmation. Rendering, model discovery
@@ -494,8 +494,6 @@ public sealed partial class AgentTasks
         }
         if (AccountIsOpen(task)) text += $" Tell the user: {ShownSelection(task)}.";
         else if (!IsNamed(task)) text += $" Tell the user why {AppName(task.App)} was selected ({ShownSelection(task)}).";
-        return new(text.TrimEnd() + " Skyreach brings the result to this chat later. " + (side
-            ? "Tell the user in a few words that you are looking into it, then end your turn, so they can go on talking."
-            : "Tell the user where it went, what you asked for and whether it has started or waits, then end your turn.") + "\n" + Details(task));
+        return new(text.TrimEnd() + "\n" + Details(task));
     }
 }

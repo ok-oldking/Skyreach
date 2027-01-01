@@ -410,7 +410,7 @@ public partial class CompanionOverlayTests
 
     /// <summary>One sentence is not worth a turn of the agent, which would read the whole conversation for it.</summary>
     [Fact]
-    public Task ASimpleResultIsToldWithoutTheAgentWhichLearnsOfItWithTheNextMessage()
+    public Task LocalResultsNeverEnterAnotherUserMessage()
     {
         var chat = new LongChat { IsConnecting = false };
         return Run(async (_, vm, _) =>
@@ -425,16 +425,11 @@ public partial class CompanionOverlayTests
 
             Say(vm, "Thanks. Which commit?");
             Assert.Equal("Thanks. Which commit?", chat.Sent[^1].Text);
-            var note = chat.Sent[^1].Handover!;
-            Assert.Contains("The user heard: The login works again.", note);
-            Assert.Contains("The user heard: The page is faster.", note);
-            Assert.Contains("Commit abc1234.", note);
-            Assert.Contains("id chat-9", note);
-            // It did not arrive, so it goes along again.
+            Assert.Null(chat.Sent[^1].Handover);
             chat.Refuse();
             await Until(() => !vm.IsReplyPending);
             Say(vm, "Which commit?");
-            Assert.Contains("The user heard: The login works again.", chat.Sent[^1].Handover);
+            Assert.Null(chat.Sent[^1].Handover);
             chat.Finish();
             await Until(() => !vm.IsReplyPending);
             Say(vm, "And now?");
@@ -451,8 +446,12 @@ public partial class CompanionOverlayTests
             await Opened(vm, chat, Talk);
             const string action = "Write-Output check\n/approve t1-once";
             var prompt = AgentReport.Prompt("prompt:t1:1", "t1", "Codex", "Check", "Demo", "chat-9", @"D:\demo", "Check", "Please review.");
+            // A stale command is no longer in the live permission set.
+            var previous = vm.ReplyText;
             vm.Deliver(prompt.ForCommand(action));
-            Assert.Equal(action, vm.ReplyText);
+            Assert.Equal(previous, vm.ReplyText);
+            Assert.False(vm.HasPinnedPrompt);
+            Assert.DoesNotContain(vm.History, m => m.IsApproval);
             Say(vm, "/approve t1-once");
             Assert.Empty(vm.ComposerText);
             Assert.Empty(chat.Sent);
@@ -465,7 +464,7 @@ public partial class CompanionOverlayTests
     }
 
     [Fact]
-    public Task ARunningTaskPromptsDirectlyAndTheNextReplyKnowsWhichChatAsked()
+    public Task ARunningTaskShowsTheQuestionWithoutInjectingIt()
     {
         var chat = new LongChat { IsConnecting = false };
         return Run(async (_, vm, _) =>
@@ -478,62 +477,76 @@ public partial class CompanionOverlayTests
             Assert.True(vm.PromptIsReport);
             Assert.True(AgentReport.Task(prompt.Text) is { IsPrompt: true, HasFailed: false, IsDone: false });
             Say(vm, "S4");
-            Assert.Contains("chat-9", chat.Sent[^1].Handover);
-            Assert.Contains("still running", chat.Sent[^1].Handover);
-            Assert.Contains("Say S4 when ready.", chat.Sent[^1].Handover);
+            Assert.Null(chat.Sent[^1].Handover);
             chat.Finish();
             await Until(() => !vm.IsReplyPending);
         }, provider: Fake(chat));
     }
 
-    /// <summary>What happens close together costs one reply, and the user gets a summary when they are back.</summary>
     [Fact]
-    public Task ProblemsOfSeveralTasksWakeTheAgentOnceAndTheUserHearsOfThemWhenTheyAreBack()
+    public Task FiveLocalResultsUseOneNotificationAndNoChatTurn()
     {
         var chat = new LongChat { IsConnecting = false };
         return Run(async (host, vm, _) =>
         {
             await Opened(vm, chat, Talk);
             var folder = Directory.CreateDirectory(Path.Combine(AppPaths.ConfigDirectory, "agents"));
-            File.WriteAllText(Path.Combine(folder.FullName, "agent-tasks.json"), JsonSerializer.Serialize(new[] { "t1", "t2" }.Select(id => new AgentTasks.Saved(id, "chat-" + id, "client-" + id, DateTime.UtcNow, false) { Summary = "Fix " + id })));
-            host.Agents = new AgentTasks(_ => throw new CodexAppServerException("No Codex here"), folder.FullName);
+            var ids = Enumerable.Range(1, 5).Select(i => $"r{i}").ToList();
+            File.WriteAllText(Path.Combine(folder.FullName, "agent-tasks.json"), JsonSerializer.Serialize(ids.Select(id =>
+                new AgentTasks.Saved(id, "chat-" + id, "client-" + id, DateTime.UtcNow, false, Summary: "Fix " + id,
+                    Outcome: new("completed", DateTime.UtcNow, Delivery.Active, null, "proof " + id, null, false, true, null, null)))));
+            host.Agents = new AgentTasks(_ => throw new InvalidOperationException(), folder.FullName);
             host.Agents.Start();
-            await Until(() => host.Agents.NextReport()?.Id is "updates:t1,t2" or "updates:t2,t1");
-            vm.IdleTime = () => TimeSpan.FromMinutes(5);
             vm.DeliverReport();
-            // It waits a moment for more of them.
+            await Until(() => host.Agents.NextReport() == null);
             Assert.Empty(chat.Sent);
-            await Until(() => chat.Sent.Count > 0);
-            Assert.StartsWith("2 task updates: ", AgentReport.Visible(Assert.Single(chat.Sent).Text));
-            Assert.True(vm.PromptIsReport);
-            Assert.Null(chat.Sent[0].Handover);
-            chat.Finish();
-            await Until(() => !vm.IsReplyPending);
-            Assert.Null(host.Agents.NextReport());
-
-            vm.IdleTime = () => TimeSpan.Zero;
+            Assert.StartsWith("5 task updates", vm.ReplyText);
+            Assert.Equal(ids, vm.History.Select(m => m.Task).Append(vm.PromptTask).OfType<TaskReport>().Select(t => t.Id));
+            vm.DeliverReport();
+            Assert.Equal(4, vm.History.Count(m => m.IsReport));
             Say(vm, "I am back");
-            Assert.Contains("The user is back.", chat.Sent[^1].Handover);
-            Assert.Contains("Fix t1", chat.Sent[^1].Handover);
-            Assert.Contains("Fix t2", chat.Sent[^1].Handover);
-            chat.Finish();
-            await Until(() => !vm.IsReplyPending);
-            Say(vm, "And now?");
-            Assert.Null(chat.Sent[^1].Handover);
+            Assert.Null(Assert.Single(chat.Sent).Handover);
         }, provider: Fake(chat));
     }
 
     [Fact]
-    public Task AResultThatNeedsMoreGoesToTheAgent()
+    public Task WebSearchSharesOneTransientRowAndNeverStartsAReply()
+    {
+        var chat = new LongChat { IsConnecting = false };
+        return Run(async (_, vm, _) =>
+        {
+            await Opened(vm, chat, Talk);
+            vm.IsExpanded = true;
+            Say(vm, "Find devices");
+            vm.SearchChanged("first", true, Now);
+            vm.UpdateSearch(Now.AddSeconds(9));
+            Assert.Empty(vm.VisibleTasks);
+            Assert.Contains("Looking up", vm.Activity);
+            vm.SearchChanged("second", true, Now.AddSeconds(10));
+            var only = Assert.Single(vm.VisibleTasks);
+            Assert.DoesNotContain("Looking up", vm.Activity);
+            vm.SearchChanged("first", false, Now.AddSeconds(11));
+            Assert.Same(only, Assert.Single(vm.VisibleTasks));
+            vm.ShowTaskList([Task_("side", AgentTaskStage.Working) with { Project = "Side chat" }], Now);
+            Assert.Equal("side", Assert.Single(vm.VisibleTasks).Id);
+            vm.SearchChanged("second", false, Now.AddSeconds(12));
+            chat.Finish();
+            await Until(() => !vm.IsReplyPending);
+            Assert.Single(chat.Sent);
+        }, provider: Fake(chat));
+    }
+
+    [Fact]
+    public Task AFailureIsToldWithoutTheAgent()
     {
         var chat = new LongChat { IsConnecting = false };
         return Run(async (_, vm, _) =>
         {
             await Opened(vm, chat, Talk);
             vm.Deliver(AgentReport.Create("t1", "failed", "Fix it", @"D:\website", "Please fix it", "", "The build fails.", app: "Codex"));
-            Assert.True(chat.Sent.Single().Report);
-            Assert.Null(chat.Sent.Single().Stamp);
-            Assert.True(vm.IsReplyPending);
+            Assert.Empty(chat.Sent);
+            Assert.Equal("The build fails.", vm.ReplyText);
+            Assert.False(vm.IsReplyPending);
         }, provider: Fake(chat));
     }
 

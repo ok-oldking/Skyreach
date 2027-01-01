@@ -123,13 +123,12 @@ public partial class CompanionOverlayTests
             };
             var ended = Task_("done1", AgentTaskStage.Completed, "Old task", ended: true);
 
-            vm.SelectedTab = TaskTab.Queue;
             vm.ShowTaskList([waiting, ended], now);
             await Drawn();
 
             var active = window.FindControl<ScrollViewer>("ActiveTaskList")!;
             Assert.True(active.IsEffectivelyVisible);
-            Assert.True(vm.IsQueueTab);
+            Assert.True(vm.VisibleTasks[0].QueuedOnDesktop);
 
             var cards = active.GetVisualDescendants().OfType<Border>().Where(b => b.Classes.Contains("task") && b.IsEffectivelyVisible).ToList();
             var card = Assert.Single(cards);

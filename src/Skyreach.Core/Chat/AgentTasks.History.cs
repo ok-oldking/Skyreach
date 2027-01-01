@@ -18,7 +18,7 @@ public sealed partial class AgentTasks
     {
         if (task is not { Ended: not null, Dismissed: false } || Continuation(task) != null) return false;
         // A repair takes the card over, but not the user's decision. That is still settled here.
-        if (!task.Reported || task.IsOpen || Paused(task) && Front(task.Id) is not { Ended: null }) return true;
+        if (!task.Reported || task.IsOpen && (!task.Past || ReportsError(task.Attention)) || Paused(task) && Front(task.Id) is not { Ended: null }) return true;
         return !IsShownElsewhere(task) && (task.Ended is "failed" or Unverified || task is { Ended: not "completed", Delivery: Delivery.Unconfirmed });
     }
 
@@ -26,12 +26,10 @@ public sealed partial class AgentTasks
     {
         var ended = _tasks.Where(t => t is { Ended: not null, Dismissed: false } && !NeedsDecision(t)).ToList();
         if (ended.Count == 0) return null;
-        int? Owned(string owner) => ended.Count(t => WorkOf(t)?.Owner == owner) is > 0 and var number ? number : null;
         int? Some(int number) => number > 0 ? number : null;
         return new
         {
-            follow_ups = ended.Any(t => t.IsOpen) ? new { handling = Owned("handling"), review = Owned("review"), external = Owned("external"), optional = Owned("optional") } : null,
-            ended = Some(ended.Count(t => !t.IsOpen)), archived = Some(ended.Count(HasArchive))
+            ended = Some(ended.Count), archived = Some(ended.Count(HasArchive))
         };
     }
 
@@ -57,16 +55,13 @@ public sealed partial class AgentTasks
         Func<AgentTask, bool>? wanted = list switch
         {
             "" => _ => true,
-            AgentTools.FollowUps => t => t is { IsOpen: true, Dismissed: false },
-            AgentTools.EndedTasks => t => t is { Ended: not null, IsOpen: false },
+            AgentTools.EndedTasks => t => t is { Ended: not null },
             AgentTools.ArchivedChecks => HasArchive,
             _ => null
         };
-        if (wanted == null) return new($"Unknown list. Use {AgentTools.FollowUps}, {AgentTools.EndedTasks} or {AgentTools.ArchivedChecks}.", true);
+        if (wanted == null) return new($"Unknown list. Use {AgentTools.EndedTasks} or {AgentTools.ArchivedChecks}.", true);
         var found = _tasks.Where(t => wanted(t) && words.All(w => Texts(t).Any(text => text?.Contains(w, StringComparison.OrdinalIgnoreCase) == true)))
-            // Work comes before what nobody has to do.
-            .OrderBy(t => list == AgentTools.FollowUps ? Array.IndexOf(["user", "review", "handling", "external", "optional"], WorkOf(t)?.Owner) : 0)
-            .ThenByDescending(t => t.Ended == null).ThenByDescending(t => t.EndedAt ?? t.Created).ToList();
+            .OrderByDescending(t => t.Ended == null).ThenByDescending(t => t.EndedAt ?? t.Created).ToList();
         skip = Math.Clamp(skip, 0, found.Count);
         var left = found.Count - skip - ListPage;
         return Answer(new { total = found.Count, tasks = found.Skip(skip).Take(ListPage).Select(Short), next_skip = left > 0 ? skip + ListPage : (int?)null });

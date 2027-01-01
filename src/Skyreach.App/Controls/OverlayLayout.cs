@@ -85,7 +85,7 @@ public sealed class OverlayContent : Grid
         if (!Fills || double.IsInfinity(availableSize.Height))
         {
             Tasks?.SetLimit(double.PositiveInfinity, this);
-            if (Rows != null) Rows.RowLimit = int.MaxValue;
+            if (Rows != null) Rows.RowLimit = 4;
             return base.MeasureOverride(availableSize);
         }
         double Take(int row, double height)

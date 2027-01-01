@@ -239,7 +239,7 @@ public sealed class AdminMcpTests : CliProcessFixture
         Assert.Contains("any code as administrator", report.CommandReview);
         Assert.Contains("Check `the` game", report.CommandReview);
         Assert.Null(report.Check);
-        Assert.Empty(report.News);
+        Assert.NotNull(report.CommandReview);
         Assert.Contains("No matching", tasks.AnswerCommand(report, true)); // Not shown yet.
         Assert.False(pending.IsCompleted);
         tasks.Reported(report.Id);

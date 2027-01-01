@@ -3,8 +3,7 @@ using System.Text.RegularExpressions;
 namespace Skyreach.Core.Chat;
 
 /// <summary>
-/// The agent of a task ends its answer with one line for Skyreach: whether all is well, something outside still runs or the user is needed, and a sentence for the user. With it, Skyreach tells the user about
-/// a simple result itself. Without it, or when something needs attention, the agent of Skyreach's chat reads the result first.
+/// Read the execution agent’s final status separately from the user-facing body.
 /// </summary>
 internal static partial class TaskOutcome
 {
@@ -14,18 +13,11 @@ internal static partial class TaskOutcome
     /// <param name="investigation">Only an unscheduled read can offer an optimization for confirmation.</param>
     public static string Request(string label, string? investigation = null) => $"""
         Skyreach added this to the message. {AgentTools.LongWaits}
-        End your final answer with one extra line in exactly this form. Skyreach reads it to the user and takes it off the answer:
-        SKYREACH: done | <one short sentence with the outcome, to be spoken, in the language of "{label.ReplaceLineEndings(" ")}">
-        Write done when the work is finished and checked, also when it only takes effect after a restart or reload, when only an optional check in real use is left, or when the user should know something about it. Add that to the line as a second short sentence, and to the answer above it, where the user can find it later.
-        A finished investigation is done even if the suggested change is not implemented. Put recommendations and unrelated observations in the answer.{Offer(investigation)}
-        For remaining work add one line per separate acceptance check before any WAIT or RESOLVED lines and the footer:
-        SKYREACH-ITEM user | <one concrete decision, login or action only the user can take now>
-        Use agent instead for unfinished engineering, external for a dependency, optional for non-blocking verification (only optional items can accompany done). Write in the user's language. For an external item settled entirely by one public GitHub check append " | " and its URL as below. Do not repeat items already tracked.
-        Write waiting instead of done if your own work succeeded and only something outside this chat still runs, such as a build server, and the user has nothing to decide or do about it now. Say what still runs and what to check afterwards.
-        Without ITEM lines, only when public GitHub results would settle the entire wait, name each of them on a line of its own, immediately before any SKYREACH-RESOLVED line and the waiting footer. Skyreach checks them and closes the wait when all are there:
-        SKYREACH-WAIT https://github.com/OWNER/REPO/actions/runs/ID for a run that has to succeed, SKYREACH-WAIT https://github.com/OWNER/REPO/pull/NUMBER for a pull request that has to be merged, or SKYREACH-WAIT https://github.com/OWNER/REPO/releases/tag/TAG | NUMBER for a release that has to be public with at least that many files.
-        Omit all of them for private repositories, uncertain targets, or when anything else remains to be done after them, such as a merge, a tag or another check.
-        Write attention if required work failed, is not finished, was not checked, was refused, or needs the user to decide or act. A separate problem outside the request belongs in the answer only. Name only what is open. It stays on the user's list until it is resolved.
+        Write the final answer directly for the user, including evidence, limitations and any failure or external state.{Offer(investigation)}
+        End with one extra line in the language of "{label.ReplaceLineEndings(" ")}":
+        SKYREACH: done | <short spoken conclusion>
+        Use done only for completed, checked work. Use failed for failure, unverified for incomplete checks,
+        waiting for an external result or attention for a question only the user can answer.
         """;
 
     private const string Optimize = "SKYREACH-OPTIMIZE ";
@@ -56,7 +48,7 @@ internal static partial class TaskOutcome
             && value.ToLowerInvariant() is not ("none" or "unknown" or "todo" or "暂无建议" or "暂无方案");
     }
 
-    [GeneratedRegex(@"^[ \t>*_`]*SKYREACH:[ \t]*(done|waiting|attention|incomplete)[ \t]*\|[ \t]*(.*?)[ \t*_`\r]*$", RegexOptions.IgnoreCase | RegexOptions.Multiline)] private static partial Regex Line();
+    [GeneratedRegex(@"^[ \t>*_`]*SKYREACH:[ \t]*(done|waiting|attention|incomplete|failed|unverified)[ \t]*\|[ \t]*(.*?)[ \t*_`\r]*$", RegexOptions.IgnoreCase | RegexOptions.Multiline)] private static partial Regex Line();
 
     /// <summary>
     /// The answer without the line, and the sentence for the user, which is null when the result is not simple. Attention is the sentence of an agent that said that something
@@ -80,6 +72,18 @@ internal static partial class TaskOutcome
         var simple = done && said.Length <= Longest;
         var open = Is("done") ? null : said.Length == 0 || said[0] == '<' ? "" : Cut(said);
         return (result.Length > 0 ? result : said, simple ? said : null, open, clear && Is("waiting"));
+    }
+
+    internal static string? ExplicitFailure(string answer)
+    {
+        var lines = Line().Matches(answer);
+        if (lines.Count == 0) return null;
+        return lines[^1].Groups[1].Value.ToLowerInvariant() switch
+        {
+            "failed" => "failed",
+            "unverified" => AgentTasks.Unverified,
+            _ => null
+        };
     }
 
     // Only relay a complete, explicit attention line verbatim while the task is still running.

@@ -12,8 +12,6 @@ public sealed partial class AgentTasks
         public string? Refused;
         /// <summary>The card that has the request now.</summary>
         public AgentTask? Sent;
-        /// <summary>The request is from the user, so a draft of it is compared with the queue before they see it.</summary>
-        public bool Weighs;
     }
 
     private static TaskRequirement Requirement(AgentTask task, string acceptance, string reason = "") =>
@@ -61,7 +59,7 @@ public sealed partial class AgentTasks
         return "Check these requirements individually. Reuse context and applicable checks only for the tested revision and configuration.\n" +
             string.Join("\n", requests.Select(r => $"{r.Id} {r.Summary} · Acceptance: {r.Acceptance}" +
                 (r.Message.Length == 0 ? "" : $"\nAdditional request: {r.Message}"))) +
-            "\nBefore any SKYREACH-ITEM, WAIT, RESOLVED lines and the footer, report one line per id, using pass or open. " +
+            "\nBefore the footer, report one line per id, using pass or open. " +
             "Name the actual revision, configuration, check and result. For a non-code check describe the tested state. Never infer a pass.\n" +
             "SKYREACH-CHECK <id> | pass | <revision> | <configuration> | <evidence>\n\n";
     }

@@ -48,14 +48,12 @@ public static class Snapshots
                     ShowTasks(vm, language == "zh");
                     await Settle();
                     Save(overlay, Path.Combine(folder, $"tasks-{language}.png"));
-                    vm.SelectedTab = ViewModels.TaskTab.Queue;
                     await Settle();
                     Save(overlay, Path.Combine(folder, $"tasks-folded-{language}.png"));
                     var usual = overlay.Width;
                     overlay.Width = overlay.MinWidth;
                     await Settle();
                     Save(overlay, Path.Combine(folder, $"tasks-folded-narrow-{language}.png"));
-                    vm.SelectedTab = ViewModels.TaskTab.NeedsYou;
                     await Settle();
                     Save(overlay, Path.Combine(folder, $"tasks-narrow-{language}.png"));
                     overlay.Width = usual;
@@ -64,7 +62,6 @@ public static class Snapshots
                     ShowTasks(vm, language == "zh");
                     await ShowTaskDetailsAsync(overlay, vm, language == "zh", state => Save(overlay, Path.Combine(folder, $"task-{state}-{language}.png")));
                     vm.ShowTaskList([], DateTime.UtcNow);
-                    vm.SelectedTab = ViewModels.TaskTab.Running;
                     await ShowReportsAsync(vm, language == "zh", state => Save(overlay, Path.Combine(folder, $"report-{state}{language}.png")), async () =>
                     {
                         var width = overlay.Width;
@@ -344,11 +341,9 @@ public static class Snapshots
             Sample("2", "codex", "Codex", AgentTaskStage.Working, "每天审查 PR", "Daily pull request review", 4, canStop: true),
             Sample("3", "antigravity", "Antigravity", AgentTaskStage.Completed, "整理昨天的提交", "Sum up yesterday's commits", 9, ended: true),
         ], now);
-        vm.SelectedTab = ViewModels.TaskTab.NeedsYou;
         await Settle();
         save("list");
         vm.ShowTaskList([], now);
-        vm.SelectedTab = ViewModels.TaskTab.Running;
         var (prompt, text, html, expanded) = (vm.Prompt, vm.ReplyText, vm.ReplyHtml, vm.IsExpanded);
         TaskReport Report(string state, string title, string app, string project) => new("", state, title, app, project, "Do it", "OK", "", false) { IsScheduled = true };
         var (review, drink) = chinese ? ("每天审查 PR", "提醒我喝水") : ("Daily pull request review", "Remind me to drink");
@@ -448,7 +443,6 @@ public static class Snapshots
             Sample("4", AgentTaskStage.Failed, "统计测试数量", "Count the tests", 1, ended: true, problem: "The message was not delivered. stream disconnected before completion", canRetry: true),
             Sample("5", AgentTaskStage.Unverified, "更新依赖", "Update the dependencies", 18, ended: true, problem: "It ended without a final answer, so it is not known whether the work is finished.")
         ], now);
-        vm.SelectedTab = ViewModels.TaskTab.NeedsYou;
     }
 
     /// <summary>What tasks used, in the tips of the rings, and the conversation in the header.</summary>
@@ -462,7 +456,6 @@ public static class Snapshots
             Sample("claude", "Claude Code", AgentTaskStage.Completed, "审查修复", "Review the fix", new(240_000, 2_100_000, 31_000, AtLeast: true) { Cost = 2.54m }),
             Sample("antigravity", "Antigravity", AgentTaskStage.Completed, "统计测试数量", "Count the tests", null)
         ], now);
-        vm.SelectedTab = ViewModels.TaskTab.Completed;
         vm.ShowMadeUpFacts(new(new(979_000, 6_340_000, 61_600, AtLeast: true) { Cost = 14.25m, CostAtLeast = true }, new(261_000, 2_260_000, 34_400, AtLeast: true) { Cost = 2.96m }, new TimeSpan(2, 14, 0), false));
         await Settle();
         save("");
@@ -480,7 +473,6 @@ public static class Snapshots
             saveTip((ToolTip)ToolTip.GetTip(ring)!, ((ViewModels.UsageAgent)ring.DataContext!).App);
             ToolTip.SetIsOpen(ring, false);
         }
-        vm.SelectedTab = ViewModels.TaskTab.Running;
         // With a global reset, the ring of a task has a popup too.
         ShowUsage(vm, new(now.AddHours(23.99), GlobalResets.Site, GlobalResets.Url));
         await Settle();

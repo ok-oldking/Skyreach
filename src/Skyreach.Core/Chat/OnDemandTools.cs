@@ -61,8 +61,8 @@ internal static class OnDemandTools
         ScheduleTools.Instructions, ScheduleTools.All);
     private static readonly Group Projects = new("projects",
         "read_project, remember_project (summary and language), create_project, order_task (reorder or resume), " +
-        "integrate_task (worktree changes or merge), settle_task (verified reminders), grant_task_access (pending UI request) and send_task pc rules.",
-        AgentTools.ProjectInstructions, Pick(AgentTools.All, AgentTools.ReadProject, AgentTools.Remember, AgentTools.Create, AgentTools.Integrate, AgentTools.Settle, AgentTools.Order, AgentTools.Grant));
+        "integrate_task (worktree changes or merge), grant_task_access (pending UI request) and send_task pc rules.",
+        AgentTools.ProjectInstructions, Pick(AgentTools.All, AgentTools.ReadProject, AgentTools.Remember, AgentTools.Create, AgentTools.Integrate, AgentTools.Order, AgentTools.Grant));
     private static readonly Group History = new(HistoryTools.Group, HistoryTools.Index, HistoryTools.Rules, HistoryTools.All);
     private static readonly Group Watch = new("watching",
         "start_proactive, stop_proactive, proactive_status: Skyreach watches one window between messages and offers short hints: the one the user is in, or any open window you choose, also in the background. Start or stop only when the user's own latest message asks you to keep watching, " +

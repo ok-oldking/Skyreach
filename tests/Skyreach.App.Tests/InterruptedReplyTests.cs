@@ -314,18 +314,12 @@ public partial class CompanionOverlayTests
 
             var report = new AgentReport("t1", "A task ended.");
             vm.Deliver(report);
-            Assert.True(chat.Sent[^1].Report);
-            Assert.DoesNotContain(Artwork, NoteOf(chat));
+            Assert.False(chat.Sent[^1].Report);
             Assert.True((await SendArtwork(host, maySend: false)).Error);
-            await Complete(vm, chat);
             Assert.Empty(other.Messages);
-
-            // What the user says during a report joins it and brings the note.
-            vm.Deliver(report);
-            chat.Accept();
-            await vm.SendKeepingDraftAsync(Question, freeMic: true);
-            Assert.Contains(Artwork, chat.Steered[^1].Handover);
-            Assert.Contains("unknown. Skyreach cannot tell whether the user cancelled it.", chat.Steered[^1].Handover);
+            Say(vm, Question);
+            Assert.Contains(Artwork, NoteOf(chat));
+            Assert.Contains("unknown. Skyreach cannot tell whether the user cancelled it.", NoteOf(chat));
             // That reply is cut off too, so nothing is settled.
             await Interrupt(vm, chat, "Wait.");
             Assert.Equal((1, 1), (Count(NoteOf(chat), Artwork), Count(NoteOf(chat), Question)));

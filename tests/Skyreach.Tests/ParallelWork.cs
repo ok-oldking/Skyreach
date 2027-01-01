@@ -337,7 +337,7 @@ public abstract class ParallelWork : IDisposable
                 items = new object[]
                 {
                     new { type = "userMessage", id = "u", clientId = client, content = new[] { new { type = "text", text = run.Whole } } },
-                    new { type = "agentMessage", id = "a", text = "Done" }
+                    new { type = "agentMessage", id = "a", text = run.Answer }
                 }
             };
         }

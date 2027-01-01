@@ -54,9 +54,7 @@ public partial class CompanionOverlayTests
             Assert.Equal(["184k", "≥2.4M", "–", "", ""], vm.Tasks.Select(t => t.Tokens));
             Assert.Contains("240k new input · 2.1M from cache · 31k output", vm.Tasks[1].Facts!.Note);
             foreach (var width in new[] { 700, 520 })
-            foreach (var tab in Enum.GetValues<TaskTab>())
             {
-                vm.SelectedTab = tab;
                 window.Width = width;
                 await Drawn();
                 // The entry stays clean. The number is in the tip of its ring. What failed is first, then the active tasks.

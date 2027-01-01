@@ -691,8 +691,7 @@ public sealed class AntigravityTests : IDisposable
         var report = AgentReport.Task(text)!;
         Assert.Equal((AgentTasks.Unverified, AgentTasks.NoAnswer, wrote ? "Now I run the tests." : ""), (report.State, report.Problem, report.Result));
         Assert.Equal((false, false, true), (report.IsDone, report.HasFailed, report.IsUnverified));
-        Assert.Contains("The state is unverified", text);
-        Assert.Contains($"continues \"{report.Id}\"", text);
+        Assert.DoesNotContain("send_task", text);
         Assert.Contains(tasks.Snapshot(), t => t.Id == report.Id && t.Stage == AgentTaskStage.Unverified);
         Assert.Equal(AgentTasks.Unverified, (await Read(tasks, follow: false)).Prop("latest_turn").Str("state"));
         // Nothing builds on work that may be missing.
@@ -1094,7 +1093,7 @@ public sealed class AntigravityTests : IDisposable
         Step(ChatId, 6, 17, 3, Failure("Internal diagnostics"));
         var alert = await ReportAsync(tasks);
         Assert.True(AgentReport.Task(alert.Text) is { IsPrompt: true });
-        Assert.DoesNotContain("Internal diagnostics", alert.Text + alert.News);
+        Assert.DoesNotContain("Internal diagnostics", alert.Text);
         tasks.Reported(alert.Id);
         Status(ChatId, "IDLE");
         Assert.True(AgentReport.Task((await ReportAsync(tasks)).Text)!.HasFailed);

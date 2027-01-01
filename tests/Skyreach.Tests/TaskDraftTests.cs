@@ -168,9 +168,9 @@ public sealed class TaskDraftTests : IDisposable
         Assert.False(stop.Error);
         Assert.Contains("Cancelled draft", stop.Text);
         Assert.Equal(0, other.Starts);
-        // Draft vanishes from Snapshot; chained follow-up is failed/cancelled because first did not complete.
+        // Draft vanishes from Snapshot; chained follow-up remains held because first did not complete.
         Assert.DoesNotContain(tasks.Snapshot(), t => t.Id == d1);
-        Assert.Equal(AgentTaskStage.Failed, tasks.Snapshot().Single(t => t.Id == follow).Stage);
+        Assert.Equal(AgentTaskStage.WaitsForTask, tasks.Snapshot().Single(t => t.Id == follow).Stage);
 
         // Verbal confirmation via steer_task(..., dispatch: "immediate")
         other.Results.Enqueue(new RelayResult(true, null, "Shipped.\n<skyreach_say>Shipped.</skyreach_say>", ""));
@@ -577,9 +577,7 @@ public sealed class TaskDraftTests : IDisposable
             Assert.False(tasks.HasPendingDispatch);
             Assert.Equal(source, tasks.NextReport()!.Id);
             Assert.Equal(source, tasks.NextReport()!.Id);
-            tasks.BeginReport(source);
             Assert.True((await Call(tasks, AgentTools.Steer, new { id, dispatch = "immediate" }, maySend: false)).Error);
-            tasks.BeginReport(null);
             Assert.True(tasks.SetQueuePaused(draft.ProjectKey, true));
             Assert.False((await Call(tasks, AgentTools.Steer, new { id, dispatch = "buffered", message = "Only batch two frames" })).Error);
             Assert.DoesNotContain(Scope, View(tasks, id).Notes);

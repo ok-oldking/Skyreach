@@ -46,11 +46,14 @@ public partial class CompanionOverlayTests
                     reason = "Check marker", availableDecisions = new[] { "accept", cancel ? "cancel" : "decline" }
                 }
             }));
-            await Until(() => tasks.NextReport() != null);
-            vm.Deliver(tasks.NextReport()!);
-            Assert.Contains(command, vm.ReplyText);
-            Assert.Contains("Check marker", vm.ReplyText);
-            if (cancel) Assert.Contains("entire turn", vm.ReplyText);
+            await Until(() => tasks.PendingPermissions().Any(p => p.CommandReview?.Contains(command) == true));
+            var request = tasks.PendingPermissions().Last(p => p.CommandReview?.Contains(command) == true);
+            vm.Deliver(request);
+            Assert.Contains(command, request.CommandReview);
+            Assert.Contains("Check marker", request.CommandReview);
+            if (cancel) Assert.Contains("entire turn", request.CommandReview);
+            Assert.DoesNotContain(command, vm.ReplyText);
+            Assert.DoesNotContain(vm.History, m => m.IsApproval);
             return Decision();
             async Task<string> Decision() => JsonSerializer.SerializeToElement(await answer).Prop("result").Str("decision");
         }
@@ -98,7 +101,7 @@ public partial class CompanionOverlayTests
     });
 
     [Fact]
-    public Task ApprovalButtonsTargetTheirOwnCardsEvenInHistory() => Reviewing(async (host, vm, chat, server) =>
+    public Task OnlyOneApprovalIsPinnedAndItsButtonsCannotActOnTheNext() => Reviewing(async (host, vm, chat, server) =>
     {
         var window = new OverlayWindow(host, vm) { KeepPosition = true };
         try
@@ -146,7 +149,8 @@ public partial class CompanionOverlayTests
             window.Show();
             vm.IsExpanded = true;
             var answer = await server.Ask(vm, host.Agents, "shown", command: command);
-            var reply = window.FindControl<ReplyView>("Reply")!;
+            await Drawn();
+            var reply = vm.PermissionPanel!.GetVisualDescendants().OfType<ReplyView>().Single();
             reply.IsCodex = codex;
             void Check(ReplyView view)
             {
@@ -159,12 +163,15 @@ public partial class CompanionOverlayTests
             }
             await Drawn();
             Check(reply);
-            // The next message moves it into the history, where it looks the same.
+            // The next request waits without changing the command being reviewed.
             var next = await server.Ask(vm, host.Agents, "next");
             await Drawn();
-            Check(window.GetVisualDescendants().OfType<ReplyView>().First(v => v != reply && v.Text?.Contains(command) == true));
+            Check(reply);
+            Assert.Single(window.GetVisualDescendants().OfType<Button>(), b => b.Content as string == "Approve once");
             Assert.False(answer.IsCompleted || next.IsCompleted);
-            vm.DecideCommand(vm.PromptTask!.CommandPrompt!, false);
+            vm.DecideCommand(vm.PinnedApproval!, false);
+            Assert.Equal("decline", await answer.WaitAsync(TimeSpan.FromSeconds(2)));
+            vm.DecideCommand(vm.PinnedApproval!, false);
             Assert.Equal("decline", await next.WaitAsync(TimeSpan.FromSeconds(2)));
         }
         finally { window.Close(); }
@@ -205,7 +212,7 @@ public partial class CompanionOverlayTests
         var another = await server.Ask(vm, host.Agents, "free2");
         vm.OnUtteranceAccepted(new Utterance(1, "", [1], Transcript: "通过审批"));
         Assert.False(another.IsCompleted);
-        vm.DecideCommand(vm.PromptTask!.CommandPrompt!, false);
+        vm.DecideCommand(vm.PinnedApproval!, false);
         Assert.Equal("decline", await another.WaitAsync(TimeSpan.FromSeconds(2)));
     });
 
@@ -226,7 +233,7 @@ public partial class CompanionOverlayTests
         var next = await server.Ask(vm, host.Agents, "next");
         Assert.True(vm.TrySpokenDecision(old, "通过审批"));
         Assert.False(next.IsCompleted);
-        vm.DecideCommand(vm.PromptTask!.CommandPrompt!, false);
+        vm.DecideCommand(vm.PinnedApproval!, false);
         Assert.Equal("decline", await next.WaitAsync(TimeSpan.FromSeconds(2)));
     });
 }

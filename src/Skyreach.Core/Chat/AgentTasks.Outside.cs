@@ -17,154 +17,88 @@ public sealed partial class AgentTasks
         { Timeout = TimeSpan.FromSeconds(10), MaxResponseContentBufferSize = 512 * 1024 };
     internal HttpClient RunClient { get; init; } = PublicGitHub;
 
-    private static bool OutsideWait(AgentTask task) => task is
-        { Ended: "completed", Problem: not { Length: > 0 }, Delivery: Delivery.Active, Dismissed: false, Scheduled: null }
-        && (task is { IsOpen: true, Waiting: true, Attention.Length: > 0 } || task.PublicRun != null);
-
-    private static bool CanCheckItems(AgentTask task) => task is
-        { Ended: "completed", Delivery: Delivery.Active, Dismissed: false, Scheduled: null, Work: { } work }
-        && (work.Watching is { Length: > 0 } || work.Open.Any(c => c.Target != null && c.Owner == "external"));
-
-    private void RecordPublicRun(AgentTask task)
-    {
-        if (!OutsideWait(task) || task.Work != null) return;
-        var start = task.Result.Length;
-        var targets = new List<string>();
-        while (start > 1)
-        {
-            var line = task.Result.LastIndexOf('\n', start - 1 - (targets.Count > 0 ? 1 : 0)) + 1;
-            if (!task.Result.AsSpan(line).StartsWith(WaitPrefix)) break;
-            targets.Insert(0, task.Result[(line + WaitPrefix.Length)..start].Trim());
-            start = line;
-        }
-        // One that Skyreach cannot check, or one elsewhere in the text, leaves the whole wait to the user.
-        if (targets.Count is 0 or > MostTargets || task.Result.IndexOf(WaitPrefix, StringComparison.Ordinal) != start || !targets.All(PublicTarget().IsMatch)) return;
-        task.PublicRun = string.Join('\n', targets);
-        task.Result = start == 0 ? task.Attention! : task.Result[..start].TrimEnd();
-        _ = CheckAfterBuildAsync(task);
-    }
-
-    // Two chances for a build to finish unattended. After that, check only
-    // on restart or when the user opens the panel, never on its refresh timer.
-    private async Task CheckAfterBuildAsync(AgentTask task)
-    {
-        try
-        {
-            foreach (var minutes in new[] { 2, 8 })
-            {
-                await Task.Delay(TimeSpan.FromMinutes(minutes), _clock, _shutdown.Token);
-                lock (_gate)
-                    if (!(OutsideWait(task) || CanCheckItems(task)) || !_tasks.Contains(task)) return;
-                await CheckOutsideWaitsAsync();
-            }
-        }
-        catch (OperationCanceledException) when (_shutdown.IsCancellationRequested) { }
-    }
-
-    public Task CheckOutsideWaitsAsync()
-    {
-        var checks = new List<Task>();
-        lock (_gate)
-        {
-            if (_closing) return Task.CompletedTask;
-            foreach (var task in _tasks)
-            {
-                if (task.NextRunCheck > UtcNow) continue;
-                if (CanCheckItems(task))
-                {
-                    task.NextRunCheck = UtcNow.AddMinutes(2);
-                    foreach (var item in task.Work!.Open.Concat(task.Work.Watching ?? []).Where(c => c.Owner == "external" && c.Target != null))
-                        if (PublicTarget().Match(item.Target!) is { Success: true } target)
-                            checks.Add(Task.Run(() => CheckItemAsync(task, item, target)));
-                    continue;
-                }
-                if (!OutsideWait(task) || task.PublicRun is not { } saved) continue;
-                var targets = saved.Split('\n').Select(t => PublicTarget().Match(t)).ToList();
-                if (targets.Any(t => !t.Success)) continue;
-                task.NextRunCheck = UtcNow.AddMinutes(2);
-                checks.Add(Task.Run(() => CheckTargetsAsync(task, targets, saved)));
-            }
-        }
-        return Task.WhenAll(checks);
-    }
-
-    private async Task CheckItemAsync(AgentTask task, WorkCriterion item, Match target)
-    {
-        var outcome = await CheckTargetAsync(target);
-        if (outcome == PublicResult.Pending) return;
-        lock (_gate)
-        {
-            if (_closing || !_tasks.Contains(task) || !CanCheckItems(task)) return;
-            if (outcome == PublicResult.Failed)
-            {
-                if (!RecordRunFailure(task, target.Value, item)) return;
-            }
-            else if (task.Work!.Open.Contains(item)) Accept(task, item.Number.ToString(), task.Id, "GitHub: " + target.Value);
-            else if (task.Work.Watching?.Contains(item) == true)
-                Observed(task, [item], target.Value);
-            else return;
-            SaveReview(task);
-        }
-        Changed?.Invoke();
-    }
-
-    private async Task CheckTargetsAsync(AgentTask task, List<Match> targets, string saved)
-    {
-        var met = true;
-        foreach (var target in targets)
-        {
-            var outcome = await CheckTargetAsync(target);
-            if (outcome == PublicResult.Success) continue;
-            met = false;
-            if (outcome != PublicResult.Failed) continue;
-            lock (_gate)
-            {
-                if (_closing || !_tasks.Contains(task) || !OutsideWait(task) || task.PublicRun != saved) return;
-                if (!RecordRunFailure(task, target.Value, null)) continue;
-                SaveReview(task);
-            }
-            Changed?.Invoke();
-        }
-        if (!met) return;
-        lock (_gate)
-        {
-            if (_closing || !_tasks.Contains(task) || !OutsideWait(task) || task.PublicRun != saved) return;
-            var evidence = string.Join(", ", targets.Select(t => t.Value));
-            if (task.IsOpen) Settle(task, task.Id, "GitHub: " + evidence);
-            else Observed(task, [], evidence);
-            task.PublicRun = null;
-            SaveReview(task);
-        }
-        Log.Info($"Task {task.Id} waited for {targets.Count} public GitHub results, and all are there");
-        Changed?.Invoke();
-    }
-
-    private void Observed(AgentTask task, WorkCriterion[] items, string evidence)
-    {
-        var work = task.Work!;
-        task.Work = work with
-        {
-            Revision = work.Revision + 1, Watching = [.. (work.Watching ?? []).Except(items)],
-            History = [.. work.History, new(UtcNow, task.Id, "observed", items, "GitHub: " + evidence)]
-        };
-    }
-
-    private bool RecordRunFailure(AgentTask task, string url, WorkCriterion? item)
-    {
-        var work = task.Work;
-        var original = item ?? (task.IsOpen ? Criteria(task)[0] : new WorkCriterion(1, "external", ""));
-        var text = "GitHub run failed: " + url;
-        if (original.Text == text || item != null && work?.Open.Contains(item) != true && work?.Watching?.Contains(item) != true) return false;
-        var failed = original with { Text = text };
-        var remaining = (work?.Open ?? []).Where(c => c.Number != original.Number).Append(failed).OrderBy(c => c.Number).ToArray();
-        RecordChange(task, remaining, task.Id, "failed", url);
-        if (item != null && work?.Watching != null)
-            task.Work = task.Work! with { Watching = [.. work.Watching.Except([item])] };
-        Project(task, remaining);
-        return true;
-    }
-
+    // Only an explicit user turn can subscribe. Neither task output nor old WorkLogs
+    // can create a subscription. Keep the terminal event until the ledger acknowledges it.
+    private const string EventPrefix = "github:";
     private enum PublicResult { Pending, Success, Failed }
+    private sealed record Subscription(string Id, string? Conversation, string Target, PublicResult Result = PublicResult.Pending);
+    private string EventPath => Path.Combine(Path.GetDirectoryName(_path)!, "public-events.json");
+    private List<Subscription>? _events;
+    private List<Subscription> Events => _events ??= SavedFile.Read<List<Subscription>>(EventPath) ?? [];
+    private DateTime _nextEventCheck;
+    private bool _checkingEvents;
+
+    private ToolResult PublicEvent(string target, bool subscribe)
+    {
+        lock (_gate)
+        {
+            if (_closing || _denied || !PublicTarget().IsMatch(target)) return new("Expected a public GitHub run, pull or release URL.", true);
+            var next = Events.Where(e => e.Target != target || e.Conversation != Conversation).ToList();
+            if (subscribe)
+            {
+                if (next.Count != Events.Count) return new("Already tracking.");
+                if (next.Count >= MostTargets) return new("Too many public checks.", true);
+                next.Add(new(EventPrefix + Guid.NewGuid().ToString("N"), Conversation, target));
+            }
+            if (!SavedFile.Write(EventPath, next)) return new("Could not save the public check.", true);
+            _events = next;
+            return new(subscribe ? "Tracking locally." : "Tracking stopped.");
+        }
+    }
+
+    internal void CheckPublicEvents()
+    {
+        lock (_gate)
+        {
+            if (_closing || _denied || _checkingEvents || _nextEventCheck > UtcNow) return;
+            var pending = Events.Where(e => e.Result == PublicResult.Pending && PublicTarget().IsMatch(e.Target)).ToArray();
+            if (pending.Length == 0) return;
+            _checkingEvents = true;
+            _nextEventCheck = UtcNow.AddMinutes(3);
+            Track(Task.Run(async () =>
+            {
+                try
+                {
+                    foreach (var e in pending)
+                    {
+                        lock (_gate) if (_closing || _denied || !Events.Contains(e)) continue;
+                        var result = await CheckTargetAsync(PublicTarget().Match(e.Target));
+                        if (result == PublicResult.Pending) continue;
+                        lock (_gate)
+                        {
+                            if (_closing || !Events.Contains(e)) continue;
+                            var next = Events.Select(entry => entry == e ? e with { Result = result } : entry).ToList();
+                            if (!SavedFile.Write(EventPath, next)) continue;
+                            _events = next;
+                        }
+                        ReportReady?.Invoke();
+                    }
+                }
+                finally { lock (_gate) _checkingEvents = false; }
+            }));
+        }
+    }
+
+    private AgentReport? PublicEventResult()
+    {
+        lock (_gate)
+        {
+            if (Events.FirstOrDefault(e => e.Result != PublicResult.Pending) is not { } e) return null;
+            var ok = e.Result == PublicResult.Success;
+            var message = $"GitHub · {Localization.Localizer.T(ok ? "Completed" : "Failed")} · {e.Target}";
+            return AgentReport.Create(e.Id, ok ? "completed" : "failed", "GitHub", "", e.Target, message,
+                ok ? null : message, say: message) with { Conversation = e.Conversation };
+        }
+    }
+
+    private void AcknowledgeEvent(string id)
+    {
+        lock (_gate)
+        {
+            _events = Events.Where(e => e.Id != id).ToList();
+            SavedFile.Write(EventPath, _events);
+        }
+    }
 
     private async Task<PublicResult> CheckTargetAsync(Match target)
     {

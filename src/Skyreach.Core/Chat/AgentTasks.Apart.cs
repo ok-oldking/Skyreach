@@ -31,7 +31,7 @@ public sealed partial class AgentTasks
         : task.Chat.Length > 0 ? "It belongs to an existing chat."
         : task.Pc ? "It checks something on the desktop."
         : entry.Branch.Length > 0 ? "It is for a branch of its own."
-        : task.After != null || task.Shares.Length > 0 ? "It needs the result of another task."
+        : task.After != null || task.Shares.Length > 0 || Needed(task) != null ? "It needs the result of another task."
         : task.Earlier != null || task.ResumesAction != null ? "It continues earlier work."
         : _tasks.Any(t => t.Ended == null && (t.After == task.Id || t.Shares == task.Id)) ? "Another waiting task builds on it."
         : null;

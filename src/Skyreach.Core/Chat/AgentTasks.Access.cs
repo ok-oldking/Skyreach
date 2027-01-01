@@ -52,17 +52,22 @@ public sealed partial class AgentTasks
                 stop.IsCancellationRequested || _denied || _closing || Desktop == null) return new("Access request unavailable.", true);
             var fallback = ApprovalPolicy.Required(_approveSafe, CommandConcern.AccessConsent);
             var say = $"Task {task.Id} requests local access. {reason} Allow it?";
-            task.AccessRequest = request = new(NewPrompt(task, fallback.Length == 0 ? say : say + " " + fallback), stop.Token);
+            task.AccessRequest = request = new(NewPrompt(task, fallback.Length == 0 ? say : say + " " + fallback) with { IsAccessRequest = true }, stop.Token);
             // One request per dispatch. A denial or timeout cannot turn into a stream of prompts.
             host.RequestAccess = null;
         }
         try
         {
+            Changed?.Invoke();
             ReportReady?.Invoke();
             return await request.Answer.Task.WaitAsync(stop.Token);
         }
         catch (OperationCanceledException) { return new("No access granted. The request ended or timed out.", true); }
-        finally { lock (_gate) task.AccessRequest = null; }
+        finally
+        {
+            lock (_gate) task.AccessRequest = null;
+            Changed?.Invoke();
+        }
     }
 
     // Only main chat on a user turn. Worker text (including the suggested target) is never authorization.

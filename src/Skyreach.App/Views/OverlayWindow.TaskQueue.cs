@@ -59,27 +59,39 @@ public partial class OverlayWindow
             actions.GetVisualDescendants().OfType<Button>().FirstOrDefault(b => b.Classes.Contains(name) && b.IsEffectivelyVisible)?.Focus());
     }
 
-    private void ScrollProjects(object? sender, PointerWheelEventArgs e)
+    private void CardMenu(object? sender, ContextRequestedEventArgs e) => e.Handled = OpenMenu(sender);
+
+    private void EnableHolding(object? sender, RoutedEventArgs e)
     {
-        if (e.Delta.Y == 0 || ProjectScroller.Extent.Width <= ProjectScroller.Viewport.Width) return;
-        ProjectScroller.Offset -= new Vector(e.Delta.Y * 80, 0);
-        e.Handled = true;
+        if (sender is Border card) card.SetValue(InputElement.IsHoldingEnabledProperty, true);
     }
 
-    private void ProjectKeyDown(object? sender, KeyEventArgs e)
+    private void HoldCard(object? sender, HoldingRoutedEventArgs e)
     {
-        if (e.Key is not (Key.Left or Key.Right)) return;
-        _vm.StepProjectCommand.Execute(e.Key == Key.Right ? "next" : "previous");
-        e.Handled = true;
-        FocusProject(NavigationMethod.Directional);
+        if (e.HoldingState == HoldingState.Started) e.Handled = OpenMenu(sender);
     }
 
-    /// <summary>A choice makes the tabs anew. The chosen one keeps the focus, so that the arrow keys go on from there.</summary>
-    private void OnProjectClick(object? sender, RoutedEventArgs e) => FocusProject(NavigationMethod.Unspecified);
-
-    private void FocusProject(NavigationMethod method) => Avalonia.Threading.Dispatcher.UIThread.Post(() =>
-        ProjectTabs.GetVisualDescendants().OfType<Button>()
-            .FirstOrDefault(b => b.DataContext is QueueProject { Selected: true })?.Focus(method));
+    private bool OpenMenu(object? sender)
+    {
+        if (sender is not Border { DataContext: TaskItem row } card || !_vm.VisibleTasks.Contains(row)) return false;
+        var menu = new MenuFlyout();
+        void Add(string label, Action action)
+        {
+            var item = new MenuItem { Header = label };
+            item.Click += (_, _) => action();
+            menu.Items.Add(item);
+        }
+        var key = row.ProjectKey;
+        if (row.HasQueue && !_vm.PausedProjects.Any(p => p.Key == key))
+            Add(Core.Localization.Localizer.T("Pause the queue of {0}", row.Project), () => _vm.PauseQueue(key));
+        var line = _vm.VisibleTasks.Where(t => t.Movable && t.ProjectKey == key).ToList();
+        var index = line.IndexOf(row);
+        if (index > 0) Add(Core.Localization.Localizer.T("Move up"), () => _vm.MoveTask(row.Id, line[index - 1].Id, false));
+        if (index >= 0 && index + 1 < line.Count) Add(Core.Localization.Localizer.T("Move down"), () => _vm.MoveTask(row.Id, line[index + 1].Id, true));
+        if (menu.Items.Count == 0) return false;
+        menu.ShowAt(card);
+        return true;
+    }
 
     private void OnCombineTask(object? sender, RoutedEventArgs e)
     {
@@ -114,7 +126,7 @@ public partial class OverlayWindow
             foreach (var card in ActiveTaskItems.GetVisualDescendants().OfType<Border>())
             {
                 if (!card.Classes.Contains("task") || !card.IsEffectivelyVisible ||
-                    card.DataContext is not TaskItem { Movable: true } item || item.Id == source) continue;
+                    card.DataContext is not TaskItem { Movable: true } item || item.Id == source || item.ProjectKey != _vm.VisibleTasks.FirstOrDefault(t => t.Id == source)?.ProjectKey) continue;
                 var point = e.GetPosition(card);
                 if (!new Rect(card.Bounds.Size).Contains(point)) continue;
                 // The actions can wrap below the handle. Its centre remains the drop boundary.

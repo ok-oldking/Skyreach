@@ -209,7 +209,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     // Local captions are presentation only, unless the agent wrote no transcript.
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(DisplayPrompt), nameof(SubtitlePrompt))] private string? _localCaption;
     /// <summary>One line for what the reply does now. The message box already tells about a recording, so nothing is said twice.</summary>
-    public string Activity => ShowsBackground ? T("Still working in the background. You can go on talking.") : IsDictating || !IsReplyPending ? "" : IsReading && ReplyActivity == T("Waiting for the reply…") ? T("Reading aloud. The rest is still being written…") : ReplyActivity;
+    public string Activity => ShowsBackground ? T("Still working in the background. You can go on talking.") : IsDictating || !IsReplyPending ? "" : _searchCard != null ? "" : _searches.Count > 0 && !_delegatedSearch ? T("Looking up information…") : IsReading && ReplyActivity == T("Waiting for the reply…") ? T("Reading aloud. The rest is still being written…") : ReplyActivity;
     public string DisplayPrompt => LocalCaption ?? Prompt;
 
     [ObservableProperty] private string? _originalPrompt;
@@ -325,7 +325,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     // A little extra so the third row is never cut by rounding.
     public double SubtitleHeight => SubtitleRows * SubtitleLineHeight + 2;
     /// <summary>Something is going on that the small view should show without the mouse over the pet.</summary>
-    public bool NeedsAttention => WatchAlert.Length > 0 || DateTime.UtcNow < _announceUntil || IsBusy || UserIsTalking || StatusIsError || !IsConnected;
+    public bool NeedsAttention => HasPinnedPrompt || WatchAlert.Length > 0 || DateTime.UtcNow < _announceUntil || IsBusy || UserIsTalking || StatusIsError || !IsConnected;
     public string PetPath => Settings.PetPath;
     public string PetIdleMode => Settings.PetIdleMode;
     public int PetIdleSeconds => Settings.PetIdleSeconds;
@@ -451,8 +451,8 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     partial void OnIsReplyPendingChanged(bool value)
     {
+        if (!value) EndSearch();
         if (value) InterruptObservation();
-        else if (!WorksInBackground) _host.Agents.ShowUndecided();
         PauseCountdowns();
         OnPropertyChanged(nameof(CanNavigate));
         UpdatePet();
@@ -532,10 +532,9 @@ public sealed partial class OverlayViewModel : ObservableObject
             if (!success && RetryInNewSession(_handingOver, message)) return;
             if (success) NoteDelivery(_handingOver);
             if (success && !_stopping) OnHandoverDelivered();
-            if (success) OnNewsDelivered();
             if (AgentReport.Visible(text) != text)
             {
-                OnReportSent(success);
+                TryReportLater(ReportRetry);
                 text = ""; // Not something to edit and send again.
             }
             if (_stopping)
@@ -560,6 +559,8 @@ public sealed partial class OverlayViewModel : ObservableObject
             SendWaiting();
         });
         WireFeatures(chat);
+        if (chat is CodexAppServerBackend codex)
+            codex.WebSearch += (id, started) => Post(() => SearchChanged(id, started, DateTime.UtcNow));
         chat.ResponseChanged += (activity, text) =>
         {
             var early = chat is IInterimReplyChat { ShowsEarlyMessage: true };
@@ -696,6 +697,7 @@ public sealed partial class OverlayViewModel : ObservableObject
             _ = RestoreCaptionsAsync(messages, CaptionToken);
         }
         else RestoreConversation(session);
+        RestoreResults();
     }
 
     private void ShowMessages(IReadOnlyList<ChatMessage> messages)
@@ -1222,7 +1224,6 @@ public sealed partial class OverlayViewModel : ObservableObject
         _steeredFrom = null;
         NextReply();
         if (request.Stamp != null) UserMessages++;
-        _host.Agents.BeginReport(request.Report ? _sendingReport?.Id : null, away: IdleTime() >= InUse);
         BeginTurn();
         NoteUserWords(request);
         request = WithNews(WithHandover(request));

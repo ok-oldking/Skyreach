@@ -19,6 +19,7 @@ public sealed partial class TaskItem(string id) : ObservableObject
 {
     /// <summary>It changes when another task continues this one. The line stays the same.</summary>
     public string Id { get; internal set; } = id;
+    public bool IsSearch => Id == "main-search";
     [ObservableProperty] private bool _canChooseAgent;
     [ObservableProperty] private string _agentNotice = "";
     [ObservableProperty] private IReadOnlyList<AgentOption> _agentChoices = [];
@@ -189,6 +190,10 @@ public sealed partial class TaskItem(string id) : ObservableObject
     [ObservableProperty] private bool _isShown = true;
     internal string ProjectKey = "", Project = "";
     internal bool Paused, HasQueue;
+    internal DateTime Submitted;
+    internal int Position;
+    [ObservableProperty] private bool _queuedOnDesktop;
+    [ObservableProperty] private string _accessibleName = "";
     internal TaskTab? Tab;
     [ObservableProperty] private MergeAction[] _mergeActions = [];
     [ObservableProperty] private string _mergeError = "";
@@ -211,7 +216,8 @@ public sealed partial class TaskItem(string id) : ObservableObject
         ? InlineMetadata[RunningProject.Length..] : InlineMetadata;
     public string InlineMetadata => SelectedAgent == null ? Metadata : MetadataWithoutAgent;
     public string InlineTime => CardTime.Length == 0 || InlineMetadata.Length == 0 ? CardTime : " · " + CardTime;
-    public string CardNote => CardReason.Length == 0 || InlineMetadata.Length + CardTime.Length == 0 ? CardReason : " · " + CardReason;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CardNote))] private string _extraReason = "";
+    public string CardNote => ExtraReason.Length > 0 ? "" : CardReason.Length == 0 || InlineMetadata.Length + CardTime.Length == 0 ? CardReason : " · " + CardReason;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(FullState))] private string _finishedAt = "";
     [ObservableProperty] private bool _showCombine;
     /// <summary>The place without the model and the project, which the step takes the room of.</summary>
@@ -247,8 +253,12 @@ public sealed partial class TaskItem(string id) : ObservableObject
     partial void OnCanStopChanged(bool value) { if (!value) AskingStop = false; }
     partial void OnHasBegunChanged(bool value) { if (!value) AskingStop = false; }
     [ObservableProperty] private bool _canRetry;
+    [ObservableProperty] private bool _canContinue;
+    [ObservableProperty] private string _question = "";
+    [ObservableProperty] private string _answer = "";
     [ObservableProperty] private bool _movable;
     [ObservableProperty] private bool _canResumeProject;
+    [ObservableProperty] private string _resumeLabel = "";
     internal string Requirements = "";
     [ObservableProperty] private bool _canDismiss;
     [ObservableProperty] private string _dismissTip = "";
@@ -288,11 +298,11 @@ public sealed partial class OverlayViewModel
     [ObservableProperty] private IReadOnlyList<string> _tasksWithNeeds = [];
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowTasks))] private bool _taskNeedsUser;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowTasks))] private bool _hasPendingDispatch;
-    public bool HasTasks => ActiveTasks.Count + EndedTasks.Count > 0;
+    public bool HasTasks => ActiveTasks.Count > 0;
     // Attention and the pet-to-panel grace period can keep the small view visible
     // after an exit. Task updates alone must never open its list.
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowTasks))] private bool _overSmallView;
-    public bool ShowTasks => IsExpanded ? !HasOpenTask && (HasTasks || HasQueueTab) : OverSmallView && ActiveTasks.Any(t => t.ShowInMini);
+    public bool ShowTasks => HasPinnedPrompt || (IsExpanded ? !HasOpenTask && (HasTasks || _manualPauses.Count > 0) : OverSmallView && ActiveTasks.Any(t => t.ShowInMini));
     private int _taskTicks;
 
     partial void OnIsExpandedChanged(bool value)
@@ -300,7 +310,6 @@ public sealed partial class OverlayViewModel
         // The details stay open for the next time.
         if (value)
         {
-            _ = _host.Agents.CheckOutsideWaitsAsync();
             RefreshOpenTask();
         }
         OnPropertyChanged(nameof(ShowTasks));
@@ -310,6 +319,7 @@ public sealed partial class OverlayViewModel
 
     private void TickTasks()
     {
+        UpdateSearch(DateTime.UtcNow);
         ExpireTaskNotice(DateTime.UtcNow);
         UpdateCountdownHold(DateTime.UtcNow);
         _host.Agents.CheckPendingDispatches();
@@ -340,6 +350,7 @@ public sealed partial class OverlayViewModel
         var (tasks, now) = (_host.Agents.Snapshot(out _manualPauses), DateTime.UtcNow);
         // What has not started yet is no work, and what this conversation does itself is counted with it.
         _log.Tasks(ChatKey, tasks.Where(t => !t.Here && t.Stage != AgentTaskStage.WaitsForReset && !(t.NeverSent && t.Ended == null)).ToList(), now);
+        RefreshPermissions();
         ShowTaskList(tasks, now);
         if (_taskOnItsWay.Length == 0) return;
         _taskOnItsWay = "";
@@ -360,6 +371,12 @@ public sealed partial class OverlayViewModel
         }
         // Snapshot already applies dismissal, takeover and archive rules.
         var shown = tasks;
+        if (IsReplyPending && tasks.Any(t => t.Ended == null && t.Project == T("Side chat") && !Tasks.Any(old => old.Id == t.Id)))
+        {
+            _delegatedSearch = true;
+            _searchCard = null;
+            OnPropertyChanged(nameof(Activity));
+        }
         for (var i = 0; i < shown.Count; i++)
         {
             var at = i;
@@ -375,27 +392,32 @@ public sealed partial class OverlayViewModel
             Tasks[i].Investigation = shown[i].InvestigationId is { } id && Tasks[i].IsDraft
                 ? Tasks.FirstOrDefault(t => t.Id == id) : null;
         Arrange();
-        if (OpenTask != null && _reported == null && !Tasks.Contains(OpenTask)) OpenTask = null;
+        if (OpenTask != null && !OpenTask.IsEnded && _reported == null && !Tasks.Contains(OpenTask)) OpenTask = null;
         RefreshOpenTask();
         ExpireTaskNotice(now);
         OnPropertyChanged(nameof(HasTasks));
         OnPropertyChanged(nameof(ShowChatNotice));
     }
 
-    /// <summary>Puts every task into its group. Only what a task is decides that, so an entry moves on by itself when it is settled, goes on or ends.</summary>
+    // Submission order supplies each project's slots. Scheduler order fills only those slots.
     private void Arrange()
     {
-        var attention = Tasks.Where(t => t.Tab == TaskTab.NeedsYou)
-            .OrderBy(t => t.IsEnded).ThenByDescending(t => t.IsDraft).ThenByDescending(t => t.NeedsUser);
-        var running = Tasks.Where(t => t.Tab == TaskTab.Running);
-        var queue = Tasks.Where(t => t.Tab == TaskTab.Queue);
-        Arrange(ActiveTasks, [.. attention, .. running, .. queue]);
+        var active = Tasks.Where(t => !t.IsEnded || t.MergeActions.Length > 0 || t == OpenTask && _reported == null)
+            .OrderBy(t => t.QueuedOnDesktop).ThenBy(t => t.Submitted).ToList();
+        if (_searchCard != null) active.Insert(active.TakeWhile(t => !t.QueuedOnDesktop).Count(), _searchCard);
+        var lines = active.Where(t => t.QueuedOnDesktop && t.Movable)
+            .GroupBy(t => t.ProjectKey, ProjectComparer)
+            .ToDictionary(g => g.Key, g => new Queue<TaskItem>(g.OrderBy(t => t.Position)), ProjectComparer);
+        for (var i = 0; i < active.Count; ++i)
+            if (active[i] is { QueuedOnDesktop: true, Movable: true } row)
+                active[i] = lines[row.ProjectKey].Dequeue();
+        Arrange(ActiveTasks, active);
         Arrange(EndedTasks, Tasks.Where(t => t.Tab == TaskTab.Completed).ToList());
         TaskNeedsUser = Tasks.Any(t => t is { IsAttention: true, IsEnded: false, IsPendingDispatch: false });
         HasPendingDispatch = Tasks.Any(t => t.IsPendingDispatch);
         var needs = Tasks.Where(t => t.IsAttention && t.NeedsUser).Select(t => t.Id).ToList();
         if (!needs.SequenceEqual(TasksWithNeeds)) TasksWithNeeds = needs;
-        UpdateTabs();
+        UpdateProjects();
         OnPropertyChanged(nameof(ShowTasks));
     }
 
@@ -449,8 +471,11 @@ public sealed partial class OverlayViewModel
             AgentTaskStage.NoLongerFollowed => T("No longer followed"),
             _ => task.CanRetry ? T("Not delivered") : T("Failed")
         };
+        item.Submitted = task.Submitted == default ? task.Since : task.Submitted;
+        item.Position = task.Position;
         item.Movable = task.Movable;
         item.CanResumeProject = task.CanResumeProject;
+        item.ResumeLabel = T(task.CanDetach ? "Remove prerequisite" : "Resume queue");
         if (task.PausedProject) state = T("Queue paused") + " · " + state;
         if (task.Position > 0) state = $"#{task.Position} · " + state;
         if (task.Schedule.Length > 0) state = T("Scheduled") + " · " + state;
@@ -579,7 +604,8 @@ public sealed partial class OverlayViewModel
             time is { } runtime ? Elapsed(runtime) : "";
         var reason = item.Tab switch
         {
-            TaskTab.Queue => task.Blocked.Length > 0 ? task.Blocked : state,
+            _ when task.LookingUp => T("Looking up information…"),
+            TaskTab.Queue => task.Blocked.Length > 0 ? task.Blocked : task.Stage == AgentTaskStage.Queued ? "" : state,
             TaskTab.NeedsYou when quotaBlock => state + " · " + blocked,
             TaskTab.NeedsYou when !isDraftStage => WhatIsNeeded(task, state, now),
             TaskTab.NeedsYou => state,
@@ -607,7 +633,7 @@ public sealed partial class OverlayViewModel
         item.ReasonStands = asksUser;
         string Metadata(string account) => quotaBlock ? state : item.Finished != null ? task.Project : string.Join(" · ", new[]
         {
-            item.Tab == TaskTab.Queue ? "" : task.Project,
+            task.Project,
             isDraftStage || item.Tab == TaskTab.Queue || asksUser || item.Tab == TaskTab.Running && !task.Here ? account : "",
             asksUser ? "" : name, asksUser ? "" : effort
         }
@@ -618,6 +644,8 @@ public sealed partial class OverlayViewModel
             ? task.Project : "";
         item.MetadataWithoutAgent = isDraftStage || item.Tab == TaskTab.Queue ? Metadata("") : item.Metadata;
         item.CardReason = reason.ReplaceLineEndings(" ");
+        item.ExtraReason = task.Stage is AgentTaskStage.WaitsForReset or AgentTaskStage.NeedsUser || task.Blocked.Length > 0
+            ? item.CardReason : "";
         item.IsWaitingForReset = task.Stage == AgentTaskStage.WaitsForReset;
         item.IsDraft = task.Stage == AgentTaskStage.Draft;
         item.IsPendingDispatch = task.Stage == AgentTaskStage.PendingDispatch;
@@ -625,11 +653,16 @@ public sealed partial class OverlayViewModel
         item.CanSend = task.CanSend;
         item.CanEdit = (item.Tab == TaskTab.Queue || quotaBlock) && task.CanEditQueue;
         item.SendLabel = fit != null ? T("Send separately") : task.Stage == AgentTaskStage.PendingDispatch ? T("Send now") : T("Send");
-        item.IsRunning = item.Tab == TaskTab.Running;
+        item.QueuedOnDesktop = isDraftStage || item.IsWaiting || item.Movable || task.Stage == AgentTaskStage.Missed;
+        item.AccessibleName = string.Join(" · ", new[] { T(item.QueuedOnDesktop ? "Queued" : "Running"), item.Project, item.Summary, reason }.Where(s => s.Length > 0));
+        item.IsRunning = !item.IsEnded && !item.QueuedOnDesktop;
         item.IsWorking = item.IsRunning && task.Stage == AgentTaskStage.Working;
         // Following is Skyreach's own part, so it can always end.
         item.CanStop = task.Ended == null && (task.CanStop || task.Followed);
         item.CanRetry = task.CanRetry;
+        item.CanContinue = task.CanContinue;
+        if (item.Question != task.Question) item.Answer = "";
+        item.Question = task.Question;
         (item.IsScheduled, item.CanRun) = (task.Schedule.Length > 0, task.Stage == AgentTaskStage.Missed);
         item.CanDismiss = task.Ended != null;
         item.DismissTip = task.PausedProject ? T("Remove from the list. The queue stays paused.") : T("Remove from the list");
@@ -739,6 +772,7 @@ public sealed partial class OverlayViewModel
     [RelayCommand]
     private void AskStop(TaskItem task)
     {
+        if (task == _searchCard) task.AskingStop = true;
         foreach (var other in Tasks) other.AskingStop = other == task && task is { CanStop: true, HasBegun: true };
     }
 
@@ -748,6 +782,7 @@ public sealed partial class OverlayViewModel
     [RelayCommand(AllowConcurrentExecutions = true)]
     private async Task StopTaskAsync(TaskItem task)
     {
+        if (task.IsSearch) { if (task == _searchCard && task.AskingStop) Stop(); return; }
         task.CanStop = false;
         if (!await _host.Agents.StopTaskAsync(task.Id)) ShowError("Could not stop this task. Stop it in its app.");
         else ClearTaskNotice(task.Id);
@@ -759,6 +794,23 @@ public sealed partial class OverlayViewModel
     {
         task.CanRetry = false;
         if (!await _host.Agents.RetryAsync(task.Id)) ShowError("The task still could not be delivered. Its line shows why.");
+        RefreshTasks();
+    }
+
+    [RelayCommand]
+    private async Task ContinueTaskAsync(TaskItem task)
+    {
+        task.CanContinue = false;
+        if (!await _host.Agents.ContinueFailedAsync(task.Id)) ShowError("Check the task status before resuming.");
+        RefreshTasks();
+    }
+
+    [RelayCommand]
+    private async Task AnswerTaskAsync(TaskItem task)
+    {
+        if (string.IsNullOrWhiteSpace(task.Answer)) return;
+        if (await _host.Agents.AnswerTaskAsync(task.Id, task.Question, task.Answer)) task.Answer = "";
+        else ShowError("Check the task status before resuming.");
         RefreshTasks();
     }
 

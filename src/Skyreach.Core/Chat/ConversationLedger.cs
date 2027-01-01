@@ -49,6 +49,30 @@ public sealed class ConversationLedger
             catch (Exception error) when (error is IOException or UnauthorizedAccessException) { Diagnostics.Log.Warning($"Could not keep an unreadable file ({error.GetType().Name})."); }
     }
 
+    // Provider transcripts cannot contain locally delivered answers. Write before acknowledging
+    // the task. A crash between the two writes replays the same id into the same conversation.
+    private string ResultsPath(string id) => Path.Combine(Path.GetDirectoryName(_file)!, "conversation-results", id + ".json");
+
+    public IReadOnlyList<ChatMessage> Results(string? id)
+    {
+        lock (_gate)
+            return Guid.TryParseExact(id, "N", out _) ? SavedFile.Read<List<ChatMessage>>(ResultsPath(id!)) ?? [] : [];
+    }
+
+    public bool Deliver(string id, ChatMessage message, out bool added)
+    {
+        lock (_gate)
+        {
+            added = false;
+            if (message.Task is not { Id.Length: > 0 } task || !Guid.TryParseExact(id, "N", out _)) return false;
+            var results = Results(id).ToList();
+            if (results.Any(m => m.Task?.Id == task.Id)) return true;
+            results.Add(message);
+            if (!SavedFile.Write(ResultsPath(id), results)) return false;
+            return added = true;
+        }
+    }
+
     public ConversationLine? Get(string? id) { lock (_gate) return _lines.Find(l => l.Id == id); }
 
     /// <summary>A chat is open. One that is already known stays in its conversation.</summary>

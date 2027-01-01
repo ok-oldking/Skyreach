@@ -110,6 +110,7 @@ public sealed class BlockedRepairTests : ParallelWork
     {
         await using var tasks = Merging();
         var first = await Edit(tasks, "First");
+        Break();
         (await StartedAsync("First")).Finish("It broke");
         await UntilAsync(() => View(tasks, first).PausedProject, "paused");
         var next = await Edit(tasks, "Next");
@@ -127,63 +128,12 @@ public sealed class BlockedRepairTests : ParallelWork
         Assert.Null(Card(tasks, first));
         Assert.DoesNotContain(_runs, r => r.Message == "Next");
         var last = await Edit(tasks, "Another try", repairs: first);
+        Fix();
         End(await StartedAsync("Another try"));
         await StartedAsync("Next");
         Assert.Equal(AgentTaskStage.Completed, View(tasks, last).Stage);
         Assert.Null(Card(tasks, first));
         Assert.Null(Card(tasks, draft));
-    }
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task WhatWasOpenStaysOpenOnTheNewCardUntilThereIsEvidence(bool evidence)
-    {
-        string first, repair;
-        await using (var tasks = Merging())
-        {
-            first = await Edit(tasks, "Paint it");
-            End(await StartedAsync("Paint it"), "Painted.\n" + Attention);
-            await UntilAsync(() => View(tasks, first).Stage == AgentTaskStage.Unresolved, "open");
-            repair = await Edit(tasks, "Repair the paint", repairs: first);
-            var run = await StartedAsync("Repair the paint");
-            await UntilAsync(() => Card(tasks, first) == null, "taken over");
-            var key = Regex.Match(run.Whole, $"^({first}/[0-9A-F]+) \\|", RegexOptions.Multiline).Groups[1].Value;
-            Assert.NotEqual("", key);
-            End(run, evidence ? $"Did it.\nSKYREACH-RESOLVED {key} | MET 1 | The user chose blue\nSKYREACH: done | It is blue." : DoneLine);
-            await UntilAsync(() => View(tasks, repair).Ended != null, "ended");
-            Check(tasks);
-            await ReportAsync(tasks, repair);
-            await CheckStatusAsync(tasks);
-        }
-        await using var later = Merging();
-        later.Start();
-        await CheckStatusAsync(later);
-        if (evidence) Assert.Null(Card(later, first));
-        else
-        {
-            Check(later);
-            // Taking the one card away takes away all that it stands for.
-            Assert.True(later.ResumeProject(repair));
-            later.Dismiss(repair);
-            Assert.Null(Card(later, first));
-            Assert.Null(Card(later, repair));
-        }
-
-        // The agent of the chat has to learn of the decision too, with what it needs to settle it.
-        async Task CheckStatusAsync(AgentTasks tasks)
-        {
-            var status = System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>((await Call(tasks, AgentTools.Status, new { })).Text);
-            Assert.Equal(evidence ? [] : [(first, "user", repair)], status.Items("need_decision").Select(t => (t.Str("id"), t.Str("owner"), t.Str("taken_over_by"))));
-        }
-
-        void Check(AgentTasks tasks)
-        {
-            Assert.Null(Card(tasks, first));
-            var view = View(tasks, repair);
-            Assert.Equal(evidence ? AgentTaskStage.Completed : AgentTaskStage.Unresolved, view.Stage);
-            Assert.Equal(evidence ? [] : ["Palette failed. Choose a color"], view.Work?.Criteria.Select(c => c.Text) ?? []);
-        }
     }
 
     [Fact]
@@ -208,8 +158,8 @@ public sealed class BlockedRepairTests : ParallelWork
         tasks.Start();
         var (id, card, _) = await BlockedMergeAsync(tasks);
         var sent = await Request(tasks, "Look into main");
-        Assert.Contains("replaces or repairs one of these blocked items", sent.Text);
-        Assert.Contains(card, sent.Text);
+        Assert.DoesNotContain("replaces or repairs one of these blocked items", sent.Text);
+        Assert.Contains(card, sent.Text); // A real merge blocker still explains the wait.
         var task = Details(sent).Str("id");
         await StartedAsync("Look into main");
         // Without a link nothing is guessed from what it says.
@@ -229,6 +179,7 @@ public sealed class BlockedRepairTests : ParallelWork
     {
         await using var tasks = Merging();
         var first = await Edit(tasks, "First");
+        Break();
         (await StartedAsync("First")).Finish("It broke");
         await UntilAsync(() => View(tasks, first).PausedProject, "paused");
         var next = await Edit(tasks, "Go on", continues: first);

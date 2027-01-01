@@ -174,7 +174,12 @@ public sealed class ConversationHistory : IHistoryTools
         }
         if (!_sections.TryGetValue(part.Number, out var index))
             _sections.Add(part.Number, index = new(part, _scope));
-        index.Update(past.Messages, part.App == place.App && part.Chat == place.Chat, token);
+        var messages = past.Messages;
+        if (_ledger?.Get(place.Conversation)?.Parts.LastOrDefault()?.Number == part.Number)
+            messages = [.. messages, .. _ledger.Results(place.Conversation).Where(m => m.Task != null)
+                .Select(m => new PastMessage("task-" + m.Task!.Id, m.Task.Ended,
+                    m with { Text = string.Join("\n", m.Text, m.Task.Problem, m.Task.Result) }))];
+        index.Update(messages, part.App == place.App && part.Chat == place.Chat, token);
         return index;
     }
 

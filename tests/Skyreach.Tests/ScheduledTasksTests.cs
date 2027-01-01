@@ -250,32 +250,29 @@ public sealed partial class AgentTasksTests
     }
 
     [Fact]
-    public async Task ResultsFromBeforeARestartComeInOneSummary()
+    public async Task ResultsFromBeforeARestartEachHaveTheirOwnBody()
     {
-        var before = AgentTasks.SummaryWait;
-        AgentTasks.SummaryWait = TimeSpan.FromSeconds(5);
-        try
+        var runs = new[] { "r1", "r2" };
+        // Both had ended, and Skyreach was closed before its chat had them.
+        var ended = runs.Select((r, i) => new TaskSchedule
         {
-            var runs = new[] { "r1", "r2" };
-            // Both had ended, and Skyreach was closed before its chat had them.
-            var ended = runs.Select((r, i) => new TaskSchedule
-            {
-                Id = "s" + i, Name = "Job " + i, File = $"job-{i}.md", Instructions = "Do it", Kind = ScheduleKind.Interval, EveryMinutes = 600, GraceMinutes = 5, Project = _wow, App = "codex", Since = _clock.Now,
-                Runs = [new(r, _clock.Now.AddHours(-1), ScheduleRunState.Completed) { Task = "t" + i, Ended = _clock.Now, Result = "Result " + i }]
-            }).ToList();
-            var options = new JsonSerializerOptions { Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() } };
-            File.WriteAllText(Path.Combine(_state, "schedules.json"), JsonSerializer.Serialize(new { Version = 1, Schedules = ended }, options));
-            File.WriteAllText(Path.Combine(_state, "agent-tasks.json"), JsonSerializer.Serialize(runs.Select((r, i) =>
-                new AgentTasks.Saved("t" + i, ChatId, "client" + i, DateTime.UtcNow, false, Summary: "Job " + i, Folder: _wow, Message: "Do it", Scheduled: new("s" + i, r)))));
-            await using var tasks = Scheduled(new Codex(_wow));
-            var report = await ReportAsync(tasks);
-            Assert.StartsWith("2 scheduled tasks ended", report.Text);
-            Assert.Contains("Result 0", report.Text);
-            Assert.Contains("Result 1", report.Text);
-            tasks.Reported(report.Id);
-            Assert.Null(tasks.NextReport());
+            Id = "s" + i, Name = "Job " + i, File = $"job-{i}.md", Instructions = "Do it", Kind = ScheduleKind.Interval, EveryMinutes = 600, GraceMinutes = 5, Project = _wow, App = "codex", Since = _clock.Now,
+            Runs = [new(r, _clock.Now.AddHours(-1), ScheduleRunState.Completed) { Task = "t" + i, Ended = _clock.Now, Result = "Result " + i }]
+        }).ToList();
+        var options = new JsonSerializerOptions { Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() } };
+        File.WriteAllText(Path.Combine(_state, "schedules.json"), JsonSerializer.Serialize(new { Version = 1, Schedules = ended }, options));
+        File.WriteAllText(Path.Combine(_state, "agent-tasks.json"), JsonSerializer.Serialize(runs.Select((r, i) =>
+            new AgentTasks.Saved("t" + i, ChatId, "client" + i, DateTime.UtcNow, false, Summary: "Job " + i, Folder: _wow, Message: "Do it", Scheduled: new("s" + i, r)))));
+        await using var tasks = Scheduled(new Codex(_wow));
+        var report = await ReportAsync(tasks);
+        var bodies = new List<string?>();
+        while (tasks.NextReport() is { } local)
+        {
+            bodies.Add(local.Body);
+            tasks.Reported(local.Id);
         }
-        finally { AgentTasks.SummaryWait = before; }
+        Assert.Equal(["Result 0", "Result 1"], bodies.Order());
+        Assert.Null(tasks.NextReport());
     }
 
     [Fact]

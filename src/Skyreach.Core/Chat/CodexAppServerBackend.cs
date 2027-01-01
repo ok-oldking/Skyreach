@@ -541,6 +541,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IVoiceCorrections
     public event Action<string, bool>? LocalVoiceUpdated;
 
     public event Action<string>? StatusChanged;
+    internal event Action<string, bool>? WebSearch;
     public event Action<bool>? ConnectionChanged;
     public event Action<ChatSession?>? SessionChanged;
     public event Action<string>? OpeningFailed;
@@ -1906,6 +1907,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IVoiceCorrections
                 if (method is "item/started" or "item/completed" && data.Prop("item") is var any && any.Str("type") is not ("" or "userMessage"))
                 {
                     begun = true;
+                    if (eventTurn == turnId && any.Str("type") == "webSearch")
+                        WebSearch?.Invoke(any.Str("id"), method == "item/started");
                     if (eventTurn == turnId) builds?.Observe(any, method == "item/completed");
                     // A completed delegation call does not establish that the agent it started has stopped.
                     delegated |= any.Str("type") is "collabAgentToolCall" or "subAgentActivity";

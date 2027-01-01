@@ -254,7 +254,7 @@ public sealed class QueueEditingTests : ParallelWork
     }
 
     [Fact]
-    public async Task EveryNewTaskShowsAllThatHasNotStartedForAReview()
+    public async Task NewTasksDoNotSendTheQueueForAnotherReview()
     {
         await using var tasks = Tasks();
         Assert.DoesNotContain("Unstarted:", (await Request(tasks, "Busy")).Text);
@@ -263,11 +263,10 @@ public sealed class QueueEditingTests : ParallelWork
         var a = Queue(tasks).Single();
         Assert.True(tasks.MoveTask(await Edit(tasks, "Moved"), a, after: false));
         var added = (await Request(tasks, "B", app: "antigravity")).Text;
-        Assert.Contains("tell the user your conclusion", added);
-        Assert.Contains("\"summary\":\"A\"", added);
-        Assert.Contains("\"user_position\":true", added);
-        Assert.Contains("different agents", added);
-        Assert.DoesNotContain("\"summary\":\"Busy\"", added[added.IndexOf("Unstarted:")..added.LastIndexOf('\n')]);
+        Assert.DoesNotContain("tell the user your conclusion", added);
+        Assert.DoesNotContain("Unstarted:", added);
+        Assert.DoesNotContain("\"summary\":\"A\"", added);
+        Assert.Equal(3, Queue(tasks).Count());
         // Another project has its own queue.
         Assert.DoesNotContain("Unstarted:", (await Request(tasks, "Elsewhere", project: Plain("other"))).Text);
         Assert.Contains("different agents", (await Request(tasks, "C", app: "antigravity", group: a)).Text);

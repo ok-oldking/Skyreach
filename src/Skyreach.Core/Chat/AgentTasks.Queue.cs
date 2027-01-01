@@ -102,7 +102,7 @@ public sealed partial class AgentTasks
     private const string StillCounts = "It still counts down, and that one is already sent. They can be combined once both wait in the queue.";
 
     /// <summary>Why two requests cannot share one turn, whatever their order and confirmation, or null.</summary>
-    private static string? Mismatch(AgentTask source, string key, string branch, AgentTask target)
+    private string? Mismatch(AgentTask source, string key, string branch, AgentTask target)
     {
         if (source.EditingRequest || target.EditingRequest) return "Save or cancel the draft edit first.";
         if (target.Development is not { } entry || !Pending(target) || !Unstarted(target)) return $"Task {target.Id} has already started or ended, so nothing can be added to it.";
@@ -118,7 +118,7 @@ public sealed partial class AgentTasks
         if (source.HoldMerge || target.HoldMerge || entry.Isolated || source.Development?.Isolated == true) return "One of them needs a separate worktree.";
         if (source.Scheduled != null || target.Scheduled != null) return "One of them belongs to a schedule.";
         if (source.Earlier != null || source.ResumesAction != null || target.Earlier != null || target.ResumesAction != null || source.Repairs != target.Repairs) return "One of them continues or repairs earlier work.";
-        if (source.After != target.After || source.Shares != target.Shares || source.Awaited != target.Awaited) return "They have different prerequisites.";
+        if (source.After != target.After || source.Shares != target.Shares || source.Awaited != target.Awaited || Needed(source) != Needed(target)) return "They have different prerequisites.";
         return Length(target) + Length(source) > GroupLimit ? "Together their messages are too long." : null;
 
         static int Length(AgentTask task) => task.Message.Length + (task.Development?.Requests?.Sum(r => r.Message.Length) ?? 0);
@@ -157,7 +157,7 @@ public sealed partial class AgentTasks
             if (recommended)
             {
                 if (FitOf(source) != target) return new("Nothing was changed. One of the two tasks has changed or started since the recommendation.", true);
-                reason = source.Recommended!.Reason;
+                reason = FitReason(source);
             }
             if (CannotJoin(source, target, approved && (clicked || MaySendDraft(source))) is { } problem) return new("Nothing was changed. " + problem, true);
             if (source.Development!.Manual && !byUser) return new($"Nothing was changed. The user chose the position of task {source.Id}. Attach it with manual only when the user asks for that.", true);
@@ -214,7 +214,7 @@ public sealed partial class AgentTasks
     {
         if (_denied || !Pending(task) || !Unstarted(task)) return [];
         var line = Line(task.Development!).ToList();
-        return line.Where(t => t != task && t.WeighUntil == null && CannotJoin(task, t, approved: true) == null).Select(t => (t.Id, line.IndexOf(t) + 1, t.Label)).ToList();
+        return line.Where(t => t != task && CannotJoin(task, t, approved: true) == null).Select(t => (t.Id, line.IndexOf(t) + 1, t.Label)).ToList();
     }
 
     // The branch that Skyreach takes by itself, for each repository.
@@ -261,7 +261,7 @@ public sealed partial class AgentTasks
         var edits = message.Length > 0 || summary.Length > 0 || notes.Length > 0 || app.Length > 0 || !overrides.IsDefault || acceptance.Length > 0 || files.Length > 0 || assessment != null;
         if (!edits && dispatch.Length == 0) return new("Provide updated message, summary, notes, acceptance, or dispatch for this task.", true);
 
-        bool launch = false, starts = false, buffered, queued, weighs;
+        bool launch = false, starts = false, buffered, queued;
         string why, fit;
         lock (_gate)
         {
@@ -308,7 +308,6 @@ public sealed partial class AgentTasks
                 else Reconsider(task, dispatch, message.Length > 0 && !byReview, assessment);
             }
             buffered = task.Countdown != null;
-            weighs = task.WeighUntil != null;
             fit = FitNote(task) is { Length: > 0 } note ? note : recommended && !launch
                 ? "The recommendation to combine it was taken back, because the request changed. If it still fits, give group_into and reason again in a call of its own.\n" : "";
             why = _confirmationMode == TaskConfirmation.Smart ? $", because {DecisionOf(task).Why}" : "";
@@ -331,7 +330,6 @@ public sealed partial class AgentTasks
         }
         Log.Info($"Waiting task {task.Id} updated in place buffered={buffered}");
         if (queued) return new($"Updated task {task.Id} in place. It has not started, kept its position and starts by itself when its turn comes. Tell the user in one sentence.\n" + Details(task));
-        if (weighs) return new(WeighNote(task, $"Updated draft {task.Id}."));
         if (buffered)
             return new($"Updated pending draft {task.Id}. Countdown reset to {task.Buffer.TotalSeconds:0}s{why}. {CountdownRule}Skyreach will launch it automatically unless cancelled or updated again.\n" + fit + Details(task));
         return new($"Updated draft {task.Id}. It is awaiting the user's confirmation{why}. They can click Send on the task card or confirm in chat.\n" + fit + Details(task));
@@ -341,7 +339,7 @@ public sealed partial class AgentTasks
     /// <returns>False when it still waits for the task before it, whose end starts it.</returns>
     private bool Launch(AgentTask task, bool answering = false)
     {
-        (task.IsDraft, task.WeighUntil) = (false, null);
+        task.IsDraft = false;
         EndCountdown(task);
         if (task.After != null)
         {
@@ -354,31 +352,12 @@ public sealed partial class AgentTasks
         return true;
     }
 
-    /// <summary>With every added task, the agent of Skyreach's chat looks at all that has not started in that project.</summary>
     private ToolResult Reviewed(ToolResult result, Grouping group)
     {
         if (result.Error || group.Sent is not { } task) return result;
         string text;
         lock (_gate)
-        {
-            if (task.Development is not { } entry || task.WeighUntil != null) return result;
-            var line = Line(entry).ToList();
-            var joins = Pending(task) && Unstarted(task);
-            var rows = line.Where(t => t != task && Unstarted(t)).Select(t =>
-            {
-                var no = joins ? CannotJoin(task, t, approved: task.Countdown == null) : null;
-                return new
-                {
-                    id = t.Id, position = line.IndexOf(t) + 1, summary = t.Label, state = t.IsDraft ? t.State : "queued", user_position = t.Development!.Manual ? true : (bool?)null, after = t.After,
-                    acceptance = t.Development.Requests?.Select(r => $"{r.Id}: {Short(r.Acceptance)}"), can_combine = joins && no == null ? true : (bool?)null, why_not = no
-                };
-            }).ToList();
-            text = group.Refused is { } refused ? $"It was not added to task {group.Into}. {refused} It has its own card. Tell the user why in a few words.\n" : FitNote(task);
-            if (rows.Count > 0)
-                text += "Review every unstarted task of this project now, also against each other: can any be combined (steer_task with group_into), reordered (order_task with optimize) or otherwise save work? " +
-                    "Stay within what the user asked for, and leave running work and user_position alone. Then tell the user your conclusion in one short sentence, also when nothing changes.\nUnstarted: " + JsonSerializer.Serialize(rows, Compact) + "\n";
-            text += BlockersFor(task);
-        }
+            text = group.Refused is { } refused ? $"Not grouped: {refused}\n" : FitNote(task);
         if (text.Length == 0) return result;
         // The details stay the last line.
         var last = result.Text.LastIndexOf('\n') + 1;

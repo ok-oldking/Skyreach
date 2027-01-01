@@ -95,14 +95,10 @@ public sealed class ToolResultSizeTests(ITestOutputHelper output) : IDisposable
         Assert.False(Has(status.Prop("rest"), "follow_ups"));
         Assert.Equal(10, status.Prop("rest").Num("ended"));
 
-        // A list has what continues, repairs and settle_task need, and no long text.
-        var followUps = await CallAsync(tasks, AgentTools.Status, new { list = AgentTools.FollowUps });
-        Assert.Equal(["task0009"], followUps.Items("tasks").Select(t => t.Str("id")));
-        var open = followUps.Items("tasks").First();
-        Assert.Equal(("completed", "Login failed.", "chat-9", "skyreach/task0009", "review", "0"), (open.Str("state"), open.Str("attention"), open.Str("chat_id"), open.Str("branch"), open.Str("owner"), open.Str("revision")));
+        // One ended list, including unverified work. Full text stays on demand.
         var over = await CallAsync(tasks, AgentTools.Status, new { list = AgentTools.EndedTasks });
-        Assert.Equal((11, 10, true), ((int)over.Num("total")!, over.Items("tasks").Count(), Has(over, "next_skip")));
-        Assert.All(over.Items("tasks").Concat(followUps.Items("tasks")), t => Assert.All(new[] { "task", "requested", "actual", "result" }, name => Assert.False(Has(t, name), name)));
+        Assert.Equal((12, 10, true), ((int)over.Num("total")!, over.Items("tasks").Count(), Has(over, "next_skip")));
+        Assert.All(over.Items("tasks"), t => Assert.All(new[] { "task", "requested", "actual", "result" }, name => Assert.False(Has(t, name), name)));
         var all = await CallAsync(tasks, AgentTools.Status, new { search = "LOGIN fix" });
         Assert.Equal((12, 10), ((int)all.Num("total")!, (int)all.Num("next_skip")!));
         Assert.Equal(["task0002", "task0001"], (await CallAsync(tasks, AgentTools.Status, new { search = "LOGIN fix", skip = 10 })).Items("tasks").Select(t => t.Str("id")));

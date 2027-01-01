@@ -25,7 +25,7 @@ internal sealed class AppControl : IAppTools, IMainMcp
     {
         if (!reset && line == _connections?.Scope) return;
         var next = string.IsNullOrEmpty(line) ? null : new McpConnections(Path.Combine(AppPaths.ConfigDirectory, "mcp"),
-            line, McpApproval.AskAsync, _host.Platform.OwnsMcpListener, () => _host.Agents.ApproveSafeCommands);
+            line, (prompt, token) => McpApproval.AskAsync(_vm, prompt, token), _host.Platform.OwnsMcpListener, () => _host.Agents.ApproveSafeCommands);
         Interlocked.Exchange(ref _connections, next)?.Dispose();
     }
 

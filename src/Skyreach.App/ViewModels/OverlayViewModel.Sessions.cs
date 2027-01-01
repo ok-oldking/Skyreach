@@ -73,6 +73,8 @@ public sealed partial class OverlayViewModel
     {
         _host.Guide.ContextChanged();
         _line = line;
+        _host.Agents.Conversation = line;
+        RestoreResults();
         RefreshGuideCard();
         Control.ShowMcp(line);
         ReturnInterrupted();
@@ -85,7 +87,7 @@ public sealed partial class OverlayViewModel
         trackCompactions: Session?.IsNew == true && _host.Chat is IApiUsageSource));
 
     private string Note(IReadOnlyList<ChatMessage> messages) =>
-        HandoverNote.Compose(messages, _host.Agents.Snapshot(), _host.Chat is IToolChat ? Lines.Get(_line)?.Parts.LastOrDefault(p => p.Used)?.Number ?? 0 : 0);
+        HandoverNote.Compose(messages, [], _host.Chat is IToolChat ? Lines.Get(_line)?.Parts.LastOrDefault(p => p.Used)?.Number ?? 0 : 0);
 
     /// <summary>The other agent can take a while to open a session, or cannot open one at all. Skyreach may be closed before that.</summary>
     private void KeepForSwitch()
@@ -342,13 +344,13 @@ public sealed partial class OverlayViewModel
             IsReplyPending = false;
             ReplyActivity = "";
             EndScheduledRun("The chat could not be opened.", sent: false);
-            if (AgentReport.Visible(unsent.Text) != unsent.Text) OnReportSent(false);
+            if (AgentReport.Visible(unsent.Text) != unsent.Text) TryReportLater(ReportRetry);
             else KeepAsDraft(unsent);
         }
         var waiting = _afterReply.ToList();
         _afterReply.Clear();
         foreach (var request in waiting.Where(r => !r.Report)) KeepAsDraft(request);
-        if (waiting.Any(r => r.Report)) OnReportSent(false);
+        if (waiting.Any(r => r.Report)) TryReportLater(ReportRetry);
     }
 
     // When a session cannot go on

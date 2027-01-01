@@ -288,11 +288,7 @@ public sealed class QuotaResumeTests : IDisposable
         var expectedResume = new DateTime(2026, 12, 25, 11, 22, 0, DateTimeKind.Utc);
         await UntilAsync(() => tasks.Snapshot().SingleOrDefault()?.Stage == AgentTaskStage.WaitsForReset);
 
-        // The main chat hears of the hold once, because it could move the task. The user gets the local notice.
-        var held = tasks.NextReport()!;
-        Assert.Equal("updates:held:" + firstId, held.Id);
-        Assert.Null(held.Say);
-        tasks.Reported(held.Id);
+        // The reset is automatic. Only a local notice is needed.
         Assert.Null(tasks.NextReport());
         var waiting = Assert.Single(tasks.Snapshot());
         Assert.Equal((firstId, AgentTaskStage.WaitsForReset, true, expectedResume), (waiting.Id, waiting.Stage, waiting.CanStop, waiting.ResumeAt));
@@ -489,7 +485,7 @@ public sealed class QuotaResumeTests : IDisposable
         Assert.Equal(delivered ? AgentTasks.ResumePrompt : "Go on", claude.ReceivedMessages.Last());
         var report = tasks.NextReport()!;
         // The user has not heard of the new chat yet, so the agent tells it.
-        Assert.Equal((delivered ? "It works." : null, !delivered), (report.Say, report.Text.Contains("\"moved\":")));
+        Assert.Equal(("It works.", !delivered), (report.Say, report.Text.Contains("\"moved\":")));
         Assert.DoesNotContain("SKYREACH:", report.Text);
     }
 
@@ -557,7 +553,7 @@ public sealed class QuotaResumeTests : IDisposable
         }
 
         Assert.Equal(AgentTaskStage.Stopped, tasks.Snapshot().Single(t => t.Id == firstId).Stage);
-        Assert.Equal(AgentTaskStage.Failed, tasks.Snapshot().Single(t => t.Id == followId).Stage);
+        Assert.Equal(AgentTaskStage.WaitsForTask, tasks.Snapshot().Single(t => t.Id == followId).Stage);
 
         // Advance well past reset time -> MUST NEVER resume!
         clock.Now = new DateTimeOffset(2026, 12, 25, 20, 0, 0, TimeSpan.FromHours(8)).ToUniversalTime();
@@ -680,7 +676,7 @@ public sealed class QuotaResumeTests : IDisposable
         // Restart Skyreach 2 hours later (past reset, simulates sleeping / closed app)
         clock.Now = new DateTimeOffset(2026, 12, 25, 21, 0, 0, TimeSpan.FromHours(8)).ToUniversalTime();
         var afterClaude = new FakeAgent("claude", "Claude Code", _project);
-        afterClaude.Outcomes.Enqueue(_ => Task.FromResult(new RelayResult(true, null, "Feature built.")));
+        afterClaude.Outcomes.Enqueue(_ => Task.FromResult(new RelayResult(true, null, "Feature built.\nSKYREACH: done | Built.")));
         afterClaude.Outcomes.Enqueue(_ => Task.FromResult(new RelayResult(true, null, "Review passed.")));
 
         await using var after = CreateTasks(afterClaude, clock);

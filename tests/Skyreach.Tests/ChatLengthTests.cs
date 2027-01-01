@@ -73,11 +73,9 @@ public sealed class ChatLengthTests
     public void OnlyWhatIsReallyOpenIsAskedForAsAttention()
     {
         var lines = TaskOutcome.Request("Fix it").Split('\n').Select(l => l.Trim()).ToList();
-        var done = lines.Single(l => l.StartsWith("Write done"));
-        Assert.All(["restart", "optional check", "know something", "answer above"], part => Assert.Contains(part, done));
-        var attention = lines.Single(l => l.StartsWith("Write attention"));
-        Assert.All(["failed", "not finished", "not checked", "refused", "decide", "separate problem"], part => Assert.Contains(part, attention));
-        Assert.DoesNotContain("know more", attention);
+        Assert.Contains(lines, l => l.Contains("completed, checked work"));
+        Assert.All(["failed", "unverified", "waiting", "attention"], state => Assert.Contains(lines, l => l.Contains(state)));
+        Assert.DoesNotContain(lines, l => l.Contains("SKYREACH-ITEM"));
     }
 
     [Fact]

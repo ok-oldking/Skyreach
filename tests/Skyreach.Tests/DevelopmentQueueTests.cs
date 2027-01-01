@@ -8,6 +8,31 @@ public sealed class DevelopmentQueueTests : ParallelWork
         SendAsync(tasks, new { project = _project, message, summary = message, app, before, branch, after });
 
     [Fact]
+    public async Task ManualPauseToolRequiresScopeAndEmptyProjectsCanResume()
+    {
+        await using var tasks = Tasks();
+        var first = await Edit(tasks, "Active");
+        var second = await EditAsync(tasks, Plain("other"), "claude", "Other");
+        var a = await StartedAsync("Active");
+        var b = await StartedAsync("Other");
+        Task<ToolResult> Change(string action, string id) => Call(tasks, AgentTools.Order, new { action, id });
+        Assert.True((await Change("pause_project", "")).Error);
+        Assert.False((await Change("pause_project", "all")).Error);
+        tasks.Snapshot(out var paused);
+        Assert.Equal(2, paused.Count);
+        Assert.False((await Change("resume_project", "other")).Error);
+        tasks.Snapshot(out paused);
+        Assert.Single(paused);
+        End(a);
+        await ReportAsync(tasks, first);
+        End(b);
+        await ReportAsync(tasks, second);
+        Assert.False((await Change("resume_project", first)).Error);
+        tasks.Snapshot(out paused);
+        Assert.Empty(paused);
+    }
+
+    [Fact]
     public async Task ManualQueuePauseLetsActiveWorkFinishAndKeepsTheLineAcrossRestart()
     {
         string key, first, second, dependent;
@@ -44,7 +69,7 @@ public sealed class DevelopmentQueueTests : ParallelWork
         {
             var run = await StartedAsync(name);
             Assert.Single(_runs, r => !r.Done.Task.IsCompleted);
-            run.Finish();
+            End(run);
         }
         await ReportAsync(restored, dependent);
         Assert.Equal(["Active", "Other", "First", "Second", "Dependent"], _runs.Select(r => r.Message));
@@ -90,7 +115,8 @@ public sealed class DevelopmentQueueTests : ParallelWork
             var row = tasks.Snapshot().Single(t => t.Id == first);
             Assert.False(row.PausedProject);
             Assert.Contains(dependent, row.Blocked);
-            Assert.Equal("Check on device", Assert.Single(row.Work!.Criteria).Text);
+            Assert.Null(row.Work);
+            Assert.Contains("Check on device", tasks.Read(first)!.Text);
             (await StartedAsync("Unrelated")).Finish();
             await ReportAsync(tasks, independent);
         }
@@ -116,12 +142,11 @@ public sealed class DevelopmentQueueTests : ParallelWork
         run.Finish("Test failed");
         await ReportAsync(tasks, active);
         Assert.True(tasks.SetQueuePaused(key, false));
-        Assert.True(tasks.Snapshot().Single(t => t.Id == active).CanResumeProject);
-        Assert.Contains("Test failed", tasks.Snapshot().Single(t => t.Id == later).Blocked);
+        await StartedAsync("Later");
+        Assert.False(tasks.Snapshot().Single(t => t.Id == active).PausedProject);
         Assert.True(tasks.SetQueuePaused(key, true));
-        Assert.True(tasks.ResumeProject(active));
         var last = await Edit(tasks, "Last");
-        Assert.Single(_runs);
+        Assert.Equal(2, _runs.Count);
         Assert.True(tasks.SetQueuePaused(key, false));
         (await StartedAsync("Later")).Finish();
         (await StartedAsync("Last")).Finish();
@@ -245,7 +270,7 @@ public sealed class DevelopmentQueueTests : ParallelWork
         {
             var run = await StartedAsync(name);
             Assert.Single(_runs, r => !r.Done.Task.IsCompleted);
-            run.Finish();
+            End(run);
         }
         Assert.Equal(6, _runs.Count);
     }
@@ -261,16 +286,17 @@ public sealed class DevelopmentQueueTests : ParallelWork
             await Edit(tasks, "Later");
             (await StartedAsync("First")).Finish("Test failed");
             await ReportAsync(tasks, first);
-            Assert.True(tasks.Snapshot().Single(t => t.Id == first).CanResumeProject);
+            Assert.False(tasks.Snapshot().Single(t => t.Id == first).PausedProject);
+            End(await StartedAsync("Later"));
+            await UntilAsync(() => tasks.Snapshot().All(t => t.Summary != "Later" || t.Ended != null), "independent work finished");
         }
         await using var later = Tasks();
         later.Start();
-        Assert.Contains("Test failed", later.Snapshot().Single(t => t.Summary == "Later").Blocked);
+        Assert.Contains("Test failed", later.Snapshot().Single(t => t.Id == first).Problem);
         await SendAsync(later, new { project = _project, app = "claude", message = "Repair", continues = first });
-        (await StartedAsync("Repair")).Finish();
+        End(await StartedAsync("Repair"));
         (await StartedAsync("Depends")).Finish();
-        (await StartedAsync("Later")).Finish();
-        Assert.Equal(["First", "Repair", "Depends", "Later"], _runs.Select(r => r.Message));
+        Assert.Equal(["First", "Later", "Repair", "Depends"], _runs.Select(r => r.Message));
     }
 
     [Fact]
@@ -344,7 +370,7 @@ public sealed class DevelopmentQueueTests : ParallelWork
             var later = await Edit(tasks, "Later");
             busy.Finish();
             await ReportAsync(tasks, first);
-            Assert.True(tasks.ResumeProject(first));
+            Assert.False(tasks.Snapshot().Single(t => t.Id == first).PausedProject);
             (await StartedAsync("Later")).Finish();
             await ReportAsync(tasks, later);
             Assert.Equal(["Busy", "Later"], _runs.Select(r => r.Message));
@@ -356,7 +382,7 @@ public sealed class DevelopmentQueueTests : ParallelWork
         Assert.True(await restarted.RetryAsync(first));
         var retry = await StartedAsync("First");
         Assert.Equal("topic", Git(retry.Folder, "branch", "--show-current"));
-        retry.Finish();
+        End(retry);
         var dependent = await StartedAsync("Depends");
         Assert.Equal(retry.Folder, dependent.Folder);
         dependent.Finish();
@@ -413,9 +439,9 @@ public sealed class DevelopmentQueueTests : ParallelWork
         await ReportAsync(tasks, retry);
         Assert.Equal(2, _runs.Count);
         Assert.DoesNotContain(tasks.Snapshot(), t => t.Id == first);
-        Assert.True(tasks.Snapshot().Single(t => t.Id == retry) is { PausedProject: true, Attention: var open } && open.Contains("Tests failed"));
-        var settled = await Call(tasks, AgentTools.Settle, new { id = first, reminder = "Tests failed", evidence = "Verified on a clean checkout" });
-        Assert.False(settled.Error, settled.Text);
+        var held = tasks.Snapshot().Single(t => t.Summary == "Next");
+        Assert.Equal(AgentTaskStage.WaitsForTask, held.Stage);
+        Assert.True(tasks.ResumeProject(held.Id));
         (await StartedAsync("Next")).Finish();
     }
 

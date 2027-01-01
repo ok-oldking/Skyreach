@@ -231,7 +231,6 @@ public partial class CompanionOverlayTests
 
                 // Two at once: each card has its own state, and nothing repeats it.
                 vm.ShowTaskList([Task_("a", AgentTaskStage.Sending, "Synthetic one"), Task_("b", AgentTaskStage.Sending, "Synthetic two")], Now);
-                vm.SelectedTab = TaskTab.Running;
                 await Drawn();
                 Assert.Equal(2, Words(window).Count(w => w.Contains(Localizer.T("Being delivered"))));
                 Assert.Empty(Rows(window));
@@ -241,7 +240,6 @@ public partial class CompanionOverlayTests
 
                 // A draft that waits for the user has its card in the full view, and none in the small one.
                 vm.ShowTaskList([Task_("c", AgentTaskStage.Draft, "Synthetic draft")], Now);
-                vm.SelectedTab = TaskTab.NeedsYou;
                 await Drawn();
                 Assert.Contains("Synthetic draft", Words(window));
                 vm.IsExpanded = false;

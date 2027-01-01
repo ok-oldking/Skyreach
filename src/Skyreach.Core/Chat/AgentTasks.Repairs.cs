@@ -43,7 +43,7 @@ public sealed partial class AgentTasks
         return _tasks.LastOrDefault(t => Took(t) && (Targets(t).Contains(id) || !t.Read && MergeOf(t)?.Id == merge.Id)) is { } last && Targets(last).Any() ? Front(last.Id) ?? last : null;
     }
 
-    private static bool NeedsCare(AgentTask task) => !task.Dismissed && (task.IsOpen || Paused(task));
+    private bool NeedsCare(AgentTask task) => !task.Dismissed && (task.IsOpen || Paused(task));
 
     /// <summary>Another card shows this one. Nothing that is open goes away together with that card.</summary>
     private bool IsShownElsewhere(AgentTask task) => Continuation(task) is { } next && (task.Delivery == Delivery.NotSent || GoesOn(next))
@@ -234,7 +234,7 @@ public sealed partial class AgentTasks
         var before = Before(task).ToList();
         foreach (var id in Took(task) ? Targets(task).ToList() : task.Ended == "failed" ? before.Select(t => t.Id).ToList() : [])
         {
-            if (_tasks.FirstOrDefault(t => t.Id == id) is not { IsOpen: false } prior || !NeededByQueue(prior)) continue;
+            if (_tasks.FirstOrDefault(t => t.Id == id) is not { } prior || !NeededByQueue(prior)) continue;
             if (task.Development == null && before.Contains(prior)) continue;
             Log.Info($"Task {task.Id} takes over from task {prior.Id}");
             TransferSlot(prior, task);

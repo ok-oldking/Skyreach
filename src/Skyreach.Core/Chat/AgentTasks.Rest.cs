@@ -39,7 +39,7 @@ public sealed partial class AgentTasks
             if (task.NewSession && from.Length == 0)
                 note = $"This is a follow-up in a new session for the same project. Task: {task.Label.ReplaceLineEndings(" ")}. " +
                     "Use the request, acceptance criteria and project files. If an essential detail from the previous conversation is missing, ask for it.";
-            var rules = PlaceNote(task) + RequirementNote(task) + (task.Read || IsOwn(task.Folder) ? "" : CommitNote.Text) + ReviewNote(task) + review
+            var rules = PlaceNote(task) + RequirementNote(task) + (task.Read || IsOwn(task.Folder) ? "" : CommitNote.Text) + review
                 + TaskOutcome.Request(task.Label, task.Read && task.Scheduled == null ? task.Id : null);
             var message = HandoverNote.Add(task.Message, (note.Length > 0 ? note + "\n\n" : "") + rules);
             var result = choice.Chosen ? await StartOnAccountAsync(task, message, token) : await DeliverAsync(task, message, token);

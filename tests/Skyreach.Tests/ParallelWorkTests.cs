@@ -186,7 +186,7 @@ public sealed class ParallelWorkTests : ParallelWork
         await Task.Delay(300);
         Assert.DoesNotContain(_runs, r => r.Message is "Review" or "Fix");
 
-        work.Finish();
+        End(work);
         var next = await StartedAsync("Fix");
         Assert.Equal(work.Folder, next.Folder);
         await Task.Delay(300);
@@ -572,7 +572,7 @@ public sealed class ParallelWorkTests : ParallelWork
         await SendAsync(tasks, Next(a));
         await SendAsync(tasks, Next(b));
         Assert.Contains("already sent", (await Call(tasks, AgentTools.Send, Next(a))).Text);
-        runA.Finish();
+        End(runA);
         var next = await StartedAsync("Check it");
         Assert.Equal(runA.Folder, next.Folder);
         await ReportAsync(tasks, a);
@@ -581,7 +581,7 @@ public sealed class ParallelWorkTests : ParallelWork
         // Another agent was not asked yet, so the caller hears that it is too late for after.
         Assert.Contains("already ended", (await Call(tasks, AgentTools.Send, new { project = _project, app = "antigravity", message = "Check it", when = "now", summary = "Check it", after = a })).Text);
         next.Finish();
-        runB.Finish();
+        End(runB);
         await UntilAsync(() => _runs.Any(r => r.Message == "Check it" && r.Folder == runB.Folder), "the step after B");
         Assert.Equal(2, _runs.Count(r => r.Message == "Check it"));
         foreach (var run in _runs) run.Finish();

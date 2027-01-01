@@ -101,6 +101,20 @@ public sealed partial class AgentTasks
         }
     }
 
+    // The overlay may display one request at a time. Return the live objects,
+    // including the one already on screen, without acknowledging the rest.
+    internal AgentReport[] PendingPermissions()
+    {
+        lock (_gate)
+        {
+            if (_closing || _denied) return [];
+            return [.. PendingCommands().Select(c => c.Prompt.Report),
+                .. _tasks.Where(t => t is { Ended: null, Stop.IsCancellationRequested: false,
+                    AccessRequest: { Stop.IsCancellationRequested: false, Answer.Task.IsCompleted: false } })
+                    .Select(t => t.AccessRequest!.Report)];
+        }
+    }
+
     internal readonly record struct CommandFocus(AgentReport? Only, bool Multiple);
 
     /// <summary>Capture at the start of speech. A later request cannot inherit an earlier utterance.</summary>

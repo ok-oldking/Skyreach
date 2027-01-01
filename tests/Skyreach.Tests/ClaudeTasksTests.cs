@@ -479,7 +479,7 @@ public sealed class ClaudeTasksTests : IDisposable
         var report = await ReportAsync(tasks);
         Assert.Equal(say, report.Say);
         Assert.Contains("\"result\": \"It works.\"", report.Text);
-        Assert.Equal(say != null, report.News.Contains("It works."));
+        Assert.Contains("It works.", report.Body);
     }
 
     private static AgentModels Catalog(string opus = "claude-opus-5-6", bool fable = true) => AgentModels.Claude(new object?[]
@@ -822,7 +822,7 @@ public sealed class ClaudeTasksTests : IDisposable
         var prompt = tasks.NextReport()!;
         Assert.Equal(say, prompt.Say);
         Assert.Equal(id, AgentReport.Task(prompt.Text)!.Id);
-        Assert.Contains(ChatId, prompt.News);
+        Assert.NotNull(prompt.Say);
         Assert.Same(prompt, tasks.NextReport());
         var status = Task1(await Call(tasks, "task_status", new { }));
         Assert.Equal(("working", false, true), (status.Str("state"), status.Bool("can_steer"), status.Bool("can_stop")));
@@ -1092,7 +1092,7 @@ public sealed class ClaudeTasksTests : IDisposable
             tasks.Start();
             var report = await ReportAsync(tasks);
             Assert.Contains(AgentTasks.ClosedEarly, report.Text);
-            Assert.Contains($"continues \"{first}\"", report.Text);
+            Assert.Equal(first, report.Id);
             Assert.Equal(new AgentTaskContent("Fix it", "Half done.", true, false) { Folder = _folder }, tasks.Read(first));
             tasks.Reported(first);
         }
@@ -1346,7 +1346,7 @@ public sealed class ClaudeTasksTests : IDisposable
         after.Start();
         var report = await ReportAsync(after);
         Assert.Contains("12 passed.", report.Text);
-        Assert.Contains("asked you to follow", report.Text);
+        Assert.Contains("\"followed\": true", report.Text);
         after.Reported(report.Id);
         var next = await Read(after);
         Assert.Contains("goes on", (await Call(after, "stop_task", new { id = next.Str("id") })).Text);

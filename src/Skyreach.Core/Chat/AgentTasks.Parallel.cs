@@ -285,6 +285,7 @@ public sealed partial class AgentTasks
             var wasRunning = _tasks.Any(t => t is { Ended: null, Read: false, Integrates: "" } && t.Place?.Top == place.Top);
             task = new AgentTask(source.App, Guid.NewGuid().ToString("N")[..8], "", "", UtcNow)
             {
+                Conversation = source.Conversation,
                 Title = source.Title, Folder = work.Project, Summary = source.Label, Integrates = id, Delivery = Delivery.Active
             };
             Add(task);

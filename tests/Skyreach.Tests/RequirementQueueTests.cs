@@ -130,8 +130,8 @@ public sealed class RequirementQueueTests : ParallelWork
         Assert.Equal(8, tasks.Snapshot().Count);
         Assert.All(tasks.Snapshot(), row => Assert.Single(row.Requirements));
         Assert.Single(_runs);
-        // Finish the active turn and await its queue review before removing the Git fixture.
-        // A failed turn holds the remaining requests in place during teardown.
+        // Keep the fixture idle while the independent pending work is torn down.
+        Assert.True(tasks.SetQueuePaused(tasks.Snapshot().Single(t => t.Id == running).ProjectKey, true));
         run.Finish("Stopped by the fixture after checking the queue");
         await ReportAsync(tasks, running);
         Assert.Single(_runs);
@@ -153,7 +153,7 @@ public sealed class RequirementQueueTests : ParallelWork
         await ReportAsync(tasks, first);
         Assert.DoesNotContain(tasks.Snapshot(), t => t.Id == first && (t.PausedProject || t.Work != null));
         var status = (await Call(tasks, AgentTools.Status, new { id = first })).Text;
-        Assert.Contains("incomplete", status);
+        Assert.Contains("Verification outstanding", status);
         Assert.Contains("Two", status);
         Assert.Contains("Check color", status);
         (await StartedAsync("Later")).Finish();

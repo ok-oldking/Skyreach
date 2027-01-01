@@ -53,7 +53,7 @@ public sealed partial class AgentTasks
     private AgentTask? HeldWriter(string top, AgentTask? except = null)
     {
         lock (_gate)
-            return _tasks.FirstOrDefault(t => t != except && t is { Ended: null, Read: false, Followed: false, Place: { IsOwn: false } at } && (t.ResumeAt != null || t.ResumeCount > 0 && t.Turn == null)
+            return _tasks.FirstOrDefault(t => t != except && t is { Read: false, Followed: false, Place: { IsOwn: false } at } && (t.Ended == null && (t.ResumeAt != null || t.ResumeCount > 0 && t.Turn == null) || except == null && Paused(t))
                 && at.Top.Equals(top, StringComparison.OrdinalIgnoreCase));
     }
 

@@ -47,7 +47,7 @@ public partial class CompanionOverlayTests
             var row = Assert.Single(vm.ActiveTasks);
             Assert.Equal((true, true), (row.IsAttention, row.NeedsUser));
             Assert.Contains("a.txt", row.Detail);
-            Assert.True(vm.IsNeedsYouTab);
+            Assert.Same(row, Assert.Single(vm.VisibleTasks));
             var action = Assert.Single(row.MergeActions);
             Assert.True(action.CanRetry && action.CanHold);
             await vm.RetryMergeCommand.ExecuteAsync(action);
