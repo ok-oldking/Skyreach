@@ -89,6 +89,7 @@ public sealed partial class AgentTasks
                 !Criteria(prior).All(c => Criteria(task).Any(n => (c.Owner, c.Text, c.Target) == (n.Owner, n.Text, n.Target)))))
                 return "numbered criteria need individual evidence or exact transfer";
             if (evidence == null && (!SameLine(task, prior) || prior.Work != null || ActionAttempt(task)?.ResumesAction == prior)) return "missing evidence";
+            if (outcome == "REPLACED" && !Criteria(task).Any(c => Qualifies(task, c))) return "no active replacement";
             if (task.IsOpen != (outcome == "REPLACED") || task.IsOpen && !prior.Waiting && task.Waiting) return "the outcome does not fit the result";
             // The history of a chat is one chain. A task that already continues something else, or that works in another chat, only names the reminder.
             var attempt = ActionAttempt(task);
@@ -107,6 +108,7 @@ public sealed partial class AgentTasks
     private void Settle(AgentTask prior, string by, string? evidence, bool superseded = false)
     {
         RecordChange(prior, [], by, superseded ? "transferred" : "accepted", evidence);
+        prior.PublicRun = null;
         if (superseded) prior.SupersededBy = by;
         else prior.ResolvedBy = by;
         (prior.Reminder, prior.Evidence, prior.SettledAt, prior.Attention, prior.Waiting) = (prior.Attention, evidence, UtcNow, null, false);
@@ -145,7 +147,7 @@ public sealed partial class AgentTasks
             }
             else if (owner.Length > 0)
             {
-                if (!fromUser || owner is not ("user" or "agent" or "external" or "optional") ||
+                if (!fromUser || owner is not ("user" or "external" or "optional") ||
                     prior.PublicRun != null || revision != WorkOf(prior)?.Revision.ToString() ||
                     !Criteria(prior).Any(c => c.Number.ToString() == criteria && c.Target == null))
                     return new("Name one current criterion without an automatic check and its revision.", true);

@@ -25,12 +25,12 @@ public sealed partial class AgentTasks
     private static bool Paused(AgentTask task) => task is { Development: { Released: false, Claimed: true, Parallel: false } entry, Problem: not BecameBusy }
         && (entry.Git || entry.Requests != null)
         && (task.Ended is "failed" or Unverified || task.Delivery == Delivery.Unconfirmed && task.Ended != null
-            || task.IsOpen && Criteria(task).Any(c => c.Owner != "optional"));
+            || task.IsOpen && Criteria(task).Any(c => ReportsError(c.Text)));
 
     // Resuming independent work does not discharge an unsatisfied dependency. Keep even
     // a pre-dispatch failure (no chat id) until its last dependent is cancelled or transferred.
     private bool NeededByQueue(AgentTask task) => Paused(task) || IsNeeded(task) ||
-        task is { Ended: not null, Development: not null } && _tasks.Any(t => t.Ended == null && t.After == task.Id);
+        task.Ended != null && _tasks.Any(t => t.Ended == null && t.After == task.Id);
 
     private static bool Pending(AgentTask task) => task is { Ended: null, Development: { Claimed: false, Parallel: false } };
 
@@ -197,7 +197,7 @@ public sealed partial class AgentTasks
     // Reviewed work can meet an explicit prerequisite even after the original report.
     private void SaveReview(AgentTask task)
     {
-        if (task.Development == null) { SaveHistory(); return; }
+        ReconcileChecks(task);
         var ready = task is { Ended: "completed", IsOpen: false, ResolvedBy: not null } ? SettleFollowUps(task) : [];
         if (Save()) StartFollowUps(ready);
     }

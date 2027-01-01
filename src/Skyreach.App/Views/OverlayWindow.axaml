@@ -45,6 +45,34 @@
       <c:ReplyView Classes="interim" Html="{Binding Html}" Text="{Binding Text}" Opacity="0.8" />
     </DataTemplate>
     <!-- Shared by the expanded cards and the small overlay. -->
+    <DataTemplate x:Key="QueueOptions" x:DataType="vm:QueueEditor">
+      <StackPanel Spacing="8" Margin="0,0,8,0">
+        <ItemsControl ItemsSource="{Binding Requests}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:QueuedRequestFields">
+              <StackPanel Spacing="4" Margin="0,0,0,8">
+                <Grid ColumnDefinitions="*,Auto">
+                  <TextBlock Text="{l:Tr 'Name'}" />
+                  <TextBlock Grid.Column="1" Text="{Binding Id}" FontSize="11" Opacity="0.75" />
+                </Grid>
+                <TextBox Classes="queuedTitle" Text="{Binding Summary, Mode=TwoWay}" AutomationProperties.Name="{l:Tr 'Name'}" />
+                <TextBlock Text="{l:Tr 'Task request'}" />
+                <TextBox Classes="queuedRequest" Text="{Binding Message, Mode=TwoWay}" AcceptsReturn="True"
+                         TextWrapping="Wrap" MinHeight="64" MaxHeight="120" AutomationProperties.Name="{l:Tr 'Task request'}" />
+                <TextBlock Text="{l:Tr 'Acceptance criteria'}" IsVisible="{Binding HasAcceptance}" />
+                <TextBox Classes="queuedAcceptance" Text="{Binding Acceptance, Mode=TwoWay}" AcceptsReturn="True"
+                         TextWrapping="Wrap" MaxHeight="90" IsVisible="{Binding HasAcceptance}" AutomationProperties.Name="{l:Tr 'Acceptance criteria'}" />
+              </StackPanel>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <TextBlock Text="{Binding Error}" IsVisible="{Binding !!Error.Length}" TextWrapping="Wrap" />
+        <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+          <Button Classes="chip" Command="{Binding CancelCommand}" Content="{l:Tr 'Cancel'}" />
+          <Button Classes="chip" Command="{Binding SaveCommand}" Content="{l:Tr 'Save'}" />
+        </StackPanel>
+      </StackPanel>
+    </DataTemplate>
     <DataTemplate x:Key="DraftOptions" x:DataType="vm:TaskItem">
       <StackPanel>
         <ItemsControl ItemsSource="{Binding AgentChoices}" IsVisible="{Binding CanChooseAgent}">
@@ -144,12 +172,15 @@
             </StackPanel>
           </Button>
           <WrapPanel Classes="taskControls" ItemSpacing="4" LineSpacing="4" VerticalAlignment="Center">
-            <Button Classes="chip" Content="{l:Tr 'Edit'}" IsVisible="{Binding CanSend}">
+            <Button Classes="chip" Content="{l:Tr 'Edit'}" IsVisible="{Binding CanEdit}">
               <Button.Flyout>
                 <Flyout FlyoutPresenterClasses="draftEditor" Opened="DraftEditorOpened" Closed="DraftEditorClosed">
                   <ScrollViewer MaxHeight="280" Width="320" HorizontalScrollBarVisibility="Disabled"
                                 VerticalScrollBarVisibility="Auto" AllowAutoHide="False" Focusable="True">
-                    <ContentControl Content="{Binding}" ContentTemplate="{StaticResource DraftOptions}" HorizontalContentAlignment="Stretch" />
+                    <StackPanel>
+                      <ContentControl Content="{Binding}" ContentTemplate="{StaticResource DraftOptions}" HorizontalContentAlignment="Stretch" IsVisible="{Binding CanSend}" />
+                      <ContentControl Content="{Binding QueueEditor}" ContentTemplate="{StaticResource QueueOptions}" HorizontalContentAlignment="Stretch" IsVisible="{Binding !CanSend}" />
+                    </StackPanel>
                   </ScrollViewer>
                 </Flyout>
               </Button.Flyout>
@@ -620,6 +651,11 @@
       <Setter Property="Foreground" Value="{DynamicResource ComboBoxForeground}" />
       <Setter Property="Padding" Value="12" />
       <Setter Property="CornerRadius" Value="12" />
+    </Style>
+    <Style Selector="FlyoutPresenter.draftEditor TextBox">
+      <Setter Property="Background" Value="{DynamicResource ComboBoxBackground}" />
+      <Setter Property="Foreground" Value="{DynamicResource ComboBoxForeground}" />
+      <Setter Property="CaretBrush" Value="{DynamicResource ComboBoxForeground}" />
     </Style>
     <Style Selector="FlyoutPresenter.draftEditor ComboBox.draftModel">
       <Setter Property="Grid.ColumnSpan" Value="3" />

@@ -27,7 +27,7 @@ internal static partial class TaskOutcome
         Write attention if required work failed, is not finished, was not checked, was refused, or needs the user to decide or act. A separate problem outside the request belongs in the answer only. Name only what is open. It stays on the user's list until it is resolved.
         """;
 
-    [GeneratedRegex(@"^[ \t>*_`]*SKYREACH:[ \t]*(done|waiting|attention)[ \t]*\|[ \t]*(.*?)[ \t*_`\r]*$", RegexOptions.IgnoreCase | RegexOptions.Multiline)] private static partial Regex Line();
+    [GeneratedRegex(@"^[ \t>*_`]*SKYREACH:[ \t]*(done|waiting|attention|incomplete)[ \t]*\|[ \t]*(.*?)[ \t*_`\r]*$", RegexOptions.IgnoreCase | RegexOptions.Multiline)] private static partial Regex Line();
 
     /// <summary>
     /// The answer without the line, and the sentence for the user, which is null when the result is not simple. Attention is the sentence of an agent that said that something

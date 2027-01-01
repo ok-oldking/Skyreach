@@ -122,7 +122,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         public DateTime? OfferedAt;
         // Null for records written before completion evidence was retained.
         public bool? Done;
-        /// <summary>It ended before the last start and is only here so that another task can continue it.</summary>
+        /// <summary>Restored from task history.</summary>
         public bool Past;
         /// <summary>What the chat had written when a task ended without a result.</summary>
         public string? Written;
@@ -155,6 +155,8 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         public string? PublicRun;
         public DateTime NextRunCheck;
         /// <summary>It is over, but the work is not. It stays until dismissed or resolved by a successful continuation.</summary>
+        public bool Unfinished => Ended == "completed" && Done != true && !IsOpen && ResolvedBy == null && SupersededBy == null && HasRetired(Work);
+        public bool Represented => !IsOpen && Work?.History.LastOrDefault()?.Kind == Continued;
         public bool IsOpen => Ended == "completed" && Attention != null;
         public bool CanResumeAction => CanGoOn && !Waiting;
         /// <summary>A task can go on with what this one left open, also when that only waited for something outside.</summary>
@@ -264,7 +266,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             Decisions.AddRange(decisions ?? []);
             return this;
         }
-        public string State => Ended ?? (IsDraft ? (DispatchAt is { } sendAt ? $"pending dispatch (sends at {sendAt:O})" : Countdown is { } left ? $"pending dispatch (countdown {(CountdownBegun ? "paused" : "starts after the reply")}, {Math.Ceiling(left.TotalSeconds)}s left)" : "awaiting confirmation") : ResumeAt is { } at ? $"waiting for usage limit reset (resumes at {at:O})" : After is { } first ? $"waiting for task {first}" : Ticket?.Blocker is { } blocker ? $"waiting for task {blocker.Id} to finish with the same files or desktop" : Integrates.Length > 0 ? IntegrationStep?.Text ?? "waiting to start" : Recovery is { } pause ? pause.Text : Note.Length > 0 ? Waiting(Note) : Followed || Relay is { OwnsRunningTask: true } or { RunsElsewhere: true } ? "working" : "waiting to start");
+        public string State => Represented || Unfinished && !IsOpen ? "incomplete" : Ended ?? (IsDraft ? (DispatchAt is { } sendAt ? $"pending dispatch (sends at {sendAt:O})" : Countdown is { } left ? $"pending dispatch (countdown {(CountdownBegun ? "paused" : "starts after the reply")}, {Math.Ceiling(left.TotalSeconds)}s left)" : "awaiting confirmation") : ResumeAt is { } at ? $"waiting for usage limit reset (resumes at {at:O})" : After is { } first ? $"waiting for task {first}" : Ticket?.Blocker is { } blocker ? $"waiting for task {blocker.Id} to finish with the same files or desktop" : Integrates.Length > 0 ? IntegrationStep?.Text ?? "waiting to start" : Recovery is { } pause ? pause.Text : Note.Length > 0 ? Waiting(Note) : Followed || Relay is { OwnsRunningTask: true } or { RunsElsewhere: true } ? "working" : "waiting to start");
         public bool Works => Ended == null && !IsDraft && Relay is { OwnsRunningTask: true } or { RunsElsewhere: true };
         public bool CanSteer => Works && Relay!.CanSteer;
         /// <summary>In another app only the user can stop it. While it is being handed over, nobody knows yet.</summary>
@@ -399,10 +401,10 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         var saved = (SavedFile.Read<List<Saved>>(_path) ?? []).Where(s => s.Development != null || s.Waits && s.QueueKey != null && _manualPauses.ContainsKey(s.QueueKey) || UtcNow - s.Created <= Forget).DistinctBy(s => s.Id).ToList();
         var prerequisites = saved.Where(s => s.After != null).Select(s => s.After).ToHashSet();
         var history = SavedFile.Read<List<Interrupted>>(_interruptedPath) ?? [];
-        var interrupted = history.Where(i => (prerequisites.Contains(i.Id) || i.Development is { Released: false, Claimed: true } && i.Ended is "failed" or Unverified || UtcNow - i.EndedAt <= Forget || i is { Ended: "completed", Attention: not null } || UtcNow - i.SettledAt <= ForgetSettled || i is { SettledAt: null, Dismissed: false } && ArchivedChecks(i.Work).Length > 0 || StandsForOpen(i, history)) && saved.All(s => s.Id != i.Id)).OrderBy(i => i.EndedAt).ToList();
+        var interrupted = history.Where(i => (prerequisites.Contains(i.Id) || i.Development is { Released: false, Claimed: true } && i.Ended is "failed" or Unverified || UtcNow - i.EndedAt <= Forget || i is { Ended: "completed", Attention: not null } || UtcNow - i.SettledAt <= ForgetSettled || i is { SettledAt: null, Dismissed: false } && ArchivedChecks(i.Work).Length > 0 || HasRetired(i.Work) || i.Work?.History.Any(h => h.Kind == Continued) == true || StandsForOpen(i, history)) && saved.All(s => s.Id != i.Id)).OrderBy(i => i.EndedAt).ToList();
         var past = interrupted.Select(i => new AgentTask(i.App, i.Id, i.Chat, i.ClientId ?? "", i.Created)
         {
-            Development = i.Development, Repairs = i.Repairs ?? "", HoldMerge = i.HoldMerge, Work = i.Work, Dismissed = i.Dismissed, Attention = i.Attention, Waiting = i.Waiting, PublicRun = i.PublicRun, ResolvedBy = i.ResolvedBy, SupersededBy = i.SupersededBy, Reminder = i.Reminder, Evidence = i.Evidence, SettledAt = i.SettledAt, Done = i.Done, Result = i.Attention != null || i.ResolvedBy != null || i.SupersededBy != null ? i.Written : "",
+            Development = i.Development, Repairs = i.Repairs ?? "", HoldMerge = i.HoldMerge, Work = i.Work, Dismissed = i.Dismissed, Attention = i.Attention, Waiting = i.Waiting, PublicRun = i.PublicRun, ResolvedBy = i.ResolvedBy, SupersededBy = i.SupersededBy, Reminder = i.Reminder, Evidence = i.Evidence, SettledAt = i.SettledAt, Done = i.Done, Result = i.Ended == "completed" ? i.Written : "",
             Pc = i.Pc, Read = i.Read, Place = i.Place, Summary = i.Summary, Title = i.Title, Folder = i.Folder, Message = i.Message, Written = i.Written, Tokens = i.Tokens, Problem = i.Problem, Ended = i.Ended, EndedAt = i.EndedAt,
             Overrides = i.Overrides ?? new(), Actual = i.Actual, Delivery = i.Delivery, Reported = true, Past = true, Worked = i.Worked, InQueue = i.InQueue, Hidden = i.Hidden, Scheduled = i.Scheduled, OldChat = i.OldChat, MovedFrom = i.MovedFrom, MoveTold = true
         }.With([], i.Decisions)).ToList();
@@ -447,11 +449,12 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             foreach (var row in interrupted.Where(i => i.ResumesAction != null && i.Continues == null))
                 past.First(t => t.Id == row.Id).ResumesAction = past.FirstOrDefault(t =>
                     t.Id == row.ResumesAction && t.Id != row.Id && t.App == row.App && (t.Chat == row.Chat || t.Chat == row.OldChat) &&
-                    t.EndedAt <= row.Created && t.CanGoOn);
+                    t.EndedAt <= row.Created && (t.CanGoOn || HasContinuation(t) || t is { ResolvedBy: not null, Work: not null }));
             if (RestoreActions(past, links)) SaveHistory();
             if (RestoreReviews(past, links, SavedFile.Read<List<TaskReview>>(Path.Combine(directory, "task-reviews.local.json")) ?? []))
                 SaveHistory();
-            ArchiveChecks();
+            foreach (var task in _tasks) { KeepFailure(task, null); Retire(task); }
+            foreach (var task in _tasks.OrderBy(t => t.EndedAt)) ReconcileChecks(task);
         }
         foreach (var named in tasks.Where(t => t is { Ended: null, Development: { Git: true, Branch.Length: > 0 } }).DistinctBy(t => t.Development!.Key)) Track(LearnBranchAsync(named.Development!.Key, named.Folder));
         _summaryUntil = DateTime.UtcNow + SummaryWait;
@@ -1107,8 +1110,12 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
     private void Add(AgentTask task)
     {
         _tasks.Add(task);
-        // What is completed has nothing left to go on with.
-        if (_tasks.Count(t => !HasArchive(t)) > 80 && (_tasks.FirstOrDefault(t => t is { Reported: true, Ended: "completed" } && (!t.IsOpen || t.Dismissed) && !HasArchive(t)) ?? _tasks.FirstOrDefault(t => t.Reported && !t.IsOpen && !HasArchive(t) && !NeededByQueue(t))) is { } old) _tasks.Remove(old);
+        // Never make running tasks, reminders or dependencies compete with recent results.
+        foreach (var old in _tasks.Where(t => t.Reported && t.Ended != null && !t.IsOpen && !HasArchive(t) && !HasRetired(t.Work) && !HasContinuation(t) && !NeededByQueue(t)
+                     && !Carries(t) && t.SettledAt == null && ActionAttempt(t) == null)
+                 .GroupBy(t => t.Ended == "completed")
+                 .SelectMany(group => group.OrderByDescending(t => t.EndedAt).Skip(80)).ToList())
+            _tasks.Remove(old);
     }
 
     private async Task<ToolResult> ReadProjectAsync(string project, CancellationToken token)
@@ -1892,13 +1899,17 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             (task.EndedAt, task.Rejoined) = (UtcNow, false);
             task.Ended = ending;
             ReadChecks(task);
+            var footer = task.Attention;
             ReadWork(task);
+            KeepFailure(task, footer);
             ReviewAnswer(task);
             RecordPublicRun(task);
+            Retire(task);
+            ReconcileChecks(task);
             task.Settling = task.Scheduled != null;
             TakeOver(task);
             next = SettleFollowUps(task);
-            foreach (var prior in _tasks.Where(t => t.Development != null && t.ResolvedBy == task.Id))
+            foreach (var prior in _tasks.Where(t => t.ResolvedBy == task.Id))
                 next.AddRange(SettleFollowUps(prior));
             var wakes = Wakes(task);
             if (!wakes && task is { StoppedInList: true, Ended: "stopped" }) Learn(task, "was stopped by the user in the task list. It stays stopped.");
@@ -1964,17 +1975,22 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
     // Under _gate. Startup repairs only rewrite history, leaving queued work untouched.
     private bool SaveHistory()
     {
+        // A cancellation or a change of dependency can remove the last real wait.
+        foreach (var task in _tasks.Where(t => t.IsOpen)) Retire(task);
         var kept = _tasks.Where(IsKept).ToLookup(t => IsDone(Newest(t.Id)!));
         var settled = _tasks.Where(t => t.SettledAt != null).OrderByDescending(t => t.SettledAt).Take(KeptSettled).ToHashSet();
         bool Stands(AgentTask task) => Carries(task) || Front(task.Id) is { } front && Carries(front);
+        var recent = kept[true].Where(t => t is { Ended: "completed", IsOpen: false, Dismissed: false, Hidden: false, SettledAt: null, Unfinished: false }
+            && !HasArchive(t) && !IsShownElsewhere(t))
+            .OrderByDescending(t => t.EndedAt).Take(KeptDone).ToHashSet();
         var interrupted = kept[false].OrderByDescending(t => t.EndedAt).Where((t, i) => i < KeptInterrupted || HasArchive(t) || NeededByQueue(t) || Stands(t))
             .Concat(kept[true].OrderByDescending(t => t.EndedAt)
-                .Where((t, i) => i < KeptDone || NeededByQueue(t) || Stands(t) || settled.Contains(t) || settled.Contains(Newest(t.Id)!) || HasArchive(t) || StaysOpen(t) || ActionAttempt(t) != null || StaysOpen(Newest(t.Id)!))).ToList();
+                .Where((t, i) => recent.Contains(t) || i < KeptDone || NeededByQueue(t) || Stands(t) || settled.Contains(t) || settled.Contains(Newest(t.Id)!) || HasArchive(t) || HasRetired(t.Work) || HasContinuation(t) || StaysOpen(t) || ActionAttempt(t) != null || StaysOpen(Newest(t.Id)!))).ToList();
         // They hardly ever change, and their texts can be long.
         if (string.Join(' ', interrupted.Select(t => $"{t.Id}:{t.Delivery}:{IsDone(Newest(t.Id)!)}:{StaysOpen(t)}:{t.ResolvedBy}:{t.SupersededBy}:{t.Done}:{t.ResumesAction?.Id}:{Arrived(t)?.Id}:{t.Work?.Revision}:{t.Dismissed}:{t.Hidden}:{t.Development?.Released}:{t.Repairs}")) is var ids && ids != _savedInterrupted)
         {
             if (!SavedFile.Write(_interruptedPath, interrupted.Select(t => new Interrupted(t.Id, t.App, t.Chat, t.Created, t.EndedAt!.Value, t.Ended!, t.Problem ?? "", t.Summary, t.Title, t.Folder,
-                HasTexts(t) ? t.Message : "", HasTexts(t) ? Written(t.Written ?? "", t.Result) : "", Arrived(t)?.Id, t.Tokens, t.Scheduled, t.Delivery, Optional(t.ClientId), t.OldChat, t.MovedFrom, t.Overrides.IsDefault ? null : t.Overrides, t.Actual, t.Pc, t.Read, t.Place, StaysOpen(t) ? t.Attention : null, StaysOpen(t) && t.Waiting, t.ResolvedBy, t.SupersededBy, t.Done, t.ResumesAction?.Id, StaysOpen(t) && t.Waiting ? t.PublicRun : null, t.Reminder, t.Evidence, t.SettledAt, t.Work, t.Dismissed, t.Development, t.HoldMerge, Optional(t.Repairs), OwnTime(t), t.InQueue, t.Hidden, t.Decisions.Count == 0 ? null : DecisionsOf(t))).ToList())) return false;
+                HasTexts(t) ? t.Message : "", HasTexts(t) ? Written(t.Written ?? "", t.Result) : "", Arrived(t)?.Id, t.Tokens, t.Scheduled, t.Delivery, Optional(t.ClientId), t.OldChat, t.MovedFrom, t.Overrides.IsDefault ? null : t.Overrides, t.Actual, t.Pc, t.Read, t.Place, StaysOpen(t) ? t.Attention : null, StaysOpen(t) && t.Waiting, t.ResolvedBy, t.SupersededBy, t.Done, t.ResumesAction?.Id, t.PublicRun, t.Reminder, t.Evidence, t.SettledAt, t.Work, t.Dismissed, t.Development, t.HoldMerge, Optional(t.Repairs), OwnTime(t), t.InQueue, t.Hidden, t.Decisions.Count == 0 ? null : DecisionsOf(t))).ToList())) return false;
             _savedInterrupted = ids;
         }
         return true;
@@ -1983,7 +1999,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             return task is { Reported: true, EndedAt: not null } && NeededByQueue(task) || task is { Ended: "failed" or "stopped" or "completed" or Unverified, EndedAt: not null, Reported: true, Followed: false, Here: null, Chat.Length: > 0 } && task.Delivery != Delivery.NotSent;
         }
         static bool StaysOpen(AgentTask task) => task is { IsOpen: true, Dismissed: false };
-        bool HasTexts(AgentTask task) => HasArchive(task) || task.ResolvedBy != null || task.SupersededBy != null || !IsDone(Newest(task.Id)!) || StaysOpen(task);
+        bool HasTexts(AgentTask task) => recent.Contains(task) || HasContinuation(task) || HasRetired(task.Work) || HasArchive(task) || task.ResolvedBy != null || task.SupersededBy != null || !IsDone(Newest(task.Id)!) || StaysOpen(task);
         static bool IsDone(AgentTask newest) => newest is { Ended: "completed", Reported: true };
     }
 
@@ -1993,7 +2009,6 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         lock (_gate)
         {
             if (id.Length > 0 && _tasks.All(t => t.Id != id)) return new("Unknown task. Call task_status without id for the current ones, or with search for older ones.", true);
-            ArchiveChecks();
             if (id.Length == 0 && (list.Length > 0 || search.Length > 0)) return History(list, search, skip);
             return Answer(new
             {
@@ -2006,7 +2021,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                     resume_at = t.ResumeAt is { } at ? Time(new DateTimeOffset(at, TimeSpan.Zero)) : null, auto_resumes = t.ResumeCount > 0 ? t.ResumeCount : (int?)null,
                     added = t.Added.ToList() is { Count: > 0 } added ? added.Select(a => new { message = Short(FirstText(a.Text, a.Summary)), delivery = Name(a.State) }) : null,
                     step = Optional(StepOf(t)?.Text ?? ""), no_progress_minutes = StepOf(t)?.Stalled(DateTime.UtcNow) is { } quiet ? (int)quiet.TotalMinutes : (int?)null,
-                    note = t.Note.Length > 0 ? t.Note : null, problem = t.Problem, work = WorkOf(t) is { } pending ? new
+                    note = t.Note.Length > 0 ? t.Note : null, problem = t.Problem, blocks = BlockedTasks(t), work = WorkOf(t) is { } pending ? new
                     {
                         owner = pending.Owner, revision = pending.Revision.ToString(), handling = pending.Handling,
                         criteria = pending.Criteria.Select(c => new { number = c.Number, owner = c.Owner, check = c.Text, target = c.Target })
@@ -2105,7 +2120,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             simple = task != null && IsSimple(task);
             (care, queue) = task == null ? (null, null) : (CareOf(task), ReviewOf(task));
         }
-        return task == null ? NextQuestion() : AgentReport.Create(task.Id, task.Ended!, task.Title, task.Folder, task.Message + added, task.Result, task.Problem, task.Followed, task.Label, next, Optional(task.ModelNote), AppName(task.App),
+        return task == null ? NextQuestion() : AgentReport.Create(task.Id, task.State, task.Title, task.Folder, task.Message + added, task.Result, task.Problem, task.Followed, task.Label, next, Optional(task.ModelNote), AppName(task.App),
             task is { Followed: false, Ended: "failed" or "stopped" or Unverified, Delivery: not Delivery.NotSent } or { CanGoOn: true } ? task.Chat : "", About(task.Scheduled), Moved(task), simple ? task.Say : null, task.Chat, DisplayChoice(task), Apart(task), task.IsOpen ? task.Attention : null, task.Waiting,
             meanwhile.Select(p => (object)new { id = p.Id, request = p.Label, reminder = p.Attention }).ToList(), work, care, queue, task.Heard);
     }

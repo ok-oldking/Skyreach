@@ -4,6 +4,9 @@ using Skyreach.Core.Localization;
 
 namespace Skyreach.Core.Chat;
 
+/// <summary>The editable fields of one request, identified independently of its position in the group.</summary>
+public sealed record QueuedRequest(string Id, string Summary, string Message, string? Acceptance);
+
 /// <summary>What can still change about work that has not started: its text, its place, and which card it belongs to.</summary>
 public sealed partial class AgentTasks
 {
@@ -12,9 +15,85 @@ public sealed partial class AgentTasks
     private const string YourChoice = "Your choice";
 
     /// <summary>Its message is not written yet, so a change still reaches the agent. Call it inside the lock.</summary>
-    private static bool Unstarted(AgentTask task) =>
-        task is { Ended: null, Followed: false, Here: null, Integrates: "", Composed: false, ResumeAt: null, Scheduled: null }
+    private static bool Unstarted(AgentTask task) => task.Scheduled == null && BeforeComposition(task);
+
+    private static bool BeforeComposition(AgentTask task) =>
+        task is { Ended: null, Followed: false, Here: null, Integrates: "", Composed: false, ResumeAt: null }
         && (task.IsDraft || task.After != null || task.Ticket != null || task.WaitingForResume || task is { Development.Sending: false });
+
+    // A quota wait before delivery still has the original prompt. A retry of a
+    // delivered turn resumes that turn instead and must never be edited as new work.
+    private static bool EditableInQueue(AgentTask task) =>
+        task is { IsDraft: false, Ended: null, ResumeDelivered: false, JoinedTo.Length: 0 } && !task.Stop.IsCancellationRequested &&
+        (BeforeComposition(task) || task is { ResumeAt: not null, Delivery: Delivery.NotSent, Followed: false, Here: null, Integrates: "" });
+
+    private static QueuedRequest[] RequestsOf(AgentTask task) => task.Development?.Requests is { Length: > 0 } requests
+        ? [.. requests.Select((r, i) => new QueuedRequest(r.Id, r.Summary, i == 0 ? task.Message : r.Message, r.Acceptance))]
+        : [new(task.Id, task.Label, task.Message, null)];
+
+    public QueuedRequest[]? QueuedRequests(string id)
+    {
+        lock (_gate)
+        {
+            if (_tasks.FirstOrDefault(t => t.Id == id) is { } task) return EditableInQueue(task) ? RequestsOf(task) : null;
+            return Schedules.FindRun(id) is { Run.State: ScheduleRunState.Queued } found ? [found.Run.Request(found.Schedule)] : null;
+        }
+    }
+
+    /// <summary>Commit the whole edit against the snapshot that opened the card.
+    /// A stale editor must never steer a running task or write through a regrouping.</summary>
+    public string? SaveQueuedRequests(string id, QueuedRequest[] original, QueuedRequest[] edited)
+    {
+        lock (_gate)
+        {
+            if (!_closing && original is [var beforeRun] && edited is [var afterRun] && beforeRun.Id == id && afterRun.Id == id &&
+                Schedules.FindRun(id) is { } found)
+                return Valid(afterRun, beforeRun) ? Schedules.EditQueuedRun(found.Schedule.Id, beforeRun, afterRun)
+                    : Localizer.T("Check for empty fields or text that is too long.");
+            if (_closing || _tasks.FirstOrDefault(t => t.Id == id) is not { } task || !EditableInQueue(task))
+                return Localizer.T("It has already started or ended.");
+            if (!RequestsOf(task).SequenceEqual(original) || !original.Select(r => r.Id).SequenceEqual(edited.Select(r => r.Id)))
+                return Localizer.T("The queue changed. Reopen the editor to see the current request.");
+            if (original.SequenceEqual(edited)) return null;
+            if (edited.Zip(original).Any(pair => !Valid(pair.First, pair.Second)) || edited.Sum(r => r.Message.Length) > GroupLimit)
+                return Localizer.T("Check for empty fields or text that is too long.");
+
+            var before = (task.Pc, task.Prepared, task.Title, task.Message, task.Summary, task.Development);
+            ReplaceMessage(task, edited[0].Message);
+            if (edited[0].Summary != original[0].Summary) task.Summary = ClaudeSessions.Preview(edited[0].Summary);
+            if (task.Development is { Requests: { Length: > 0 } requests } entry)
+            {
+                var parts = requests.Select((r, i) => r with
+                {
+                    Message = i == 0 ? r.Message : edited[i].Message,
+                    Summary = edited[i].Summary == r.Summary ? r.Summary : ClaudeSessions.Preview(edited[i].Summary),
+                    Acceptance = edited[i].Acceptance!
+                }).ToArray();
+                task.Development = entry with { Requests = parts };
+            }
+            if (!Save())
+            {
+                (task.Pc, task.Prepared, task.Title, task.Message, task.Summary, task.Development) = before;
+                return Localizer.T("Could not save this. The task stays in the queue.");
+            }
+        }
+        Changed?.Invoke();
+        return null;
+
+        static bool Valid(QueuedRequest row, QueuedRequest old) =>
+            !string.IsNullOrWhiteSpace(row.Message) && row.Message.Length <= AgentTools.MessageLimit &&
+            (row.Summary == old.Summary || !string.IsNullOrWhiteSpace(row.Summary) && row.Summary.Length <= AgentTools.TaskSummaryLimit) &&
+            (row.Acceptance == old.Acceptance || old.Acceptance != null && !string.IsNullOrWhiteSpace(row.Acceptance) && row.Acceptance.Length <= AgentTools.NotesLimit);
+    }
+
+    private static void ReplaceMessage(AgentTask task, string message)
+    {
+        if (task.Message == message) return;
+        if (task.Chat.Length == 0 && (task.Title.Length == 0 || task.Title == ClaudeSessions.Preview(task.Message)))
+            task.Title = ClaudeSessions.Preview(message);
+        // A prepared access grant belongs to the precise request it was issued for.
+        (task.Message, task.Pc, task.Prepared) = (message, false, null);
+    }
 
     private static bool NeedsConfirmation(AgentTask task) => task is { IsDraft: true, Countdown: null };
 
@@ -186,12 +265,7 @@ public sealed partial class AgentTasks
             if (notes.Length > 0) task.DraftNotes = notes;
             if (part == 0)
             {
-                if (message.Length > 0)
-                {
-                    if (task.Chat.Length == 0 && (task.Title.Length == 0 || task.Title == ClaudeSessions.Preview(task.Message))) task.Title = ClaudeSessions.Preview(message);
-                    if (task.Message != message) (task.Pc, task.Prepared) = (false, null);
-                    task.Message = message;
-                }
+                if (message.Length > 0) ReplaceMessage(task, message);
                 if (summary.Length > 0) task.Summary = ClaudeSessions.Preview(summary);
             }
             if (task.Development is { } entry && (entry.Requests is { Length: > 0 } || acceptance.Length > 0))

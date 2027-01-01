@@ -87,8 +87,5 @@ public sealed partial class AgentTasks
         task.Say = null;
         var issues = missing.Select(r => Localization.Localizer.T("Verification outstanding for {0}", $"{r.Summary} ({r.Id})")).ToArray();
         task.Attention = string.Join("\n", issues);
-        var items = issues.Select(issue => ItemPrefix + "agent | " + issue);
-        lines.InsertRange(start, items);
-        task.Result = string.Join("\n", lines);
     }
 }

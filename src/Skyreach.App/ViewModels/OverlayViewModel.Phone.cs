@@ -377,9 +377,9 @@ public sealed partial class OverlayViewModel
         private static JsonObject Report(TaskReport report) => new()
         {
             ["id"] = report.Id, ["title"] = report.Title,
-            ["stage"] = report.IsHere ? "working" : report.IsPrompt ? "needsUser" : report.IsUnresolved ? "unresolved" : report.IsDone ? "completed" : report.IsStopped ? "stopped" : report.IsUnverified ? "unverified" : "failed",
+            ["stage"] = report.IsHere ? "working" : report.IsPrompt ? "needsUser" : report.IsUnresolved ? "unresolved" : report.IsDone ? "completed" : report.IsStopped ? "stopped" : report.IsIncomplete || report.IsUnverified ? "unverified" : "failed",
             ["agent"] = report.App, ["project"] = report.Project, ["owner"] = report.Work?.Owner, ["disposition"] = report.Disposition, ["reviewedBy"] = report.ReviewedBy,
-            ["detail"] = report.Problem.Length > 0 ? UserErrors.Explain(report.Problem, report.App) : report.Disposition == "archived" ? ReviewedLabel(report) : report.Attention ?? ""
+            ["detail"] = report.Problem.Length > 0 ? UserErrors.Explain(report.Problem, report.App) : report.Disposition == "archived" ? ReviewedLabel(report) : report.VisibleAttention ?? ""
         };
 
         /// <summary>The conversation from an index on, with the question and the reply that are not part of the history yet.</summary>
@@ -456,6 +456,7 @@ public sealed partial class OverlayViewModel
         internal static string StageOf(AgentTaskView task) => task.Stage switch
         {
             AgentTaskStage.Unconfirmed => task.Ended == null ? "needsUser" : "unverified",
+            AgentTaskStage.Unfinished => "unverified",
             AgentTaskStage.NoLongerFollowed => "stopped",
             var stage => char.ToLowerInvariant(stage.ToString()[0]) + stage.ToString()[1..]
         };
@@ -467,7 +468,7 @@ public sealed partial class OverlayViewModel
             if ((_vm.ReadTask ?? _host.Agents.Read)(id) is { } content) return Detail(content.Request, content.Text, content.IsResult);
             // Skyreach may no longer have it, but the report in the conversation says it all.
             var report = _vm.History.Select(m => m.Task).Append(_vm.PromptTask).LastOrDefault(t => t?.Id == id);
-            return report == null ? null : Detail(report.Request, report.Result, (report.IsDone || report.IsUnresolved) && report.Result.Length > 0);
+            return report == null ? null : Detail(report.Request, report.Result, (report.IsDone || report.IsIncomplete || report.IsUnresolved) && report.Result.Length > 0);
         }
 
         public string? TaskAction(string id, string action)

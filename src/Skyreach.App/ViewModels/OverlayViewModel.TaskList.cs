@@ -8,6 +8,32 @@ using static Skyreach.Core.Localization.Localizer;
 
 namespace Skyreach.App.ViewModels;
 
+public sealed class QueuedRequestFields(QueuedRequest source)
+{
+    public string Id => source.Id;
+    public string Summary { get; set; } = source.Summary;
+    public string Message { get; set; } = source.Message;
+    public string? Acceptance { get; set; } = source.Acceptance;
+    public bool HasAcceptance => source.Acceptance != null;
+    internal QueuedRequest Value => new(Id, Summary, Message, Acceptance);
+}
+
+public sealed partial class QueueEditor(AgentTasks agents, string id, QueuedRequest[] original, Action close) : ObservableObject
+{
+    public QueuedRequestFields[] Requests { get; } = [.. original.Select(r => new QueuedRequestFields(r))];
+    [ObservableProperty] private string _error = "";
+
+    [RelayCommand]
+    private void Save()
+    {
+        if (agents.SaveQueuedRequests(id, original, [.. Requests.Select(r => r.Value)]) is { } error) Error = error;
+        else close();
+    }
+
+    [RelayCommand]
+    private void Cancel() => close();
+}
+
 /// <summary>One line of the task list. It is updated in place, so a button does not change under the mouse.</summary>
 public sealed partial class TaskItem(string id) : ObservableObject
 {
@@ -84,7 +110,6 @@ public sealed partial class TaskItem(string id) : ObservableObject
     [ObservableProperty] private bool _isShown = true;
     internal string ProjectKey = "", Project = "";
     internal bool Paused, HasQueue;
-    internal DateTime? FollowUpAt;
     internal TaskTab? Tab;
     [ObservableProperty] private string _metadata = "";
     [ObservableProperty] private string _inlineTime = "";
@@ -136,6 +161,8 @@ public sealed partial class TaskItem(string id) : ObservableObject
     [ObservableProperty] private bool _isCountdownHeld;
     /// <summary>User can click Send / Send now to dispatch directly in C#.</summary>
     [ObservableProperty] private bool _canSend;
+    [ObservableProperty] private bool _canEdit;
+    [ObservableProperty] private QueueEditor? _queueEditor;
     [ObservableProperty] private string _sendLabel = "";
     /// <summary>Concise user-language summary / key points for a draft or buffered task.</summary>
     [ObservableProperty] private string _notes = "";
@@ -241,9 +268,7 @@ public sealed partial class OverlayViewModel
         var running = Tasks.Where(t => t.Tab == TaskTab.Running);
         var queue = Tasks.Where(t => t.Tab == TaskTab.Queue);
         Arrange(ActiveTasks, [.. attention, .. running, .. queue]);
-        // Keep open follow-ups oldest first, ahead of the snapshot's newest-first history.
-        Arrange(EndedTasks, Tasks.Where(t => t.Tab == TaskTab.Completed)
-            .OrderByDescending(t => t.Tracked).ThenBy(t => t.FollowUpAt).ToList());
+        Arrange(EndedTasks, Tasks.Where(t => t.Tab == TaskTab.Completed).ToList());
         TaskNeedsUser = Tasks.Any(t => t is { IsAttention: true, IsEnded: false, IsPendingDispatch: false });
         HasPendingDispatch = Tasks.Any(t => t.IsPendingDispatch);
         var needs = Tasks.Where(t => t.IsAttention && t.NeedsUser).Select(t => t.Id).ToList();
@@ -290,6 +315,7 @@ public sealed partial class OverlayViewModel
             AgentTaskStage.Missed => T("Missed"),
             AgentTaskStage.Unconfirmed => T("Delivery not certain"),
             AgentTaskStage.Completed => T("Done"),
+            AgentTaskStage.Unfinished => T("Ended, something is open"),
             AgentTaskStage.Unverified => T("Not confirmed"),
             AgentTaskStage.Unresolved => WorkLabel(task.Work, task.Waiting),
             AgentTaskStage.Stopped => T("Stopped"),
@@ -369,8 +395,6 @@ public sealed partial class OverlayViewModel
                 task.AppName, When(new DateTimeOffset(resetAt, TimeSpan.Zero), now)));
         if (task.Ended == null && task.Note.Length > 0) details.Add(UserErrors.Explain(task.Note, task.AppName));
         if (task.Stage is AgentTaskStage.Failed or AgentTaskStage.Unconfirmed or AgentTaskStage.Unverified && task.Problem.Length > 0) details.Add(UserErrors.Explain(task.Problem, task.AppName));
-        var followUp = task is { Stage: AgentTaskStage.Unresolved, Work: { Owner: "agent", Handling: null } };
-        if (followUp) details.Add(T("Ask Skyreach to continue task {0} when its prerequisites are met.", task.Id));
         if (task.Work is { } work) details.Add(WorkDetails(work));
         else if (task.Attention.Length > 0) details.Add(T("The agent reports: {0}", task.Attention));
         // Once the work is over, the report tells what became of a change.
@@ -387,18 +411,17 @@ public sealed partial class OverlayViewModel
         item.Detail = string.Join("\n", details);
         item.Tracked = task.Stage == AgentTaskStage.Unresolved;
         var uncertainChange = task.Ended == null && task.Changes.Any(c => c.State is Delivery.NotSent or Delivery.Unconfirmed);
-        var asks = item.Tracked && !task.Waiting && task.Work?.Owner is null or "user";
+        var asks = item.Tracked && (task.RequiresAttention || !task.Waiting && task.Work?.Owner is null or "user");
         item.NeedsUser = task.CanRetry || task.Stage is AgentTaskStage.NeedsUser or AgentTaskStage.Missed or AgentTaskStage.Draft or AgentTaskStage.Quiet or AgentTaskStage.Unconfirmed or AgentTaskStage.Unverified || asks || uncertainChange;
-        item.IsAttention = task.PausedProject && !followUp || task.Stage is AgentTaskStage.NeedsUser or AgentTaskStage.Missed or AgentTaskStage.Draft or AgentTaskStage.PendingDispatch or AgentTaskStage.Failed or AgentTaskStage.Unverified
+        item.IsAttention = task.PausedProject || task.Stage is AgentTaskStage.NeedsUser or AgentTaskStage.Missed or AgentTaskStage.Draft or AgentTaskStage.PendingDispatch or AgentTaskStage.Failed or AgentTaskStage.Unverified
             || task is { Stage: AgentTaskStage.Unconfirmed, Ended: not null } || asks || uncertainChange;
         item.IsWaiting = task.Stage is AgentTaskStage.WaitsForTask or AgentTaskStage.WaitsForReset or AgentTaskStage.Queued;
         item.WaitsForOutside = item.Tracked && task.Waiting && task.Work?.Handling == null;
         item.HasFailed = task.Stage == AgentTaskStage.Failed;
         item.IsDone = task.Stage == AgentTaskStage.Completed;
         item.IsEnded = task.Ended != null || task.Stage is AgentTaskStage.Completed or AgentTaskStage.Stopped or AgentTaskStage.NoLongerFollowed;
-        item.FollowUpAt = followUp ? task.Ended ?? task.Since : null;
         item.Tab = isDraftStage || item.IsAttention || item.NeedsUser ? TaskTab.NeedsYou :
-            followUp ? TaskTab.Completed : item.Tracked ? null : item.IsEnded ? TaskTab.Completed :
+            item.Tracked ? null : item.IsEnded ? TaskTab.Completed :
             item.IsWaiting || item.Movable ? TaskTab.Queue : TaskTab.Running;
         item.ProjectKey = task.ProjectKey.Length > 0 ? task.ProjectKey :
             task.ProjectFolder.Length > 0 ? task.ProjectFolder : task.Project;
@@ -412,8 +435,6 @@ public sealed partial class OverlayViewModel
             time is { } runtime ? Elapsed(runtime) : "";
         var reason = item.Tab switch
         {
-            TaskTab.Completed when followUp => T("Follow-up") + " · " +
-                (task.Work!.Criteria.FirstOrDefault(c => c.Owner == "agent")?.Text ?? task.Attention),
             TaskTab.Queue => task.Blocked.Length > 0 ? task.Blocked : state,
             TaskTab.NeedsYou => state,
             TaskTab.Completed when !item.IsDone => state,
@@ -431,6 +452,7 @@ public sealed partial class OverlayViewModel
         item.IsPendingDispatch = task.Stage == AgentTaskStage.PendingDispatch;
         item.IsCountdownHeld = task.CountdownLeft != null;
         item.CanSend = task.CanSend;
+        item.CanEdit = task.CanSend || item.Tab == TaskTab.Queue && task.CanEditQueue;
         item.SendLabel = task.Stage == AgentTaskStage.PendingDispatch ? T("Send now") : T("Send");
         item.IsRunning = item.Tab == TaskTab.Running;
         item.IsWorking = item.IsRunning && task.Stage == AgentTaskStage.Working;
@@ -489,7 +511,7 @@ public sealed partial class OverlayViewModel
     [RelayCommand(AllowConcurrentExecutions = true)]
     private async Task SendDraftAsync(TaskItem task)
     {
-        task.CanSend = false;
+        task.CanSend = task.CanEdit = false;
         if (!await _host.Agents.SendDraftAsync(task.Id)) ShowError("This draft could not be sent.");
         RefreshTasks();
     }
@@ -572,7 +594,6 @@ public sealed partial class OverlayViewModel
     {
         "user" => T("Your action"),
         "handling" => T("Agent assigned"),
-        "agent" => T("Agent follow-up"),
         "external" => T("Waiting outside"),
         "optional" => T("Optional check"),
         _ => T("Needs review")
@@ -582,7 +603,7 @@ public sealed partial class OverlayViewModel
         waiting ? T("Waiting outside") : T("Ended, something is open");
 
     private static string WorkDetails(PendingWork work) => (work.Handling == null ? "" : T("Assigned to {0}", work.Handling) + "\n")
-        + string.Join("\n", work.Criteria.Select(c => $"{c.Number}. {OwnerLabel(c.Owner)} · {c.Text}"));
+        + string.Join("\n", work.Criteria.Select((c, index) => $"{index + 1}. {OwnerLabel(c.Owner)} · {c.Text}"));
 
     private void DismissAll(IEnumerable<TaskItem> tasks)
     {

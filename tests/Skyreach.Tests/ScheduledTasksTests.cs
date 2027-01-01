@@ -152,7 +152,7 @@ public sealed partial class AgentTasksTests
     [InlineData("waiting", true)]
     public async Task WhatAScheduledRunLeftOpenIsKnownAfterARestartBeforeItsReport(string word, bool waiting)
     {
-        var codex = new Codex(_wow) { Answer = $"Checked.\nSKYREACH: {word} | One review waits." };
+        var codex = new Codex(_wow) { Answer = $"Checked.\nSKYREACH: {word} | One review failed." };
         string id;
         await using (var tasks = Scheduled(codex))
         {
@@ -161,11 +161,11 @@ public sealed partial class AgentTasksTests
             await ReportOrDeliveredAsync(codex);
             codex.Status = "completed";
             await ReportAsync(tasks);
-            Assert.Equal("One review waits.", tasks.Schedules.Find(id)!.Runs[^1].Attention);
+            Assert.Equal("One review failed.", tasks.Schedules.Find(id)!.Runs[^1].Attention);
         }
         await using var later = Scheduled(codex);
         var shown = later.Snapshot().Single(t => t.Ended != null);
-        Assert.Equal((AgentTaskStage.Unresolved, "One review waits.", waiting), (shown.Stage, shown.Attention, shown.Waiting));
+        Assert.Equal((AgentTaskStage.Unresolved, "One review failed.", waiting), (shown.Stage, shown.Attention, shown.Waiting));
         Assert.StartsWith("Scheduled task ended with something open", (await ReportAsync(later)).Text);
     }
 

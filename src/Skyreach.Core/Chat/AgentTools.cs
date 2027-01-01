@@ -342,6 +342,7 @@ public sealed record AgentReport(string Id, string Text)
         {
             ("completed", null) when attention != null => "Task ended with something open: {0}",
             ("completed", _) when attention != null => "Scheduled task ended with something open: {0}",
+            ("incomplete", _) => "Task ended with something open: {0}",
             ("completed", null) => "Task finished: {0}",
             ("stopped", null) => "Task stopped: {0}",
             (AgentTasks.Unverified, null) => "Task ended without a final answer: {0}",
@@ -521,15 +522,19 @@ public sealed record TaskReport(string Id, string State, string Title, string Ap
     public PendingWork? Work { get; init; }
     public string? Disposition { get; init; }
     public string? ReviewedBy { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? VisibleAttention => Work is { Revision: > 0 } work
+        ? string.Join("\n", work.Criteria.Select((c, i) => $"{i + 1}. {c.Text}")) : Attention;
     public bool IsWaiting => IsUnresolved && Waiting;
     public bool IsPrompt => State == "working" && Attention != null;
     public bool IsUnresolved => IsPrompt || State == "completed" && Attention != null;
+    public bool IsIncomplete => State == "incomplete";
     public bool IsDone => State == "completed" && Attention == null;
     public bool IsStopped => State == "stopped";
     /// <summary>Skyreach's own chat does it now. Its reply follows.</summary>
     public bool IsHere => State == Here;
     internal const string Here = "started";
     public bool IsUnverified => State == AgentTasks.Unverified;
-    public bool HasFailed => !IsDone && !IsStopped && !IsHere && !IsUnverified && !IsUnresolved;
+    public bool HasFailed => !IsIncomplete && !IsDone && !IsStopped && !IsHere && !IsUnverified && !IsUnresolved;
     public bool IsScheduled { get; init; }
 }

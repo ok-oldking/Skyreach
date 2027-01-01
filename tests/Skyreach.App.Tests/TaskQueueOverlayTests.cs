@@ -99,7 +99,64 @@ public partial class CompanionOverlayTests
     });
 
     [Fact]
-    public Task SetAsideWorkStaysInCompletedWithItsEvidenceUntilReplacedOrSettled() => Run(async (host, vm, _) =>
+    public Task ReviewedChecksHaveOneCardWithVisibleNumbersAndStableActions() => Run(async (host, vm, _) =>
+    {
+        using var state = new TempState();
+        var now = DateTime.UtcNow;
+        WorkCriterion[] checks = [new(1, "user", "Foreground"), new(2, "user", "Lock screen failed"), new(3, "user", "Home screen failed")];
+        AgentTasks.Interrupted Report(string id, int minutes, string? prior = null) =>
+            new(id, "claude", "phone", now.AddMinutes(-minutes - 1), now.AddMinutes(-minutes), "completed", "",
+                "Check iPhone audio", "", state.Directory.FullName, "Test recording", "Foreground verified", null,
+                Attention: "2. Lock screen failed\n3. Home screen failed", ResumesAction: prior, Done: false,
+                Work: new(2, checks[1..], [new(now, "other", "partial", checks, "Recorded")]));
+        var first = Report("first", 10);
+        var last = Report("last", 5, first.Id);
+        var done = first with { Id = "read", Chat = "investigation", Summary = "Investigate audio", Done = true, Read = true,
+            Work = null, Attention = null, Written = "Cause confirmed" };
+        SavedFile.Write(Path.Combine(state.Directory.FullName, "interrupted-tasks.json"), new[] { first, last, done });
+        await using var agents = new AgentTasks(_ => Task.FromResult<ICodexAppServer>(new UiDummyCodex()), state.Directory.FullName);
+        host.Agents = agents;
+        agents.Start();
+        var window = new OverlayWindow(host, vm) { Width = 520, KeepPosition = true };
+        try
+        {
+            window.Show();
+            vm.IsExpanded = true;
+            vm.RefreshTasks();
+            vm.SelectedTab = TaskTab.NeedsYou;
+            Assert.Equal(("Needs you 1", "Completed 1"), (vm.NeedsTitle, vm.CompletedTitle));
+            var row = Assert.Single(vm.VisibleTasks);
+            Assert.Equal(last.Id, row.Id);
+            Assert.Equal("1. Your action · Lock screen failed\n2. Your action · Home screen failed", row.Detail);
+            await Drawn();
+            Picture(window, "checks-two");
+            vm.ShowTaskCommand.Execute(row);
+            await Drawn();
+            Picture(window, "checks-detail");
+            vm.CloseTaskCommand.Execute(null);
+            async Task Verify(string number, string reminder, string revision)
+            {
+                var result = await agents.CallAsync(AgentTools.Settle, JsonSerializer.SerializeToElement(new
+                {
+                    id = last.Id, criteria = number, reminder, revision, evidence = "Recording verified"
+                }), true, default);
+                Assert.False(result.Error, result.Text);
+                vm.RefreshTasks();
+                await Drawn();
+            }
+            await Verify("2", last.Attention!, "2");
+            Assert.Equal("1. Your action · Home screen failed", Assert.Single(vm.VisibleTasks).Detail);
+            Picture(window, "checks-one");
+            await Verify("3", "3. Home screen failed", "3");
+            Assert.True(vm.IsCompletedTab);
+            Assert.Equal(done.Id, Assert.Single(vm.VisibleTasks).Id);
+            Picture(window, "checks-done");
+        }
+        finally { window.Close(); }
+    });
+
+    [Fact]
+    public Task RetiredWorkKeepsItsResultsWithoutServingAnAgentBacklog() => Run(async (host, vm, _) =>
     {
         using var state = new TempState();
         var folder = state.Directory.CreateSubdirectory("desktop").FullName;
@@ -115,7 +172,7 @@ public partial class CompanionOverlayTests
                     Requests: [new(id, title, check, Outcome: "open", Revision: "abc", Configuration: "Debug", Evidence: "Waiting on release")]));
         var first = Report("a24f24db", 20, "Rebalance tests", "After Windows v0.8.0, verify six runs");
         var next = Report("4304333e", 15, "Optimize merge tests", "After release and a24f24db, compare timings");
-        var decision = Report("decision", 3, "Choose platform", "Choose Windows or Linux", "user");
+        var decision = Report("decision", 3, "Choose platform", "Setup failed. Choose Windows or Linux", "user");
         SavedFile.Write(history, new[] { next, first, decision, Report("outside", 2, "Build", "Watch build", "external"),
             Report("optional", 4, "Listen", "Try audio", "optional"), first with { Id = "removed", Hidden = true },
             first with { Id = "dismissed", Dismissed = true } });
@@ -130,80 +187,28 @@ public partial class CompanionOverlayTests
                 host.Agents = agents;
                 agents.Start();
                 vm.RefreshTasks();
-                Assert.Equal(("Running 0", "Needs you 1", "Queue 0", "Completed 2"),
+                Assert.Equal(("Running 0", "Needs you 1", "Queue 0", "Completed 0"),
                     (vm.RunningTitle, vm.NeedsTitle, vm.QueueTitle, vm.CompletedTitle));
-                Assert.Empty(vm.QueueProjects);
-                Assert.True(vm.IsNeedsYouTab && !vm.ShowQueueStrip && !vm.ShowQueueAction);
-                Assert.Equal(decision.Id, Assert.Single(vm.ActiveTasks).Id);
-                vm.SelectedTab = TaskTab.Completed;
-                Assert.False(vm.CanClearTasks);
-                Assert.Equal([first.Id, next.Id], vm.VisibleTasks.Select(t => t.Id));
-                Assert.All(vm.VisibleTasks, row =>
-                {
-                    Assert.True(row.IsEnded && row.Tracked && row.CanDismiss);
-                    Assert.False(row.Movable || row.CanSend || row.CanRetry || row.IsDone || row.CanStop);
-                    Assert.Contains("Follow-up · After", row.Caption);
-                    Assert.Contains("continue task " + row.Id, row.Detail);
-                    Assert.Contains("Waiting on release", row.Requirements);
-                });
-                await Drawn();
-                Picture(window, "agent-work");
-                var links = window.FindControl<ItemsControl>("ActiveTaskItems")!.GetVisualDescendants().OfType<Button>()
-                    .Where(b => b.Classes.Contains("openTask") && b.IsEffectivelyVisible).ToList();
-                Assert.Equal(2, links.Count);
-                var link = links.Single(b => b.CommandParameter == vm.VisibleTasks[1]);
-                Click(window, link, new Rect(link.Bounds.Size).Center);
-                await Drawn();
-                Assert.Contains("Request 4304333e", vm.TaskRequest);
-                Assert.Contains("After release and a24f24db", vm.OpenTask!.Detail);
-                vm.CloseTaskCommand.Execute(null);
-                vm.ClearTasksCommand.Execute(null);
-                Assert.Equal([first.Id, next.Id], vm.VisibleTasks.Select(t => t.Id));
-            }
-            await using (var again = Open())
-            {
-                host.Agents = again;
-                again.Start();
-                vm.RefreshTasks();
-                Assert.Equal([first.Id, next.Id], vm.VisibleTasks.Select(t => t.Id));
-                Assert.All(vm.VisibleTasks, row => Assert.Contains("Waiting on release", row.Requirements));
-                var merge = await again.CallAsync(AgentTools.Settle, JsonSerializer.SerializeToElement(new
-                {
-                    id = first.Id, reminder = first.Attention, revision = "1", combine_into = next.Id, target_revision = "1",
-                    evidence = "Fixture transferred both checks to the second report."
-                }), true, default);
-                Assert.False(merge.Error, merge.Text);
-                vm.RefreshTasks();
-                Assert.Equal(next.Id, Assert.Single(vm.VisibleTasks).Id);
-                Assert.Contains("verify six runs", vm.VisibleTasks[0].Detail);
-                Assert.Contains("Request a24f24db", again.Read(first.Id)!.Request);
-            }
-            await using (var last = Open())
-            {
-                host.Agents = last;
-                last.Start();
-                vm.RefreshTasks();
-                var work = last.Snapshot().Single(t => t.Id == next.Id);
-                Assert.Equal(next.Id, Assert.Single(vm.VisibleTasks).Id);
-                var settle = await last.CallAsync(AgentTools.Settle, JsonSerializer.SerializeToElement(new
-                {
-                    id = next.Id, reminder = work.Attention, criteria = "1,2", revision = work.Work!.Revision.ToString(),
-                    evidence = "Both checks were verified in the isolated fixture."
-                }), true, default);
-                Assert.False(settle.Error, settle.Text);
-                vm.RefreshTasks();
-                Assert.Empty(vm.QueueProjects);
+                Assert.True(vm.IsNeedsYouTab && !vm.ShowQueueStrip);
                 Assert.Equal(decision.Id, Assert.Single(vm.VisibleTasks).Id);
-                Assert.Equal("Queue 0", vm.QueueTitle);
-                Assert.Equal("Needs you 1", vm.NeedsTitle);
-                Assert.Equal(0, other.Starts);
+                Assert.Equal("Request a24f24db", agents.Read(first.Id)!.Request);
+                Assert.StartsWith("Report 4304333e", agents.Read(next.Id)!.Text);
+                await Drawn();
+                Picture(window, "retired-work");
             }
+            await using var again = Open();
+            host.Agents = again;
+            again.Start();
+            vm.RefreshTasks();
+            Assert.Equal(decision.Id, Assert.Single(vm.VisibleTasks).Id);
+            Assert.StartsWith("Report 4304333e", again.Read(next.Id)!.Text);
+            Assert.Equal(0, other.Starts);
         }
         finally { window.Close(); }
     });
 
     [Fact]
-    public Task PendingFollowUpSurvivesTheHistoryLimitAndClearingFinishedTasks() => Run(async (host, vm, _) =>
+    public Task RetiredWorkDoesNotDisplaceHistoryOrCreateAQueueTab() => Run(async (host, vm, _) =>
     {
         using var state = new TempState();
         var folder = state.Directory.CreateSubdirectory("desktop").FullName;
@@ -225,23 +230,17 @@ public partial class CompanionOverlayTests
         vm.IsExpanded = true;
         vm.SelectedTab = TaskTab.Completed;
         vm.RefreshTasks();
-        Assert.Equal(("Queue 0", "Completed 11"), (vm.QueueTitle, vm.CompletedTitle));
-        Assert.Equal(new[] { pending.Id }.Concat(records.Take(10).Select(r => r.Id)), Ids(vm.VisibleTasks));
-        var row = vm.VisibleTasks[0];
-        Assert.Contains("Follow-up · Verify later", row.Caption);
-        Assert.DoesNotContain("Queue paused", row.Caption);
-        Assert.True(vm.CanClearTasks);
+        Assert.Equal(("Queue 0", "Completed 10"), (vm.QueueTitle, vm.CompletedTitle));
+        Assert.Equal(records.Take(10).Select(r => r.Id), Ids(vm.VisibleTasks));
         vm.ClearTasksCommand.Execute(null);
-        Assert.Equal([pending.Id, "done11", "done12"], Ids(vm.VisibleTasks));
+        Assert.Equal(["done11", "done12"], Ids(vm.VisibleTasks));
         vm.ClearTasksCommand.Execute(null);
-        Assert.Same(row, Assert.Single(vm.VisibleTasks));
-        Assert.False(vm.CanClearTasks);
-        vm.SelectedTab = TaskTab.Queue;
-        Assert.True(vm.IsCompletedTab && vm.ShowEmptyQueues && !vm.ShowProjects && !vm.ShowQueueAction);
+        Assert.Empty(vm.VisibleTasks);
+        Assert.True(vm.ShowEmptyQueues && !vm.ShowProjects && !vm.ShowQueueAction);
         vm.ResumeEmptyQueueCommand.Execute(Assert.Single(vm.EmptyQueues).Value);
         Assert.False(vm.ShowQueueStrip);
-        Assert.Equal(("Queue 0", "Completed 1"), (vm.QueueTitle, vm.CompletedTitle));
-        Assert.Equal("agent", Assert.Single(agents.Snapshot()).Work!.Owner);
+        Assert.Equal(("Queue 0", "Completed 0"), (vm.QueueTitle, vm.CompletedTitle));
+        Assert.Equal("Report pending\n\nCompletion notes\nVerify later", agents.Read(pending.Id)!.Text);
     });
 
     [Fact]

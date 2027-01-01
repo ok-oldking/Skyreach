@@ -121,7 +121,7 @@ public sealed partial class AgentTasks
 
     /// <summary>The agent has to do something about it. What the user stopped is no problem.</summary>
     private static bool HasProblem(AgentTask task) => task is { Followed: false, Here: null, Integrates: "", Scheduled: null }
-        && (task.Ended is "failed" or Unverified || task.IsOpen && Criteria(task).Any(c => c.Owner != "optional"));
+        && (task.Ended is "failed" or Unverified || task.IsOpen);
 
     /// <summary>A task has just ended. Decides whether the agent has to look at the queue, and whether it has to hear of a result that the user knows already.</summary>
     private bool Wakes(AgentTask task)
@@ -136,7 +136,7 @@ public sealed partial class AgentTasks
             Remember();
             return true;
         }
-        return Paused(task) || HasProblem(task) && task.IsOpen && Criteria(task).Any(c => c.Owner == "agent");
+        return Paused(task);
     }
 
     /// <summary>What has not started in the project of a task, in its order.</summary>
@@ -195,7 +195,7 @@ public sealed partial class AgentTasks
     private static string End(string text, int length) => text.Length > length ? "…" + text[^length..] : text;
 
     /// <summary>Skyreach can tell it to the user in one sentence, without its agent.</summary>
-    private bool IsSimple(AgentTask task) => OpenedMeanwhile(task).Count == 0 && task is { Ended: "completed", Followed: false, Problem: null, Next: null, ModelNote: "", Say: not null, Rejoined: false } && !IsApart(task)
+    private bool IsSimple(AgentTask task) => OpenedMeanwhile(task).Count == 0 && task is { Ended: "completed", IsOpen: false, Followed: false, Problem: null, Next: null, ModelNote: "", Say: not null, Rejoined: false } && !IsApart(task)
         && task.Added.All(a => a.State == Delivery.Active) && (task.MovedFrom == null || task.MoveTold)
         && (task.Scheduled is not { } scheduled || Schedules.FindRun(scheduled.Run) is { Schedule.Paused: false }) && ReviewOf(task) == null;
 
@@ -219,7 +219,7 @@ public sealed partial class AgentTasks
                 : Localizer.T(held.Count > 0 ? "Task waits for its usage limit: {0}" : "Merge needs a decision: {0}", labels[0]);
             var updates = ended.Select(object (t) => new
             {
-                task_id = t.Id, app = AppName(t.App), chat = Optional(t.Chat), project = t.Folder, request = t.Label, state = t.Ended, problem = t.Problem, attention = t.IsOpen ? t.Attention : null, work = WorkOf(t),
+                task_id = t.Id, app = AppName(t.App), chat = Optional(t.Chat), project = t.Folder, request = t.Label, state = t.State, problem = t.Problem, attention = t.IsOpen ? t.Attention : null, work = WorkOf(t),
                 followed = t.Followed ? true : (bool?)null, schedule = About(t.Scheduled), follow_up = t.Next, model_note = Optional(t.ModelNote), moved = Moved(t), worktree = Apart(t), user_heard = t.Heard,
                 task = Short(t.Message), result = Cut(t.Result), result_was_cut = t.Result.Length > share ? true : (bool?)null, care = CareOf(t)
             }).Concat(held.Select(object (t) => new
@@ -261,8 +261,8 @@ public sealed partial class AgentTasks
 
     /// <summary>What ended tasks left open and the list does not show, because the user has nothing to decide. The agent has not looked at it yet. Work comes before what is optional.</summary>
     private List<OfferedPoints> Unjudged() => _tasks.Where(t => t is { IsOpen: true, Dismissed: false, Reported: true } && WorkOf(t) is { Handling: null })
-        .Select(t => new OfferedPoints(t, [.. Criteria(t).Where(c => c.Owner != "user" && !IsJudged(t, c) && !(c.Owner == "optional" && UtcNow - t.EndedAt >= ArchiveAfter))]))
-        .Where(p => p.Open.Length > 0).OrderBy(p => p.Open.Min(c => c.Owner switch { "agent" or "review" => 0, "external" => 1, _ => 2 })).ThenByDescending(p => p.Task.EndedAt).Take(MostFollowUps).ToList();
+        .Select(t => new OfferedPoints(t, [.. Criteria(t).Where(c => c.Owner != "user" && !IsJudged(t, c))]))
+        .Where(p => p.Open.Length > 0).OrderBy(p => p.Open.Min(c => c.Owner switch { "review" => 0, "external" => 1, _ => 2 })).ThenByDescending(p => p.Task.EndedAt).Take(MostFollowUps).ToList();
 
     /// <summary>What the agent has to know with its next message, or null. It stays until <see cref="NewsTold"/>, also after a restart.</summary>
     /// <param name="fromUser">The user wrote that message, so they are back.</param>

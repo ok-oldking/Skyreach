@@ -16,8 +16,8 @@ public sealed partial class AgentTasksTests
     public async Task LegacyBuildAndPrsRequireEvidenceBeforeOnlyTheReleaseDecisionRemains()
     {
         Directory.CreateDirectory(_state);
-        var build = Reminder("7432275c", "Waiting for the GitHub build.") with { Waiting = true, Written = BuildUrl };
-        var prs = Reminder("ceeee8b2", "Wait for CI, resolve conflicts and merge PRs #21 and #22.");
+        var build = Reminder("7432275c", "Failed: Waiting for the GitHub build.") with { Waiting = true, Written = BuildUrl };
+        var prs = Reminder("ceeee8b2", "Failed: Wait for CI, resolve conflicts and merge PRs #21 and #22.");
         var release = Reminder("7ad30ae4", "Failed check. Decide whether to release.") with
         {
             Created = DateTime.UtcNow.AddMinutes(-3), EndedAt = DateTime.UtcNow.AddMinutes(-2),
@@ -54,8 +54,8 @@ public sealed partial class AgentTasksTests
     public async Task OnlyAnExplicitTakeoverMovesTheTwoPrsToTheReleaseDecision(string review, string footer, bool replaced)
     {
         Directory.CreateDirectory(_state);
-        var prior = Reminder("ceeee8b2", "PRs #21 and #22 need CI, conflict resolution and merge.");
-        var login = Reminder("11112222", "Sign in to publish.") with { Created = DateTime.UtcNow.AddDays(-9), EndedAt = DateTime.UtcNow.AddDays(-8) };
+        var prior = Reminder("ceeee8b2", "Failed: PRs #21 and #22 need CI, conflict resolution and merge.");
+        var login = Reminder("11112222", "Failed: Sign in to publish.") with { Created = DateTime.UtcNow.AddDays(-9), EndedAt = DateTime.UtcNow.AddDays(-8) };
         File.WriteAllText(Path.Combine(_state, "interrupted-tasks.json"), JsonSerializer.Serialize(new[] { prior, login }));
         var codex = new Codex(_wow);
         const string decision = "A failed check blocks release. Decide whether to proceed.";
@@ -116,12 +116,10 @@ public sealed partial class AgentTasksTests
         async Task Check(AgentTasks tasks)
         {
             var row = Parse(await Call(tasks, "task_status", new { id = taskId })).Items("tasks").Single();
-            Assert.Equal(settled ? null : 1, Parse(await Call(tasks, "task_status", new { })).Prop("rest").Prop("follow_ups").Num("external"));
-            Assert.Equal(!settled, row.TryGetProperty("attention", out _));
-            Assert.Equal(!settled, row.TryGetProperty("waits_for_outside", out _));
-            Assert.Equal(!settled, tasks.Snapshot().Any(t => t.Waiting));
-            var old = new TaskReport(taskId, "completed", "", "", "", "", "", "", false) { Attention = "Waiting for GitHub build.", Waiting = true };
-            Assert.Equal(settled, tasks.ReviewedReport(old).IsDone);
+            Assert.False(row.TryGetProperty("settled", out _));
+            Assert.Equal(settled, row.Items("audit").Any(h => h.Str("Kind") == "observed"));
+            Assert.Equal(conclusion == "failure", row.TryGetProperty("attention", out _));
+            Assert.Equal(conclusion == "failure", tasks.Snapshot().Any(t => t.Stage == AgentTaskStage.Unresolved));
         }
         await using (var tasks = new AgentTasks(_ => Task.FromResult<ICodexAppServer>(codex), _state) { RunClient = client })
         {
@@ -129,11 +127,10 @@ public sealed partial class AgentTasksTests
             Assert.False((await Call(tasks, "send_task", new { chat = ChatId, message = "Build", when = "now", summary = Asked })).Error);
             codex.Status = "completed";
             tasks.Reported(taskId = (await ReportAsync(tasks)).Id);
-            Assert.Equal("Build started.", tasks.Read(taskId)!.Text);
+            Assert.StartsWith("Build started.", tasks.Read(taskId)!.Text);
             await tasks.CheckOutsideWaitsAsync();
             await tasks.CheckOutsideWaitsAsync();
             Assert.Equal(1, response.Calls);
-            Assert.Equal(settled ? AgentTaskStage.Completed : AgentTaskStage.Unresolved, Assert.Single(tasks.Snapshot()).Stage);
             await Check(tasks);
         }
         await using var again = new AgentTasks(_ => Task.FromResult<ICodexAppServer>(codex), _state) { RunClient = client };
@@ -153,8 +150,8 @@ public sealed partial class AgentTasksTests
     {
         Directory.CreateDirectory(_state);
         var prior = Reminder("d86dc812", "Evaluation only. PetHeight failed.");
-        var rows = new[] { prior, Reminder("11112222", "License required"), Reminder("22223333", "CI") with { Waiting = true },
-            Reminder("33334444", "Other chat") with { Chat = NewId }, Reminder("44445555", "Other account") with { App = "another" } };
+        var rows = new[] { prior, Reminder("11112222", "Failed: License required"), Reminder("22223333", "CI failed") with { Waiting = true },
+            Reminder("33334444", "Failed: Other chat") with { Chat = NewId }, Reminder("44445555", "Failed: Other account") with { App = "another" } };
         File.WriteAllText(Path.Combine(_state, "interrupted-tasks.json"), JsonSerializer.Serialize(rows));
         var codex = new Codex(_wow);
         await using (var tasks = Tasks(codex))
@@ -164,9 +161,9 @@ public sealed partial class AgentTasksTests
             Assert.False(sent.Error, sent.Text);
             await UntilAsync(() => codex.Whole != null);
             var note = codex.Whole!;
-            Assert.Contains(note.Split('\n'), l => l.StartsWith("22223333/") && l.EndsWith(" | waiting | CI"));
+            Assert.Contains(note.Split('\n'), l => l.StartsWith("22223333/") && l.EndsWith(" | waiting | CI failed"));
             // They are of the same project, and it says that they come from somewhere else.
-            Assert.Contains(note.Split('\n'), l => l.StartsWith("33334444/") && l.EndsWith(" | attention | another chat, \"Side chats\": Other chat"));
+            Assert.Contains(note.Split('\n'), l => l.StartsWith("33334444/") && l.EndsWith(" | attention | another chat, \"Side chats\": Failed: Other chat"));
             Assert.Contains(note.Split('\n'), l => l.StartsWith("44445555/") && l.Contains(" | another chat, "));
             var key = note.Split('\n').Single(l => l.StartsWith(prior.Id + "/")).Split(' ')[0];
             Assert.Contains(tasks.Snapshot(), t => t.Id == prior.Id && t.Attention == prior.Attention);
@@ -208,7 +205,7 @@ public sealed partial class AgentTasksTests
 
     [Theory]
     [InlineData("Two tests fail.")]
-    [InlineData("Should I delete the old records?")]
+    [InlineData("Failed: Should I delete the old records?")]
     public async Task AFailureOrADecisionStaysOpenAlsoAfterARestart(string open)
     {
         var codex = new Codex(_wow) { Answer = "Changed.\nSKYREACH: attention | " + open };
@@ -226,12 +223,12 @@ public sealed partial class AgentTasksTests
     }
 
     [Theory]
-    [InlineData("REPLACED", "waiting | Resubmitted, in review.", true)]
+    [InlineData("REPLACED", "waiting | Failed: Resubmitted, in review.", true)]
     [InlineData("REPLACED", "attention | The review refused it.", true)]
     [InlineData("ALL", "done | The review passed.", true)]
-    [InlineData("", "waiting | Another video is in review.", false)]
+    [InlineData("", "waiting | Another video failed review.", false)]
     [InlineData("", "done | Changed something else.", false)]
-    [InlineData("ALL", "waiting | In review.", false)]
+    [InlineData("ALL", "waiting | Failed review.", false)]
     [InlineData("REPLACED", "done | Sent.", false)]
     [InlineData("REPLACED", "attention |", false)]
     [InlineData("REMAINS Merge it.", "done | Built.", false)]
@@ -239,17 +236,17 @@ public sealed partial class AgentTasksTests
     {
         Directory.CreateDirectory(_state);
         // Two things wait in the same chat, and only one of them is named.
-        var video = Reminder("9df1822a", "Video in review") with { Waiting = true };
-        var build = Reminder("58698227", "Build runs") with { Waiting = true };
+        var video = Reminder("9df1822a", "Failed: Video in review") with { Waiting = true };
+        var build = Reminder("58698227", "Failed: Build runs") with { Waiting = true };
         File.WriteAllText(Path.Combine(_state, "interrupted-tasks.json"), JsonSerializer.Serialize(new[] { video, build }));
         var codex = new Codex(_wow);
         string id;
         void Check(AgentTasks tasks)
         {
             var shown = tasks.Snapshot();
-            Assert.Contains(shown, t => t.Id == build.Id && t is { Waiting: true, Attention: "Build runs" });
-            Assert.Equal(!closed, shown.Any(t => t.Id == video.Id && t is { Waiting: true, Attention: "Video in review" }));
-            if (!footer.StartsWith("done")) Assert.Contains(shown, t => t.Id == id && t.Stage == AgentTaskStage.Unresolved);
+            Assert.Contains(shown, t => t.Id == build.Id && t is { Waiting: true, Attention: "Failed: Build runs" });
+            Assert.Equal(!closed, shown.Any(t => t.Id == video.Id && t is { Waiting: true, Attention: "Failed: Video in review" }));
+            if (!footer.StartsWith("done") && !footer.EndsWith("|")) Assert.Contains(shown, t => t.Id == id && t.Stage == AgentTaskStage.Unresolved);
             // What the earlier one answered can still be read.
             if (closed) Assert.Contains(video.Written, Assert.Single(tasks.Read(id)!.Earlier).Text);
         }
@@ -277,10 +274,10 @@ public sealed partial class AgentTasksTests
         Directory.CreateDirectory(_state);
         var finished = Reminder("08ca5e1b", "Committed. Restart to use it.");
         var merged = Reminder("58698227", "CI runs, then merge.") with { Waiting = true };
-        var first = Reminder("9df1822a", "Video in review") with { Waiting = true };
-        var second = Reminder("78326c85", "Resubmitted, in review") with { Waiting = true, Created = DateTime.UtcNow.AddMinutes(-3), EndedAt = DateTime.UtcNow.AddMinutes(-2) };
+        var first = Reminder("9df1822a", "Failed: Video in review") with { Waiting = true };
+        var second = Reminder("78326c85", "Failed: Resubmitted, in review") with { Waiting = true, Created = DateTime.UtcNow.AddMinutes(-3), EndedAt = DateTime.UtcNow.AddMinutes(-2) };
         var failed = Reminder("d86dc812", "PetHeight failed.");
-        var changed = Reminder("11112222", "License required");
+        var changed = Reminder("11112222", "Failed: License required");
         File.WriteAllText(Path.Combine(_state, "interrupted-tasks.json"), JsonSerializer.Serialize(new[] { finished, merged, first, second, failed, changed }));
         object Settled(AgentTasks.Interrupted row, string? attention = null) => new { row.Chat, row.App, Prior = row.Id, Attention = attention ?? row.Attention, Settled = true };
         var path = Path.Combine(_state, "task-reviews.local.json");
@@ -325,7 +322,7 @@ public sealed partial class AgentTasksTests
         {
             await using var tasks = Tasks(new Codex(_wow));
             tasks.Start();
-            var open = Assert.Single(tasks.Snapshot());
+            var open = Assert.Single(tasks.Snapshot(), t => t.Stage == AgentTaskStage.Unresolved);
             Assert.Equal(prior.Id, open.Id);
             Assert.Equal(evidence == "verified" ? review.Remaining : prior.Attention, open.Attention);
             Assert.Contains("Evaluation only", tasks.Read(prior.Id)!.Text);

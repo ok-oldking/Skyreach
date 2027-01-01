@@ -17,7 +17,6 @@ public sealed partial class AgentTasks
             using var timer = new PeriodicTimer(TimeSpan.FromHours(1), _clock);
             do
             {
-                lock (_gate) ArchiveChecks();
                 try { await CleanWorktreesAsync(token); }
                 catch (Exception error) when (!token.IsCancellationRequested)
                 {
@@ -44,7 +43,7 @@ public sealed partial class AgentTasks
                 var past = history.Where(t => Related(t.Id, t.Place, t.Folder)).ToList();
                 if (!past.Any(t => t.Id == work.Id && t.Place?.Branch == work.Branch && Same(t.Place?.Top, work.Top)) ||
                     past.Any(t => t.Ended != "completed" || t.EndedAt > at || t.EndedAt < t.Created ||
-                        t.Attention != null || t.Waiting || t.Delivery != Delivery.Active) ||
+                        t.Attention != null || HasRetired(t.Work) || t.Waiting || t.Delivery != Delivery.Active) ||
                     pending.Any(t => Related(t.Id, t.Place, t.Folder) || Blocks(t.Place, t.Folder, t.Integrates, t.Shares, t.Chat))) continue;
 
                 var gate = _worktrees.Gate(work.Repo);
@@ -73,7 +72,7 @@ public sealed partial class AgentTasks
                                 State() != stamp || _queue.IsTaken(work.Top) ||
                                 _tasks.Any(t => Related(t.Id, t.Place, t.Folder)
                                     ? !t.Reported || t.Ended != "completed" || t.EndedAt == null || t.EndedAt > at ||
-                                      t.IsOpen || t.Waiting || t.ResumeAt != null || t.IsDraft
+                                      t.IsOpen || t.Unfinished || t.Waiting || t.ResumeAt != null || t.IsDraft
                                     : t.Ended == null && Blocks(t.Place, t.Folder, t.Integrates, t.Shares, t.Chat))) return false;
                             remove();
                             return true;

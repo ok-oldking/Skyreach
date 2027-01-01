@@ -10,7 +10,7 @@ public sealed class TaskStatusTests : QueuedAgents
     private const string Limit = "You've hit your session limit. Resets in 2h.";
     private const string Done = "All 12 tests pass.\nSKYREACH: done | The work is done.";
     private const string Open = "Half of it works.\nSKYREACH-ITEM agent | Fix the last test\nSKYREACH: attention | One test still fails.";
-    private const string Decision = "It works.\nSKYREACH-ITEM user | Choose a color\nSKYREACH: attention | A color is needed.";
+    private const string Decision = "It works.\nSKYREACH-ITEM user | Palette failed. Choose a color\nSKYREACH: attention | A color is needed.";
     private static readonly TurnFailure Broken = new(false, "server_error", Settled: true, Untouched: false);
 
     public TaskStatusTests()
@@ -155,7 +155,7 @@ public sealed class TaskStatusTests : QueuedAgents
     }
 
     [Fact]
-    public async Task TheAgentLearnsOfAnOptionalCheckThatSkyreachDidNotReadOut()
+    public async Task PassiveChecksStayInDetailsAndDoNotCreateNews()
     {
         await using var tasks = Tasks(Account("claude"));
         var id = await Edit(tasks, "First");
@@ -165,19 +165,20 @@ public sealed class TaskStatusTests : QueuedAgents
         Assert.Equal("The work is done.", report.Say);
         tasks.Keep(report);
         tasks.Reported(report.Id);
-        Assert.Contains("Try it on a real phone", tasks.News(true));
+        Assert.DoesNotContain("Try it on a real phone", tasks.News(true) ?? "");
+        Assert.Contains("Try it on a real phone", tasks.Read(id)!.Text);
         tasks.NewsTold();
         Assert.Null(tasks.News(true));
 
         // A report that the agent gets has the points and asks to mention what matters, so they do not come again.
         await Edit(tasks, "Second");
-        (await RunAsync(2)).Finish("Half.\nSKYREACH-ITEM user | Choose a color\nSKYREACH-ITEM optional | Look at the icon\nSKYREACH: attention | A color is needed.");
+        (await RunAsync(2)).Finish("Half.\nSKYREACH-ITEM user | Palette failed. Choose a color\nSKYREACH-ITEM optional | Look at the icon\nSKYREACH: attention | A color is needed.");
         var (next, text, _) = await Report(tasks);
-        Assert.Contains("Look at the icon", text);
-        Assert.Contains("worth a reminder", text);
+        Assert.DoesNotContain("Look at the icon", text);
+        Assert.Contains("Palette failed", text);
         Read(tasks, next);
         Assert.DoesNotContain("Look at the icon", tasks.News(true) ?? "");
-        Assert.Equal(AgentTaskStage.Unresolved, View(tasks, id).Stage);
+        Assert.Equal(AgentTaskStage.Completed, View(tasks, id).Stage);
     }
 
     [Fact]
@@ -389,7 +390,7 @@ public sealed class TaskStatusTests : QueuedAgents
         Assert.False((await InReport(tasks, AgentTools.Order, new { id, action = "resume" })).Error);
         Assert.Equal("Next", (await RunAsync(2)).Message);
         var card = View(tasks, id);
-        Assert.Equal((AgentTaskStage.Unresolved, "1. Choose a color"), (card.Stage, card.Attention));
+        Assert.Equal((AgentTaskStage.Unresolved, "1. Palette failed. Choose a color"), (card.Stage, card.Attention));
     }
 
     [Theory]
@@ -516,6 +517,7 @@ public sealed class TaskStatusTests : QueuedAgents
             var (_, _, details) = await Report(tasks);
             // The problem, the result and the review are one message.
             Assert.True(details.Prop("care").Bool("may_continue"));
+            Assert.Contains("One test still fails", details.GetRawText());
             Assert.Equal(3, details.Prop("queue_review").Items("unstarted").Count());
         }
         await using var again = Tasks(Account("claude"));

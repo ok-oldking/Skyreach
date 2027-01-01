@@ -68,7 +68,8 @@ public sealed partial class AgentTasks
         { Ended: not null, Delivery: Delivery.Unconfirmed } => "Nobody knows whether its message arrived, so it is not sent again. The user has to look into its chat first.",
         _ when task.Problem is { } problem && (problem.Contains(PolicyRefusal, StringComparison.OrdinalIgnoreCase) || problem == Localizer.T("Codex blocked the action by policy. There is no pending approval. Ask the Codex administrator to review the policy."))
             => "An action was refused. Only the user can decide about that.",
-        { IsOpen: true } when Criteria(task).All(c => c.Owner is not ("agent" or "review")) => "Only the user or something outside can settle what is open.",
+        { Unfinished: true } => "The task ended without completing the work.",
+        { IsOpen: true } when Criteria(task).All(c => c.Owner is not ("review" or "agent")) => "Only the user or something outside can settle what is open.",
         { IsOpen: true, CanGoOn: false } => "Its chat cannot go on.",
         _ when AttemptsOf(task) >= MostAttempts => $"It has already gone on by itself {MostAttempts} times. Now it needs the user.",
         _ => null

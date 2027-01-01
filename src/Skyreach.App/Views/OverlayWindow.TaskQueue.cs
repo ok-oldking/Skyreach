@@ -9,10 +9,25 @@ namespace Skyreach.App.Views;
 
 public partial class OverlayWindow
 {
-    private void DraftEditorOpened(object? sender, EventArgs e) => _vm.EditingDraft = true;
+    private TaskItem? _editingQueued;
+
+    private void DraftEditorOpened(object? sender, EventArgs e)
+    {
+        _vm.EditingDraft = true;
+        if (sender is not Flyout { Content: ScrollViewer { DataContext: TaskItem { CanSend: false } row } } flyout) return;
+        if (_host.Agents.QueuedRequests(row.Id) is not { } requests)
+        {
+            flyout.Hide();
+            return;
+        }
+        _editingQueued = row;
+        row.QueueEditor = new(_host.Agents, row.Id, requests, flyout.Hide);
+    }
 
     private void DraftEditorClosed(object? sender, EventArgs e)
     {
+        if (_editingQueued != null) _editingQueued.QueueEditor = null;
+        _editingQueued = null;
         _vm.EditingDraft = false;
         _vm.RevealDraftWhenReady();
     }

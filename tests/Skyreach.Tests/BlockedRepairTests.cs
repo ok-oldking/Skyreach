@@ -9,7 +9,7 @@ public sealed class BlockedRepairTests : ParallelWork
 {
     // Main itself fails as long as this file is there.
     private const string Check = "if exist broken.txt (echo main is broken & exit 1) else (exit 0)";
-    private const string Attention = "SKYREACH-ITEM user | Choose a color\nSKYREACH: attention | A color is needed.";
+    private const string Attention = "SKYREACH-ITEM user | Palette failed. Choose a color\nSKYREACH: attention | A color is needed.";
 
     private Task<ToolResult> Request(AgentTasks tasks, string message, string repairs = "", string dispatch = "", string continues = "") =>
         Call(tasks, AgentTools.Send, new { project = _project, app = "claude", message, summary = message, repairs, dispatch, continues });
@@ -213,7 +213,7 @@ public sealed class BlockedRepairTests : ParallelWork
             Assert.Null(Card(tasks, first));
             var view = View(tasks, repair);
             Assert.Equal(evidence ? AgentTaskStage.Completed : AgentTaskStage.Unresolved, view.Stage);
-            Assert.Equal(evidence ? [] : ["Choose a color"], view.Work?.Criteria.Select(c => c.Text) ?? []);
+            Assert.Equal(evidence ? [] : ["Palette failed. Choose a color"], view.Work?.Criteria.Select(c => c.Text) ?? []);
         }
     }
 

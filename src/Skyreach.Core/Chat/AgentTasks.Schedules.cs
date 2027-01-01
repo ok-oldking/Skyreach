@@ -173,12 +173,12 @@ public sealed partial class AgentTasks
         // Before dispatch a scheduled run can already belong to a visible project queue.
         var project = s.IsMain || s.Project == AgentTools.Side ? null :
             _tasks.LastOrDefault(t => t.ProjectKey.Length > 0 && t.Folder.Equals(s.Project, StringComparison.OrdinalIgnoreCase));
-        return new AgentTaskView(r.Id, app, AppName(app), "", s.Name, s.IsMain || s.Project == AgentTools.Side ? "" : Path.GetFileName(s.Project), s.Name,
+        return new AgentTaskView(r.Id, app, AppName(app), "", s.Name, s.IsMain || s.Project == AgentTools.Side ? "" : Path.GetFileName(s.Project), r.Request(s).Summary,
             r.State == ScheduleRunState.Asking ? AgentTaskStage.Missed : r.State == ScheduleRunState.Queued ? AgentTaskStage.Queued : AgentTaskStage.Sending,
-            "", "", "", r.Due.UtcDateTime, null, false, r.State == ScheduleRunState.Queued, false, []) { ProjectKey = project?.ProjectKey ?? "", Schedule = s.Id, NeverSent = true, Effective = Merge(s.Project == AgentTools.Side ? SideChoice(app) : Choice(app), r.Overrides ?? new()) };
+            "", "", "", r.Due.UtcDateTime, null, false, r.State == ScheduleRunState.Queued, false, []) { CanEditQueue = r.State == ScheduleRunState.Queued, ProjectKey = project?.ProjectKey ?? "", Schedule = s.Id, NeverSent = true, Effective = Merge(s.Project == AgentTools.Side ? SideChoice(app) : Choice(app), r.Overrides ?? new()) };
     })).ToList();
 
-    private AgentTaskContent? ReadWaiting(string run) => Schedules.FindRun(run) is { } found ? new(found.Schedule.Instructions, "", false, false) : null;
+    private AgentTaskContent? ReadWaiting(string run) => Schedules.FindRun(run) is { } found ? new(found.Run.Request(found.Schedule).Message, "", false, false) : null;
 
     /// <summary>The user decided about a late run in the task list. Null when it worked, and otherwise what went wrong.</summary>
     public string? AnswerLate(string run, bool start) => Schedules.FindRun(run) is not { } found ? TaskSchedules.Unknown : start ? RunSchedule(found.Schedule.Id) : Schedules.Skip(found.Schedule.Id);
@@ -229,7 +229,7 @@ public sealed partial class AgentTasks
         {
             runs = ended.Select(t => new
             {
-                task_id = t.Id, name = t.Label, app = AppName(t.App), project = t.Folder, state = t.Ended, problem = t.Problem, attention = t.IsOpen ? t.Attention : null, waits_for_outside = t.IsOpen && t.Waiting ? true : (bool?)null, schedule = About(t.Scheduled),
+                task_id = t.Id, name = t.Label, app = AppName(t.App), project = t.Folder, state = t.State, problem = t.Problem, attention = t.IsOpen ? t.Attention : null, waits_for_outside = t.IsOpen && t.Waiting ? true : (bool?)null, schedule = About(t.Scheduled),
                 model_note = Optional(t.ModelNote), result = t.Result.Length > share ? t.Result[..share] : t.Result, result_was_cut = t.Result.Length > share ? true : (bool?)null
             })
         });

@@ -140,7 +140,7 @@ public partial class CompanionOverlayTests
         Assert.Contains("actual · Low", row.FullState);
         Check(run with { Stage = AgentTaskStage.NeedsUser }, "web");
         Check(actual with { Stage = AgentTaskStage.Completed, Ended = Now }, "web · actual · Low");
-        Check(run with { Stage = AgentTaskStage.Unresolved, Ended = Now, Work = new("agent", 1, [new(1, "agent", "Review")], null) }, "web");
+        Check(run with { Stage = AgentTaskStage.Unresolved, Ended = Now, Work = new("user", 1, [new(1, "user", "Review")], null) }, "web");
         return Task.CompletedTask;
     });
 
@@ -153,12 +153,12 @@ public partial class CompanionOverlayTests
         var uncertain = Task_("unsure", AgentTaskStage.Unconfirmed);
         var wait = Task_("wait", AgentTaskStage.WaitsForTask) with { ProjectKey = "p", Blocked = "Waiting for a24f24db" };
         var merge = Task_("merge", AgentTaskStage.Queued) with { Here = true, ProjectFolder = "p" };
-        var prior = Task_("a24f24db", AgentTaskStage.Unresolved, ended: true) with
+        var prior = Task_("a24f24db", AgentTaskStage.Unfinished, ended: true) with
         {
-            ProjectKey = "p", Work = new("agent", 1, [new(1, "agent", "Wait for release")], null)
+            ProjectKey = "p"
         };
         var approval = Task_("approval", AgentTaskStage.NeedsUser);
-        var user = prior with { Id = "mixed", Work = new("user", 1, [new(1, "agent", "Work"), new(2, "user", "Choose")], null) };
+        var user = prior with { Id = "mixed", Stage = AgentTaskStage.Unresolved, Work = new("user", 2, [new(2, "user", "Choose")], null) };
         var done = Task_("done", AgentTaskStage.Completed, ended: true);
         vm.ShowTaskList([prior, run, changed, uncertain, merge, wait, approval, user, done], Now);
         Assert.Equal(("Running 1", "Needs you 4", "Queue 2", "Completed 2"), (vm.RunningTitle, vm.NeedsTitle, vm.QueueTitle, vm.CompletedTitle));
@@ -170,12 +170,13 @@ public partial class CompanionOverlayTests
         }
         Assert.Equal(Ids(vm.Tasks).Order(), visible.Order());
         Assert.Equal([prior.Id, done.Id], Ids(vm.EndedTasks));
-        Assert.False(vm.CanClearTasks);
+        Assert.Equal("1. Your action · Choose", vm.Tasks.Single(t => t.Id == user.Id).Detail);
+        Assert.True(vm.CanClearTasks);
         Assert.Equal("p", Assert.Single(vm.QueueProjects).Key);
         vm.SelectedTab = TaskTab.Queue;
         Assert.Equal(["merge", "wait"], Ids(vm.VisibleTasks));
         var attempt = wait with { Id = "attempt", Summary = "Continue rebalancing" };
-        vm.ShowTaskList([prior with { Work = prior.Work! with { Handling = attempt.Id } }, attempt], Now);
+        vm.ShowTaskList([prior with { Stage = AgentTaskStage.Unresolved, Work = new("handling", 2, [new(2, "user", "Choose")], attempt.Id) }, attempt], Now);
         Assert.Equal(attempt.Id, Assert.Single(vm.VisibleTasks).Id);
         Assert.Empty(vm.EndedTasks);
         vm.ShowTaskList([attempt with { Stage = AgentTaskStage.Working, StillOpen = "Wait for release" }], Now);
@@ -185,11 +186,10 @@ public partial class CompanionOverlayTests
         // A report can still hold other work until reviewed, without being queued itself.
         vm.ShowTaskList([prior with { PausedProject = true, CanResumeProject = true },
             attempt with { Stage = AgentTaskStage.Stopped, Ended = Now }], Now);
-        Assert.True(vm.IsCompletedTab && !vm.ShowQueueStrip);
-        Assert.Equal([prior.Id, attempt.Id], Ids(vm.EndedTasks));
-        Assert.True(vm.EndedTasks[0].CanResumeProject);
-        Assert.Contains("Follow-up · Wait for release", vm.EndedTasks[0].Caption);
-        Assert.Equal("Completed 2", vm.CompletedTitle);
+        Assert.True(vm.IsNeedsYouTab && !vm.ShowQueueStrip);
+        Assert.True(Assert.Single(vm.VisibleTasks).CanResumeProject);
+        Assert.Equal([attempt.Id], Ids(vm.EndedTasks));
+        Assert.Equal("Completed 1", vm.CompletedTitle);
         vm.ShowTaskList([done], Now);
         Assert.Empty(vm.QueueProjects);
         Assert.Equal(done.Id, Assert.Single(vm.VisibleTasks).Id);
@@ -240,14 +240,11 @@ public partial class CompanionOverlayTests
                 Task_("ask", AgentTaskStage.NeedsUser, "选择平台"),
                 Task_("first", AgentTaskStage.Queued, "修复登录页") with { ProjectKey = "web", Project = "网站" },
                 Task_("second", AgentTaskStage.Queued, "排查刷新问题") with { ProjectKey = "desktop", Project = "桌面应用" },
-                Task_("open", AgentTaskStage.Unresolved, "核对测试结果", ended: true) with
-                {
-                    Work = new("agent", 1, [new(1, "agent", "发布后重新验证")], null)
-                }
+                Task_("open", AgentTaskStage.Completed, "核对测试结果", ended: true)
             ], Now);
             vm.SelectedTab = TaskTab.Completed;
             await Drawn();
-            Assert.Contains("待跟进", Assert.Single(vm.VisibleTasks).Caption);
+            Assert.True(Assert.Single(vm.VisibleTasks).IsDone);
             var tabs = window.FindControl<Panel>("TaskTabs")!.Children.OfType<Button>().ToArray();
             Border Part(Button tab, string name) => tab.GetVisualDescendants().OfType<Border>().Single(b => b.Name == name);
             async Task Hover(Button tab)

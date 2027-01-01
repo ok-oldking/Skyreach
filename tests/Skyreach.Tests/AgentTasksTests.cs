@@ -570,7 +570,7 @@ public sealed partial class AgentTasksTests : IDisposable
         Assert.Equal("Select the file.", prompt.Say);
         tasks.Reported(prompt.Id);
         codex.Status = "completed";
-        await UntilAsync(() => tasks.Snapshot().Single().Ended != null);
+        await UntilAsync(() => tasks.Snapshot().Count == 0);
         Assert.Null(tasks.NextReport());
     }
 

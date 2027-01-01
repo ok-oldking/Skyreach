@@ -106,16 +106,16 @@ public sealed partial class AgentTasks
             .Concat(merges.Where(m => m is { NeedsUser: true, Dismissed: false } && !(unclear && m.Need == MergeNeed.Task)).Select(m => new WorkCriterion(0, "user", Told(m)))).ToList();
         foreach (var item in more)
             if (!open.Any(c => (c.Owner, c.Text, c.Target) == (item.Owner, item.Text, item.Target)))
-                open.Add(item with { Number = item.Number > 0 && open.All(c => c.Number != item.Number) ? item.Number : open.Select(c => c.Number).Append(0).Max() + 1 });
+                open.Add(item);
         var paused = tasks.FirstOrDefault(t => !t.Dismissed && Paused(t));
         if (paused != null) view = view with { PausedProject = true, CanResumeProject = view.CanResumeProject || paused.Delivery != Delivery.Unconfirmed };
         if (more.Count > 0)
         {
-            var owner = new[] { "user", "agent", "review", "external" }.FirstOrDefault(o => open.Any(c => c.Owner == o)) ?? "optional";
+            var owner = new[] { "user", "review", "external" }.FirstOrDefault(o => open.Any(c => c.Owner == o)) ?? "optional";
             return view with
             {
-                Stage = view.Stage == AgentTaskStage.Completed ? AgentTaskStage.Unresolved : view.Stage, Waiting = open.All(c => c.Owner == "external"),
-                Attention = DescribeWork(open), Work = new(owner, task.Work?.Revision ?? 0, [.. open], null)
+                Stage = view.Stage is AgentTaskStage.Completed or AgentTaskStage.Unfinished ? AgentTaskStage.Unresolved : view.Stage, Waiting = open.All(c => c.Owner == "external"),
+                RequiresAttention = true, Attention = DescribeWork(open), Work = new(owner, task.Work?.Revision ?? 0, [.. open], null)
             };
         }
         if (view.Stage != AgentTaskStage.Completed || merges.FirstOrDefault(IsUnderWay) is not { } going) return view;

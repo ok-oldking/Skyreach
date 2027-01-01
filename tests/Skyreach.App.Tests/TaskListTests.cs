@@ -53,8 +53,8 @@ public partial class CompanionOverlayTests
             Pending("handling"), Pending("user"), Task_("done", AgentTaskStage.Completed, ended: true)], Now);
         Assert.Equal("user", Assert.Single(vm.TasksWithNeeds));
         Assert.Equal(["user"], Ids(vm.ActiveTasks));
-        Assert.Equal(["agent", "done"], Ids(vm.EndedTasks));
-        Assert.Equal("Completed 2", vm.CompletedTitle);
+        Assert.Equal(["done"], Ids(vm.EndedTasks));
+        Assert.Equal("Completed 1", vm.CompletedTitle);
         Assert.False(vm.CanClearTasks);
         Assert.Contains("f5d778f7", vm.Tasks.Single(t => t.Id == "handling").Detail);
         // What is not in the list is not done either, and its details still have it.
@@ -63,16 +63,11 @@ public partial class CompanionOverlayTests
         vm.ShowReportCommand.Execute(new TaskReport("optional", "completed", "Fix it", "Codex", "web", "Request", "Result", "", false) { Attention = "Check" });
         Assert.Equal((false, "1. Optional check · Check"), (vm.OpenTask!.IsDone, vm.OpenTask.Detail));
         vm.CloseTaskCommand.Execute(null);
-        // The agent can continue its open work, but it has no dispatch slot.
         vm.IsExpanded = true;
         vm.ShowTaskList([Pending("agent"), Pending("optional")], Now);
-        Assert.True(vm.HasTasks && vm.ShowTasks && vm.IsCompletedTab);
-        vm.SelectedTab = TaskTab.Queue;
-        Assert.True(vm.IsCompletedTab && !vm.ShowQueueStrip);
-        Assert.Equal("Queue 0", vm.QueueTitle);
-        vm.SelectedTab = TaskTab.Completed;
-        Assert.Equal("agent", Assert.Single(vm.VisibleTasks).Id);
-        Assert.Equal("Completed 1", vm.CompletedTitle);
+        Assert.False(vm.ShowTasks);
+        Assert.Empty(vm.VisibleTasks);
+        Assert.Equal(("Queue 0", "Completed 0"), (vm.QueueTitle, vm.CompletedTitle));
         return Task.CompletedTask;
     });
 
@@ -134,7 +129,7 @@ public partial class CompanionOverlayTests
     }));
 
     [Theory]
-    [InlineData("completed", "构建还在进行", true, "AccentBrush")]
+    [InlineData("completed", "构建失败，等待重试", true, "AccentBrush")]
     [InlineData("completed", "推送被拒绝", false, "WarningBrush")]
     [InlineData("failed", null, false, "DangerBrush")]
     public Task TheColourOfAReportTellsWhetherTheUserIsNeeded(string state, string? open, bool waiting, string brush) => Run(async (host, vm, _) =>

@@ -132,7 +132,13 @@ public sealed partial class AgentTasks
         Log.Info($"Task {task.Id} was not certain to have arrived: known={known} arrived={turn != null} running={turn?.Running}");
         if (!known)
             return new($"It is still not certain whether the message of task {task.Id} arrived, because its chat cannot be read now. Nothing was sent, or the work could be done twice. Look with read_chat, chat \"{task.Chat}\", and try again later.", true);
-        lock (_gate) task.Delivery = turn == null ? Delivery.NotSent : Delivery.Active;
+        lock (_gate)
+        {
+            task.Delivery = turn == null ? Delivery.NotSent : Delivery.Active;
+            // Once reconciled, an old delivery warning is no longer a separate failure.
+            // Preserve the original report and any actual failure or queue hold.
+            if (task.Past && turn?.Problem == null && !NeededByQueue(task)) task.Hidden = true;
+        }
         Save();
         Changed?.Invoke();
         if (turn == null) return null;

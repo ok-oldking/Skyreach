@@ -3,7 +3,7 @@ using Skyreach.Core.Chat;
 
 namespace Skyreach.Tests;
 
-/// <summary>Optional checks leave the open work a week after their task ended. Nothing else does, and nothing counts as verified because of its age.</summary>
+/// <summary>Passive checks stay readable without being offered as open work.</summary>
 public sealed class TaskArchiveTests : IDisposable
 {
     private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("skyreach-archive-");
@@ -39,48 +39,155 @@ public sealed class TaskArchiveTests : IDisposable
 
     private static async Task<string[]> IdsAsync(AgentTasks tasks, object args) => [.. (await StatusAsync(tasks, args)).Items("tasks").Select(t => t.Str("id"))];
 
-    [Fact]
-    public async Task TheAgentJudgesEachOpenPointOnceAndNothingIsSettledByThat()
+    [Theory]
+    [InlineData("Verify on the phone after release", false)]
+    [InlineData("Wait for the release so future work can proceed", false)]
+    [InlineData("Verify failure diagnosis after release", false)]
+    [InlineData("Check whether it crashes", false)]
+    [InlineData("No errors, 0 failures", false)]
+    [InlineData("验证设备上是否崩溃", false)]
+    [InlineData("以下需求仍待验证：错误处理", false)]
+    [InlineData("Build failed", true)]
+    [InlineData("Push denied", true)]
+    [InlineData("No errors in tests, deployment failed", true)]
+    [InlineData("测试未通过", true)]
+    public async Task LegacyReportsNeedAnOutstandingFailureWithoutAQueuedDependency(string note, bool active)
     {
-        var tasks = Start(Ended("optional", 1, "optional: Try it on a real phone", "optional: Look at the icon"), Ended("agent", 2, "agent: Finish the parser"), Ended("legacy", 3) with { Attention = "Something is open" },
-            Ended("outside", 4, "external: Wait for the store"), Ended("mixed", 5, "user: Choose a color", "optional: Compare the pictures"), Ended("user", 6, "user: Pick a name"), Ended("old", 8, "optional: Try the blue button"), Ended("done", 1));
-        static string[] Offered(string? news) => news?.Contains("left these points open") != true ? [] : [.. JsonSerializer.Deserialize<JsonElement>(news[news.IndexOf("\n[", StringComparison.Ordinal)..])
-            .EnumerateArray().SelectMany(t => t.Items("open").Select(p => $"{t.Str("task_id")} {p.Num("number")} {p.Str("owner")}"))];
-        // Only with a message of the user, who can be reminded then and whose message allows the work.
-        Assert.Empty(Offered(tasks.News(fromUser: false)));
-        var news = tasks.News(fromUser: true)!;
-        // Work first. The user's own decisions are in the list, and what is archived is over.
-        Assert.Equal(["agent 1 agent", "legacy 1 review", "outside 1 external", "optional 1 optional", "optional 2 optional", "mixed 2 optional"], Offered(news));
-        Assert.Contains("Try it on a real phone", news);
-        Assert.Contains("only what evidence shows", news);
-        // Not told until the message has arrived.
-        Assert.Equal(6, Offered(tasks.News(true)).Length);
-        tasks.NewsTold();
-        Assert.Empty(Offered(tasks.News(true)));
+        await using var tasks = Start(Ended("legacy", 3) with { Done = false, Attention = note });
+        Assert.Equal(active, tasks.Snapshot().Any(t => t.Id == "legacy" && t.RequiresAttention));
+        var row = Assert.Single((await StatusAsync(tasks, new { id = "legacy" })).Items("tasks"));
+        Assert.False(row.TryGetProperty("settled", out _));
+        Assert.Equal(active, row.TryGetProperty("attention", out _));
+        if (!active) Assert.Null(tasks.News(true));
+    }
 
+    [Fact]
+    public async Task OldConversationOnlyReportsPreserveNotesWithoutRestoringPassiveWork()
+    {
+        await using var tasks = Start();
+        var report = new TaskReport("gone", "completed", "", "", "", "", "Built", "", false)
+            { Attention = "Waiting for release", Waiting = true };
+        var reviewed = tasks.ReviewedReport(report);
+        Assert.Contains("Waiting for release", reviewed.Result);
+        Assert.True(reviewed.IsIncomplete && !reviewed.IsDone && !reviewed.IsUnresolved);
+        Assert.True(tasks.ReviewedReport(report with { Attention = "Build failed" }).IsUnresolved);
+    }
+
+    [Fact]
+    public async Task OnlyActiveOwnersRemainAndDisplayOrderCannotSettleAnotherCriterion()
+    {
+        var mixed = Ended("mixed", 1, "agent: Finish implementation", "user: Login failed", "external: Upload failed", "user: Audio failed");
+        await using var tasks = Start(mixed, Ended("passive", 1, "agent: Write code"));
+        var row = Assert.Single(tasks.Snapshot());
+        Assert.Equal([2, 3, 4], row.Work!.Criteria.Select(c => c.Number));
+        Assert.Equal(["mixed"], await IdsAsync(tasks, new { list = "follow_ups" }));
+        var status = Assert.Single((await StatusAsync(tasks, new { id = "passive" })).Items("tasks"));
+        Assert.Equal(("incomplete", "Result of passive"), (status.Str("state"), status.Str("result")));
+        Assert.False(status.TryGetProperty("settled", out _));
+        Assert.DoesNotContain("Write code", tasks.News(true) ?? "");
+        var report = tasks.ReviewedReport(new("passive", "completed", "", "", "", "", "Result", "", false) { Attention = "Write code" });
+        Assert.True(report.IsIncomplete && !report.IsDone && !report.IsUnresolved);
+        var args = new { id = mixed.Id, reminder = row.Attention, criteria = "1", revision = row.Work.Revision.ToString(), evidence = "Signed in" };
+        Assert.True((await tasks.CallAsync(AgentTools.Settle, JsonSerializer.SerializeToElement(args), true, default)).Error);
+        Assert.False((await tasks.CallAsync(AgentTools.Settle, JsonSerializer.SerializeToElement(args with { criteria = "2" }), true, default)).Error);
+        Assert.Equal([3, 4], Assert.Single(tasks.Snapshot()).Work!.Criteria.Select(c => c.Number));
+    }
+
+    [Fact]
+    public async Task ReviewedPhoneChecksStayInHistoryWithoutReopeningAcrossContinuations()
+    {
+        var consent = Ended("first", 3, "user: 决定是否允许安装 1234abc 并在安装后测试");
+        var first = Ended("second", 2, "user: Foreground", "user: Lock screen", "user: Home screen") with
+        {
+            Chat = consent.Chat, ResumesAction = consent.Id, Message = "明确同意安装 1234abc", Written = "已覆盖安装 1234abc"
+        };
+        var last = Ended("third", 1, "user: Foreground again", "user: Lock screen", "user: Home screen") with
+        {
+            Chat = consent.Chat, ResumesAction = first.Id
+        };
+        AgentTasks.Interrupted Reviewed(AgentTasks.Interrupted row) => row with
+        {
+            Attention = "2. Lock screen\n3. Home screen",
+            Work = new(2, row.Work!.Open[1..], [new(_clock.Utc, "review", "partial", row.Work.Open, "Foreground verified")])
+        };
+        var tasks = Start(consent, Reviewed(first), Reviewed(last));
+        for (int round = 0; round < 2; round++)
+        {
+            Assert.Empty(tasks.Snapshot());
+            Assert.Empty(await IdsAsync(tasks, new { list = "follow_ups" }));
+            Assert.Null(tasks.News(true));
+            foreach (var id in new[] { consent.Id, first.Id, last.Id })
+            {
+                var status = Assert.Single((await StatusAsync(tasks, new { id })).Items("tasks"));
+                Assert.False(status.TryGetProperty("settled", out _));
+                Assert.Equal("incomplete", status.Str("state"));
+                if (id == consent.Id) continue;
+                Assert.Contains("Foreground verified", status.GetRawText());
+                Assert.Contains("Lock screen", tasks.Read(id)!.Text);
+                Assert.Contains("Home screen", tasks.Read(id)!.Text);
+            }
+            await tasks.DisposeAsync();
+            tasks = Start();
+        }
         await tasks.DisposeAsync();
-        await using var again = Start();
-        Assert.Empty(Offered(again.News(true)));
-        // Judging settles nothing.
-        Assert.Equal(["agent", "legacy", "mixed", "optional", "outside", "user"], (await IdsAsync(again, new { list = "follow_ups" })).Order());
-        var optional = Assert.Single((await StatusAsync(again, new { id = "optional" })).Items("tasks"));
-        Assert.Equal(("1", 2, 0), (optional.Prop("work").Str("revision"), optional.Prop("work").Items("criteria").Count(), optional.Items("audit").Count()));
-        // The agent closes a point only with its number, its revision and evidence.
-        Assert.True((await again.CallAsync(AgentTools.Settle, JsonSerializer.SerializeToElement(new { id = "agent", reminder = "1. Finish the parser", evidence = "", criteria = "1", revision = "1" }), true, default)).Error);
-        var settled = await again.CallAsync(AgentTools.Settle, JsonSerializer.SerializeToElement(new { id = "agent", reminder = "1. Finish the parser", evidence = "Commit abc, ParserTests pass", criteria = "1", revision = "1" }), true, default);
-        Assert.False(settled.Error, settled.Text);
-        Assert.DoesNotContain("agent", await IdsAsync(again, new { list = "follow_ups" }));
+    }
+
+    [Fact]
+    public async Task VerifiedChecksAreNotReopenedByAContinuationAndUnrelatedDecisionsSurvive()
+    {
+        var first = Ended("first", 2, "user: Choose account failed", "user: Lock screen failed", "user: Home screen failed");
+        var last = Ended("last", 1, "user: Lock screen failed", "user: Home screen failed", "user: Choose color failed") with
+        {
+            Chat = first.Chat, ResumesAction = first.Id
+        };
+        first = first with { Work = new(2, [first.Work!.Open[0], first.Work.Open[2]], [new(_clock.Utc, "review", "partial", first.Work.Open, "Recorded")]) };
+        await using var tasks = Start(first, last, Ended("different", 1, "user: Lock screen failed"));
+        var rows = tasks.Snapshot();
+        Assert.DoesNotContain(rows, r => r.Id == first.Id);
+        Assert.Equal(["Home screen failed", "Choose color failed", "Choose account failed"], rows.Single(r => r.Id == last.Id).Work!.Criteria.Select(c => c.Text));
+        Assert.Equal("Lock screen failed", Assert.Single(rows.Single(r => r.Id == "different").Work!.Criteria).Text);
+    }
+
+    [Fact]
+    public async Task PassiveWorkRetiresImmediatelyAndActualErrorsStayAcrossRestartsRegardlessOfOwner()
+    {
+        var tasks = Start(Ended("old", 40, "optional: Try the blue button", "optional: Compare the pictures"),
+            Ended("user", 60, "user: Verify on device"), Ended("outside", 60, "external: Wait for release"),
+            Ended("legacy", 60) with { Attention = "Something is open" },
+            Ended("mixed", 60, "agent: Import failed", "optional: Look at the icon", "external: Wait for release", "user: Login failed"),
+            Ended("optional", 10, "optional: App crashed"), Ended("agent", 2, "agent: Finish the parser"));
+        for (int round = 0; round < 3; round++)
+        {
+            Assert.Equal(["mixed", "optional"], (await IdsAsync(tasks, new { list = "follow_ups" })).Order());
+            Assert.Equal(["mixed", "optional"], (await StatusAsync(tasks, new { })).Items("need_decision").Select(t => t.Str("id")).Order());
+            Assert.Equal([1, 4], tasks.Snapshot().Single(t => t.Id == "mixed").Work!.Criteria.Select(c => c.Number));
+            Assert.Equal(["old"], await IdsAsync(tasks, new { search = "blue BUTTON" }));
+            var old = Assert.Single((await StatusAsync(tasks, new { id = "old" })).Items("tasks"));
+            Assert.Equal(("Result of old", "Request of old"), (old.Str("result"), old.Str("task")));
+            Assert.False(old.TryGetProperty("settled", out _));
+            Assert.False(old.TryGetProperty("attention", out _));
+            Assert.Equal("retired", Assert.Single(old.Items("audit")).Str("Kind"));
+            Assert.Contains("Try the blue button", tasks.Read("old")!.Text);
+            Assert.DoesNotContain("Wait for release", tasks.News(true) ?? "");
+            Assert.True((await tasks.CallAsync(AgentTools.Settle, JsonSerializer.SerializeToElement(new
+                { id = "agent", reminder = "1. Finish the parser", evidence = "Commit abc", criteria = "1", revision = "1" }), true, default)).Error);
+            await tasks.DisposeAsync();
+            _clock.Advance(TimeSpan.FromDays(90));
+            tasks = Start();
+        }
+        await tasks.DisposeAsync();
     }
 
     [Fact]
     public async Task ManyOpenPointsComeInPartsAndNoneIsLost()
     {
-        await using var tasks = Start([.. Enumerable.Range(1, 12).Select(i => Ended($"task{i:00}", i / 10.0, $"optional: Check number {i:00}"))]);
+        await using var tasks = Start([.. Enumerable.Range(1, 12).Select(i => Ended($"task{i:00}", i / 10.0, $"agent: Check number {i:00} failed", "optional: Test on device"))]);
         List<int> sizes = [];
         HashSet<string> seen = [];
         while (tasks.News(true) is { } news)
         {
             var found = System.Text.RegularExpressions.Regex.Matches(news, @"Check number \d+").Select(m => m.Value).ToList();
+            Assert.DoesNotContain("Test on device", news);
             sizes.Add(found.Count);
             Assert.All(found, text => Assert.True(seen.Add(text), text));
             tasks.NewsTold();
@@ -89,74 +196,24 @@ public sealed class TaskArchiveTests : IDisposable
     }
 
     [Fact]
-    public async Task OnlyOptionalChecksAreArchivedAndTheyStayInTheHistoryAlsoAfterRestarts()
-    {
-        var tasks = Start(Ended("old", 8, "optional: Try the blue button", "optional: Compare the pictures"), Ended("fresh", 6.9, "optional: Try the green button"),
-            Ended("agent", 60, "agent: Finish the parser"), Ended("user", 60, "user: Choose a color"), Ended("outside", 60, "external: Wait for the store"), Ended("legacy", 60) with { Attention = "Something is open" },
-            Ended("mixed", 60, "agent: Repair the import", "optional: Look at the icon"));
-        for (var round = 0; round < 3; round++)
-        {
-            var status = await StatusAsync(tasks, new { });
-            Assert.Equal(["user"], status.Items("need_decision").Select(t => t.Str("id")));
-            var open = status.Prop("rest").Prop("follow_ups");
-            Assert.Equal((2, 1, 1, 1), ((int)open.Num("agent")!, (int)open.Num("review")!, (int)open.Num("external")!, (int)open.Num("optional")!));
-            Assert.Equal(2, status.Prop("rest").Num("archived"));
-            Assert.Equal(["agent", "fresh", "legacy", "mixed", "outside", "user"], (await IdsAsync(tasks, new { list = "follow_ups" })).Order());
-            Assert.Equal(["user", "fresh"], (await IdsAsync(tasks, new { list = "follow_ups" })) is [var first, .., var last] ? [first, last] : []);
-            Assert.Equal(["mixed", "old"], (await IdsAsync(tasks, new { list = "archived" })).Order());
-            Assert.Equal(["old"], await IdsAsync(tasks, new { search = "blue BUTTON" }));
-
-            // Never verified, settled or lost: it says what it is, and its texts are there.
-            var old = Assert.Single((await StatusAsync(tasks, new { id = "old" })).Items("tasks"));
-            Assert.Equal(["Try the blue button", "Compare the pictures"], old.Items("archived").Select(c => c.GetString()));
-            Assert.Equal(("Result of old", "Request of old"), (old.Str("result"), old.Str("task")));
-            Assert.False(old.TryGetProperty("settled", out _));
-            Assert.False(old.TryGetProperty("attention", out _));
-            var change = Assert.Single(old.Items("audit"));
-            Assert.Equal(("archived", false), (change.Str("Kind"), change.Prop("Evidence").ValueKind == JsonValueKind.String));
-            var report = tasks.ReviewedReport(new("old", "completed", "", "", "", "", "", "", false) { Attention = "1. Try the blue button" });
-            Assert.Equal(("archived", null, false), (report.Disposition, report.ReviewedBy, report.IsUnresolved));
-            // The same number stays, so nothing else is taken for it.
-            var mixed = Assert.Single((await StatusAsync(tasks, new { id = "mixed" })).Items("tasks"));
-            Assert.Equal(("1. Repair the import", "2", 1), (mixed.Str("attention"), mixed.Prop("work").Str("revision"), mixed.Prop("work").Items("criteria").Count()));
-            Assert.DoesNotContain(tasks.Snapshot(), t => t.Id == "old");
-            Assert.Contains(tasks.Snapshot(), t => t.Id == "fresh");
-
-            await tasks.DisposeAsync();
-            if (round == 1) _clock.Advance(TimeSpan.FromHours(1));
-            tasks = Start();
-        }
-
-        // It is also archived while Skyreach goes on running, and all of them are still known months later.
-        _clock.Advance(TimeSpan.FromHours(3));
-        Assert.Equal(["fresh", "mixed", "old"], (await IdsAsync(tasks, new { list = "archived" })).Order());
-        await tasks.DisposeAsync();
-        _clock.Advance(TimeSpan.FromDays(90));
-        tasks = Start();
-        Assert.Equal(["fresh", "mixed", "old"], (await IdsAsync(tasks, new { list = "archived" })).Order());
-        Assert.Equal(["agent", "legacy", "mixed", "outside", "user"], (await IdsAsync(tasks, new { list = "follow_ups" })).Order());
-        await tasks.DisposeAsync();
-    }
-
-    [Fact]
     public async Task WhatEndedCanBeReadInFullAndNothingArchivedOrOpenIsLostAfterRestarts()
     {
         // What went on with the archived check failed, and more has failed since than the history keeps otherwise. The old check makes Skyreach write the history again.
         WorkCriterion check = new(1, "optional", "Compare the colors");
         var archived = Ended("archived", 5) with { Work = new(2, [], [new(_clock.Utc.AddDays(-4), "archived", "archived", [check], null)]) };
-        var tasks = Start([Ended("open", 2, "agent: Finish the parser"), archived, Ended("again", 1.9) with { Ended = "failed", Problem = "It broke", Continues = "archived" }, Ended("done", 1), Ended("old", 8, "optional: Try the blue button"),
+        var tasks = Start([Ended("open", 2, "user: Parser failed"), archived, Ended("again", 1.9) with { Ended = "failed", Problem = "It broke", Continues = "archived" }, Ended("done", 1), Ended("old", 8, "optional: Try the blue button"),
             .. Enumerable.Range(0, 25).Select(i => Ended("failed" + i, 1 - i * 0.01) with { Ended = "failed", Problem = "It broke" })]);
         for (var round = 0; round < 3; round++)
         {
             Assert.Equal(["open"], await IdsAsync(tasks, new { list = "follow_ups" }));
-            Assert.Equal("1. Finish the parser", Assert.Single((await StatusAsync(tasks, new { id = "open" })).Items("tasks")).Str("attention"));
-            Assert.Equal(["archived", "old"], (await IdsAsync(tasks, new { list = "archived" })).Order());
+            Assert.Equal("1. Parser failed", Assert.Single((await StatusAsync(tasks, new { id = "open" })).Items("tasks")).Str("attention"));
+            Assert.Equal(["archived"], (await IdsAsync(tasks, new { list = "archived" })).Order());
             var open = Assert.Single((await StatusAsync(tasks, new { id = "open" })).Items("tasks"));
             Assert.Equal(("Request of open", "Result of open"), (open.Str("task"), open.Str("result")));
-            // Skyreach does not keep the texts of finished work for long, so it tells where they are.
+            // Recent results remain readable across restarts.
             Assert.Equal(["done"], await IdsAsync(tasks, new { search = "task DONE", list = "ended" }));
             var done = Assert.Single((await StatusAsync(tasks, new { id = "done" })).Items("tasks"));
-            Assert.Equal(("chat-done", round == 0 ? "Result of done" : "", round > 0), (done.Str("chat_id"), done.Str("result"), done.Str("texts").Contains(AgentTools.ReadChat)));
+            Assert.Equal(("chat-done", "Result of done", false), (done.Str("chat_id"), done.Str("result"), done.Str("texts").Contains(AgentTools.ReadChat)));
             await tasks.DisposeAsync();
             tasks = Start();
         }
@@ -164,7 +221,7 @@ public sealed class TaskArchiveTests : IDisposable
     }
 
     [Fact]
-    public async Task ACheckThatAWaitingTaskNeedsStaysOpenAndSettlingStillWorks()
+    public async Task ADraftIsNotABlockedQueuedTaskAndAnIndependentErrorCanStillBeSettled()
     {
         File.WriteAllText(Path.Combine(Path.GetDirectoryName(History)!, "agent-tasks.json"), JsonSerializer.Serialize(new[]
         {
@@ -172,9 +229,9 @@ public sealed class TaskArchiveTests : IDisposable
                 Development: new(Project, 1, "main", false))
         }));
         File.WriteAllText(Path.Combine(Path.GetDirectoryName(History)!, "task-status.json"), """{ "Needs": { "later": "needed" } }""");
-        await using var tasks = Start(Ended("needed", 30, "optional: Try it first"), Ended("mixed", 30, "agent: Repair the import", "optional: Look at the icon"), Ended("fix", 1));
-        Assert.Equal(["mixed", "needed"], (await IdsAsync(tasks, new { list = "follow_ups" })).Order());
-        Assert.Equal(["mixed"], await IdsAsync(tasks, new { list = "archived" }));
+        await using var tasks = Start(Ended("needed", 30, "user: Try it first"), Ended("mixed", 30, "user: Import failed", "optional: Look at the icon"), Ended("fix", 1));
+        Assert.Equal(["mixed"], (await IdsAsync(tasks, new { list = "follow_ups" })).Order());
+        Assert.Empty(await IdsAsync(tasks, new { list = "archived" }));
 
         // What a list tells is enough to find it, and the id brings what settle_task asks for.
         var mixed = Assert.Single((await StatusAsync(tasks, new { id = "mixed" })).Items("tasks"));
@@ -186,6 +243,6 @@ public sealed class TaskArchiveTests : IDisposable
         mixed = Assert.Single((await StatusAsync(tasks, new { id = "mixed" })).Items("tasks"));
         Assert.Equal("fix", mixed.Prop("settled").Str("by"));
         // The optional one was not a part of that.
-        Assert.Equal(["Look at the icon"], mixed.Items("archived").Select(c => c.GetString()));
+        Assert.Contains("Look at the icon", tasks.Read("mixed")!.Text);
     }
 }

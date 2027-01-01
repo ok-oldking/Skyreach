@@ -19,6 +19,83 @@ namespace Skyreach.App.Tests;
 public partial class CompanionOverlayTests
 {
     [Fact]
+    public Task QueueEditorCancelsOrSavesTheWholePausedCardWithoutChangingItsAgent() => Run(async (host, vm, _) =>
+    {
+        using var state = new TempState();
+        var project = state.Directory.CreateSubdirectory("editor").FullName;
+        var other = new UiFakeOther(project);
+        await using var agents = new AgentTasks(_ => Task.FromResult<ICodexAppServer>(new UiDummyCodex()), state.Directory.FullName, other);
+        host.Agents = agents;
+        async Task Draft(string name, string into = "")
+        {
+            var sent = await agents.CallAsync(AgentTools.Send, JsonSerializer.SerializeToElement(new
+            {
+                project, app = other.App, message = name, summary = name, dispatch = "confirm",
+                acceptance = "Check " + name, group_into = into, reason = "Same tests"
+            }), true, default);
+            Assert.False(sent.Error, sent.Text);
+        }
+        await Draft("First");
+        var first = Assert.Single(agents.Snapshot());
+        await Draft("Second", first.Id);
+        Assert.True(agents.SetQueuePaused(first.ProjectKey, true));
+        Assert.True(await agents.SendDraftAsync(first.Id));
+        await Until(() => agents.Snapshot().Single().Stage == AgentTaskStage.Queued);
+        var window = new OverlayWindow(host, vm) { KeepPosition = true, Width = 520, RequestedThemeVariant = ThemeVariant.Dark };
+        try
+        {
+            window.Show();
+            vm.IsExpanded = true;
+            vm.RefreshTasks();
+            await Drawn();
+            Assert.True(vm.IsQueueTab);
+            var row = Assert.Single(vm.VisibleTasks);
+            Assert.True(row.CanEdit && !row.IsPendingDispatch && !row.CanSend);
+            var edit = window.FindControl<ItemsControl>("ActiveTaskItems")!.GetVisualDescendants().OfType<Button>()
+                .Single(b => b.IsEffectivelyVisible && b.Content as string == "Edit");
+            var flyout = Assert.IsType<Flyout>(edit.Flyout);
+            var scroll = Assert.IsType<ScrollViewer>(flyout.Content);
+            Picture(window, "queue-edit");
+            TextBox[] Messages() => scroll.GetVisualDescendants().OfType<TextBox>().Where(t => t.Classes.Contains("queuedRequest")).ToArray();
+            async Task Press(string text)
+            {
+                var button = scroll.GetVisualDescendants().OfType<Button>().Single(b => b.Content as string == text);
+                button.Command!.Execute(null);
+                await Drawn();
+            }
+            flyout.ShowAt(edit);
+            await Drawn();
+            Assert.Equal(["First", "Second"], Messages().Select(t => t.Text));
+            Messages()[0].SetCurrentValue(TextBox.TextProperty, "Discard");
+            await Press("Cancel");
+            Assert.False(flyout.IsOpen);
+            Assert.Equal("First", agents.Read(first.Id)!.Request);
+            flyout.ShowAt(edit);
+            await Drawn();
+            var boxes = Messages();
+            Assert.Equal("First", boxes[0].Text);
+            boxes[0].SetCurrentValue(TextBox.TextProperty, "One edited");
+            boxes[1].SetCurrentValue(TextBox.TextProperty, "Two edited");
+            vm.RefreshTasks();
+            await Drawn();
+            Assert.True(scroll.Extent.Height > scroll.Viewport.Height);
+            Picture(window, "queue-editor-dark");
+            window.RequestedThemeVariant = ThemeVariant.Light;
+            scroll.ScrollToEnd();
+            await Drawn();
+            Picture(window, "queue-editor-light");
+            await Press("Save");
+            Assert.False(flyout.IsOpen);
+            vm.RefreshTasks();
+            Assert.Equal(["One edited", "Two edited"], agents.QueuedRequests(first.Id)!.Select(r => r.Message));
+            Assert.Equal(first.App, Assert.Single(agents.Snapshot()).App);
+            Assert.Equal("Queue 1", vm.QueueTitle);
+            Assert.Equal(0, other.Starts);
+        }
+        finally { window.Close(); }
+    });
+
+    [Fact]
     public Task DraftEditorScrollsAndTracksThemeWithDropdownOpen() => Run(async (host, vm, _) =>
     {
         using var state = new TempState();

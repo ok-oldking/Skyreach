@@ -75,6 +75,35 @@ public sealed class DevelopmentQueueTests : ParallelWork
     }
 
     [Fact]
+    public async Task ARealDependencySurvivesRestartButDoesNotHoldOtherWorkAndGoesAwayOnCancel()
+    {
+        string first, dependent;
+        await using (var tasks = Tasks())
+        {
+            first = await Edit(tasks, "Prepare");
+            var run = await StartedAsync("Prepare");
+            dependent = await Edit(tasks, "Deploy", after: first);
+            var independent = await Edit(tasks, "Unrelated");
+            run.Answer = "Prepared.\nSKYREACH-ITEM user | Check on device\nSKYREACH-ITEM optional | Review colors\nSKYREACH: attention | Confirm deployment.";
+            run.Finish();
+            await ReportAsync(tasks, first);
+            var row = tasks.Snapshot().Single(t => t.Id == first);
+            Assert.False(row.PausedProject);
+            Assert.Contains(dependent, row.Blocked);
+            Assert.Equal("Check on device", Assert.Single(row.Work!.Criteria).Text);
+            (await StartedAsync("Unrelated")).Finish();
+            await ReportAsync(tasks, independent);
+        }
+        await using var again = Tasks();
+        again.Start();
+        Assert.Contains(dependent, again.Snapshot().Single(t => t.Id == first).Blocked);
+        Assert.True(await again.StopTaskAsync(dependent));
+        Assert.DoesNotContain(again.Snapshot(), t => t.Id == first && t.Work != null);
+        Assert.Contains("Check on device", again.Read(first)!.Text);
+        Assert.Equal(["Prepare", "Unrelated"], _runs.Select(r => r.Message));
+    }
+
+    [Fact]
     public async Task ManualQueueResumeNeverReleasesFailureHoldsOrUnsatisfiedDependencies()
     {
         await using var tasks = Tasks();
@@ -251,8 +280,8 @@ public sealed class DevelopmentQueueTests : ParallelWork
         var slot = new AgentTasks.Development(RepoWorktrees.RealPath(repo!.Common), 1, "", true, Claimed: true, Sending: true);
         var now = DateTime.UtcNow;
         AgentTasks.Interrupted Ended(string id, string ended, WorkLog? work = null) => new(id, "claude", "chat-" + id, now.AddHours(-2), now.AddHours(-1), ended, ended == "failed" ? "It broke." : "", "Task " + id, "", _project, "Request " + id, "Result " + id, null,
-            Attention: work == null ? null : "1. Look at the page", Work: work, Done: work == null ? null : false, Development: slot);
-        SavedFile.Write(Path.Combine(_state, "interrupted-tasks.json"), new[] { Ended("broken", "failed"), Ended("open", "completed", new(1, [new(1, "user", "Look at the page")], [])) });
+            Attention: work == null ? null : "1. Page failed to load", Work: work, Done: work == null ? null : false, Development: slot);
+        SavedFile.Write(Path.Combine(_state, "interrupted-tasks.json"), new[] { Ended("broken", "failed"), Ended("open", "completed", new(1, [new(1, "user", "Page failed to load")], [])) });
 
         string later;
         await using (var tasks = Tasks())
@@ -294,7 +323,7 @@ public sealed class DevelopmentQueueTests : ParallelWork
             Assert.Empty(_runs);
             var needs = System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>((await Call(tasks, AgentTools.Status, new { })).Text).Items("need_decision").ToList();
             Assert.Equal(["broken", "open"], needs.Select(t => t.Str("id")).Order());
-            Assert.Equal(("user", "1. Look at the page"), needs.Where(t => t.Str("id") == "open").Select(t => (t.Str("owner"), t.Str("attention"))).Single());
+            Assert.Equal(("user", "1. Page failed to load"), needs.Where(t => t.Str("id") == "open").Select(t => (t.Str("owner"), t.Str("attention"))).Single());
             var open = System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>((await Call(tasks, AgentTools.Status, new { id = "open" })).Text).Items("tasks").Single();
             Assert.False(open.TryGetProperty("settled", out _) || open.TryGetProperty("dismissed", out _));
             Assert.Empty(open.Items("audit"));
@@ -348,7 +377,7 @@ public sealed class DevelopmentQueueTests : ParallelWork
         (await StartedAsync("New")).Finish();
         Assert.Single(_runs);
         Assert.Equal(AgentTaskStage.Draft, tasks.Snapshot().Single(t => t.Id == "draft").Stage);
-        Assert.Equal(AgentTaskStage.Unresolved, tasks.Snapshot().Single(t => t.Id == "reminder").Stage);
+        Assert.DoesNotContain(tasks.Snapshot(), t => t.Id == "reminder");
     }
 
     [Fact]

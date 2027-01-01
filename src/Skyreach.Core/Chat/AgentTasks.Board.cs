@@ -26,7 +26,7 @@ public enum AgentTaskStage
     Unresolved,
     /// <summary>It ended without a final answer and without an error, so nobody knows whether the work is finished.</summary>
     Unverified,
-    Failed, Stopped, NoLongerFollowed
+    Failed, Stopped, NoLongerFollowed, Unfinished
 }
 
 /// <summary>A message that was added to a task while it ran, such as a correction.</summary>
@@ -57,6 +57,8 @@ public sealed record AgentTaskView(string Id, string App, string AppName, string
     public IReadOnlyList<TaskRequirement> Requirements { get; init; } = [];
     public int Position { get; init; }
     public bool Movable { get; init; }
+    public bool CanEditQueue { get; init; }
+    public bool RequiresAttention { get; init; }
     /// <summary>Display names can coincide. The overlay groups by the actual project.</summary>
     public string ProjectKey { get; init; } = "";
     internal string ProjectFolder { get; init; } = "";
@@ -165,7 +167,10 @@ public sealed partial class AgentTasks
             manualPauses = _manualPauses.AsReadOnly();
             var scheduled = Waiting();
             var shown = _tasks.Where(t => !t.Dismissed && !t.Hidden && t.SupersededBy == null &&
-                (!t.Past || t.IsOpen || NeededByQueue(t) || Carries(t)) && t.Problem != BecameBusy &&
+                (!t.Past || t.IsOpen || NeededByQueue(t) || Carries(t) ||
+                    t.Problem != ClosedEarly && (t.Ended is "failed" or Unverified || t.Delivery == Delivery.Unconfirmed) ||
+                    t is { Ended: "completed", Done: true, SettledAt: null, Delivery: Delivery.Active } && !HasArchive(t)) && t.Problem != BecameBusy &&
+                (!(t.Unfinished || t.Represented) || t.IsOpen || NeededByQueue(t) || Carries(t)) &&
                 (t is { IsDraft: true, Ended: null } || !IsShownElsewhere(t))).ToList();
             var live = shown.Where(t => t.Ended == null).Reverse()
                 .OrderBy(t => t.Development is { Claimed: false } d ? d.Order : int.MaxValue);
@@ -178,6 +183,12 @@ public sealed partial class AgentTasks
         }
     }
 
+    private static string WithNotes(string result, IEnumerable<string> texts)
+    {
+        var notes = texts.Where(s => s.Length > 0 && !result.Contains(s, StringComparison.Ordinal)).Distinct().ToArray();
+        return notes.Length == 0 ? result : result + "\n\n" + Localization.Localizer.T("Completion notes") + "\n" + string.Join("\n", notes);
+    }
+
     // A report in conversation history predates any later review.
     public TaskReport ReviewedReport(TaskReport report)
     {
@@ -185,6 +196,24 @@ public sealed partial class AgentTasks
         lock (_gate)
         {
             var task = _tasks.FirstOrDefault(t => t.Id == report.Id);
+            if (task == null && report.Work is { } old)
+            {
+                var rest = old.Criteria.Where(c => ReportsError(c.Text)).ToArray();
+                report = report with { Result = WithNotes(report.Result, old.Criteria.Except(rest).Select(c => c.Text)) };
+                if (rest.Length == 0) return report with { State = "incomplete", Attention = null, Waiting = false, Work = null };
+                var owner = rest.Any(c => c.Owner == "user") ? "user" : rest.Any(c => c.Owner == "external") ? "external" : "optional";
+                return report with { Attention = DescribeWork(rest), Waiting = rest.All(c => c.Owner == "external"), Work = old with { Owner = owner, Criteria = rest } };
+            }
+            if (task == null && !ReportsError(report.Attention))
+                return report with { State = "incomplete", Attention = null, Waiting = false, Work = null,
+                    Result = WithNotes(report.Result, [report.Attention ?? ""]) };
+            if (task is { Unfinished: true, IsOpen: false })
+                return report with { State = "incomplete", Attention = null, Waiting = false, Work = null };
+            if (task is { Done: true, IsOpen: false, ResolvedBy: null, SupersededBy: null } && HasRetired(task.Work))
+                return report with { Attention = null, Waiting = false, Work = null, Disposition = "archived" };
+            if (task is { Represented: true })
+                return report with { Attention = null, Waiting = false, Work = null, Disposition = "transferred",
+                    ReviewedBy = task.Work!.History.Last(h => h.Kind == Continued).By };
             return task is { ResolvedBy: not null } or { SupersededBy: not null } or { Dismissed: true }
                 ? report with
                 {
@@ -210,6 +239,11 @@ public sealed partial class AgentTasks
             task = _tasks.FirstOrDefault(t => t.Id == id);
             if (task == null) return ReadWaiting(id) ?? ReadMerge(id);
             (request, result, ended) = (task.Message, task.Result, task.Ended);
+            if (HasRetired(task.Work))
+            {
+                var notes = task.Work!.History.Where(h => h.Kind == Retired).SelectMany(h => h.Before).Select(c => c.Text);
+                result = WithNotes(result, notes.Concat(task.Work.History.Where(h => h.Kind == "observed").Select(h => h.Evidence!)));
+            }
             before = Before(task).Where(t => t.Delivery != Delivery.NotSent).Reverse().ToList();
             decided = DecisionsOf(task);
         }
@@ -255,10 +289,11 @@ public sealed partial class AgentTasks
         Position = task.Development is { } d ? Line(d).ToList().IndexOf(task) + 1 : 0,
         ProjectKey = task.ProjectKey, ProjectFolder = IsOwn(task.Folder) ? "" : task.Place?.Repo ?? task.Folder,
         BlockedByPause = blocker != null && Paused(blocker) && Front(blocker.Id) is not { Ended: null },
-        Movable = Pending(task), PausedProject = Paused(task), CanResumeProject = (Paused(task) ? task : HiddenPause(task)) is { } pause && pause.Delivery != Delivery.Unconfirmed,
+        Movable = Pending(task), CanEditQueue = EditableInQueue(task), PausedProject = Paused(task), CanResumeProject = (Paused(task) ? task : HiddenPause(task)) is { } pause && pause.Delivery != Delivery.Unconfirmed,
         Branch = BranchOf(task), IsUsualBranch = IsUsual(task), ChoosesBranch = task is { Ended: null, Development.Git: true } && BranchOf(task).Length == 0,
         Joins = JoinsOf(task), Parallel = AdviceOf(task),
-        Blocked = blocker is { } first
+        Blocked = BlockedTasks(task) is { } names ? Localization.Localizer.T("Blocks queued work: {0}", string.Join(", ", names))
+            : blocker is { } first
             ? Paused(first) && Front(first.Id) is not { Ended: null } ? Localization.Localizer.T("Queue paused by {0} · {1}", (Front(first.Id) ?? first).Label, PauseReason(first))
                 : Localization.Localizer.T("Waiting for {0}", (Front(first.Id) ?? first).Label)
             : task.Ticket?.Blocker is { } owner ? Localization.Localizer.T("Waiting for {0}", owner.Label) : "",
@@ -268,7 +303,7 @@ public sealed partial class AgentTasks
         Overrides = task.Overrides, Effective = DisplayChoice(task), ModelNote = task.ModelNote,
         ProposedModel = task.Actual?.Model is not { Length: > 0 },
         ProposedEffort = task.Actual?.Effort is not { Length: > 0 },
-        Work = WorkOf(task),
+        Work = WorkOf(task), RequiresAttention = task.IsOpen,
         Attention = task.PendingCommand?.Report.CommandReview ?? (task.IsOpen ? task.Attention! : AsksNow(task) ? task.Asked! : ""), Waiting = task.IsOpen && task.Waiting,
         Selection = ShownSelection(task), Notes = task.DraftNotes, DispatchAt = task.DispatchAt, CountdownLeft = task.DispatchAt == null ? task.Countdown : null, CountdownPaused = task.CountdownBegun || _countdownHold == CountdownHold.Speech, CanSend = !_denied && task is { Ended: null, IsDraft: true }
     };
@@ -349,6 +384,7 @@ public sealed partial class AgentTasks
     private static AgentTaskStage Stage(AgentTask task, string? waitsFor) => task switch
     {
         { IsOpen: true } => AgentTaskStage.Unresolved,
+        { Unfinished: true } or { Represented: true } => AgentTaskStage.Unfinished,
         { Ended: "completed" } => AgentTaskStage.Completed,
         { Ended: "stopped" } => AgentTaskStage.Stopped,
         { Ended: Unverified } => AgentTaskStage.Unverified,
@@ -451,13 +487,14 @@ public sealed partial class AgentTasks
                 foreach (var merge in merges.Where(m => m.NeedsUser)) _merges.Update(merge.Id, m => m with { Dismissed = true });
                 var open = tasks.Prepend(task).Where(t => t is { IsOpen: true, Dismissed: false }).ToList();
                 task.Dismissed = true;
+                if (!task.Reported) task.Hidden = true;
                 foreach (var one in open)
                 {
                     one.Dismissed = true;
                     RecordChange(one, [], one.Id, "dismissed", null);
                     one.SettledAt = UtcNow;
                 }
-                if (open.Count > 0) Save();
+                Save();
             }
         Changed?.Invoke();
     }
@@ -472,7 +509,7 @@ public sealed partial class AgentTasks
     {
         var waiting = _tasks.Where(t => t.Ended == null && t.After == first.Id).ToList();
         if (waiting.Count == 0) return [];
-        if (Paused(first) && !_denied)
+        if ((Paused(first) || first.IsOpen && BlockedBy(first).Any()) && !_denied)
         {
             first.Next = "Paused pending recovery: " + Names(waiting);
             return [];
