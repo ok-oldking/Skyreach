@@ -29,7 +29,8 @@ public sealed partial class SettingsViewModel
     [ObservableProperty] private double _updatePercent;
     [ObservableProperty] private bool _updateInProgress;
     /// <summary>True once the files are in place and only a restart is left.</summary>
-    [ObservableProperty] private bool _updateReady;
+    [ObservableProperty] [NotifyCanExecuteChangedFor(nameof(CheckUpdateCommand), nameof(InstallUpdateCommand))]
+    private bool _updateReady;
 
     private AppUpdates Updates => _host.Updates;
 
@@ -72,7 +73,7 @@ public sealed partial class SettingsViewModel
             : T("Updates come from Mirror酱, and from GitHub when it cannot be reached."));
     }
 
-    private bool CanCheckUpdate() => !IsUpdateBusy;
+    private bool CanCheckUpdate() => !IsUpdateBusy && !UpdateReady;
 
     [RelayCommand(CanExecute = nameof(CanCheckUpdate))]
     private Task CheckUpdateAsync() => Updates.CheckAsync();

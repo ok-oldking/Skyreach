@@ -790,12 +790,46 @@ public partial class CompanionOverlayTests
         Assert.True(host.Updates.Ready);
         Assert.Equal(1, installs);
 
+        var installed = host.Updates.Status;
+        Assert.Equal("invalid", (await Act(vm, AppTools.CheckUpdate)).GetProperty("status").GetString());
+        await host.Updates.CheckAsync();
+        await host.Updates.InstallAsync();
+        Assert.Equal((1, 1, installed), (checks, installs, host.Updates.Status));
+
         // The settings window shows the same state, and does not begin another check.
         host.Settings.CheckUpdates = true;
         var settings = new SettingsViewModel(host);
         Assert.True(settings.UpdateReady && settings.RestartForUpdateCommand.CanExecute(null) && !settings.InstallUpdateCommand.CanExecute(null));
+        Assert.False(settings.CheckUpdateCommand.CanExecute(null));
+        settings.MirrorCdk = "test";
+        Assert.Equal(installed, settings.UpdateStatus);
         Assert.Equal(1, checks);
         settings.Detach();
+    });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task AFailedRecheckRetiresThePreviousOffer(bool timeout) => Run(async (host, _, _) =>
+    {
+        host.Settings.CheckUpdates = false;
+        var settings = new SettingsViewModel(host);
+        try
+        {
+            host.Updates.Check = () => Task.FromResult<AppUpdate?>(NewUpdate());
+            await host.Updates.CheckAsync();
+            Assert.True(settings.InstallUpdateCommand.CanExecute(null));
+            host.Updates.Check = () => Task.FromException<AppUpdate?>(timeout
+                ? new TaskCanceledException("Request timed out") : new HttpRequestException("403 Forbidden"));
+            await host.Updates.CheckAsync();
+            Assert.True(settings.UpdateFailed);
+            Assert.False(settings.UpdateAvailable);
+            Assert.False(settings.InstallUpdateCommand.CanExecute(null));
+            Assert.True(settings.CheckUpdateCommand.CanExecute(null));
+            Assert.False(host.Updates.CanInstall);
+            Assert.Null(host.Updates.Update);
+        }
+        finally { settings.Detach(); }
     });
 
     [Fact]
