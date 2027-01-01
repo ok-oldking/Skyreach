@@ -310,9 +310,12 @@ public partial class CompanionOverlayTests
             var message = new ChatMessage("user", "AB store").Correct("App Store");
             new SavedConversation("plain", "chat-a", [message]).Save();
             var restored = SavedConversation.Read()!.Messages.Single();
-            Assert.Equal((message.Text, message.OriginalText), (restored.Text, restored.OriginalText));
+            Assert.Equal(message.Text, restored.Text);
+            Assert.True(restored.WasCorrected);
+            Assert.Null(restored.OriginalText);
             await Opened(vm, chat, restored, new("assistant", "OK"));
-            Assert.Equal((message.Text, message.OriginalText), (vm.DisplayPrompt, vm.OriginalPrompt));
+            Assert.Equal(message.Text, vm.DisplayPrompt);
+            Assert.Null(vm.OriginalPrompt);
             Say(vm, "More");
             chat.Finish();
             await Until(() => !vm.IsReplyPending);

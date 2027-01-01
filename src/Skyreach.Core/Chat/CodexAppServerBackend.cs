@@ -2277,7 +2277,7 @@ internal static class CodexThreads
     /// <summary>Skyreach only lists and opens the chats of its own project.</summary>
     public static bool IsManaged(JsonElement thread) => LocalProjects.IsCodexFolder(thread.Str("cwd"));
 
-    public static List<ChatMessage> History(IEnumerable<JsonElement> turns)
+    public static List<ChatMessage> History(IEnumerable<JsonElement> turns, bool captions = true)
     {
         var messages = new List<ChatMessage>();
         foreach (var turn in turns)
@@ -2290,7 +2290,7 @@ internal static class CodexThreads
             {
                 var item = items[i];
                 if (item.Str("type") != "userMessage" || ignored.Contains(i)) continue;
-                var message = Question(item.Items("content"), edits, items.Skip(i + 1).TakeWhile(x => x.Str("type") != "userMessage")).Message;
+                var message = Question(item.Items("content"), edits, items.Skip(i + 1).TakeWhile(x => x.Str("type") != "userMessage"), captions).Message;
                 if (message.Text.Length > 0 || message.Attachments.Count > 0) messages.Add(message);
             }
             var reply = CodexPresentation.SavedDisplay(turn) ?? ReplyText(turn);
@@ -2362,7 +2362,7 @@ internal static class CodexThreads
     }
 
     internal static (ChatMessage Message, string Text) Question(IEnumerable<JsonElement> content,
-        IReadOnlyList<(string Id, string Words)>? edits = null, IEnumerable<JsonElement>? following = null)
+        IReadOnlyList<(string Id, string Words)>? edits = null, IEnumerable<JsonElement>? following = null, bool captions = true)
     {
         var (text, id, spoken, original) = Input(content);
         var message = AgentReport.Message(text);
@@ -2373,7 +2373,7 @@ internal static class CodexThreads
         var audio = content.FirstOrDefault(c => c.Str("type") == "audio");
         return (message.Spoken(transcript, original) with
         {
-            PendingCaption = transcript == null ? VoiceCaption.FromHistory(audio.Str("url"), message.Text) : null
+            PendingCaption = captions && transcript == null ? VoiceCaption.FromHistory(audio.Str("url"), message.Text) : null
         }, text);
     }
 

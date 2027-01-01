@@ -289,7 +289,9 @@ public sealed class DshTests : IDisposable
         Assert.Equal((stamp.VoiceId, "App Store"), Assert.Single(edits));
         Assert.All(output, text => Assert.True(text.Trim() is "" or "Answer.", text));
         var messages = Store.Past(server.Id).Messages;
-        Assert.Equal(("App Store", "AB store"), (messages[0].Message.Text, messages[0].Message.OriginalText));
+        Assert.Equal("App Store", messages[0].Message.Text);
+        Assert.Null(messages[0].Message.OriginalText);
+        Assert.True(messages[0].Message.WasCorrected);
         Assert.Equal("Answer.", messages[1].Message.Text);
     }
 

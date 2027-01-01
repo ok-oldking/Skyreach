@@ -84,7 +84,7 @@ public sealed partial class AgentTasks
             if (access!.Attach(host) is { } busy) return busy;
             task.Pc = true;
             // Some clients cache the initial more_tools enum, which listed only the request group.
-            request.Answer.TrySetResult(new("Access granted for this dispatch only.\n" + host.Groups().Single().Manual));
+            request.Answer.TrySetResult(new("Access granted for this dispatch only.\n" + host.Groups().Single(g => g.Name != HistoryTools.Group).Manual));
             return new("Granted only the selected target for this task.");
         }
     }

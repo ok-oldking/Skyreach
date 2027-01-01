@@ -13,6 +13,10 @@ public sealed record Attachment(AttachmentKind Kind, string Name, string Path = 
 {
     /// <summary>The picture that the agent sees, in WebP. The history has only its path.</summary>
     public byte[]? Picture { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal Lazy<string>? HistoryPath { get; init; }
+    internal Attachment ForStorage() => this with { Path = HistoryPath?.Value ?? Path, Picture = null, HistoryPath = null };
+
     public bool IsText => Kind == AttachmentKind.Text;
 
     /// <summary>A path from a saved chat can be looked at without asking another computer for it.</summary>

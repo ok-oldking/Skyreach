@@ -295,7 +295,21 @@ public sealed class ConversationHistoryTests : IDisposable
         status = "completed";
         var finished = await chats.ReadAsync("codex", "a", default);
         Assert.Equal(["App Store", "Done"], finished.Messages.Select(m => m.Message.Text));
-        Assert.Equal("AB store", finished.Messages[0].Message.OriginalText);
+        Assert.Null(finished.Messages[0].Message.OriginalText);
+        Assert.True(finished.Messages[0].Message.WasCorrected);
+    }
+
+    [Fact]
+    public async Task ChangedAndDeletedTurnsOnTheLatestPageReplaceCachedText()
+    {
+        var last = Turn(2, "Second", "Latest");
+        var server = new Account(Turn(1, "First", "Old"), last);
+        var chats = new PastChats((_, _, cursor, token) => server.CallAsync("thread/turns/list", new { cursor }, token));
+        Assert.Equal(4, (await chats.ReadAsync("codex", "a", default)).Messages.Count);
+        server.Turns = [Turn(1, "First", "Corrected"), last];
+        Assert.Equal("Corrected", (await chats.ReadAsync("codex", "a", default)).Messages[1].Message.Text);
+        server.Turns = [last];
+        Assert.Equal(["Second", "Latest"], (await chats.ReadAsync("codex", "a", default)).Messages.Select(m => m.Message.Text));
     }
 
     [Fact]

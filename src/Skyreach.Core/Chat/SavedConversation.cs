@@ -19,7 +19,7 @@ public sealed record SavedConversation(string Provider, string Chat, IReadOnlyLi
 
     public void Save() => SavedFile.Write(File, this with
     {
-        Messages = Messages.TakeLast(Limit).Select(m => m with { Attachments = m.Attachments.Select(a => a with { Picture = null }).ToList() }).ToList()
+        Messages = Messages.TakeLast(Limit).Select(m => m.ForStorage()).ToList()
     });
 
     /// <summary>The user wants to start without it.</summary>

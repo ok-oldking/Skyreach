@@ -39,8 +39,8 @@ internal static class PastedContent
             Log.Warning($"Could not read a pasted file ({error.GetType().Name}).");
             throw new PasteError(T("Skyreach cannot read “{0}”, so it was not attached. Another app may have it open, or you may lack permission.", name));
         }
-        if (Pictures.Contains(Path.GetExtension(path)) && Encode(() => SKCodec.Create(path)) is { } picture)
-            return new(AttachmentKind.Image, name, path) { Picture = picture };
+        if (Pictures.Contains(Path.GetExtension(path)) && Encode(() => SKCodec.Create(path), out var oversized) is { } picture)
+            return Image(name, path, picture, oversized);
         return new(AttachmentKind.File, name, path);
     }
 
@@ -55,9 +55,44 @@ internal static class PastedContent
     public static Attachment FromPicture(byte[] png, string name)
     {
         using var data = SKData.CreateCopy(png);
-        var picture = Encode(() => SKCodec.Create(data)) ?? throw new PasteError(T("The copied picture could not be read. Save it as a PNG or JPEG file and paste that."));
-        return new(AttachmentKind.Image, name, Save(png, ".png")) { Picture = picture };
+        var picture = Encode(() => SKCodec.Create(data), out var oversized) ?? throw new PasteError(T("The copied picture could not be read. Save it as a PNG or JPEG file and paste that."));
+        return Image(name, Save(png, ".png"), picture, oversized);
     }
+
+    // Ordinary files already have a path. Reuse the one scaled WebP prepared for the live
+    // request for larger files. Never read paths supplied by a restored conversation here.
+    private static Attachment Image(string name, string path, byte[] picture, bool oversized)
+    {
+        var live = new Attachment(AttachmentKind.Image, name, path) { Picture = picture };
+        return oversized ? live with { HistoryPath = new(() => StoreScaled(picture, path)) } : live;
+    }
+
+    private static string StoreScaled(byte[] picture, string fallback)
+    {
+        var key = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(picture));
+        var stored = Path.Combine(AppPaths.PastedDirectory, $"pasted-history-{key}.webp");
+        try
+        {
+            Directory.CreateDirectory(AppPaths.PastedDirectory);
+            lock (HistoryGate)
+            {
+                if (File.Exists(stored)) File.SetLastWriteTimeUtc(stored, DateTime.UtcNow);
+                else
+                {
+                    using var file = new FileStream(stored, FileMode.CreateNew, FileAccess.Write);
+                    file.Write(picture);
+                }
+            }
+            return stored;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            Log.Warning("Could not keep a scaled history picture.");
+            return fallback;
+        }
+    }
+
+    private static readonly Lock HistoryGate = new();
 
     public static Attachment FromText(string text, string name) => text.Length <= TextInMessage ? new(AttachmentKind.Text, name, Text: text)
         : new(AttachmentKind.File, name + ".txt", Save(System.Text.Encoding.UTF8.GetBytes(text), ".txt"));
@@ -91,8 +126,9 @@ internal static class PastedContent
     }
 
     /// <summary>WebP of a size that both agents take. Null when this is no picture that can be read.</summary>
-    private static byte[]? Encode(Func<SKCodec?> open)
+    private static byte[]? Encode(Func<SKCodec?> open, out bool oversized)
     {
+        oversized = false;
         try
         {
             using var codec = open();
@@ -101,6 +137,7 @@ internal static class PastedContent
             if (source == null) return null;
             // Photos from a phone are often stored lying on their side.
             var turn = codec.EncodedOrigin switch { SKEncodedOrigin.RightTop => 90, SKEncodedOrigin.BottomRight => 180, SKEncodedOrigin.LeftBottom => 270, _ => 0 };
+            oversized = Math.Max(source.Width, source.Height) > LongEdge;
             var scale = Math.Min(1f, (float)LongEdge / Math.Max(source.Width, source.Height));
             var (width, height) = (Math.Max(1, (int)Math.Round(source.Width * scale)), Math.Max(1, (int)Math.Round(source.Height * scale)));
             using var picture = turn % 180 == 0 ? new SKBitmap(width, height) : new SKBitmap(height, width);

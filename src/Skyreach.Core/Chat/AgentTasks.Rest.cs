@@ -21,7 +21,8 @@ public sealed partial class AgentTasks
         var note = from.Length > 0 && !task.ResumeDelivered ? await LeaveAsync(task, token) : "";
         var moved = note.Length > 0;
         // The user goes on with the work in a new chat, which has not seen the one before.
-        if (from.Length == 0 && Before(task).FirstOrDefault(t => t.Chat.Length > 0 && t.Delivery != Delivery.NotSent) is { } before)
+        if (!task.NewSession && from.Length == 0 && task.Earlier is { Chat.Length: > 0, Delivery: not Delivery.NotSent } before
+            && task.Folder.Equals(before.Folder, StringComparison.OrdinalIgnoreCase))
             (task.OldChat, note) = (before.Chat, await CarryAsync(task, before, token));
         var sent = false;
         if (moved)
@@ -68,7 +69,7 @@ public sealed partial class AgentTasks
                 if (DateTime.UtcNow - used < CacheLife.Codex || !new ChatRest(await Task.Run(() => CodexTokens.ContextIn(path), token), used, CacheLife.Codex).IsWorthLeaving(DateTime.UtcNow)) return "";
                 var turns = await TurnsAsync(task.App, task.Chat, 6, token);
                 if (turns.Count > 0 && Running(task.Chat, turns[0])) return "";
-                (app, from, messages) = (AppName(task.App), new(task.App, task.Chat, task.Title, task.Folder, used), CodexThreads.History(turns.AsEnumerable().Reverse()));
+                (app, from, messages) = (AppName(task.App), new(task.App, task.Chat, task.Title, task.Folder, used), CodexThreads.History(turns.AsEnumerable().Reverse(), captions: false));
             }
             else
             {

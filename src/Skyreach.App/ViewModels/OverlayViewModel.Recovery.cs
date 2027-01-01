@@ -26,6 +26,7 @@ public sealed partial class OverlayViewModel
                 LocalCaption = null;
                 Prompt = question.Text;
                 OriginalPrompt = question.OriginalText;
+                _restoredCorrection = question.WasCorrected;
                 PromptIsReport = question.IsReport;
                 PromptAttachments = question.Attachments;
                 PromptTask = question.Task;

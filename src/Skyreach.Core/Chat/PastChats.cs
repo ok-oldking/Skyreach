@@ -60,29 +60,31 @@ internal sealed class PastChats(Func<string, string, string?, CancellationToken,
         {
             await _one.WaitAsync(token);
             locked = true;
-            return CodexAccounts.IsCodex(app) ? await CodexAsync(app, chat, token)
+            var result = CodexAccounts.IsCodex(app) ? await CodexAsync(app, chat, token)
                 : app == Dsh.DshBackend.Id ? await Task.Run(() => Dsh.DshStore.Local().Past(chat), token)
                 : ClaudeAccounts.IsClaude(app) ? await Task.Run(() => Claude(app, chat, token), token)
                 : app == AntigravityStore.App ? await Task.Run(() => Antigravity(chat), token)
                 : PastChat.Without(PastState.Unavailable);
+            if (result.State == PastState.Missing) _known.RemoveAll(k => k.Chat == app + ":" + chat);
+            return result;
         }
         catch (OperationCanceledException) { return PastChat.Without(PastState.Partly); }
-        catch (CodexAppServerException error) when (error.Refused) { return PastChat.Without(ChatProblem.IsMissing(error.Message) ? PastState.Missing : PastState.Unreadable); }
-        catch (Exception error) when (CodexAccounts.IsCodex(app) && error is (AgentError or CodexAppServerException or IOException or UnauthorizedAccessException)) { return Failed(app, error, PastState.Unavailable); }
+        catch (CodexAppServerException error) when (error.Refused)
+        {
+            if (!ChatProblem.IsMissing(error.Message)) return PastChat.Without(PastState.Unreadable);
+            _known.RemoveAll(k => k.Chat == app + ":" + chat);
+            return PastChat.Without(PastState.Missing);
+        }
+        catch (Exception error) when (CodexAccounts.IsCodex(app) && error is (AgentError or CodexAppServerException or IOException or UnauthorizedAccessException)) { return PastChat.Without(PastState.Unavailable); }
         // Such as a file that is locked, or a database in a format that this version does not know.
-        catch (Exception error) { return Failed(app, error, PastState.Unreadable); }
+        catch (Exception) { return PastChat.Without(PastState.Unreadable); }
         finally { if (locked) _one.Release(); }
-    }
-
-    private static PastChat Failed(string app, Exception error, PastState state)
-    {
-        Diagnostics.Log.Warning($"Could not read an earlier part of the conversation ({app}: {error.GetType().Name}).");
-        return PastChat.Without(state);
     }
 
     private PastChat Known(string chat, string stamp, Func<IReadOnlyList<PastMessage>> read)
     {
-        var found = _known.Find(k => k.Chat == chat && k.Stamp == stamp).Messages ?? read();
+        var found = _known.Find(k => k.Chat == chat && k.Stamp == stamp).Messages
+            ?? read().Select(m => new PastMessage(m.Turn, m.At, m.Message.ForStorage())).ToList();
         Keep(chat, stamp, found);
         return new(PastState.Read, found);
     }
@@ -127,13 +129,15 @@ internal sealed class PastChats(Func<string, string, string?, CancellationToken,
             try { page = await codex(app, chat, cursor, token); }
             catch (OperationCanceledException) when (cursor != null) { return Result(PastState.Partly, cursor); }
             var next = page.Str("nextCursor");
-            foreach (var turn in page.Items("data"))
+            var turns = page.Items("data").ToList();
+            for (var i = 0; i < turns.Count; i++)
             {
+                var turn = turns[i];
                 var id = turn.Str("id");
-                // The previous lookup may have seen this turn before its correction and answer arrived.
-                // Reuse only the older turns, even if this one has since finished.
+                // Reconcile the entire returned page, including late edits and removals.
+                // Reuse only a prefix older than the last finished turn on that page.
                 newest.Add(OfTurn(id, turn));
-                if (known.Messages != null && !CodexThreads.IsRunning(turn) && known.Messages.ToList().FindIndex(m => m.Turn == id) is >= 0 and var at)
+                if (next.Length > 0 && i == turns.Count - 1 && known.Messages != null && !CodexThreads.IsRunning(turn) && IndexOfTurn(known.Messages, id) is >= 0 and var at)
                 {
                     newest.Add([.. known.Messages!.Take(at)]);
                     next = known.Stamp!;
@@ -146,10 +150,21 @@ internal sealed class PastChats(Func<string, string, string?, CancellationToken,
         return Result(PastState.Read, "");
     }
 
+    private static int IndexOfTurn(IReadOnlyList<PastMessage> messages, string id)
+    {
+        for (var i = messages.Count - 1; i >= 0; i--)
+            if (messages[i].Turn == id)
+            {
+                while (i > 0 && messages[i - 1].Turn == id) i--;
+                return i;
+            }
+        return -1;
+    }
+
     private static List<PastMessage> OfTurn(string id, JsonElement turn)
     {
         static DateTime? Time(double? seconds) => seconds is > 0 and < 100_000_000_000 ? DateTime.UnixEpoch.AddSeconds(seconds.Value) : null;
         var (from, to) = (Time(turn.Num("startedAt")), Time(turn.Num("completedAt")));
-        return CodexThreads.History([turn]).Select(m => new PastMessage(id, m.IsReply ? to ?? from : from, m with { PendingCaption = null })).ToList();
+        return CodexThreads.History([turn], captions: false).Select(m => new PastMessage(id, m.IsReply ? to ?? from : from, m.ForStorage())).ToList();
     }
 }

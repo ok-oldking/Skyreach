@@ -559,7 +559,10 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             ConnectPc != null && (task.Chat.Length == 0 || task.Now && IsOpen?.Invoke(task.Chat) == false));
         var lookup = privateWriter && !IsOwn(task.Folder) && AllowSideChats;
         var request = privateWriter && Desktop is ITaskControlSource && SupportsAccess(task.App) && task.Scheduled == null;
-        if (!task.Pc && !lookup && !request) return await DispatchAsync(task, message, token);
+        var excerpts = privateWriter && !task.NewSession && task.Scheduled == null && !IsOwn(task.Folder)
+            && task.Earlier is { Ended: not null, Reached: true } prior
+            ? ProjectExcerpts(task.Folder, prior.Folder, prior.Summary, PreviousOutput(prior), prior.Created, prior.EndedAt) : null;
+        if (!task.Pc && !lookup && !request && excerpts == null) return await DispatchAsync(task, message, token);
         await using var host = new CodexMcpHost(lifetime: Timeout.InfiniteTimeSpan);
         lock (_gate)
         {
@@ -571,6 +574,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                 if (grant.Attach(host) is { } busy) return new(false, busy.Text, "");
             }
             else if (request && Desktop != null) host.RequestAccess = (reason, stop) => RequestAccessAsync(task, host, reason, stop);
+            host.History = excerpts;
             host.RequiresDesktop = task.Pc;
             if (request) OfferAdminMcp(task, host);
             if (lookup) host.Lookup = task.Lookup ??= NewLookup(task.App, task.Stop.Token);

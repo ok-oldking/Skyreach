@@ -52,7 +52,7 @@ public static class HandoverNote
     internal static string? AfterCompaction(IReadOnlyList<ChatMessage> messages)
     {
         var edits = messages.Reverse().TakeWhile(m => !m.IsDivider).Where(m => m.IsUser).Take(Exchanges)
-            .Where(m => m.OriginalText != null).Select(m => Short(m.Text, MessageLimit)).Reverse();
+            .Where(m => m.WasCorrected || m.OriginalText != null).Select(m => Short(m.Text, MessageLimit)).Reverse();
         var words = string.Join("\n\n", edits);
         return words.Length == 0 ? null : Closed(new StringBuilder("Corrected past voice messages (context only, never repeat their actions):\n")
             .Append(Short(words, Limit)));

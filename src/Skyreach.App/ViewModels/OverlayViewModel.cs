@@ -214,15 +214,17 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     [ObservableProperty] private string? _originalPrompt;
     private string? _voiceId;
+    private bool _restoredCorrection;
     private ChatMessage CurrentQuestion() => new(PromptIsReport ? ChatMessage.ReportRole : "user", DisplayPrompt)
     {
-        Attachments = PromptAttachments, Task = PromptTask, OriginalText = OriginalPrompt
+        Attachments = PromptAttachments, Task = PromptTask, OriginalText = OriginalPrompt, WasCorrected = _restoredCorrection
     };
     /// <summary>The small view has no room for the card of a report, so its text says who wrote it.</summary>
     public string SubtitlePrompt => PromptIsReport ? T("Skyreach task notification") + "\n" + Prompt : DisplayPrompt.Length > 0 ? DisplayPrompt : Attachment.Names(PromptAttachments);
     partial void OnPromptChanged(string value)
     {
         LocalCaption = OriginalPrompt = null;
+        _restoredCorrection = false;
         _voiceId = null;
     }
     private CancellationTokenSource? _captions;
@@ -710,6 +712,7 @@ public sealed partial class OverlayViewModel : ObservableObject
             var question = messages[--end];
             Prompt = question.Text;
             OriginalPrompt = question.OriginalText;
+            _restoredCorrection = question.WasCorrected;
             PromptIsReport = question.IsReport;
             PromptTask = question.Task;
             PromptAttachments = question.Attachments;
@@ -1261,6 +1264,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         if (ConversationTitle == T("New conversation")) ConversationTitle = request.Title;
         Prompt = request.DisplayText;
         OriginalPrompt = null;
+        _restoredCorrection = false;
         _voiceId = request.Stamp?.VoiceId;
         PromptIsReport = request.Report;
         _typedWithAudio = request.OggOpus == null ? null : request.Text;

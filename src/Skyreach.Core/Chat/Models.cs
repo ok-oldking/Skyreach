@@ -30,6 +30,16 @@ public sealed record ChatMessage(string Role, string Text, string Html = "")
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? OriginalText { get; init; }
 
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool WasCorrected { get; init; }
+
+    internal ChatMessage ForStorage() => this with
+    {
+        WasCorrected = WasCorrected || OriginalText != null,
+        OriginalText = null, PendingCaption = null,
+        Attachments = Attachments.Select(a => a.ForStorage()).ToList()
+    };
+
     internal ChatMessage Correct(string? words) =>
         !IsUser || OriginalText != null || string.IsNullOrWhiteSpace(words) || words == Text || Text.Length == 0
             ? this : this with { Text = words, OriginalText = Text, PendingCaption = null };

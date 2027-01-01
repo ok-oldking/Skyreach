@@ -171,14 +171,30 @@ public sealed partial class AgentTasks
         }
     }
 
+    private static string PreviousOutput(AgentTask prior) => Latest(FirstText(prior.Result, prior.Written ?? ""));
+
+    // No folder, chat or task identifiers are accepted from the calling agent. Only
+    // the explicitly continued task contributes, never the other turns in its chat.
+    internal static ConversationHistory? ProjectExcerpts(string folder, string priorFolder, string summary, string result, DateTime created, DateTime? ended)
+    {
+        if (folder.Length == 0 || !folder.Equals(priorFolder, StringComparison.OrdinalIgnoreCase)) return null;
+        var rows = new List<PastMessage>();
+        if (!string.IsNullOrWhiteSpace(summary)) rows.Add(new("request", created, new(ChatMessage.ReportRole, HandoverNote.Short(summary, 240))));
+        if (!string.IsNullOrWhiteSpace(result)) rows.Add(new("result", ended, new("assistant", HandoverNote.Short(result, 1000))));
+        return rows.Count == 0 ? null : new(rows);
+    }
+
     /// <summary>A note for a new chat that goes on with work from another one, or "" when nothing is known about that.</summary>
     private async Task<string> CarryAsync(AgentTask task, AgentTask from, CancellationToken token)
     {
         try
         {
             var chat = new OtherChat(from.App, from.Chat, from.Title, from.Folder, from.EndedAt ?? from.Created);
-            var messages = IsCodex(from.App) ? CodexThreads.History((await TurnsAsync(from.App, from.Chat, 6, token)).AsEnumerable().Reverse())
-                : await OtherChatAsync(from.Chat, token) is var (other, found) ? await other.HistoryAsync(found, token) : [];
+            // A reused provider chat may also contain unrelated work. Carry only this
+            // task's short summary. The scoped tool can supply its result on demand.
+            var messages = new List<ChatMessage>();
+            if (from.Summary.Length > 0) messages.Add(new(ChatMessage.ReportRole, HandoverNote.Short(from.Summary, 240)));
+            if (PreviousOutput(from) is { Length: > 0 } output) messages.Add(new("assistant", HandoverNote.Short(output, 320)));
             return messages.Count == 0 ? "" : HandoverNote.ForTask(AppName(from.App), chat, messages, await GitAsync(FolderOf(task), token));
         }
         catch (Exception error) when (error is CodexAppServerException or AgentError or ClaudeError or IOException or UnauthorizedAccessException)

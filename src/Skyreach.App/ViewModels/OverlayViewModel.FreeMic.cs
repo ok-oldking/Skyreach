@@ -526,6 +526,7 @@ public sealed partial class OverlayViewModel
             var changed = archived is { IsUser: true } && archived.Text != (before.Caption ?? before.Prompt);
             Prompt = changed ? archived!.Text : before.Prompt;
             OriginalPrompt = archived?.OriginalText;
+            _restoredCorrection = archived?.WasCorrected == true;
             _voiceId = before.VoiceId;
             PromptIsReport = before.IsReport;
             if (!changed) LocalCaption = before.Caption;

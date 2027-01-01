@@ -216,9 +216,9 @@ internal sealed class DshBackend(DshStore store, string folder, DshCli.Connect c
         var voice = request.Stamp?.VoiceId;
         var original = request.OggOpus == null ? request.Text : request.Transcript?.Trim();
         var entry = new DshStore.Entry(Guid.NewGuid().ToString("N"), "", DateTime.UtcNow,
-            new(request.Report ? ChatMessage.ReportRole : "user", voice != null && request.OggOpus != null ? ChatRequest.VoicePrompt(request.Text, original) : request.DisplayText)
+            new(request.Report ? ChatMessage.ReportRole : "user", request.OggOpus != null ? ChatRequest.VoicePrompt(request.Text, original) : request.DisplayText)
             {
-                Attachments = request.Attachments.Select(a => a with { Picture = null }).ToList()
+                Attachments = request.Attachments.Select(a => a.ForStorage()).ToList()
             });
         string? correction = null;
         void Correct(string words)
@@ -226,7 +226,7 @@ internal sealed class DshBackend(DshStore store, string folder, DshCli.Connect c
             if (voice == null || string.IsNullOrWhiteSpace(words) || words.Any(char.IsControl) || words == original ||
                 Interlocked.CompareExchange(ref correction, words, null) != null) return;
             var text = request.OggOpus == null ? words : ChatRequest.VoicePrompt(request.Text, words);
-            entry = entry with { Input = entry.Input.Correct(text) };
+            entry = entry with { Input = entry.Input.Correct(text).ForStorage() };
             VoiceCorrected?.Invoke(voice, words);
         }
         var visible = "";
@@ -289,7 +289,7 @@ internal sealed class DshBackend(DshStore store, string folder, DshCli.Connect c
                 {
                     Hold(id);
                     if (store.Read(id) != null) throw new AgentError(DshCli.Gone);
-                    var title = request.Title.Trim();
+                    var title = voice == null ? request.Title.Trim() : "";
                     chat = new(id, folder, true, true, title.Length > 80 ? title[..80] : title, []);
                 }
                 chat.Entries.Add(entry);
