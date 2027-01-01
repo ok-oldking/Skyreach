@@ -54,6 +54,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IVoiceCorrections
 
     internal CodexMcpHost? TaskTools { get; init; }
     internal Action<CodexCommandReview>? ReviewCommand { get; init; }
+    internal Func<TemporaryBuilds?>? TrackBuilds { get; init; }
     private long _mainInputs;
 
     internal CommandReviewer? MainReviewer()
@@ -1876,6 +1877,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IVoiceCorrections
         var finals = new HashSet<string>();
         var previews = new Dictionary<string, string>();
         var order = new List<string>();
+        using var builds = TrackBuilds?.Invoke();
         var working = new HashSet<string>();
         var delegated = false;
         var begun = false;
@@ -1888,7 +1890,10 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IVoiceCorrections
                 if (review != null)
                 {
                     if (review.Thread == threadId && review.Turn == turnId && ReviewCommand != null && !timeout.IsCancellationRequested)
+                    {
+                        if (!delegated && working.All(id => id == review.Data.Str("itemId"))) review.Builds = builds;
                         ReviewCommand(review);
+                    }
                     else review.Decide(false);
                     continue;
                 }
@@ -1899,6 +1904,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IVoiceCorrections
                 if (method is "item/started" or "item/completed" && data.Prop("item") is var any && any.Str("type") is not ("" or "userMessage"))
                 {
                     begun = true;
+                    if (eventTurn == turnId) builds?.Observe(any, method == "item/completed");
                     // A completed delegation call does not establish that the agent it started has stopped.
                     delegated |= any.Str("type") is "collabAgentToolCall" or "subAgentActivity";
                     if (method == "item/completed" && any.Str("status") != "inProgress") working.Remove(any.Str("id"));

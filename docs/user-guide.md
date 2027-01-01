@@ -765,7 +765,7 @@ unless you name another folder.
 - **Command line versions.** Tasks run in the Codex CLI (0.179.0 or later), in Claude Code (`claude`) and in the Antigravity CLI
   (`agy`), each signed in by you. You need only those that you use, besides Codex. For Codex, the CLI inside Codex
   Desktop will do, if it is the newer one. Skyreach does not control the desktop apps and installs nothing. It suggests installing the Antigravity CLI only when you choose Antigravity and it is missing.
-- **No approvals.** Every task runs without asking: Codex with full access, Claude Code with `bypassPermissions` and Antigravity
+- **Provider permissions.** Skyreach requests full access for Codex tasks. Claude Code runs with `bypassPermissions` and Antigravity
   with `--dangerously-skip-permissions`. This applies to the process of that task only, and a continued Codex chat keeps the setting. The
   programs run with your normal rights, never as administrator. What the settings of an app or your organization still refuse stays
   refused. The result names it, and Skyreach does not look for a way around it.
@@ -773,7 +773,9 @@ unless you name another folder.
   `/approve` and `/deny`. **Settings → Other chats → Approve safe task commands automatically** lets Skyreach approve harmless ones without you. It is off by default. You can also ask the chat to turn it on, and it then asks you first.
   - **What it approves:** reading, listing and searching files of the project, looking at the Git state, creating a folder, and `git add` and `git commit`. A check on your PC has to recognize every part of the command, and the main chat has to
     find it clearly low risk and part of what you asked for. Each approval is for one command, once.
-  - **What always stays with you:** everything else, such as pushing, publishing, sending, deleting, overwriting, secrets, administrator rights, system settings, installing, payments, and commands that cannot be read completely. That includes builds,
+  - Skyreach checks first and only shows a request when you need to decide. This includes cleanup with `Remove-Item` when Skyreach saw the same task create a fresh temporary build directory and can verify it again. A folder name alone never qualifies.
+  - Administrator starts, access to windows or browser tabs, and every external MCP invocation still require your consent. Enter any MCP token only in the local connection window.
+  - **What always stays with you:** everything else, such as pushing, publishing, sending, other deletions, overwriting, secrets, administrator rights, system settings, installing, payments, and commands that cannot be read completely. That includes builds,
     tests and scripts, because the command does not show what their code does. So does a commit in a repository with hooks, and any case where the assessment fails or takes longer than 15 seconds.
   - **What you refused** is not approved automatically later: nothing more in that task, and no similar command in the same project, also after a restart.
   - The request says why it was not approved automatically. The details of the task list the decisions, and the log has them without the command.

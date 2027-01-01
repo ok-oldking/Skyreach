@@ -17,11 +17,13 @@ public sealed partial class AgentTasksTests
         public AgentTasks Tasks = null!;
         private int _id;
 
-        public async Task<SafeRun> StartAsync(bool on = true, TimeSpan? limit = null)
+        public async Task<SafeRun> StartAsync(bool on = true, TimeSpan? limit = null, TimeProvider? clock = null,
+            Func<string, bool, string>? inspect = null)
         {
             File.WriteAllText(Path.Combine(test._wow, "notes.txt"), "x");
-            Tasks = new AgentTasks(_ => Task.FromResult<ICodexAppServer>(Codex), test._state)
+            Tasks = new AgentTasks(_ => Task.FromResult<ICodexAppServer>(Codex), test._state, clock ?? TimeProvider.System)
             {
+                InspectBuild = inspect,
                 MainReviewer = () => new("session", MainThread, Guardian, () => Current, Inputs), AssessmentTimeout = limit ?? Timeout, ApproveSafeCommands = on
             };
             await Call(Tasks, "send_task", new { chat = ChatId, message = "Read my notes" });
@@ -120,7 +122,7 @@ public sealed partial class AgentTasksTests
         var pending = run.Ask("Get-Content notes.txt");
         await run.Assess(outcome, risk, authorization);
         await run.LeftToUser(pending, reason, answer: true);
-        // Asking again until it agrees does not help. Its opinion is only shown then, as without the setting.
+        // A repeated operation cannot obtain a fresh verdict after a negative assessment.
         var again = run.Ask("cat notes.txt -Tail 3");
         await run.LeftToUser(again, CommandConcern.RefusedBefore, answer: true);
     }
@@ -183,12 +185,13 @@ public sealed partial class AgentTasksTests
     {
         await using var run = await new SafeRun(this).StartAsync();
         // The reason of each request here claims that it was authorized. The assessment would believe it.
-        run.Guardian.Respond("any");
         var pending = run.Ask(script);
+        await run.Guardian.Called.Task.WaitAsync(Timeout);
+        Assert.Null(run.Tasks.NextReport());
+        await run.Assess();
         var report = await ReportAsync(run.Tasks);
         run.Tasks.Reported(report.Id);
         Assert.Contains("Not approved automatically", report.CommandReview);
-        await run.Assess();
         Assert.False((await report.Check!.Task.WaitAsync(Timeout)).Automatic);
         Assert.False(pending.IsCompleted);
         Assert.DoesNotContain(run.Decisions, d => d.Text.StartsWith("Approved"));
@@ -212,6 +215,7 @@ public sealed partial class AgentTasksTests
         await using (var run = await new SafeRun(this).StartAsync())
         {
             var pending = run.Ask("Get-Content notes.txt; Remove-Item notes.txt");
+            await run.Assess();
             await run.LeftToUser(pending, CommandConcern.Deleting, answer: false);
             // Changed so that the check would pass, and then something else of the same task.
             await run.LeftToUser(run.Ask("gc ./notes.txt -Tail 1"), CommandConcern.Refused, answer: true);
@@ -243,10 +247,12 @@ public sealed partial class AgentTasksTests
         await using var run = await new SafeRun(this).StartAsync();
         var task = run.Tasks.Snapshot().Single().Id;
         Assert.Contains("may run this once", run.Tasks.AuthorizeTest("session", task, "tcp 31234"));
-        run.Guardian = new();
         var pending = run.Codex.Reviews.ReplyAsync(LocalCommand(90, LocalTestOperation.Parse(_wow, "tcp 31234")!.Invocation(LocalTestOperation.Shells[0])));
+        await run.Guardian.Called.Task.WaitAsync(Timeout);
+        Assert.Null(run.Tasks.NextReport());
         await run.Assess();
         Assert.Equal("accept", await SafeRun.Decision(pending));
+        Assert.Null(run.Tasks.NextReport());
         Assert.Contains("/authorize-test", Assert.Single(run.Decisions).Text);
     }
 

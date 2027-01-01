@@ -10,13 +10,24 @@ internal interface IMainMcp
 }
 
 internal enum McpAction { Discover, Connect, Start, Identity, Call, Forget }
-internal sealed record McpPrompt(McpAction Action, string Target, string Details = "", bool EnterBearer = false, bool SavedBearer = false);
+internal sealed record McpPrompt(McpAction Action, string Target, string Details = "", bool EnterBearer = false, bool SavedBearer = false, string Fallback = "");
 
 /// <summary>Owned by a single main conversation. Only encrypted configuration survives a switch or exit.
 /// The model has no confirmation or credential parameter. Every external invocation needs a fresh local decision.</summary>
 internal sealed class McpConnections(string directory, string scope, Func<McpPrompt, CancellationToken, Task<string?>> approve,
-    Func<int, double, int, bool> owns) : IDisposable
+    Func<int, double, int, bool> owns, Func<bool>? automatic = null) : IDisposable
 {
+    // These are requests by the main chat itself. Only evaluate the consent requirement here.
+    // Never give a reviewer the target, arguments, server-provided text, or local credential entry.
+    private async Task<string?> AskAsync(McpPrompt prompt, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var fallback = ApprovalPolicy.Required(automatic?.Invoke() == true, CommandConcern.McpConsent);
+        var answer = await approve(prompt with { Fallback = fallback }, token).WaitAsync(token);
+        token.ThrowIfCancellationRequested();
+        return answer;
+    }
+
     internal static readonly OnDemandTools.Group Group = new("mcp",
         "Manage and use MCP servers. No secrets in chat.",
         """
@@ -95,7 +106,7 @@ internal sealed class McpConnections(string directory, string scope, Func<McpPro
     private static readonly JsonSerializerOptions Plain = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
     private static ToolResult Data(object data) => new(JsonSerializer.Serialize(data, Plain));
     private static ToolResult Error(string message) => new(message, true);
-    private static ToolResult Denied => Error("Not approved. Stop here.");
+    internal static readonly ToolResult Denied = Error("Not approved. Stop here.");
     private const string Closed = "New calls blocked. Submitted work may still continue on the server.";
     private ToolResult Status() => Data(new
     {
@@ -131,7 +142,7 @@ internal sealed class McpConnections(string directory, string scope, Func<McpPro
                 {
                     case "mcp_discover":
                         var project = McpTarget.Project(args.Str("project"));
-                        if (await approve(new(McpAction.Discover, project), limit.Token) == null) return Denied;
+                        if (await AskAsync(new(McpAction.Discover, project), limit.Token) == null) return Denied;
                         limit.Token.ThrowIfCancellationRequested();
                         _instances = McpTarget.Instances(project, owns).Take(32).ToArray();
                         foreach (var instance in _instances) instance.Bearer = null;
@@ -186,7 +197,7 @@ internal sealed class McpConnections(string directory, string scope, Func<McpPro
 
     private async Task<ToolResult> OpenAsync(string id, McpTarget target, CancellationToken token)
     {
-        var decision = await approve(new(target.Program.Length == 0 ? McpAction.Connect : McpAction.Start,
+        var decision = await AskAsync(new(target.Program.Length == 0 ? McpAction.Connect : McpAction.Start,
             target.Preview, EnterBearer: target.CanEnterToken, SavedBearer: target.Bearer != null), token);
         if (decision == null) return Denied;
         if (decision != "")
@@ -199,7 +210,7 @@ internal sealed class McpConnections(string directory, string scope, Func<McpPro
         try
         {
             await wire.InitializeAsync(token);
-            if (await approve(new(McpAction.Identity, target.Preview, wire.Identity), token) == null)
+            if (await AskAsync(new(McpAction.Identity, target.Preview, wire.Identity), token) == null)
             {
                 await wire.DisposeAsync();
                 return Denied;
@@ -247,8 +258,9 @@ internal sealed class McpConnections(string directory, string scope, Func<McpPro
             var input = args.Prop("input");
             if (input.ValueKind != JsonValueKind.Object || input.GetRawText().Length > 16000) return Error("Expected a bounded input object.");
             var details = $"{wire.Identity}\n{JsonSerializer.Serialize(name, Plain)}\n{JsonSerializer.Serialize(input, Plain)}";
-            if (await approve(new(McpAction.Call, target.Preview, details), ct) == null) return Denied;
+            if (await AskAsync(new(McpAction.Call, target.Preview, details), ct) == null) return Denied;
             ct.ThrowIfCancellationRequested();
+            if (wire.Changed || wire.Exited) return Error("The server or its tools changed. No call was made.");
             session.Grant = name;
             var result = await wire.CallAsync(name, input, ct);
             ct.ThrowIfCancellationRequested();
@@ -298,7 +310,7 @@ internal sealed class McpConnections(string directory, string scope, Func<McpPro
         McpTarget? target;
         lock (_gate)
             if (!Saved.TryGetValue(id, out target)) return Error("Unknown connection in this chat.");
-        if (forget && await approve(new(McpAction.Forget, target.Preview, id), token) == null) return Denied;
+        if (forget && await AskAsync(new(McpAction.Forget, target.Preview, id), token) == null) return Denied;
         Session? session;
         lock (_gate)
         {

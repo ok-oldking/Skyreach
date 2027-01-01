@@ -220,7 +220,7 @@ public sealed class AdminMcpTests : CliProcessFixture
     }
 
     /// <summary>The same for Codex and Claude, over the connection that the agent's own process gets.</summary>
-    internal static async Task VerifyAsync(string end, AgentTasks tasks, AdminProject project, Func<object, Task<JsonElement>> call, HandClock clock, Func<Task> finish)
+    internal static async Task VerifyAsync(string end, AgentTasks tasks, AdminProject project, Func<object, Task<JsonElement>> call, HandClock clock, Func<Task> finish, Func<Task>? assess = null)
     {
         Task<JsonElement> Ask(object args) => call(new { name = OnDemandTools.Use, arguments = new { tool = AdminMcp.Tool, arguments = args, guide = AdminMcp.Group.Code } });
         var request = new { game_pid = AdminProject.Game, reason = "Check `the` game" };
@@ -229,9 +229,11 @@ public sealed class AdminMcpTests : CliProcessFixture
         tasks.NeedsUser += (_, text) => { if (text.Contains("administrator", StringComparison.Ordinal)) Interlocked.Increment(ref asked); };
         Assert.True((await call(new { name = AdminMcp.Tool, arguments = request })).Bool("isError")); // Not without its rules.
         var pending = Ask(request);
+        if (assess != null) await assess();
         AgentReport? report = null;
         for (var until = DateTime.UtcNow.AddSeconds(8); (report = tasks.NextReport()) == null; await Task.Delay(10)) Assert.True(DateTime.UtcNow < until);
-        // The user sees exactly what starts. The main chat gets none of it and is not asked.
+        // Regardless of the guardian verdict, only a user can approve this exact start.
+        Assert.Equal(tasks.ApproveSafeCommands, report.CommandReview!.Contains(SafeCommand.Explain(CommandConcern.AdminConsent)));
         Assert.Contains(AdminMcp.Launcher, report.CommandReview);
         Assert.Contains($"--game-pid {AdminProject.Game}", report.CommandReview);
         Assert.Contains("any code as administrator", report.CommandReview);
@@ -311,6 +313,7 @@ public sealed partial class AgentTasksTests
         var project = new AdminProject(_wow);
         var clock = new HandClock(DateTimeOffset.UtcNow);
         var codex = new Codex(_wow) { RunsHere = true, Picked = end != "stop" };
+        var guardian = new Guardian();
         using var http = new HttpClient(new HttpClientHandler { UseProxy = false });
         CodexMcpHost? host = null;
         await using var tasks = new AgentTasks(_ => Task.FromResult<ICodexAppServer>(codex), _state, clock)
@@ -329,6 +332,7 @@ public sealed partial class AgentTasksTests
         var sent = await Call(tasks, AgentTools.Send, new { project = _wow, app = "codex", message = "Test the game" });
         Assert.False(sent.Error, sent.Text);
         Assert.Contains(AdminMcp.Tool, host!.Instructions(null));
+        if (end == "deny") tasks.MainReviewer = () => new("session", "main", guardian, () => true);
         await AdminMcpTests.VerifyAsync(end, tasks, project, call => TaskAccessTests.InvokeAsync(http, host.Url,
             JsonSerializer.SerializeToNode(call)!.AsObject().Append(new("_meta", JsonSerializer.SerializeToNode(new { threadId = NewId }))).ToDictionary(p => p.Key, p => p.Value?.DeepClone())), clock, async () =>
         {
@@ -338,7 +342,14 @@ public sealed partial class AgentTasksTests
                 codex.Status = "completed";
                 await ReportAsync(tasks);
             }
+        }, end != "deny" ? null : async () =>
+        {
+            var id = await guardian.Called.Task.WaitAsync(Timeout);
+            Assert.Null(tasks.NextReport());
+            Assert.Empty(project.Started);
+            guardian.Respond(id);
         });
+        Assert.Equal(end == "deny" ? 1 : 0, guardian.Count);
     }
 
     [Theory]

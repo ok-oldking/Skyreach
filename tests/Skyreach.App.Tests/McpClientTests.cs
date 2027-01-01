@@ -19,6 +19,7 @@ public sealed class McpClientTests(ITestOutputHelper output) : IDisposable
     private const string Fake = "synthetic-mcp-token-5510";
     private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("skyreach-mcp-");
     private readonly List<McpPrompt> _prompts = [];
+    private bool _automatic;
     private McpAction? _deny;
     private string? _replace;
     public void Dispose() => _root.Delete(true);
@@ -27,7 +28,7 @@ public sealed class McpClientTests(ITestOutputHelper output) : IDisposable
     {
         _prompts.Add(prompt);
         return Task.FromResult(_deny == prompt.Action ? null : prompt.EnterBearer ? _replace ?? (prompt.SavedBearer ? "" : Fake) : "");
-    }, McpListener.Owned);
+    }, McpListener.Owned, () => _automatic);
 
     private static JsonElement Json(object o) => JsonSerializer.SerializeToElement(o);
     private static JsonElement Read(ToolResult result)
@@ -196,6 +197,9 @@ public sealed class McpClientTests(ITestOutputHelper output) : IDisposable
         Assert.True((await Invoke("mcp_call", new { id, name = "run_code", input = new { } })).Bool("isError"));
         Assert.Equal(0, server.Calls);
         _deny = null;
+        int prompts = _prompts.Count;
+        Assert.True((await Invoke("mcp_call", new { id, name = "run_code", input = new { } })).Bool("isError"));
+        Assert.Equal(prompts, _prompts.Count);
         var call = await Invoke("mcp_call", new { id, name = "screenshot", input = new { }, image = true });
         Assert.Contains("screenshot", Text(call));
         Assert.Contains("truncated", Text(call));
@@ -210,6 +214,54 @@ public sealed class McpClientTests(ITestOutputHelper output) : IDisposable
         Assert.Equal(1, server.Calls);
         Assert.Equal(1, server.Deletes);
         Assert.False(server.WrongHeaders);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task MainMcpAsksLocallyOnceForEveryConsentAndNeverReplays(bool automatic)
+    {
+        _automatic = automatic;
+        await using var server = new Server();
+        await server.Start();
+        using var chat = Chat();
+        _deny = McpAction.Start;
+        var program = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+        Assert.True((await Send(chat, "connect", new { command = program, argv = new[] { "/c", "echo" } })).Error);
+        _deny = McpAction.Discover;
+        Assert.True((await Send(chat, "discover", new { project = _root.FullName })).Error);
+        _deny = McpAction.Call;
+        var id = Read(await Send(chat, "connect", new { url = server.Url })).Str("id");
+        Assert.True((await Send(chat, "call", new { id, name = "list_skills", input = new { } })).Error);
+        Assert.Equal(0, server.Calls);
+        Assert.Empty(Read(await Send(chat, "status", new { })).Items("servers").Single().Items("granted_tools"));
+        _deny = McpAction.Forget;
+        Assert.True((await Send(chat, "forget", new { id })).Error);
+        Assert.Equal([McpAction.Start, McpAction.Discover, McpAction.Connect, McpAction.Identity, McpAction.Call, McpAction.Forget],
+            _prompts.Select(p => p.Action));
+        Assert.All(_prompts, p => Assert.Equal(automatic, p.Fallback.Contains(SafeCommand.Explain(CommandConcern.McpConsent))));
+        Assert.Equal(McpAction.Connect, Assert.Single(_prompts, p => p.EnterBearer).Action);
+        Assert.DoesNotContain(Fake, JsonSerializer.Serialize(_prompts));
+    }
+
+    [Fact]
+    public async Task MainMcpDiscardsALateLocalDecisionAndRejectsConcurrentRequests()
+    {
+        var local = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        int count = 0;
+        using var chat = new McpConnections(_root.FullName, "chat", (prompt, _) =>
+        {
+            count++;
+            return local.Task;
+        }, McpListener.Owned, () => true);
+        var args = new { project = _root.FullName };
+        var pending = Send(chat, "discover", args);
+        Assert.Equal(1, count);
+        Assert.True((await Send(chat, "discover", args)).Error);
+        chat.Dispose();
+        local.SetResult("");
+        Assert.True((await pending).Error);
+        Assert.Equal(1, count);
     }
 
     [Fact]

@@ -82,10 +82,33 @@ public sealed class CodexMcpHost : IAsyncDisposable
         _processKey = null;
         _thread = thread;
         // A stopped task must not keep operating windows.
-        var ended = Interlocked.Exchange(ref _turn, new CancellationTokenSource());
+        var ended = Interlocked.Exchange(ref _turn, new ToolTurn());
         ended.Cancel();
     }
-    private CancellationTokenSource _turn = new();
+    private ToolTurn _turn = new();
+
+    private sealed class ToolTurn : CancellationTokenSource
+    {
+        // Stateless clients may reuse an id for different calls. Only suppress the same request,
+        // and never cache an answer, argument or bearer for a subsequent turn.
+        private readonly HashSet<string> _seen = [];
+        private readonly HashSet<string> _denied = [];
+
+        internal async Task<ToolResult> ExternalAsync(McpConnections connections, JsonElement id, string name,
+            JsonElement args, bool pc, CancellationToken token)
+        {
+            if (name is not ("mcp_connect" or "mcp_discover" or "mcp_call" or "mcp_forget"))
+                return await connections.InvokeAsync(name, args, pc, token);
+            var action = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { name, args })));
+            lock (_seen)
+                if (_denied.Contains(action) || !_seen.Add(id.GetRawText() + ":" + action))
+                    return new("Duplicate or declined MCP request. Stop here.", true);
+            var answer = await connections.InvokeAsync(name, args, pc, token);
+            if (ReferenceEquals(answer, McpConnections.Denied))
+                lock (_seen) _denied.Add(action);
+            return answer;
+        }
+    }
 
     /// <summary>
     /// Let one process call the tools until the next <see cref="Bind"/>. Its key works for nothing else, and never appears on its command line.
@@ -137,8 +160,7 @@ public sealed class CodexMcpHost : IAsyncDisposable
     /// <summary>Ends with this task's access: what it waits for, and the server that was started for it.</summary>
     internal IDisposable? Admin { set => Interlocked.Exchange(ref _admin, value)?.Dispose(); }
     private IDisposable? _admin;
-    internal bool TaskAvailable => Desktop is TaskAccess { Closed: false } || !RequiresDesktop && (Lookup != null || RequestAccess != null || StartAdmin != null || Scratch != null);
-    internal TaskScratch? Scratch { get; set; }
+    internal bool TaskAvailable => Desktop is TaskAccess { Closed: false } || !RequiresDesktop && (Lookup != null || RequestAccess != null || StartAdmin != null);
     internal ProjectLookup? Lookup { get; set; }
     internal IAgentTools? Agents { get => _agents; set => _agents = value; }
     private volatile IAgentTools? _agents;
@@ -181,7 +203,7 @@ public sealed class CodexMcpHost : IAsyncDisposable
 
     /// <summary>The tools that wait behind more_tools now.</summary>
     private bool MainMcp => App is IMainMcp && !RequiresDesktop && Desktop is not TaskAccess
-        && RequestAccess == null && StartAdmin == null && Scratch == null && Lookup == null;
+        && RequestAccess == null && StartAdmin == null && Lookup == null;
 
     internal IReadOnlyList<OnDemandTools.Group> Groups() => StartAdmin != null ? [.. OtherGroups(), AdminMcp.Group]
         : MainMcp ? [.. OtherGroups(), McpConnections.Group] : OtherGroups();
@@ -202,14 +224,6 @@ public sealed class CodexMcpHost : IAsyncDisposable
             offered.Add(name, (tool.Description, tool.Properties, tool.Required));
         if (Lookup != null)
             offered.Add(ProjectLookup.Tool, (ProjectLookup.Instructions, new { question = new { type = "string", maxLength = 1500 } }, new[] { "question" }));
-        if (Scratch != null)
-        {
-            offered.Add(TaskScratch.Allocate, ("Create a private disposable directory for this project task. Returns path and handle. Cleaned on verified success. Keep deliverables and evidence elsewhere.",
-                new { scope = new { type = "string", @enum = new[] { "temp", "project_cache" } } }, new[] { "scope" }));
-            var handle = new { handle = new { type = "string" } };
-            offered.Add(TaskScratch.Release, ("Release disposable scratch by handle once all users have finished and no evidence or output is needed. Refusal consumes the handle.", handle, new[] { "handle" }));
-            offered.Add(TaskScratch.Keep, ("Preserve scratch for active users, evidence or deliverables. Disables cleanup permanently for this handle.", handle, new[] { "handle" }));
-        }
         if (VoiceFix != null)
             foreach (var (name, spec) in offered.ToArray())
             {
@@ -324,7 +338,7 @@ public sealed class CodexMcpHost : IAsyncDisposable
                     name = t.Key, description = t.Value.Description,
                     inputSchema = new { type = "object", properties = t.Value.Properties, required = t.Value.Required, additionalProperties = false }
                 }) },
-                "tools/call" => await InvokeAsync(args, fromProcess ? key : args.Prop("_meta").Str("threadId"), limit.Token),
+                "tools/call" => await InvokeAsync(id, args, fromProcess ? key : args.Prop("_meta").Str("threadId"), limit.Token),
                 _ => null
             };
             limit.Token.ThrowIfCancellationRequested();
@@ -338,7 +352,7 @@ public sealed class CodexMcpHost : IAsyncDisposable
         catch (OperationCanceledException) { context.Abort(); }
     }
 
-    private async Task<object> InvokeAsync(JsonElement parameters, string caller, CancellationToken token)
+    private async Task<object> InvokeAsync(JsonElement rpcId, JsonElement parameters, string caller, CancellationToken token)
     {
         var binding = Volatile.Read(ref _turn);
         var thread = _thread;
@@ -354,13 +368,7 @@ public sealed class CodexMcpHost : IAsyncDisposable
         }
         var held = bound ? OnDemandTools.Check(Groups(), name, args) : null;
         (name, args) = OnDemandTools.Unwrap(name, args);
-        if (bound && Scratch is { } scratch && parameters.Str("name") == name &&
-            name is TaskScratch.Allocate or TaskScratch.Release or TaskScratch.Keep)
-        {
-            using var turn = CancellationTokenSource.CreateLinkedTokenSource(token, binding.Token);
-            answer = scratch.Call(name, args, turn.Token);
-        }
-        else if (bound && Lookup is { } lookup && name == ProjectLookup.Tool)
+        if (bound && Lookup is { } lookup && name == ProjectLookup.Tool)
         {
             using var turn = CancellationTokenSource.CreateLinkedTokenSource(token, _turn.Token);
             answer = await lookup.AskAsync(args.Str("question"), turn.Token);
@@ -370,7 +378,7 @@ public sealed class CodexMcpHost : IAsyncDisposable
             && McpConnections.Group.Tools.ContainsKey(name) && App is IMainMcp { Connections: { } connections })
         {
             using var turn = CancellationTokenSource.CreateLinkedTokenSource(token, binding.Token);
-            answer = await connections.InvokeAsync(name, args, Desktop != null, turn.Token);
+            answer = await binding.ExternalAsync(connections, rpcId, name, args, Desktop != null, turn.Token);
         }
         else if (bound && parameters.Str("name") == OnDemandTools.Use && name == TaskAccess.Request && RequestAccess is { } request)
         {

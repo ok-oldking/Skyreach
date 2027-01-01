@@ -50,7 +50,9 @@ public sealed partial class AgentTasks
         {
             if (host != task.PcHost || host.RequestAccess == null || task.Pc || task.Ended != null || task.AccessRequest != null ||
                 stop.IsCancellationRequested || _denied || _closing || Desktop == null) return new("Access request unavailable.", true);
-            task.AccessRequest = request = new(NewPrompt(task, $"Task {task.Id} requests local access. {reason} Allow it?"), stop.Token);
+            var fallback = ApprovalPolicy.Required(_approveSafe, CommandConcern.AccessConsent);
+            var say = $"Task {task.Id} requests local access. {reason} Allow it?";
+            task.AccessRequest = request = new(NewPrompt(task, fallback.Length == 0 ? say : say + " " + fallback), stop.Token);
             // One request per dispatch. A denial or timeout cannot turn into a stream of prompts.
             host.RequestAccess = null;
         }

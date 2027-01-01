@@ -193,7 +193,7 @@ internal sealed class AppSettingsCatalog
             {
                 ConfirmRule = "to turn it on", AsksFirst = true, Apply = Chat,
                 Confirm = (before, after) => after.Values.ApproveSafeCommands && !before.Values.ApproveSafeCommands
-                    ? "Turns on automatic approval. Commands of project tasks that only read in the project, make a folder there or commit locally then run without asking, once each, if this chat also finds them low risk and part of the task. Everything else still asks." : null
+                    ? "Turns on automatic approval. Commands of project tasks that only read in the project, make a folder there, commit locally or clean up a verified temporary build directory then run without asking, once each, if this chat also finds them low risk and part of the task. Everything else still asks." : null
             },
             Text("task_confirmation", AppTools.ChatGroup, "Whether tasks for other projects wait for the user, count down or start at once. Applies to the next message.",
                 nameof(AppSettings.TaskConfirmation), s => s.TaskConfirmation, (s, v) => s.TaskConfirmation = v,

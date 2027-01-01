@@ -13,7 +13,20 @@ public sealed partial class AgentTasks
     private static readonly TimeSpan ReviewerPoll = TimeSpan.FromMilliseconds(250);
 
     /// <summary>The user's setting. Only <see cref="Configuration.AppSettings.ApproveSafeCommands"/> sets it, and no tool of an agent.</summary>
-    public bool ApproveSafeCommands { get => _approveSafe; set => _approveSafe = value; }
+    public bool ApproveSafeCommands
+    {
+        get => _approveSafe;
+        set
+        {
+            lock (_gate)
+            {
+                if (_approveSafe == value) return;
+                _approveSafe = value;
+                _approvalVersion++;
+            }
+        }
+    }
+    private long _approvalVersion;
     private volatile bool _approveSafe;
     /// <summary>Whether the main chat can assess commands at all, so that it is worth waiting for the end of its reply.</summary>
     internal Func<bool>? MainCanReview { get; set; }
@@ -75,7 +88,8 @@ public sealed partial class AgentTasks
         && task is { Ended: null, Followed: false, Here: null, Integrates: "", Dismissed: false } && !task.Stop.IsCancellationRequested && task.Chat == request.Thread && _tasks.Contains(task);
 
     /// <summary>Approves this one request, or tells why the user has to decide. It never refuses one, and never answers with more than "accept".</summary>
-    private async Task<(CommandConcern Concern, CommandAssessment? Assessment)> ApproveSafeAsync(AgentTask task, CodexCommandReview request)
+    private async Task<(CommandConcern Concern, CommandAssessment? Assessment)> ApproveSafeAsync(AgentTask task, CodexCommandReview request,
+        long version, TestGrant? grant)
     {
         string folder;
         string? top;
@@ -86,51 +100,47 @@ public sealed partial class AgentTasks
             (folder, top, asked) = (FolderOf(task), task.Place?.Top, (task.Message, task.Added.Count));
         }
         CommandAssessment? assessment = null;
-        using var limit = CancellationTokenSource.CreateLinkedTokenSource(task.Stop.Token, _shutdown.Token);
-        limit.CancelAfter(AssessmentTimeout);
+        using var timeout = new CancellationTokenSource(AssessmentTimeout, _clock);
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(task.Stop.Token, _shutdown.Token, timeout.Token);
         try
         {
-            // The files on disk count too, so all of it runs again right before the approval.
-            async Task<(CommandConcern Concern, SafeCommand Command)> LookAsync()
+            async Task<SafeCommand> LookAsync()
             {
+                if (grant != null)
+                    return new(grant.Operation.Matches(request) ? CommandConcern.None : CommandConcern.Changed,
+                        SafeCommand.Mentioned(request.Data.Str("command")), grant.Operation.Script);
                 var command = SafeCommand.Check(request, folder, task.Read);
-                if (command.Concern == CommandConcern.None)
-                    lock (_gate) command = command with { Concern = RefusalOf(task, request, command.Operations) };
-                return (command.Concern != CommandConcern.None ? command.Concern : await command.GitConcernAsync(folder, top, request.Data.Str("cwd"), limit.Token), command);
+                if (command.Concern != CommandConcern.None) return command;
+                return command with { Concern = await command.GitConcernAsync(folder, top, request.Data.Str("cwd"), limit.Token) };
             }
-            var (concern, safe) = await Task.Run(LookAsync, limit.Token).WaitAsync(limit.Token);
-            if (concern != CommandConcern.None) return (concern, null);
+            var safe = await Task.Run(LookAsync, limit.Token).WaitAsync(limit.Token);
+            // A previous refusal is binding. Never poll the guardian until it changes its mind.
+            lock (_gate)
+                if (RefusalOf(task, request, safe.Operations) is not CommandConcern.None and var previous) return (previous, null);
 
-            CommandReviewer? main;
-            while ((main = MainReviewer?.Invoke()) == null)
-            {
-                if (MainCanReview?.Invoke() != true) return (CommandConcern.Unavailable, null);
-                await Task.Delay(ReviewerPoll, limit.Token);
-            }
-            // The main chat decides about others, never about itself.
-            if (main.Thread == request.Thread) return (CommandConcern.Unavailable, null);
-            var callId = Guid.NewGuid().ToString("N");
-            var review = main.AssessAsync(callId, request, limit.Token);
-            if (await Task.WhenAny(review, request.Answer).WaitAsync(limit.Token) != review) return (CommandConcern.Changed, null);
-            assessment = await review;
-            if (assessment == null || assessment.CallId != callId) return (CommandConcern.Unavailable, null);
-            if (!assessment.Permits)
-            {
+            // Local classifications are inputs to this assessment. Even potentially destructive commands
+            // get one independent verdict. A verdict alone cannot establish safety or grant permission.
+            var (concern, verdict, main) = await ReviewAsync(request, safe.Concern, limit.Token);
+            assessment = verdict;
+            if (assessment is { Permits: false } && !request.Answer.IsCompleted)
                 lock (_gate) RememberRefusal(task, request, safe.Operations, byUser: false);
-                return (assessment is { Outcome: "allow", Risk: "low" } ? CommandConcern.NotAsked : CommandConcern.Risk, assessment);
-            }
+            if (concern != CommandConcern.None || main == null || assessment is not { Permits: true }) return (concern, assessment);
 
-            var (now, same) = await Task.Run(LookAsync, limit.Token).WaitAsync(limit.Token);
-            if (now != CommandConcern.None) return (now, assessment);
-            if (same.Script != safe.Script || !main.Current() || MainReviewer?.Invoke() is not { } latest || latest.Session != main.Session || latest.Thread != main.Thread
+            var same = await Task.Run(LookAsync, limit.Token).WaitAsync(limit.Token);
+            if (same.Concern != CommandConcern.None) return (same.Concern, assessment);
+            if (same.Script != safe.Script || same.Build != safe.Build || !main.Current() || MainReviewer?.Invoke() is not { } latest || latest.Session != main.Session || latest.Thread != main.Thread
                 || latest.Server != main.Server || latest.Inputs != main.Inputs) return (CommandConcern.Changed, assessment);
             lock (_gate)
             {
-                if (!CanDecide(task, request) || limit.IsCancellationRequested || (task.Message, task.Added.Count) != asked || FolderOf(task) != folder) return (CommandConcern.Changed, assessment);
+                if (!CanDecide(task, request) || limit.IsCancellationRequested || _approvalVersion != version ||
+                    (task.Message, task.Added.Count) != asked || FolderOf(task) != folder || task.Place?.Top != top ||
+                    grant != null && (!ReferenceEquals(grant, task.Grant) || !grant.Covers(task, main, request))) return (CommandConcern.Changed, assessment);
                 if (RefusalOf(task, request, safe.Operations) is not CommandConcern.None and var refused) return (refused, assessment);
+                if (safe.Build != null && request.Builds?.Consume(safe.Build) != true) return (CommandConcern.Changed, assessment);
                 if (!request.Decide(true)) return (CommandConcern.Changed, assessment);
                 var shown = CheckOutput.Clean(safe.Script.ReplaceLineEndings(" "));
-                Decided(task, T("Approved once automatically: {0} · Harmless by the local check, low risk and part of the task by the main chat.", shown.Length > 200 ? shown[..200] + "…" : shown));
+                Decided(task, grant != null ? T("Approved once automatically, as you allowed with /authorize-test.") :
+                    T("Approved once automatically: {0} · Harmless by the local check, low risk and part of the task by the main chat.", shown.Length > 200 ? shown[..200] + "…" : shown));
                 Log.Info($"Task {task.Id} Codex command review: automatic accept once ({string.Join(", ", safe.Operations)}). Local check passed, main chat: low risk, fits the task.");
                 return (CommandConcern.None, assessment);
             }
@@ -142,5 +152,25 @@ public sealed partial class AgentTasks
             return (CommandConcern.Unavailable, assessment);
         }
         finally { limit.Cancel(); }
+    }
+
+    private async Task<(CommandConcern Concern, CommandAssessment? Verdict, CommandReviewer? Main)> ReviewAsync(
+        CodexCommandReview request, CommandConcern local, CancellationToken token, bool wait = true)
+    {
+        if (SafeCommand.Sensitive(request)) return (CommandConcern.Secrets, null, null);
+        CommandReviewer? main;
+        while ((main = MainReviewer?.Invoke()) == null)
+        {
+            if (!wait || MainCanReview?.Invoke() != true) return (CommandConcern.Unavailable, null, null);
+            if (request.Answer.IsCompleted) return (CommandConcern.Changed, null, null);
+            await Task.Delay(ReviewerPoll, _clock, token);
+        }
+        if (main.Thread == request.Thread || request.Answer.IsCompleted) return (CommandConcern.Unavailable, null, null);
+        var callId = Guid.NewGuid().ToString("N");
+        var review = main.AssessAsync(callId, request, token);
+        if (await Task.WhenAny(review, request.Answer).WaitAsync(token) != review) return (CommandConcern.Changed, null, null);
+        var verdict = await review;
+        if (verdict == null || verdict.CallId != callId) return (CommandConcern.Unavailable, null, null);
+        return (ApprovalPolicy.Assess(local, verdict), verdict, main);
     }
 }

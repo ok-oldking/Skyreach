@@ -8,18 +8,27 @@ namespace Skyreach.Core.Chat;
 internal enum CommandConcern
 {
     None, Unclear, Unknown, Outside, Publishing, Payment, Deleting, Secrets, Administrator, System, Installing, Code, GitSetup, ReadOnlyTask,
-    Refused, RefusedBefore, MemoryLost, Risk, NotAsked, Unavailable, Changed
+    Refused, RefusedBefore, MemoryLost, Risk, NotAsked, Unavailable, Changed, AdminConsent, AccessConsent, McpConsent, AppConsent
 }
 
 /// <summary>
 /// The local half of the automatic approval. The assessment of the main chat can be talked into something, so this never relies on it.
-/// It is a closed list: a command is harmless only when every part of it is understood and only reads in the project, makes a folder there or
-/// commits locally. The patterns for pushing, deleting and so on only name the reason. See "Automatic approval of task commands" in docs/development.md.
+/// Every part must be understood. Deletion additionally requires live evidence of a temporary build.
+/// See "Automatic approval of task commands" in docs/development.md.
 /// </summary>
 /// <param name="Operations">What it runs, such as "git status". Never an argument, so it can be logged.</param>
 /// <param name="Script">What the shell runs.</param>
 internal sealed partial record SafeCommand(CommandConcern Concern, IReadOnlyList<string> Operations, string Script = "")
 {
+    public TemporaryBuilds.Snapshot? Build { get; init; }
+
+    // No reason, unknown fields, MCP inputs or credentials are sent to the guardian.
+    internal static bool Sensitive(CodexCommandReview request)
+    {
+        var cmd = request.Data.Str("command");
+        return Secret().IsMatch(cmd) || Secret().IsMatch(request.Data.Str("cwd")) || Credential().IsMatch(cmd);
+    }
+
     private const int Longest = 2000;
     private static readonly string[] Shells =
     [
@@ -36,7 +45,7 @@ internal sealed partial record SafeCommand(CommandConcern Concern, IReadOnlyList
     {
         var data = request.Data;
         var command = data.Str("command");
-        SafeCommand No(CommandConcern concern) => new(Named(command) ?? concern, []);
+        SafeCommand No(CommandConcern concern) => new(Named(command) ?? concern, Mentioned(command));
         try
         {
             if (!OperatingSystem.IsWindows() || !request.CanAsk || command.Length > Longest || !LocalTestOperation.HasOnlyKnownFields(data)
@@ -47,6 +56,11 @@ internal sealed partial record SafeCommand(CommandConcern Concern, IReadOnlyList
             if (Arguments(command) is not [var shell, .. var rest] || !Shells.Contains(shell, StringComparer.OrdinalIgnoreCase) || !File.Exists(shell)) return No(CommandConcern.Unclear);
             if (rest is ["-NoProfile", .. var after]) rest = after;
             if (rest is not ["-Command", var script] || Steps(script) is not { Count: > 0 } steps) return No(CommandConcern.Unclear);
+
+            if (!readOnly && request.Builds != null && data.Prop("proposedExecpolicyAmendment").ValueKind is JsonNull or JsonNone &&
+                BuildPath(command, cwd, create: false) is { } target &&
+                request.Builds.Check(target, folder) is { } snapshot)
+                return new SafeCommand(CommandConcern.None, ["remove-item"], script) { Build = snapshot };
 
             var place = new Place(Path.GetFullPath(folder), Path.GetFullPath(cwd));
             var operations = new List<string>();
@@ -387,6 +401,7 @@ internal sealed partial record SafeCommand(CommandConcern Concern, IReadOnlyList
     {
         var words = WordOf().Matches(command).Select(m => m.Value.ToLowerInvariant()).ToHashSet();
         return Cmdlets.Where(c => c.Names.Any(words.Contains)).Select(c => c.Names[0] == "mkdir" ? "new-item" : c.Names[0])
+            .Concat(words.Overlaps(["remove-item", "rm", "del", "erase", "rd", "rmdir", "ri"]) ? ["remove-item"] : [])
             .Concat(words.Contains("rg") ? ["rg"] : []).Concat(words.Contains("git") ? GitOptions.Keys.Where(words.Contains).Select(k => "git " + k) : []).Distinct().ToArray();
     }
 
@@ -407,6 +422,10 @@ internal sealed partial record SafeCommand(CommandConcern Concern, IReadOnlyList
 
     public static string Explain(CommandConcern concern) => concern switch
     {
+        CommandConcern.AdminConsent => T("Only you can approve administrator rights for this start."),
+        CommandConcern.AccessConsent => T("Only you can grant access to a specific local target."),
+        CommandConcern.McpConsent => T("This MCP action requires your explicit local consent. The main chat cannot approve its own request."),
+        CommandConcern.AppConsent => T("This change requires your explicit confirmation in the main chat."),
         CommandConcern.Unknown => T("The command or one of its options is not on the list of harmless ones."),
         CommandConcern.Outside => T("It reaches outside the folder of the task."),
         CommandConcern.Publishing => T("It publishes, sends or loads something over the network."),
@@ -433,6 +452,8 @@ internal sealed partial record SafeCommand(CommandConcern Concern, IReadOnlyList
 
     [GeneratedRegex(@"(^|[\\/:\s'""])\.(env|ssh|aws|azure|gnupg|kube|docker|netrc|npmrc|pypirc|git|git-credentials|codex|claude)([.\\/\s'""]|$)|secret|credential|passw|(api|private|access|account|signing)[ _-]?key|(^|[^a-z])tokens?([^a-z]|$)|(access|auth|refresh|bearer)[_-]?token|id_(rsa|dsa|ecdsa|ed25519)|\.(pem|pfx|p12|key|kdbx|ppk|jks|keystore)\b|auth\.json|appsettings|密码|口令|密钥", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Secret();
+    [GeneratedRegex(@"(?i)\b(bearer|authorization|cookie|passwd|pwd\s*[:=]|[a-z]+://[^\s/]+@|gh[pousr]_|github_pat_|sk-[a-z0-9-]{10}|AKIA[A-Z0-9]{16}|-encodedcommand\b)|\b[A-Za-z0-9+/=_-]{48,}\b", RegexOptions.CultureInvariant)]
+    private static partial Regex Credential();
     [GeneratedRegex(@"\A[0-9]{1,6}\z")] private static partial Regex Number();
     [GeneratedRegex(@"\A(-[nilcwFSsoNHv]+|--(line-number|ignore-case|files-with-matches|count|word-regexp|fixed-strings|smart-case|only-matching|no-heading|heading|invert-match|multiline))\z")] private static partial Regex RipgrepSwitch();
     [GeneratedRegex(@"\A(-[gtTABCme]|--(glob|type|type-not|after-context|before-context|context|max-count|regexp))\z")] private static partial Regex RipgrepValue();

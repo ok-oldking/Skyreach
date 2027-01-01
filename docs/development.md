@@ -245,7 +245,20 @@ are polled on their own thread.
 
 ### Automatic approval of task commands
 
-With `ApproveSafeCommands` on, `AgentTasks.ApproveSafeAsync` answers a Codex command request with `accept` only if `SafeCommand` and the assessment of the main chat (`CommandReviewer`) both agree. This is how somebody could try to trick it, and what stops that:
+With `ApproveSafeCommands` on, Skyreach evaluates each request before publishing a card, notification or local confirmation. An unsuccessful, incomplete, unsupported or timed-out assessment produces one prompt with a reason. A withdrawn request produces none. With it off, the original manual path remains, including advisory review and the user's separate one-use test authorization.
+
+| Entry point | Decision |
+| --- | --- |
+| Codex task `item/commandExecution/requestApproval` | Assess locally and through the idle main Codex guardian, including removal, overwrite and Git concerns. Only `allow` with low risk and high authorization can pass. An explicit `/authorize-test` also requires its exact live grant. Buttons, typed replies and voice target the same pending request. |
+| Administrator MCP launch from Codex or Claude | Assess the launch command, then require the user's button or typed approval even for low risk. Voice can refuse. |
+| Task PC or browser access from Codex, Claude or Antigravity | Local policy requires a user turn and a specific target. No access follows from a worker's description. |
+| Main chat MCP client | Discovery, HTTP connection, local process start, identity trust, each invocation and forgetting a connection require explicit local consent. The requester cannot assess itself. No targets, arguments, tokens or identity text go to the guardian. Credentials stay in the local flow. Listing tools uses only the active discovery grant. |
+| Main chat changes that return `needs_confirmation` | Require the user's own confirmation. The automatic setting cannot turn itself on. |
+| Other providers and external UI | Codex requests for unsupported permissions stay closed. ACP permission calls from Antigravity and DeepSeek Harness are rejected. Claude Code and Antigravity restrictions, another app's prompts and Windows UAC are outside Skyreach approval. Task drafts, queue choices and user-operated settings dialogs are separate. |
+
+Temporary cleanup requires a successful single `New-Item -ItemType Directory -Path ...` in the same live turn. Skyreach must see that the path was missing and the resulting directory empty. A subsequent single `Remove-Item -LiteralPath ... -Recurse` can qualify with optional `-Force` for a unique `build-<hex>` child of the project's `.cache` or the system temp directory. The Windows inspector checks local NTFS identity and compares bounded tree metadata across the review. Missing evidence, concurrent work, links, busy writers and changes prevent automatic approval. Only the provider executes a command. Skyreach never removes files in this approval path.
+
+`AgentTasks.ApproveSafeAsync` answers a Codex command request with `accept` only if `SafeCommand` and the assessment of the main chat (`CommandReviewer`) both agree. This is how somebody could try to trick it, and what stops that:
 
 | Trick | What stops it |
 | --- | --- |

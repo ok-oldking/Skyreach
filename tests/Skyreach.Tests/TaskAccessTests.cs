@@ -219,13 +219,14 @@ public sealed partial class AgentTasksTests
     public async Task TaskAccessNeedsALiveMainChatDecision(string answer)
     {
         var approve = answer == "grant";
+        var automatic = answer != "grant";
         var clock = new HandClock(DateTimeOffset.UtcNow);
         var codex = new Codex(_wow) { RunsHere = true };
         using var http = new HttpClient(new HttpClientHandler { UseProxy = false });
         CodexMcpHost? host = null;
         await using var tasks = new AgentTasks(_ => Task.FromResult<ICodexAppServer>(codex), _state, clock)
         {
-            Desktop = new TestDesktop(),
+            Desktop = new TestDesktop(), ApproveSafeCommands = automatic,
             ConnectPc = (_, tools, _) =>
             {
                 host = tools;
@@ -247,6 +248,7 @@ public sealed partial class AgentTasksTests
         var pending = TaskAccessTests.InvokeAsync(http, host.Url, OnDemandToolsTests.Call(host.Groups(), TaskAccess.Request, new { reason = "Check a UI fixture" }, NewId));
         var report = await ReportAsync(tasks);
         Assert.Contains("Check a UI fixture", report.Say);
+        Assert.Equal(automatic, report.Say!.Contains(SafeCommand.Explain(CommandConcern.AccessConsent)));
         tasks.Reported(report.Id);
         Assert.True((await Call(tasks, AgentTools.Grant, decision, maySend: false)).Error);
         Assert.True((await TaskAccessTests.InvokeAsync(http, host.Url, new { name = AgentTools.Grant, arguments = decision, _meta = new { threadId = NewId } })).Bool("isError"));

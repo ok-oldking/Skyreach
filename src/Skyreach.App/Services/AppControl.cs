@@ -26,7 +26,7 @@ internal sealed class AppControl : IAppTools, IMainMcp
     {
         if (!reset && line == _connections?.Scope) return;
         var next = string.IsNullOrEmpty(line) ? null : new McpConnections(Path.Combine(AppPaths.ConfigDirectory, "mcp"),
-            line, McpApproval.AskAsync, _host.Platform.OwnsMcpListener);
+            line, McpApproval.AskAsync, _host.Platform.OwnsMcpListener, () => _host.Agents.ApproveSafeCommands);
         Interlocked.Exchange(ref _connections, next)?.Dispose();
     }
 
@@ -325,10 +325,11 @@ internal sealed class AppControl : IAppTools, IMainMcp
 
     private static string Short(string text) => text.Length > 200 ? text[..200] + "…" : text;
 
-    private static ToolResult NeedsConfirmation(IReadOnlyList<string> effects) => Answer(new
+    private ToolResult NeedsConfirmation(IReadOnlyList<string> effects) => Answer(new
     {
         status = "needs_confirmation", effects,
-        message = "Nothing has changed yet. Tell the user what this does, ask in this chat whether to go on, and end your turn. If they agree, make the same call with confirmed true."
+        message = (ApprovalPolicy.Required(_host.Agents.ApproveSafeCommands, CommandConcern.AppConsent) is { Length: > 0 } reason ? reason + " " : "")
+            + "Nothing has changed yet. Tell the user what this does, ask in this chat whether to go on, and end your turn. If they agree, make the same call with confirmed true."
     });
 
     /// <summary>Apply it now, or when nothing is disturbed any more. False when it waits.</summary>

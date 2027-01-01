@@ -23,24 +23,46 @@ public sealed partial class AgentTasks
             .Say(T("Allow once with `/approve {0}` or refuse with `/deny {0}`.", key));
         using var stop = task.Stop.Token.Register(() => request.Decide(false));
         CommandAssessment? assessment = null;
-        var assessed = false;
         bool automatic;
-        lock (_gate) automatic = _approveSafe && task.Grant is not { Reserved: null };
-        if (automatic)
-        {
-            // The user hears of a command only when it needs them.
-            (var concern, assessment) = await ApproveSafeAsync(task, request);
-            Changed?.Invoke();
-            if (request.Answer.IsCompleted) return;
-            assessed = assessment != null;
-            text.Say(T("Not approved automatically: {0}", SafeCommand.Explain(concern)));
-            Log.Info($"Task {task.Id} Codex command review: left to the user ({concern}).");
-            lock (_gate) if (task.Ended == null) Decided(task, T("Left to you: a command. {0}", SafeCommand.Explain(concern)));
-        }
-        CommandPrompt prompt;
         TestGrant? grant;
+        long version;
         lock (_gate)
         {
+            if (request.Answer.IsCompleted) return;
+            if (_approveSafe && task.RefusedRequests.Contains(request.ActionKey))
+            {
+                task.Grant = null;
+                request.Decide(false);
+                return;
+            }
+            if (!task.Checking.Add(request)) return;
+            automatic = _approveSafe;
+            version = _approvalVersion;
+            grant = task.Grant is { Reserved: null } available ? available : null;
+            if (grant != null) grant.Reserved = request;
+            else task.Grant = null;
+        }
+        if (automatic)
+        {
+            // Reserve any explicit one-use grant before the first await. A fallback never gets another try.
+            (var concern, assessment) = await ApproveSafeAsync(task, request, version, grant);
+            lock (_gate)
+            {
+                if (ReferenceEquals(task.Grant, grant)) task.Grant = null;
+                if (!request.Answer.IsCompleted && task.Ended == null)
+                    Decided(task, T("Left to you: a command. {0}", SafeCommand.Explain(concern)));
+            }
+            Changed?.Invoke();
+            if (!request.Answer.IsCompleted)
+            {
+                text.Say(T("Not approved automatically: {0}", SafeCommand.Explain(concern)));
+                Log.Info($"Task {task.Id} Codex command review: left to the user ({concern}).");
+            }
+        }
+        CommandPrompt prompt;
+        lock (_gate)
+        {
+            task.Checking.Remove(request);
             if (_closing || _denied || task.Ended != null || task.Stop.IsCancellationRequested || task.Followed ||
                 task.Chat != request.Thread || request.Answer.IsCompleted)
             {
@@ -50,16 +72,13 @@ public sealed partial class AgentTasks
             var report = NewPrompt(task, say).ForCommand(text, request.Answer, request.CancelsTurn);
             prompt = new(key, request, report);
             task.Commands.Add(prompt);
+            if (automatic) report.Check!.TrySetResult((assessment, false));
             CountWait(task);
-            grant = task.Grant is { Reserved: null } available ? available : null;
-            if (grant != null) grant.Reserved = request;
-            else task.Grant = null;
         }
         NeedsUser?.Invoke(task.Label, say);
         Changed?.Invoke();
         ReportReady?.Invoke();
-        if (assessed && grant == null) prompt.Report.Check!.TrySetResult((assessment, false));
-        else _ = AssessCommandAsync(task, prompt, grant);
+        if (!automatic) _ = AssessCommandAsync(task, prompt, grant);
         await request.Answer;
         lock (_gate)
         {
@@ -135,7 +154,11 @@ public sealed partial class AgentTasks
                     return allow ? T("Approved one start as administrator for task {0}.", task.Id) : T("You declined the start as administrator for task {0}.", task.Id);
                 }
                 task.Grant = null;
-                if (!allow) RememberRefusal(task, prompt.Request, SafeCommand.Mentioned(prompt.Request.Data.Str("command")), byUser: true);
+                if (!allow)
+                {
+                    task.RefusedRequests.Add(prompt.Request.ActionKey);
+                    RememberRefusal(task, prompt.Request, SafeCommand.Mentioned(prompt.Request.Data.Str("command")), byUser: true);
+                }
                 Log.Info($"Task {task.Id} Codex command review: manual {(allow ? "accept" : prompt.Request.CancelsTurn ? "cancel" : "decline")}.");
                 if (!allow && prompt.Request.CancelsTurn) return T("You declined the command and requested cancellation of the turn for task {0}.", task.Id);
                 return allow ? T("Approved one command for task {0}. Codex still enforces its policies.", task.Id)

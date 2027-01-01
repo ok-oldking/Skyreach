@@ -153,10 +153,24 @@ public sealed partial class AgentTasks
             .Say(T("While this server runs, the task can run any code as administrator through it. The task can also change the code in this folder. Approve only if you trust this task with the whole PC."))
             .Say(T("The approval covers this one start. Skyreach ends the server with the task. Voice can only refuse."))
             .Say(T("Allow once with `/approve {0}` or refuse with `/deny {0}`.", key));
+        if (_approveSafe)
+        {
+            // The guardian can assess the launch command, but even an allow cannot authorize elevation.
+            using var deadline = new CancellationTokenSource(AssessmentTimeout, _clock);
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(token, timeout.Token, deadline.Token);
+            try { await ReviewAsync(review, CommandConcern.AdminConsent, limit.Token); }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            {
+                Log.Info($"Administrator command assessment unavailable ({error.GetType().Name}).");
+            }
+            finally { limit.Cancel(); }
+            text.Say(ApprovalPolicy.Required(true, CommandConcern.AdminConsent));
+        }
         CommandPrompt prompt;
         lock (_gate)
         {
             if (_closing || _denied || task.Ended != null || token.IsCancellationRequested || task.Followed) throw new OperationCanceledException();
+            if (review.Answer.IsCompleted || task.Chat != review.Thread || Path.TrimEndingDirectorySeparator(Path.GetFullPath(FolderOf(task))) != plan.Folder) return false;
             prompt = new(key, review, NewPrompt(task, say).ForCommand(text, review.Answer, assessed: false), Admin: true);
             task.Commands.Add(prompt);
             CountWait(task);

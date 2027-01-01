@@ -21,7 +21,7 @@ public sealed record PlatformServices(
     internal Func<Phone.IPhoneBeacon>? PhoneBeacon { get; init; }
     internal Func<Phone.PhoneAudioOutput, Action<float[]>, Phone.IPhoneVoice>? PhoneVoice { get; init; }
     internal Chat.BuildOutputCleanup? CleanBuildOutputs { get; init; }
-    internal Chat.CreateScratch? CreateScratch { get; init; }
+    internal Func<string, bool, string>? InspectBuild { get; init; }
     /// <summary>Verify the PID, start time and loopback port before using a project's MCP bearer.</summary>
     internal Func<int, double, int, bool> OwnsMcpListener { get; init; } = (_, _, _) => false;
 }

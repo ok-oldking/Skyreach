@@ -49,6 +49,7 @@ internal static class McpApproval
         var panel = new StackPanel { Margin = new Thickness(22), Spacing = 14 };
         void Label(string text, int size) => panel.Children.Add(new TextBlock { Text = text, FontSize = size, TextWrapping = TextWrapping.Wrap });
         Label(heading, 19);
+        if (prompt.Fallback.Length > 0) Label(prompt.Fallback, 14);
         Label(warning, 14);
         panel.Children.Add(new ScrollViewer
         {

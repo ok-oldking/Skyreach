@@ -47,6 +47,46 @@ internal sealed class BuildOutputHandles : IDisposable
         return handle;
     }
 
+    /// <summary>Read-only evidence for a proposed command. Pin the route, reject links, shared
+    /// files and active writers, and compare the complete bounded inventory across reviews.</summary>
+    internal static string Inspect(string path, bool tree)
+    {
+        using var held = new BuildOutputHandles();
+        held.Pin(path);
+        if (new DriveInfo(Path.GetPathRoot(path)!).DriveFormat != "NTFS") throw new IOException();
+        var entries = new List<string>();
+
+        void Record(string name, SafeFileHandle handle, bool directory)
+        {
+            if (!GetFileInformationByHandle(handle, out var info) || !directory && info.Links != 1 ||
+                (info.Attributes & (FileAttributes.Hidden | FileAttributes.System | FileAttributes.ReadOnly | FileAttributes.ReparsePoint)) != 0)
+                throw new IOException();
+            var identity = $"{info.Volume}:{info.IndexHigh}:{info.IndexLow}:{info.Creation.dwHighDateTime}:{info.Creation.dwLowDateTime}";
+            entries.Add(!tree ? identity : $"{name}:{identity}:{info.Attributes}:{info.Write.dwHighDateTime}:{info.Write.dwLowDateTime}:{info.SizeHigh}:{info.SizeLow}");
+        }
+
+        void Visit(string directory, int depth)
+        {
+            if (depth > 48) throw new IOException();
+            held.Pin(directory);
+            Record(directory, held._directories[directory], true);
+            if (!tree) return;
+            foreach (var child in Directory.EnumerateFileSystemEntries(directory))
+            {
+                if (entries.Count >= 8192 || Path.GetFileName(child).StartsWith('.')) throw new IOException();
+                if (File.GetAttributes(child).HasFlag(FileAttributes.Directory)) Visit(child, depth + 1);
+                else
+                {
+                    using var file = held.Read(child);
+                    Record(child, file.SafeFileHandle, false);
+                }
+            }
+        }
+
+        Visit(path, 0);
+        return string.Join('\n', entries.Order(StringComparer.Ordinal));
+    }
+
     public static void Remove(SafeFileHandle file)
     {
         const int fileDispositionInfo = 4;
