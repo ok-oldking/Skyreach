@@ -111,6 +111,8 @@ public partial class CompanionOverlayTests
         Assert.True(wrong.Count == 0, $"Pinned at {before}, pet {pet}, and then\n{string.Join('\n', wrong)}");
         // End the edit before exercising automatic fit. A draft holds the current height.
         vm.ComposerText = "";
+        // Without the pin, a view that was opened on request closes after a while, unless the mouse is on it.
+        await s.Point((s.Rect.Center.X, s.Rect.Center.Y));
         vm.KeepExpanded = false;
         (vm.Prompt, vm.ReplyText) = ("Question", Lines(60));
         await Drawn();
