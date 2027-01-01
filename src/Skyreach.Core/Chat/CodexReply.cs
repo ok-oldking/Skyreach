@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using Skyreach.Core.Diagnostics;
+using Skyreach.Core.Voice;
 using Markdig;
 using Markdig.Extensions.EmphasisExtras;
 using Markdig.Extensions.Tables;
@@ -60,9 +61,22 @@ internal sealed class CodexReply(Action<string, bool>? voice)
         {
             var document = Parse(markdown);
             var links = document.Descendants<Inline>().Where(i => i is LinkInline or AutolinkInline).ToList();
-            foreach (var link in links) link.Remove();
+            // A linked issue or release is often the subject of the sentence. Keep
+            // its visible label only. Citations and bare addresses stay silent.
+            foreach (var link in links)
+            {
+                if (link is LinkInline { FirstChild: LiteralInline label, Url: { } url } named
+                    && named.LastChild == label && url.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+                    && SpeechText.HasSpokenLabel(label.Content.ToString()))
+                    continue;
+                link.Remove();
+            }
             foreach (var block in document.Descendants<Block>().Where(b => b is Table or CodeBlock).ToList())
                 block.Parent!.Remove(block);
+            // Keep code boundaries until the speech normalizer can skip the contents.
+            foreach (var code in document.Descendants<CodeInline>())
+                if (code.Content.IndexOfAny(['#', '.', '%', '％', '-', ':', '/']) >= 0)
+                    code.Content = $"`{code.Content}`";
             var text = PlainText(document);
             if (links.Count == 0) return text;
             if (!text.Any(char.IsLetterOrDigit)) return "";
