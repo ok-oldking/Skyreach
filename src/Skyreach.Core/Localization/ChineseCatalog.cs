@@ -967,6 +967,7 @@ public static class ChineseCatalog
         ["{0}: {1}"] = "{0}：{1}",
         ["{0}: not available"] = "{0}：不可用",
         ["{0} (not available)"] = "{0}（不可用）",
+        ["Could not read the models of {0}. Check that it is installed and signed in."] = "无法读取 {0} 的模型。请确认已安装并登录。",
         ["Could not read the models of {0}. Check that it is installed and signed in, then refresh."] = "无法读取 {0} 的模型。请确认已安装并登录，然后刷新。",
         ["This model does not have the level {0}, so the level is now {1}."] = "这个模型不支持推理强度“{0}”，已改为“{1}”。",
         ["Default"] = "默认",

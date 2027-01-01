@@ -20,6 +20,7 @@ public sealed partial class AgentModelPicker(string app, string name, AgentTasks
     [ObservableProperty] private Choice? _model;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(HasEfforts))] private IReadOnlyList<Choice> _efforts = [];
     [ObservableProperty] private Choice? _effort;
+    public bool ShowRefresh { get; init; } = true;
     public bool HasEfforts => Efforts.Count > 1;
     [ObservableProperty] private bool _busy;
     [ObservableProperty] private string _status = "";
@@ -140,6 +141,7 @@ public sealed partial class AgentModelPicker(string app, string name, AgentTasks
                 : missing && side ? T("{0} does not offer this choice now. Side chats use what {0} is set to until it does.", name)
                 : missing ? T("{0} does not offer this choice now. It gets no messages or tasks until you pick another one.", name)
                 : unfit ? T("This model does not have the chosen thinking level. The agent gets no messages or tasks until you pick another one.")
+                : _unread && !ShowRefresh ? T("Could not read the models of {0}. Check that it is installed and signed in.", name)
                 : _unread ? T("Could not read the models of {0}. Check that it is installed and signed in, then refresh.", name)
                 : _dropped.Length > 0 ? T("This model does not have the level {0}, so the level is now {1}.", Level(_dropped), Effort.Label) : "";
         }

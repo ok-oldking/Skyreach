@@ -13,7 +13,7 @@ public partial class OverlayWindow
     private void DraftFieldFocused(object? sender, RoutedEventArgs e)
     {
         if (sender is Control { DataContext: TaskItem row } && row.CanSend &&
-            (e.Source is TextBox or ComboBox || e.Source is Button button && button.Classes.Contains("draftAgent")))
+            (e.Source is ComboBox || e.Source is Button button && button.Classes.Contains("draftAgent")))
             _host.Agents.ReviewDraft(row.Id);
     }
 

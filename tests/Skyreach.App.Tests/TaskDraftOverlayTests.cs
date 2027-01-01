@@ -18,8 +18,112 @@ namespace Skyreach.App.Tests;
 /// <summary>Settings UI, MCP settings control, rendered Draft / PendingDispatch task cards, and EN/ZH localization.</summary>
 public partial class CompanionOverlayTests
 {
+    [Theory]
+    [InlineData(520, "zh")]
+    [InlineData(520, "en")]
+    [InlineData(960, "zh")]
+    [InlineData(960, "en")]
+    public Task LockedAndSelectableDraftAssignments(int width, string language) => Run(async (host, vm, _) =>
+    {
+        using var state = new TempState();
+        var project = state.Directory.CreateSubdirectory("audio").FullName;
+        var clock = new DraftClock();
+        var agent = new UiFakeOther(project)
+        {
+            Catalog = ClaudeModels(Model_("opus", "Opus", "low", "high")),
+            Active = new(TaskCreationOptions.RunContinuationsAsynchronously)
+        };
+        var work = new UiFakeOther(state.Directory.CreateSubdirectory("desktop").FullName, "claude@work") { Catalog = agent.Catalog };
+        var harness = new UiFakeOther(project, "dsh");
+        await using var agents = new AgentTasks(_ => Task.FromResult<ICodexAppServer>(new UiDummyCodex()),
+            state.Directory.FullName, clock, agent, work, harness);
+        host.Agents = agents;
+        var window = new OverlayWindow(host, vm) { KeepPosition = true, Width = width, RequestedThemeVariant = ThemeVariant.Dark };
+        try
+        {
+            Skyreach.Core.Localization.Localizer.Instance.SetLanguage(language);
+            window.Show();
+            vm.IsExpanded = true;
+            var zh = language == "zh";
+            var start = await agents.AskAsync(AgentTools.Send, JsonSerializer.SerializeToElement(new
+            {
+                project, app = agent.App, message = "Check audio", work = "read", dispatch = "immediate"
+            }), true, default);
+            Assert.False(start.Error, start.Text);
+            var source = agents.Snapshot().Single().Id;
+            var title = zh ? "修复音频间断" : "Fix audio gaps";
+            agent.Active.SetResult(new(true, null, $"Audio report\nSKYREACH-OPTIMIZE {source} | {title} | Verify audio playback\nSKYREACH: done | Reviewed.", ""));
+            await Until(() => agents.Read(source)?.Ended == true);
+            agents.Reported(source);
+            var created = await agents.AskAsync(AgentTools.Send, JsonSerializer.SerializeToElement(new
+            {
+                project = work.Project, app = work.App,
+                summary = zh ? "检查桌面通知" : "Check desktop notifications", dispatch = "buffered",
+                message = "Inspect the notifications.\nPreserve every preference.", acceptance = "Verify two messages",
+                notes = zh ? "请留意账号剩余额度" : "Check the remaining quota"
+            }), true, default);
+            Assert.False(created.Error, created.Text);
+            vm.RefreshTasks();
+            vm.SelectedTab = TaskTab.NeedsYou;
+            await Until(() => vm.VisibleTasks.Count == 2 && vm.VisibleTasks.All(t => t.DraftPicker?.Busy == false));
+            await Drawn();
+            var list = window.FindControl<ItemsControl>("ActiveTaskItems")!;
+            var editors = list.GetVisualDescendants().OfType<ContentControl>()
+                .Where(c => c.IsEffectivelyVisible && c.Classes.Contains("draftEditor")).ToArray();
+            Assert.Equal(2, editors.Length);
+            var locked = Assert.Single(vm.VisibleTasks, r => !r.CanChooseAgent);
+            Assert.NotEmpty(locked.AgentNotice);
+            Assert.True(Assert.Single(vm.VisibleTasks, r => r.CanChooseAgent).IsPendingDispatch);
+            var buttons = list.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible && b.Classes.Contains("draftAgent")).ToArray();
+            Assert.Contains(buttons, b => b.CommandParameter as string == "dsh");
+            if (Environment.GetEnvironmentVariable("SKYREACH_LOOK") is { Length: > 0 } folder)
+            {
+                using var frame = new RenderTargetBitmap(PixelSize.FromSize(list.Bounds.Size, 1));
+                using (var context = frame.CreateDrawingContext())
+                {
+                    var bounds = new Rect(list.Bounds.Size);
+                    context.FillRectangle(new SolidColorBrush(Color.Parse("#101A3D")), bounds);
+                    context.FillRectangle(new VisualBrush(list), bounds);
+                }
+                frame.Save(Path.Combine(folder, $"cards-{width}-{language}.png"), PngBitmapEncoderOptions.Default);
+            }
+            foreach (var editor in editors)
+            {
+                var controls = editor.GetVisualDescendants().OfType<Control>().ToArray();
+                // A ComboBox template has a hidden single-line TextBox of its own.
+                Assert.DoesNotContain(controls.OfType<TextBox>(), b => b.IsEffectivelyVisible || b.FindAncestorOfType<ComboBox>() == null);
+                Assert.DoesNotContain(controls, c => c.Classes.Contains("draftScroll") || c.Classes.Contains("queuedRequest") ||
+                    c.Classes.Contains("queuedAcceptance") || c.Classes.Contains("refreshModels") && c.IsEffectivelyVisible);
+                Assert.DoesNotContain(controls.OfType<TextBlock>(), b => b.Text is "Task request" or "任务内容" or "验收条件" or "Acceptance criteria");
+                Assert.Single(controls.OfType<PathIcon>(), i => i.Classes.Contains("agentCheck") && i.IsEffectivelyVisible);
+                var model = controls.Single(c => c.Classes.Contains("draftModel"));
+                var effort = controls.Single(c => c.Classes.Contains("draftEffort"));
+                Assert.Equal(model.Bounds.Y, effort.Bounds.Y);
+                Assert.InRange(editor.Bounds.Width - effort.TranslatePoint(new Point(effort.Bounds.Width, 0), editor)!.Value.X, 11, 13);
+                var notes = controls.Single(c => c.Classes.Contains("draftNotes"));
+                Assert.InRange(editor.Bounds.Height - notes.TranslatePoint(new Point(0, notes.Bounds.Height), editor)!.Value.Y, 11, 13);
+                Assert.DoesNotContain(controls.OfType<ScrollViewer>(), c => c.IsEffectivelyVisible && c.Extent.Height > c.Viewport.Height + 1);
+            }
+            foreach (var button in buttons)
+            {
+                var label = button.GetVisualDescendants().OfType<TextBlock>().Single(b => b.IsEffectivelyVisible);
+                var left = label.TranslatePoint(default, button)!.Value.X;
+                var right = button.Bounds.Width - left - label.Bounds.Width;
+                var selected = button.Classes.Contains("assigned");
+                Assert.Equal(8, right, 1);
+                Assert.Equal(selected ? 26 : 8, left, 1);
+                Assert.Equal(selected, button.GetVisualDescendants().OfType<PathIcon>().Single(i => i.Classes.Contains("agentCheck")).IsEffectivelyVisible);
+            }
+        }
+        finally
+        {
+            window.Close();
+            Skyreach.Core.Localization.Localizer.Instance.SetLanguage("en");
+        }
+    });
+
     [Fact]
-    public Task InvestigationDraftLinksToCompletedReportAndSavesWithoutSending() => Run(async (host, vm, _) =>
+    public Task InvestigationDraftLinksToCompletedReportWithoutEditingOrSending() => Run(async (host, vm, _) =>
     {
         using var state = new TempState();
         var project = state.Directory.CreateSubdirectory("voice").FullName;
@@ -56,19 +160,14 @@ public partial class CompanionOverlayTests
             Assert.True(row.IsDraft && !row.CanEdit && row.CanSend && row.CanStop);
             Button Action(string label) => window.FindControl<ItemsControl>("ActiveTaskItems")!.GetVisualDescendants()
                 .OfType<Button>().Single(b => b.IsEffectivelyVisible && b.Content as string == label);
-            var scroll = window.GetVisualDescendants().OfType<ScrollViewer>().Single(b => b.IsEffectivelyVisible && b.Classes.Contains("draftScroll"));
-            var request = scroll.GetVisualDescendants().OfType<TextBox>().Single(t => t.Classes.Contains("queuedRequest"));
-            Assert.Contains("Replay audio", request.Text);
-            request.SetCurrentValue(TextBox.TextProperty, "Batch only two frames and verify playback");
+            var request = agents.Read(row.Id)!.Request;
+            Assert.Contains("Replay audio", request);
             vm.IsExpanded = false;
             Assert.Empty(vm.VisibleTasks);
             vm.IsExpanded = true;
             await Drawn();
-            Assert.Equal("Batch only two frames and verify playback", row.QueueEditor!.Requests[0].Message);
-            window.GetVisualDescendants().OfType<Button>().Single(b => b.IsEffectivelyVisible && b.Content as string == "Save").Command!.Execute(null);
-            await Drawn();
             Assert.True(row.CanSend);
-            Assert.Equal("Batch only two frames and verify playback", agents.Read(row.Id)!.Request);
+            Assert.Equal(request, agents.Read(row.Id)!.Request);
             Assert.Equal(AgentTaskStage.Draft, agents.Snapshot().Single(t => t.Id == row.Id).Stage);
             var link = Action("Investigation report");
             link.Command!.Execute(link.CommandParameter);
@@ -195,6 +294,7 @@ public partial class CompanionOverlayTests
                 Assert.True(row.EditingAssignment);
                 var editor = Field<ContentControl>("draftEditor");
                 Assert.DoesNotContain(editor.GetVisualDescendants().OfType<TextBox>(), b => b.IsEffectivelyVisible);
+                Assert.True(Field<Button>("refreshModels").IsEffectivelyVisible);
                 var accounts = editor.GetVisualDescendants().OfType<Button>().Where(b => b.Classes.Contains("draftAgent")).ToArray();
                 Assert.Equal(other.App, accounts.Single(b => b.Classes.Contains("assigned")).CommandParameter);
                 var account = accounts.Single(b => b.CommandParameter as string == work.App);
@@ -268,9 +368,9 @@ public partial class CompanionOverlayTests
                 Notes = string.Join("\n", Enumerable.Range(1, 24).Select(i => $"Review step {i}"))
             }], Now);
             await Drawn();
-            var scroll = window.GetVisualDescendants().OfType<ScrollViewer>().Single(b => b.IsEffectivelyVisible && b.Classes.Contains("draftScroll"));
-            var card = scroll.FindAncestorOfType<ContentControl>()!;
-            var boxes = scroll.GetVisualDescendants().OfType<ComboBox>().ToArray();
+            var scroll = window.GetVisualDescendants().OfType<ScrollViewer>().Single(b => b.IsEffectivelyVisible && b.Classes.Contains("draftNotesScroll"));
+            var card = scroll.GetVisualAncestors().OfType<ContentControl>().Single(c => c.Classes.Contains("draftEditor"));
+            var boxes = card.GetVisualDescendants().OfType<ComboBox>().ToArray();
             Assert.Equal(2, boxes.Length);
             Assert.True(boxes[0].Bounds.Width > boxes[1].Bounds.Width);
             boxes[0].IsDropDownOpen = true;
@@ -309,7 +409,6 @@ public partial class CompanionOverlayTests
                 Assert.NotEqual(ItemSurface(hover).Background, ItemSurface(selected).Background);
             }
             boxes[0].IsDropDownOpen = false;
-            scroll.MaxHeight = 160;
             await Drawn();
             Assert.Contains(scroll.GetVisualDescendants().OfType<ScrollBar>(), b => b.IsEffectivelyVisible);
             Assert.True(scroll.Extent.Height > 24 * 16);
@@ -478,7 +577,7 @@ public partial class CompanionOverlayTests
                     (pendingItem.Id, pendingItem.Stage, pendingItem.SendLabel, pendingItem.StopLabel, pendingItem.CanSend, pendingItem.CanStop));
                 var pendingButtons = cards[1].GetVisualDescendants().OfType<WrapPanel>().Single(p => p.Classes.Contains("taskControls")).GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible && b.Classes.Contains("chip")).Select(b => b.Content?.ToString() ?? "").ToArray();
                 Assert.Equal(["Send now", "Cancel"], pendingButtons);
-                var options = cards[1].GetVisualDescendants().OfType<ScrollViewer>().Single(b => b.Classes.Contains("draftScroll"));
+                var options = cards[1].GetVisualDescendants().OfType<ContentControl>().Single(b => b.Classes.Contains("draftEditor"));
                 Assert.Equal(2, options.GetVisualDescendants().OfType<ComboBox>().Count(b => b.IsEffectivelyVisible));
                 // A snapshot with no backing draft must not offer nonfunctional choices.
                 Assert.False(pendingItem.CanChooseAgent);
@@ -582,7 +681,8 @@ public partial class CompanionOverlayTests
                 var created = await agents.AskAsync(AgentTools.Send, JsonSerializer.SerializeToElement(new
                 {
                     project,
-                    message = "Fix dark theme contrast",
+                    message = "Fix dark theme contrast\nPreserve the existing palette.",
+                    acceptance = "Check both themes and all buttons",
                     when = "now",
                     summary = "修复暗色主题对比度",
                     dispatch = "confirm",
@@ -612,6 +712,9 @@ public partial class CompanionOverlayTests
                 card.PickAgentCommand.Execute("claude");
                 vm.RefreshTasks();
                 Assert.Equal(new Choice("claude", "Claude Code"), card.SelectedAgent);
+                var payload = Assert.Single(agents.QueuedRequests(card.Id)!);
+                Assert.Equal("Fix dark theme contrast\nPreserve the existing palette.", payload.Message);
+                Assert.Equal("Check both themes and all buttons", payload.Acceptance);
                 Assert.DoesNotContain("assigned", selector.Classes);
                 Assert.Single(card.AgentChoices, c => c.Account.Value == "claude");
                 Assert.DoesNotContain("tier:economy", card.ModelSummary);
@@ -626,6 +729,8 @@ public partial class CompanionOverlayTests
                 await vm.SendDraftCommand.ExecuteAsync(card);
                 await Until(() => agents.Snapshot().Single().Stage == AgentTaskStage.Working);
                 Assert.Equal(1, other.Starts);
+                Assert.Contains(payload.Message, other.Sent);
+                Assert.Contains(payload.Acceptance!, other.Sent);
                 vm.RefreshTasks();
                 Assert.Equal(("Needs you 0", "Queue 0"), (vm.NeedsTitle, vm.QueueTitle));
                 Assert.True(vm.IsRunningTab);
@@ -634,7 +739,8 @@ public partial class CompanionOverlayTests
                 vm.RefreshTasks();
                 Assert.Equal("Sonnet · Low", card.ModelSummary);
                 Assert.DoesNotContain("Proposed", card.Caption);
-                other.Active.SetResult(new(true, null, "Done", ""));
+                other.Active.SetResult(new(true, null,
+                    $"Done\nSKYREACH-CHECK {payload.Id} | pass | fixture | simulated | both themes\nSKYREACH: done | Done.", ""));
                 await Until(() => agents.Snapshot().Single().Ended != null);
                 vm.RefreshTasks();
                 Assert.True(vm.IsCompletedTab);
@@ -718,14 +824,22 @@ public partial class CompanionOverlayTests
             Assert.True(model.Focus(NavigationMethod.Tab));
             Assert.True(effort.Focus(NavigationMethod.Tab));
             Assert.Null(agents.Snapshot().Single().DispatchAt);
-            var acceptance = editor.GetVisualDescendants().OfType<TextBox>().Single(c => c.Classes.Contains("queuedAcceptance"));
-            Assert.True(acceptance.IsEffectivelyVisible && acceptance.Focus(NavigationMethod.Tab));
-            acceptance.SetCurrentValue(TextBox.TextProperty, "Check both channels");
-            row.QueueEditor!.SaveCommand.Execute(null);
+            var updated = await agents.AskAsync(AgentTools.Steer, JsonSerializer.SerializeToElement(new
+            {
+                id = row.Id, message = "Test audio and volume", acceptance = "Check both channels", dispatch = "confirm"
+            }), true, default);
+            Assert.False(updated.Error, updated.Text);
+            vm.RefreshTasks();
             await Drawn();
+            Assert.Equal("Test audio and volume", agents.Read(row.Id)!.Request);
             Assert.Equal("Check both channels", Assert.Single(agents.QueuedRequests(row.Id)!).Acceptance);
             Assert.Equal("Playback", agents.Snapshot().Single().Summary);
             Assert.Equal(0, work.Starts + other.Starts);
+            await vm.SendDraftCommand.ExecuteAsync(row);
+            await Until(() => work.Starts == 1);
+            Assert.Contains("Test audio and volume", work.Sent);
+            Assert.Contains("Check both channels", work.Sent);
+            Assert.Equal(0, other.Starts);
         }
         finally
         {
@@ -786,13 +900,17 @@ public partial class CompanionOverlayTests
                     bool selected = button.CommandParameter as string == expected.App;
                     var check = Assert.Single(button.GetVisualDescendants().OfType<PathIcon>(), i => i.Classes.Contains("agentCheck"));
                     Assert.Equal(selected, check.IsEffectivelyVisible);
+                    var label = Assert.Single(button.GetVisualDescendants().OfType<TextBlock>(), t => t.IsEffectivelyVisible);
+                    Assert.InRange(label.TranslatePoint(default, button)!.Value.X, selected ? 25 : 7, selected ? 27 : 9);
                     Assert.Same(editor.FindResource(editor.ActualThemeVariant, selected ? "ComboBoxItemBackgroundSelected" : "ComboBoxBackground"), button.Background);
                     Assert.InRange(button.TranslatePoint(default, editor)!.Value.X + button.Bounds.Width, 1, editor.Bounds.Width);
                 }
             }
             CheckAccount(work);
             Picture(window, $"draft-{dispatch}");
-            Assert.Equal("Fix playback", Field<TextBox>("queuedRequest").Text);
+            Assert.Equal("Fix playback", agents.Read(row.Id)!.Request);
+            await Until(() => row.DraftPicker?.Busy == false);
+            Assert.DoesNotContain("refresh", row.DraftPicker!.Status, StringComparison.OrdinalIgnoreCase);
             Assert.Equal(dispatch == "buffered" ? TimeSpan.FromSeconds(19) : (TimeSpan?)null, agents.Snapshot().Single().CountdownLeft);
             if (switchAccount)
             {
@@ -803,18 +921,17 @@ public partial class CompanionOverlayTests
                 agents.CheckPendingDispatches();
                 Assert.Equal(0, work.Starts);
             }
-            Assert.True(Field<TextBox>("queuedRequest").Focus(NavigationMethod.Tab));
-            await Drawn();
-            var request = Field<TextBox>("queuedRequest");
-            Assert.True(request.IsFocused);
-            Picture(window, $"edit-{dispatch}");
-            request.SetCurrentValue(TextBox.TextProperty, "Discard this edit");
-            Assert.False(await agents.SendDraftAsync(row.Id));
-            row.QueueEditor!.CancelCommand.Execute(null);
-            await Drawn();
-            request = Field<TextBox>("queuedRequest");
-            Assert.Equal("Fix playback", request.Text);
-            request.SetCurrentValue(TextBox.TextProperty, "Fix playback and test audio");
+            var expected = switchAccount ? "Fix playback and test audio" : "Fix playback";
+            if (switchAccount)
+            {
+                var amended = await agents.AskAsync(AgentTools.Steer, JsonSerializer.SerializeToElement(new
+                {
+                    id = row.Id, message = expected, dispatch = "confirm"
+                }), true, default);
+                Assert.False(amended.Error, amended.Text);
+                vm.RefreshTasks();
+                await Drawn();
+            }
             if (switchAccount)
             {
                 var account = accounts.Single(b => b.CommandParameter as string == other.App);
@@ -838,7 +955,7 @@ public partial class CompanionOverlayTests
             vm.IsExpanded = true;
             vm.RefreshTasks();
             await Drawn();
-            Assert.Equal("Fix playback and test audio", Field<TextBox>("queuedRequest").Text);
+            Assert.Equal(expected, agents.Read(row.Id)!.Request);
             Assert.Equal(0, work.Starts + other.Starts);
             var send = Field<Button>("sendDraft");
             Click(window, send, new Rect(send.Bounds.Size).Center);
@@ -848,8 +965,7 @@ public partial class CompanionOverlayTests
             var chosen = switchAccount ? other : work;
             Assert.Equal((1, switchAccount ? 0 : 1), (chosen.Starts, chosen.Replies));
             Assert.Equal(project, chosen.Folder);
-            Assert.Contains("Fix playback and test audio", chosen.Sent);
-            Assert.DoesNotContain("Discard this edit", chosen.Sent);
+            Assert.Contains(expected, chosen.Sent);
             if (switchAccount)
             {
                 Assert.Contains("follow-up in a new session", chosen.Sent);

@@ -8,50 +8,6 @@ using static Skyreach.Core.Localization.Localizer;
 
 namespace Skyreach.App.ViewModels;
 
-public sealed partial class QueuedRequestFields(QueuedRequest source, Action? edited = null) : ObservableObject
-{
-    public string Id => source.Id;
-    [ObservableProperty] private string _summary = source.Summary;
-    [ObservableProperty] private string _message = source.Message;
-    [ObservableProperty] private string? _acceptance = source.Acceptance;
-    partial void OnSummaryChanged(string value) => edited?.Invoke();
-    partial void OnMessageChanged(string value) => edited?.Invoke();
-    partial void OnAcceptanceChanged(string? value) => edited?.Invoke();
-    public bool HasAcceptance => source.Acceptance != null;
-    internal QueuedRequest Value => new(Id, Summary, Message, Acceptance, source.Proposal);
-}
-
-public sealed partial class QueueEditor(AgentTasks agents, string id, QueuedRequest[] original, Action close) : ObservableObject
-{
-    internal string TaskId => id;
-    internal bool Proposal => original[0].Proposal;
-    internal bool Changed => !original.SequenceEqual(Requests.Select(r => r.Value));
-    public string CancelLabel => Proposal ? T("Discard edits") : T("Cancel");
-    internal bool Matches(QueuedRequest[] requests) => original.SequenceEqual(requests);
-    private QueuedRequestFields[]? _requests;
-    public QueuedRequestFields[] Requests => _requests ??= [.. original.Select(r => new QueuedRequestFields(r, Edited))];
-    private void Edited()
-    {
-        if (Proposal) agents.ReviewDraft(id, Changed);
-    }
-
-    [ObservableProperty] private string _error = "";
-
-    [RelayCommand]
-    private void Save()
-    {
-        if (agents.SaveQueuedRequests(id, original, [.. Requests.Select(r => r.Value)]) is { } error) Error = error;
-        else close();
-    }
-
-    [RelayCommand]
-    private void Cancel()
-    {
-        if (Proposal) agents.ReviewDraft(id, false);
-        close();
-    }
-}
-
 public sealed partial class AgentOption(Choice account) : ObservableObject
 {
     public Choice Account { get; } = account;
@@ -174,7 +130,7 @@ public sealed partial class TaskItem(string id) : ObservableObject
             var patch = new ModelChoice(Patch(current.Model, choice.Model), Patch(current.Effort, choice.Effort));
             if (agents.ChangeDraftModel(task.Id, task.App, patch)) current = choice;
             else error("Skyreach could not save this.");
-        }, draft: true);
+        }, draft: true) { ShowRefresh = false };
         _ = DraftPicker.LoadAsync();
     }
     internal Action<string>? ChooseAgent;
@@ -299,9 +255,7 @@ public sealed partial class TaskItem(string id) : ObservableObject
     /// <summary>User can click Send / Send now to dispatch directly in C#.</summary>
     [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowAssignment))] private bool _canSend;
     [ObservableProperty] private bool _canEdit;
-    [ObservableProperty] private bool _canEditProposal;
     [ObservableProperty] private TaskItem? _investigation;
-    [ObservableProperty] private QueueEditor? _queueEditor;
     [ObservableProperty] private string _sendLabel = "";
     /// <summary>Concise user-language summary / key points for a draft or buffered task.</summary>
     [ObservableProperty] private string _notes = "";
@@ -653,15 +607,6 @@ public sealed partial class OverlayViewModel
         item.IsCountdownHeld = task.CountdownLeft != null;
         item.CanSend = task.CanSend;
         item.CanEdit = (item.Tab == TaskTab.Queue || quotaBlock) && task.CanEditQueue;
-        if (task.CanSend && _host.Agents.QueuedRequests(task.Id) is { } requests)
-        {
-            if (item.QueueEditor is not { } editor || editor.TaskId != task.Id || !editor.Changed && !editor.Matches(requests))
-                item.QueueEditor = new(_host.Agents, task.Id, requests, ResetProposal);
-            void ResetProposal() => item.QueueEditor = _host.Agents.QueuedRequests(item.Id) is { } current
-                ? new(_host.Agents, item.Id, current, ResetProposal) : null;
-        }
-        else if (item.QueueEditor?.Proposal == true) item.QueueEditor = null;
-        item.CanEditProposal = item.QueueEditor?.Proposal == true;
         item.SendLabel = fit != null ? T("Send separately") : task.Stage == AgentTaskStage.PendingDispatch ? T("Send now") : T("Send");
         item.IsRunning = item.Tab == TaskTab.Running;
         item.IsWorking = item.IsRunning && task.Stage == AgentTaskStage.Working;
@@ -721,11 +666,6 @@ public sealed partial class OverlayViewModel
     private async Task SendDraftAsync(TaskItem task)
     {
         if (!task.CanSend) return;
-        if (task.QueueEditor is { Proposal: true, Changed: true } editor)
-        {
-            editor.SaveCommand.Execute(null);
-            if (editor.Error.Length > 0) return;
-        }
         task.CanSend = task.CanEdit = false;
         if (!await _host.Agents.SendDraftAsync(task.Id)) ShowError("This draft could not be sent.");
         RefreshTasks();
