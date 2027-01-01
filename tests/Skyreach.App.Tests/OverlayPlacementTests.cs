@@ -71,12 +71,20 @@ public partial class CompanionOverlayTests
         public void IsOnScreen() => Assert.True(Screen.Contains(Rect.TopLeft) && Rect.Right <= Screen.Right && Rect.Bottom <= Screen.Bottom, $"{Rect} on {Screen}");
         public async Task Look() { window.UpdateView(); await Drawn(); }
         public async Task Point((int, int) at) { Cursor = at; await Look(); }
+        /// <summary>Something going on opens the small view. The mouse over the pet does not.</summary>
+        public async Task ShowSmall()
+        {
+            window.AttentionUntil = DateTime.UtcNow.AddMinutes(1);
+            await Look();
+            Assert.True(vm.IsSmallView);
+        }
         public async Task Leave()
         {
             // A view that was asked for stays until the mouse has been on it.
             if (vm.IsExpanded) await Point((Rect.Center.X, Rect.Center.Y));
             // The mouse takes the tip of the button under it along.
             window.MouseMove(new Point(-50, -50));
+            window.AttentionUntil = default;
             // Far from the view, wherever that is.
             await Point((Screen.Width / 2, PetAt.Y < Screen.Height / 2 ? Screen.Height - 5 : 5));
             for (var i = 0; i < 100 && vm.IsContentVisible; i++) { await Task.Delay(20); window.UpdateView(); }
@@ -168,8 +176,7 @@ public partial class CompanionOverlayTests
         // The pet is alone, in a window that is hardly larger.
         Assert.Equal(92, s.Window.Bounds.Width);
         s.IsOnScreen();
-        await s.Point((pet.X + 40, pet.Y + 50));
-        Assert.True(s.Vm.IsSmallView);
+        await s.ShowSmall();
         Assert.Equal(pet, s.PetAt);
         s.IsOnScreen();
         double PanelLeft() => s.Panel.PointToScreen(default).X;
@@ -221,9 +228,8 @@ public partial class CompanionOverlayTests
         s.Vm.ReplyText = string.Join("\n\n", Enumerable.Range(1, 60).Select(i => $"Line {i}"));
         foreach (var (x, y) in new[] { (-400, -400), (screen.Right + 400, -400), (screen.Right + 400, screen.Bottom + 400), (-400, screen.Bottom + 400), (screen.Width / 2 + 60, -400), (-400, screen.Height / 3), (screen.Width / 3, screen.Bottom - 80) })
         {
-            // Hovering shows the small view, and the pet is dragged out of it.
-            var at = s.PetAt;
-            await s.Point((at.X + 40, at.Y + 50));
+            // The pet is dragged out of the small view.
+            await s.ShowSmall();
             await s.Drag(s.Pet, new Point(40, 50), (screen.Width / 2, screen.Height / 2), (x, y));
             await s.Leave();
             s.IsOnScreen();
@@ -234,8 +240,7 @@ public partial class CompanionOverlayTests
             if (y < 0) Assert.Equal(0, s.Rect.Y);
             if (y > screen.Bottom) Assert.Equal(screen.Bottom, s.Rect.Bottom);
 
-            await s.Point((home.X + 40, home.Y + 50));
-            Assert.True(s.Vm.IsSmallView);
+            await s.ShowSmall();
             s.IsOnScreen();
             Assert.Equal(home, s.PetAt);
             s.Window.ShowFull();
@@ -268,7 +273,7 @@ public partial class CompanionOverlayTests
         await s.Leave();
         Assert.Equal(pet, s.PetAt);
         // Now with the pet where the drag left it.
-        await s.Point((pet.X + 40, pet.Y + 50));
+        await s.ShowSmall();
         Assert.Equal(pet, s.PetAt);
         Assert.True(pet.X + 46 > s.Screen.Width * 3 / 4);
         Assert.True(s.Panel.PointToScreen(default).X < pet.X);
@@ -296,8 +301,7 @@ public partial class CompanionOverlayTests
     {
         Assert.Equal(new Size(294, 320), s.Pet.Bounds.Size);
         var home = s.PetAt;
-        await s.Point((home.X + 147, home.Y + 160));
-        Assert.True(s.Vm.IsSmallView);
+        await s.ShowSmall();
         Assert.Equal(home, s.PetAt);
         Assert.True(s.Panel.PointToScreen(default).X < home.X);
         s.IsOnScreen();
@@ -334,8 +338,7 @@ public partial class CompanionOverlayTests
         s.Vm.IsReading = true;
         s.Vm.SpokenText = string.Join(" ", Enumerable.Repeat("These are the spoken words.", 20));
         s.Vm.SpokenCharacters = 5;
-        await s.Point((s.PetAt.X + 40, s.PetAt.Y + 50));
-        Assert.True(s.Vm.IsSmallView);
+        await s.ShowSmall();
         var subtitle = s.Window.FindControl<ScrollViewer>("Subtitle")!;
         Assert.True(s.InRegion(s.Center(subtitle)));
         Assert.True(s.InRegion(s.Center(s.Pet)));
@@ -521,8 +524,7 @@ public partial class CompanionOverlayTests
         }
         for (var i = 0; i < 4; i++)
         {
-            await Changes(() => s.Point((home.X + 40, home.Y + 50)));
-            Assert.True(s.Vm.IsSmallView);
+            await Changes(s.ShowSmall);
             // The mouse moves on the pet, and nothing changes.
             steps.Clear();
             await s.Point((home.X + 45, home.Y + 55));
@@ -581,7 +583,7 @@ public partial class CompanionOverlayTests
     [InlineData(true)]
     public Task ThePetIsDraggedAloneWithoutTheFullView(bool small) => OnStage(async s =>
     {
-        if (small) await s.Point((s.PetAt.X + 40, s.PetAt.Y + 50));
+        if (small) await s.ShowSmall();
         Assert.Equal(small, s.Vm.IsSmallView);
         var (w, h) = (s.Screen.Width, s.Screen.Height);
         await s.Drag(s.Pet, new Point(46, 50), [(w / 2, h / 2), (-300, h / 2), (w + 300, -300), (w / 2, h + 300)], () =>
@@ -666,8 +668,7 @@ public partial class CompanionOverlayTests
             await s.Put(middle, s.Screen.Height - 100);
             var pet = s.PetAt;
             Assert.Equal(middle, pet.X + 46);
-            await s.Point((pet.X + 40, pet.Y + 50));
-            Assert.True(s.Vm.IsSmallView);
+            await s.ShowSmall();
             Assert.Equal(right, s.Panel.PointToScreen(default).X < pet.X);
             s.Window.ShowFull();
             await Drawn();

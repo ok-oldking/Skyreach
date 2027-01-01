@@ -989,12 +989,7 @@
     <c:PetSprite x:Name="Pet" Grid.Column="0" Width="92" Height="100" VerticalAlignment="Bottom" Margin="0,0,-14,-6"
                  ZIndex="1" Cursor="Hand"
                  PetPath="{Binding PetPath}" State="{Binding PetState}"
-                 IdleMode="{Binding PetIdleMode}" IdleSeconds="{Binding PetIdleSeconds}">
-      <!-- The tip can overlap the pet in a small window. Leave clicks and wheel events with the pet. -->
-      <ToolTip.Tip>
-        <ToolTip IsHitTestVisible="False" Content="{Binding PetTip}" />
-      </ToolTip.Tip>
-    </c:PetSprite>
+                 IdleMode="{Binding PetIdleMode}" IdleSeconds="{Binding PetIdleSeconds}" />
 
     <Border x:Name="Panel" Classes.codex="{Binding IsCodex}" Classes.fit="{Binding FitsText}" Grid.Column="1" Margin="0,8,0,0" IsVisible="{Binding IsContentVisible}">
       <c:OverlayContent x:Name="PanelContent" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto" ClipToBounds="True">

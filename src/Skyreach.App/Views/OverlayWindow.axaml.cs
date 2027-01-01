@@ -30,7 +30,8 @@ public partial class OverlayWindow : Window
     private readonly DispatcherTimer _trimTimer;
     private (int X, int Y)? _lastCursor;
     private nint _lastForeground;
-    private DateTime _attentionUntil;
+    /// <summary>Until when the small view shows what is going on. Tests set it to open and close that view.</summary>
+    internal DateTime AttentionUntil;
     // The mouse was over the full view, and then the view moved and not the mouse.
     private bool _wasInside;
     private DateTime? _leftBehindAt;
@@ -338,7 +339,7 @@ public partial class OverlayWindow : Window
         // First the place of the pet, then the view beside it.
         SetView(expanded: true, content: true);
         var now = DateTime.UtcNow;
-        (_openedAt, _openUntil, _attentionUntil) = (now, now + AskedLinger, now + AskedLinger);
+        (_openedAt, _openUntil, AttentionUntil) = (now, now + AskedLinger, now + AskedLinger);
     }
 
     private static readonly TimeSpan AskedLinger = TimeSpan.FromSeconds(10);
@@ -409,11 +410,12 @@ public partial class OverlayWindow : Window
 
     // ------------------------------------------------------------------
     // Views, chosen by where the mouse is:
-    // - only the pet, while the mouse is elsewhere and nothing is going on;
-    // - the small view (subtitle rows, no controls) while the mouse is over the pet, and for
-    //   a few seconds around anything going on (a reply, reading aloud, dictation, an error);
-    // - the full view (header, conversation and composer beside the pet) once the mouse
-    //   moves over the small view. It stays while the mouse is within reach of the window.
+    // - only the pet, while nothing is going on. The mouse over the pet shows nothing more;
+    // - the small view (subtitle rows, no controls) for a few seconds around anything going on
+    //   (a reply, reading aloud, dictation, an error);
+    // - the full view (header, conversation and composer beside the pet) after a click on the
+    //   pet, or once the mouse moves over the small view. It stays while the mouse is within
+    //   reach of the window.
 
     private static readonly TimeSpan AttentionLinger = TimeSpan.FromSeconds(5);
 
@@ -447,8 +449,8 @@ public partial class OverlayWindow : Window
         var moved = cursor != _lastCursor;
         _lastCursor = cursor;
         var now = DateTime.UtcNow;
-        if (_vm.NeedsAttention) _attentionUntil = now + AttentionLinger;
-        var attention = now < _attentionUntil;
+        if (_vm.NeedsAttention) AttentionUntil = now + AttentionLinger;
+        var attention = now < AttentionUntil;
         // Another app became active (Alt+Tab, a taskbar click): the overlay stays on top of
         // everything, so the full view must not cover the window the user switched to.
         var switchedAway = foreground != _lastForeground && foreground != 0 && !OwnHandles().Contains(foreground);
@@ -469,7 +471,7 @@ public partial class OverlayWindow : Window
             {
                 (_wasInside, _leftBehindAt) = (inside, null);
                 // From here on the mouse decides.
-                if (inside && _openUntil != default) _openUntil = _attentionUntil = default;
+                if (inside && _openUntil != default) _openUntil = AttentionUntil = default;
                 return;
             }
             if (now < _openUntil) return;
@@ -488,16 +490,14 @@ public partial class OverlayWindow : Window
         var point = cursor is { } p ? new PixelPoint(p.Item1, p.Item2) : (PixelPoint?)null;
         // Near an edge of the screen the pet makes room for the view. The place it comes from still counts.
         var overPet = point is { } at && (ScreenRect(Pet).Contains(at) || !KeepPosition && _placed && PetHome().Contains(at));
-        if (overPet) _overPetAt = now;
         // Expand only when the mouse moves over the small view, not when the view appears under it. Close to it is enough.
         if (point is { } over && !overPet && moved && _vm.IsContentVisible && Grown(ScreenRect(Panel), SmallViewReach).Contains(over))
         {
             SetView(expanded: true, content: true);
             return;
         }
-        _vm.OverSmallView = overPet || point is { } here && _vm.IsContentVisible && ScreenRect(Panel).Contains(here);
-        // On its way from the pet to the view, the mouse can be over neither for a moment.
-        SetView(expanded: false, content: overPet || attention || now - _overPetAt < PetLinger);
+        _vm.OverSmallView = !overPet && point is { } here && _vm.IsContentVisible && ScreenRect(Panel).Contains(here);
+        SetView(expanded: false, content: attention);
     }
 
     /// <summary>How far around the small view the mouse opens the full one. A pill is slim, so it makes up for that.</summary>
@@ -512,8 +512,6 @@ public partial class OverlayWindow : Window
         Notices.Classes.Set("belowTasks", TaskList.IsVisible && !_vm.IsExpanded);
         Notices.Classes.Set("empty", !notices);
     }
-    private static readonly TimeSpan PetLinger = TimeSpan.FromMilliseconds(700);
-    private DateTime _overPetAt;
 
     private PixelRect Grown(PixelRect rect, double by)
     {

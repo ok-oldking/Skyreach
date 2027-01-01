@@ -200,8 +200,7 @@ public sealed partial class OverlayViewModel
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowTasks))] private bool _taskNeedsUser;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowTasks))] private bool _hasPendingDispatch;
     public bool HasTasks => ActiveTasks.Count + EndedTasks.Count > 0;
-    // Attention and the pet-to-panel grace period can keep the small view visible
-    // after an exit. Task updates alone must never open its list.
+    // Attention can keep the small view visible after an exit. Task updates alone must never open its list.
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowTasks))] private bool _overSmallView;
     public bool ShowTasks => IsExpanded ? !HasOpenTask && (HasTasks || EmptyQueues.Count > 0) : OverSmallView && ActiveTasks.Any(t => t.ShowInMini);
     private int _taskTicks;

@@ -58,12 +58,7 @@ public sealed partial class OverlayViewModel
     public string PlaybackLabel => _releasing ? T("Switching…") : PcAudio || PhoneOnPc ? T("PC playback") : T("Phone mic + audio");
     public string AudioStatus => _releasing ? T("Switching…") : !PcAudio ? PhoneOnPc ? T("{0} → PC", _phoneAudio?.Kind ?? T("Phone")) : T("Phone audio") :
         MicPanel.Requested ? MicPanel.InputLabel + " · " + PlaybackLabel : T("Computer audio");
-    private string PhoneStatus => ShownPhone is { } phone
-        ? T("Connected to {0} · {1}", phone.DeviceName, AudioStatus)
-        : T("Phone disconnected · Computer audio");
     public bool CanUseMic => !MicPanel.Waiting || IsDictating;
-    public string PetTip => PhoneStatus + "\n" +
-        T("Right-click to choose the microphone and speaker") + "\n" + T("Scroll to resize the pet");
     internal bool RecordingNow => IsDictating || _phoneAudio?.Recording == true;
 
     internal void SelectAudio(PhoneSpeech? target)
@@ -247,7 +242,6 @@ public sealed partial class OverlayViewModel
         OnPropertyChanged(nameof(HasPhoneAudioControl));
         OnPropertyChanged(nameof(CanSwitchAudio));
         OnPropertyChanged(nameof(SwitchingAudio));
-        OnPropertyChanged(nameof(PetTip));
         OnPropertyChanged(nameof(PlaybackLabel));
         OnPropertyChanged(nameof(AudioStatus));
         foreach (var phone in _connectedPhones) phone.NotifyAudio();

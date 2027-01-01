@@ -19,7 +19,7 @@ namespace Skyreach.App.Tests;
 public partial class CompanionOverlayTests
 {
     [Fact]
-    public Task TheSmallViewIsEasyToReachFromThePet() => Run(async (host, vm, _) =>
+    public Task TheSmallViewAndThePetOpenTheFullView() => Run(async (host, vm, _) =>
     {
         var (cursor, front) = (((int X, int Y)?)(5, 5), (nint)0);
         var window = new OverlayWindow(host, vm) { CursorSource = () => cursor, ForegroundSource = () => front };
@@ -34,8 +34,16 @@ public partial class CompanionOverlayTests
             var (pet, panel) = (window.FindControl<Control>("Pet")!, window.FindControl<Border>("Panel")!);
             (int, int) At(Visual visual, double x, double y) { var p = visual.PointToScreen(new Point(x, y)); return (p.X, p.Y); }
             async Task Move((int, int) to) { cursor = to; window.UpdateView(); await Drawn(); }
+            async Task ShowSmall()
+            {
+                window.AttentionUntil = DateTime.UtcNow.AddMinutes(1);
+                window.UpdateView();
+                await Drawn();
+                Assert.True(vm.IsSmallView);
+            }
             async Task Leave()
             {
+                window.AttentionUntil = default;
                 await Move((5, 5));
                 for (var i = 0; i < 100 && vm.IsContentVisible; i++) { await Task.Delay(20); window.UpdateView(); }
                 await Drawn();
@@ -43,28 +51,23 @@ public partial class CompanionOverlayTests
             }
 
             await Leave();
-            await Move(At(pet, 40, 50));
-            Assert.True(vm.IsSmallView);
+            await ShowSmall();
             // Nothing but the listening label and a hint, and still as large as the pet beside it.
             Assert.True(panel.Bounds.Width >= 280 && panel.Bounds.Height >= 88, $"{panel.Bounds}");
 
-            // A moment beside both does not take the view away.
-            await Move(At(pet, 40, -60));
-            Assert.True(vm.IsSmallView);
             // Just beside the panel is enough.
             await Move(At(panel, 150, panel.Bounds.Height + 8));
             Assert.True(vm.IsExpanded);
             await Leave();
 
             // Far from it is not.
-            await Move(At(pet, 40, 50));
+            await ShowSmall();
             await Move(At(panel, 150, panel.Bounds.Height + 60));
             Assert.False(vm.IsExpanded);
             await Leave();
 
             // A click opens it, on the panel without a move, and on the pet.
-            await Move(At(pet, 40, 50));
-            Assert.True(vm.IsSmallView);
+            await ShowSmall();
             var spot = panel.TranslatePoint(new Point(150, 40), window)!.Value;
             window.MouseDown(spot, MouseButton.Left);
             window.MouseUp(spot, MouseButton.Left);
@@ -98,8 +101,8 @@ public partial class CompanionOverlayTests
         // What stays after connecting is no news.
         (vm.Status, vm.StatusIsError, vm.ConnectionStatus) = ("Connected to Codex", false, "Connected to Codex");
         var pet = s.PetAt;
-        await s.Point((pet.X + 40, pet.Y + 50));
-        Assert.True(vm.IsSmallView && window.IsPill);
+        await s.ShowSmall();
+        Assert.True(window.IsPill);
         var label = window.FindControl<Border>("SmallFreeMic")!;
         Rect In(Control c) => new(c.TranslatePoint(default, window)!.Value, c.Bounds.Size);
         // The words fill it: hardly higher than they are, in the middle, and as wide as they need.
@@ -117,14 +120,14 @@ public partial class CompanionOverlayTests
             await s.Point(At(100, y));
             Assert.True(vm.IsExpanded);
             await s.Leave();
-            await s.Point((pet.X + 40, pet.Y + 50));
+            await s.ShowSmall();
             Assert.True(window.IsPill);
         }
         await s.Point(At(100, -60));
         Assert.False(vm.IsExpanded);
         await s.Leave();
         // A click opens it without a move.
-        await s.Point((pet.X + 40, pet.Y + 50));
+        await s.ShowSmall();
         var spot = s.Panel.TranslatePoint(new Point(100, 15), window)!.Value;
         window.MouseDown(spot, MouseButton.Left);
         window.MouseUp(spot, MouseButton.Left);
@@ -134,7 +137,7 @@ public partial class CompanionOverlayTests
         Assert.Equal(pet, s.PetAt);
 
         // With words or a notice, it is the usual box again.
-        await s.Point((pet.X + 40, pet.Y + 50));
+        await s.ShowSmall();
         Assert.True(window.IsPill);
         vm.ReplyText = "An answer.";
         await Drawn();
@@ -435,10 +438,12 @@ public partial class CompanionOverlayTests
             (int, int) At(Visual visual, double x, double y) { var p = visual.PointToScreen(new Point(x, y)); return (p.X, p.Y); }
             async Task Move((int, int) to) { cursor = to; window.UpdateView(); await Drawn(); }
 
-            // Expand via the mouse moving from the pet to the panel.
+            // Expand via the mouse moving from the pet to the panel, while something is going on.
+            window.AttentionUntil = DateTime.UtcNow.AddMinutes(1);
             await Move(At(pet, 40, 50));
             await Move(At(panel, 150, 40));
             Assert.True(vm.IsExpanded);
+            window.AttentionUntil = default;
 
             var pin = window.FindControl<ToggleButton>("PinButton")!;
             var at = pin.TranslatePoint(new Point(pin.Bounds.Width / 2, pin.Bounds.Height / 2), window)!.Value;

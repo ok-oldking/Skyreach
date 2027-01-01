@@ -54,25 +54,6 @@ public partial class CompanionOverlayTests
         }
     }
 
-    [Fact]
-    public Task PetAudioTipShowsTheOwnerWithoutTakingPointerInput() => OnStage(async s =>
-    {
-        var tip = Assert.IsType<Avalonia.Controls.ToolTip>(Avalonia.Controls.ToolTip.GetTip(s.Pet));
-        Avalonia.Controls.ToolTip.SetIsOpen(s.Pet, true);
-        await Drawn();
-        Assert.False(tip.IsHitTestVisible);
-        Assert.Equal(s.Vm.PetTip, tip.Content);
-        using var speech = s.Vm.CreateDesk().CreateSpeech("phone");
-        speech.Identify("ios", "Test iPhone", false);
-        speech.Peer = new AudioPeer();
-        await Drawn();
-        Assert.Contains("Test iPhone", Assert.IsType<string>(tip.Content));
-        Assert.Contains("Scroll", s.Vm.PetTip);
-        Assert.NotNull(s.Pet.ContextMenu);
-        speech.Peer = null;
-        Avalonia.Controls.ToolTip.SetIsOpen(s.Pet, false);
-    });
-
     [Theory]
     [InlineData(520)]
     [InlineData(700)]
@@ -302,8 +283,6 @@ public partial class CompanionOverlayTests
         var peer = new AudioPeer();
         speech.Identify("android", "Pixel", false);
         speech.Peer = peer;
-        Assert.Contains("Pixel", vm.PetTip);
-        Assert.Contains("Scroll", vm.PetTip);
         Assert.Equal("Phone audio · Pixel", host.MicPanel.InputLabel);
         await Until(() => mic.Open == 0);
         Assert.True(peer.AcceptsAudio);
