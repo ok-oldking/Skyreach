@@ -213,7 +213,9 @@ public partial class CompanionOverlayTests
             string[] Shown() => [.. SceneButtons(menu).SelectMany(b => b.GetVisualDescendants().OfType<TextBlock>()).Select(t => t.Text!).Where(t => t.StartsWith("iPhone"))];
             async Task Are(params string[] names)
             {
-                await Drawn();
+                // A device refresh replaces the rows. Their automation names can
+                // already be present while the text templates are still empty.
+                await Until(() => Phones().Length == names.Length && Shown().Length == names.Length);
                 Assert.Equal(names, Phones());
                 Assert.Equal(names, Shown());
             }
