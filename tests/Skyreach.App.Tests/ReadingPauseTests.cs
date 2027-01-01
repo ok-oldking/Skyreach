@@ -247,6 +247,9 @@ public partial class CompanionOverlayTests
         else vm.Stop();
         Assert.False(host.Voice.IsPlaying);
         var heard = speakers.Heard.Length;
+        // Stop signals cancellation synchronously, but aborts the device off the UI thread.
+        // While paused, only Abort can empty the buffer. Verify it before releasing the mic.
+        await Until(() => speakers.BufferedSeconds == 0);
         microphone.Pause();
         await Until(() => !speakers.Paused);
         await Task.Delay(250);
