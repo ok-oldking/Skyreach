@@ -315,7 +315,7 @@ public partial class CompanionOverlayTests
     });
 
     [Fact]
-    public Task AudioMenuRestoresOnlyManualChoicesAcrossCableLossAndPhoneEdits() => Run((host, vm, _) =>
+    public Task AudioMenuRestoresOnlyManualChoicesAcrossCableLossAndPhoneEdits() => Run(async (host, vm, _) =>
     {
         ((SyntheticMicrophone)host.Platform.Microphone).VirtualMic = new TestCable();
         var (phone, peer) = ConnectIPhone(vm, "a", "Pocket");
@@ -327,7 +327,8 @@ public partial class CompanionOverlayTests
         phone.Peer = null;
         panel.Probe = () => Skyreach.Core.Platform.CableState.Missing;
         phone.Peer = peer;
-        Assert.True(peer.AcceptsAudio && !panel.Requested && host.Settings.AudioChoices.ResumeVirtual);
+        // The view does not wait for the cable, which was there the last time.
+        await Until(() => peer.AcceptsAudio && !panel.Requested && host.Settings.AudioChoices.ResumeVirtual);
         Assert.True(vm.PickInput(null, "", false));
         Assert.Null(phone.SwitchAudio("released"));
         var saved = System.Text.Json.JsonSerializer.Serialize(host.Settings.AudioChoices);
@@ -341,7 +342,6 @@ public partial class CompanionOverlayTests
         Assert.True(vm.PickInput(phone, "", false));
         Assert.True(peer.AcceptsAudio && !phone.VirtualMicRequested);
         phone.Peer = null;
-        return Task.CompletedTask;
     });
 
     [Fact]

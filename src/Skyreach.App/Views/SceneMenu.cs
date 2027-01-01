@@ -114,7 +114,7 @@ internal sealed class SceneMenu(OverlayViewModel vm, Control button, Action setu
     {
         if (_message != null) _rows.Children.Remove(_message);
         if (_epoch != vm.AudioEpoch || !_rows.Children.Contains(anchor)) return;
-        if (cancels && vm.RecordingNow && !confirmed)
+        if (cancels && (vm.RecordingNow || vm.MicPanel.Busy) && !confirmed)
         {
             var label = T("Cancel recording and switch");
             _message = Row(label, Text(label, 13, "WarningBrush"), () => Pick(anchor, apply, true));
@@ -122,7 +122,7 @@ internal sealed class SceneMenu(OverlayViewModel vm, Control button, Action setu
         else
         {
             if (apply(confirmed)) { Refresh(); return; }
-            _message = Text(T("Device unavailable. Check the connection and try again."), 12, "WarningBrush");
+            _message = Text(vm.MicPanel.Busy ? T("Waiting for the current recording to finish…") : T("Device unavailable. Check the connection and try again."), 12, "WarningBrush");
             ((TextBlock)_message).TextWrapping = TextWrapping.Wrap;
         }
         _rows.Children.Insert(_rows.Children.IndexOf(anchor) + 1, _message);
@@ -137,7 +137,7 @@ internal sealed class SceneMenu(OverlayViewModel vm, Control button, Action setu
         var line = Line(Icon(device.Icon, selected), Text(device.ShortName, 14), mark);
         Button button = null!;
         button = Row(device.Name, line, () => { if (!selected) Pick(button, apply, cancels: cancels); },
-            selected, reason == null && !vm.SwitchingAudio && (!vm.MicPanel.Busy || vm.RecordingNow || !cancels));
+            selected, reason == null && !vm.SwitchingAudio);
         ToolTip.SetTip(button, reason == null ? device.Name : device.Name + "\n" + reason);
         _rows.Children.Add(button);
     }
@@ -185,11 +185,12 @@ internal sealed class SceneMenu(OverlayViewModel vm, Control button, Action setu
     {
         var panel = vm.MicPanel;
         var recording = vm.RecordingPhone;
+        // Free mic hears something every few seconds during a call. New rows then would take the click away from the old ones.
         // The virtual microphone publishes status on a timer. Leave focus, scrolling
         // and a pending confirmation alone until a visible choice actually changes.
         object state = (vm.AudioEpoch, vm.Inputs, vm.Outputs, vm.ConnectedPhones.Count, recording,
             vm.OfflinePhone, vm.PcInput, vm.PcOutput, vm.ReadingOnPhone, vm.Narrating,
-            vm.RecordingNow, panel.Busy, panel.Requested, panel.Status, panel.Installing, panel.CableStatus, panel.CableKnown,
+            vm.RecordingNow, panel.Requested, panel.Status, panel.Installing, panel.CableStatus, panel.CableKnown,
             recording?.Outputs, recording?.SelectedOutput, Instance.Language);
         if (state.Equals(_state)) return;
         _state = state;

@@ -85,10 +85,12 @@ public sealed partial class OverlayViewModel
 
     internal bool PickInput(PhoneSpeech? phone, string input, bool confirmed)
     {
-        if (SwitchingAudio || RecordingNow && !confirmed || MicPanel.Busy && !RecordingNow) return false;
+        if (SwitchingAudio) return false;
+        if (confirmed) CancelPendingSpeech();
+        if (RecordingNow && !confirmed || MicPanel.Busy && !RecordingNow) return false;
         if (phone == null)
         {
-            if (input.Length != 0 && !_host.Dictation.InputDevices().Contains(input)) return false;
+            if (input.Length != 0 && !(KnownInputs ?? _host.Dictation.InputDevices()).Contains(input)) return false;
             if (IsDictating && confirmed && AudioOwner == null)
             {
                 if (!IsListening && Dictation != DictationPhase.Starting) return false;
@@ -118,8 +120,9 @@ public sealed partial class OverlayViewModel
     {
         if (SwitchingAudio || phone != null && (MicPanel.Requested || phone != AudioOwner)) return false;
         if (phone != null && output != null && !phone.Outputs.ContainsKey(output)) return false;
-        if (phone == null && (output == null || output.Length > 0 && !_host.Platform.Audio.Devices().ContainsKey(output)))
+        if (phone == null && (output == null || output.Length > 0 && !KnownOutputs.ContainsKey(output)))
             return false;
+        if (confirmed) CancelPendingSpeech();
 
         // Moving the reading route leaves the input grant and the read-aloud switch intact.
         var readOnPhone = phone != null;
@@ -140,8 +143,23 @@ public sealed partial class OverlayViewModel
         return true;
     }
 
+    /// <summary>The cable went away while the phone was to become a virtual microphone.</summary>
+    internal void KeepPhoneWithoutCable(PhoneSpeech phone)
+    {
+        _host.Store.Update(s =>
+        {
+            s.AudioChoices.SuspendVirtual();
+            s.AudioChoices.Owner = "phone";
+            s.AudioChoices.PhoneInputPcOutput = true;
+        });
+        if (SwitchingAudio) _nextPhone = phone;
+        else SelectAudio(phone);
+        ShowAudio();
+    }
+
     internal bool ToggleSharing(PhoneSpeech? phone, bool confirmed)
     {
+        if (confirmed) CancelPendingSpeech();
         if (RecordingNow && !confirmed || MicPanel.Busy && !RecordingNow) return false;
         if (confirmed && IsDictating) CancelTalking();
         if (confirmed) AudioOwner?.CancelManualCapture();

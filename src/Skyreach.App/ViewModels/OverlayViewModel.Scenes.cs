@@ -19,7 +19,8 @@ public sealed partial class OverlayViewModel
     /// The one microphone button switches between free mic and hold to talk, and never records. Its label is the mode. Only the
     /// microphone of a phone takes up to a second and a half to open, and words before that are lost.
     /// </summary>
-    public string MicLabel => StopVisible ? T("Free mic")
+    public string MicLabel => OfflineIPhone ? T("iPhone not connected")
+        : StopVisible ? T("Free mic")
         : AudioOwner?.State == "starting" ? T("Starting…")
         : Settings.HotkeyTalk.Length > 0 ? T("Hold {0} to talk", Settings.HotkeyTalk) : T("Hold to talk");
     /// <summary>What free mic does right now, and what a click does.</summary>
@@ -30,6 +31,7 @@ public sealed partial class OverlayViewModel
             if (!StopVisible)
             {
                 var click = TipWithKey(T("Click to switch to free mic"), Settings.HotkeyFreeMic);
+                if (OfflineIPhone) return FreeMicTip + "\n" + click;
                 return Settings.HotkeyTalk.Length > 0 ? click : T("Choose a key to hold in Settings, Shortcuts") + "\n" + click;
             }
             var status = FreeMicOn && !WaitingForInput ? FreeMicStatus : ListeningState switch
@@ -52,6 +54,17 @@ public sealed partial class OverlayViewModel
     private void SwitchMicMode()
     {
         if (CanSwitchMicMode) ToggleFreeMic();
+        else RefuseMicMode();
+    }
+
+    /// <summary>A click that cannot change the mode says why, so that it does not look lost. The next one tries again.</summary>
+    private void RefuseMicMode(string? problem = null)
+    {
+        var (reason, message) = SwitchingAudio ? ("switching_audio", "The audio device is still switching. Try again in a moment.")
+            : RecordingNow || problem == "busy" ? ("recording", "Finish or cancel the recording first, then switch the microphone mode.")
+            : (problem ?? "phone", "Free mic could not be switched on the phone. Check Skyreach Client there and try again.");
+        Skyreach.Core.Diagnostics.Log.Info($"Microphone mode not switched reason={reason}");
+        ShowError(message);
     }
 
     private void ShowMicMode()
@@ -79,10 +92,15 @@ public sealed partial class OverlayViewModel
     internal string PcInput => Settings.SttInputDevice;
     private DateTime _nextDevices;
     private bool _checkingDevices, _devicesRead;
+    /// <summary>What the device menu shows. A choice from it must not ask Windows again on the thread of the view.</summary>
+    private IReadOnlyList<string>? KnownInputs => _devicesRead ? Inputs : null;
+    private IReadOnlyDictionary<string, string> KnownOutputs => _devicesRead ? Outputs : _host.Platform.Audio.Devices();
 
     private void PollDevices()
     {
         if (DateTime.UtcNow < _nextDevices) return;
+        // Known before the phone connects, which then need not wait for it.
+        if (!_devicesRead && !MicPanel.CableKnown && Settings.AudioChoices is { Virtual: true } or { ResumeVirtual: true }) _ = MicPanel.ProbeCableAsync();
         // Once in any case, so that the device menu has them when it opens for the first time.
         if (_devicesRead && !HasPhoneAudioControl && DevicesChanged == null && (!IsExpanded || PcOutput.Length == 0)) return;
         _ = ReadDevicesAsync();
@@ -122,19 +140,21 @@ public sealed partial class OverlayViewModel
 
     internal string? ChooseScene(PhoneSpeech? phone, string scene, string? input, string? output, bool confirmed = false)
     {
-        if (SwitchingAudio || (RecordingNow || MicPanel.Busy) && !(confirmed && RecordingNow)) return "busy";
+        if (SwitchingAudio) return "busy";
+        if (confirmed) CancelPendingSpeech();
+        if ((RecordingNow || MicPanel.Busy) && !(confirmed && RecordingNow)) return "busy";
         if (scene == "pc")
         {
-            var choice = MicPanel.Inputs().FirstOrDefault(i => i.Device == (input ?? PcInput));
+            var choice = MicPanel.Inputs(KnownInputs).FirstOrDefault(i => i.Device == (input ?? PcInput));
             if (choice is not { Enabled: true } || choice.Confirm && !confirmed) return "unavailable";
-            if (output is { Length: > 0 } && !_host.Platform.Audio.Devices().ContainsKey(output)) return "unavailable";
-            MicPanel.Select(choice);
+            if (output is { Length: > 0 } && !KnownOutputs.ContainsKey(output)) return "unavailable";
+            MicPanel.Select(choice, KnownInputs);
         }
         else
         {
             if (scene is not ("phone" or "hybrid") || phone == null || !_connectedPhones.Contains(phone) ||
                 !phone.SupportsRelease || AudioOwner is { SupportsRelease: false }) return "unavailable";
-            if (output is { Length: > 0 } && !(scene == "phone" ? phone.Outputs : _host.Platform.Audio.Devices()).ContainsKey(output))
+            if (output is { Length: > 0 } && !(scene == "phone" ? phone.Outputs : KnownOutputs).ContainsKey(output))
                 return "unavailable";
             var local = scene == "hybrid";
             var free = StopVisible;

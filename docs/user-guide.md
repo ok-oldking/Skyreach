@@ -255,7 +255,9 @@ After more than 5 seconds of speech the pause may be longer, up to 3 seconds aft
 default. Press **Right Ctrl**, or click the **microphone button** next to the message box, to turn it off or on.
 The button shows the current mode: a sound wave with **Free mic**, or a microphone with **Hold Right Alt to talk** and the talk
 key that you chose. A click only switches between the two. The button never records, also when you hold it. During a
-recording with the talk key a click changes nothing.
+recording with the talk key a click changes nothing. If a click cannot change the mode, Skyreach says why, and you can click again.
+While an iPhone is your microphone but is not connected, the button says **iPhone not connected**. Its icon still shows the mode, a click
+still switches it, and the label comes back with the iPhone or when you choose another microphone.
 Skyreach remembers your choice. A reply that is read aloud pauses while you speak, with free mic or the talk key, and
 then continues where it was. A new reply waits until you are done and the one before it has ended. What you say joins the
 task Codex is working on, without stopping it. If the task cannot take it, because another app runs it, your message is

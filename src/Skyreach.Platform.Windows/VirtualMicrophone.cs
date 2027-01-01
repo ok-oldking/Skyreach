@@ -14,6 +14,12 @@ public sealed class VirtualMicrophone : IVirtualMicrophone
     internal WindowsAudioOutput? Playback { get; set; }
     private CancellationTokenSource? _stop;
     private Task? _worker;
+    /// <summary>The last worker, which can still be closing its devices after <see cref="Stop"/>.</summary>
+    private Task _last = Task.CompletedTask;
+    /// <summary>A worker that was stopped must not become ready again.</summary>
+    private readonly Lock _gate = new();
+    /// <summary>In place of the real devices, for tests.</summary>
+    internal Action<CancellationToken, Action>? Simulated { get; init; }
     private volatile string? _outputId;
     private volatile string? _error;
     private volatile CableLevels? _levels;
@@ -55,16 +61,24 @@ public sealed class VirtualMicrophone : IVirtualMicrophone
         _error = null;
         _levels = null;
         var token = _stop.Token;
-        _worker = Task.Factory.StartNew(() =>
+        var (started, last) = (_started, _last);
+        _last = _worker = Task.Factory.StartNew(() =>
         {
-            try { Run(token, phone); }
-            catch (Exception ex) { _error = ex.Message; }
+            // Never two writers, and nothing below is shared with the one before. It does not fail.
+            last.Wait();
+            try
+            {
+                if (token.IsCancellationRequested) return;
+                if (Simulated != null) Simulated(token, () => BecomeReady("simulated", token));
+                else Run(token, phone);
+            }
+            catch (Exception ex) { if (!token.IsCancellationRequested) _error = ex.Message; }
             finally
             {
                 phone.Dispose();
                 if (_processor is { } processor)
                     Log.Info($"Virtual mic ended mic_zero_fill_ms={phone.GapMs} loopback_gap_ms={processor.Speakers.GapMs}");
-                _started.TrySetResult(false);
+                started.TrySetResult(false);
                 _outputId = null;
                 _processor = null;
                 _measure = false;
@@ -72,11 +86,16 @@ public sealed class VirtualMicrophone : IVirtualMicrophone
         }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
     }
 
+    /// <summary>
+    /// Returns at once. A device that is busy with a call can take seconds to close, and the user must be able to choose another one meanwhile.
+    /// </summary>
     public void Stop()
     {
-        _stop?.Cancel();
-        _worker?.GetAwaiter().GetResult();
-        _stop?.Dispose();
+        lock (_gate)
+        {
+            _stop?.Cancel();
+            _outputId = null;
+        }
         _stop = null;
         _worker = null;
         _measure = false;
@@ -108,6 +127,16 @@ public sealed class VirtualMicrophone : IVirtualMicrophone
     {
         public readonly Stopwatch Clock = Stopwatch.StartNew();
         public readonly Meter Mic = new(), Speakers = new(), Cable = new();
+    }
+
+    private void BecomeReady(string outputId, CancellationToken token)
+    {
+        lock (_gate)
+        {
+            if (token.IsCancellationRequested) return;
+            _outputId = outputId;
+            _started.TrySetResult(true);
+        }
     }
 
     private void Run(CancellationToken token, PhoneMicBuffer phone)
@@ -158,10 +187,7 @@ public sealed class VirtualMicrophone : IVirtualMicrophone
             reference.Drain(onSpeakers);
             phone.Drain(PhoneMicBuffer.Now, send);
             if (!Ready && written >= 3)
-            {
-                _outputId = outputId;
-                _started.TrySetResult(true);
-            }
+                BecomeReady(outputId, token);
             if (_measure)
             {
                 if (comparison == null)

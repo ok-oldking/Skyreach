@@ -13,7 +13,7 @@ public sealed partial class VirtualMicPanel
     [ObservableProperty] private bool _canInstall;
     [ObservableProperty] private bool _installing;
 
-    private bool _cableReady, _probing;
+    private bool _cableReady, _probing, _verifyLater;
     /// <summary>False until VB-CABLE was looked for.</summary>
     internal bool CableKnown { get; private set; }
     private void ShowCable(CableState state)
@@ -82,6 +82,7 @@ public sealed partial class VirtualMicPanel
     private bool CableReady()
     {
         if (Installing) return false;
+        if (CableKnown && _cableReady) return _verifyLater = true;
         try
         {
             var state = Probe();

@@ -16,7 +16,7 @@ public sealed partial class VirtualMicPanel : ObservableObject
     private PhoneSpeech? _source, _previous;
     private Action<uint, uint, byte[]>? _input;
     private string? _notice;
-    private bool _started, _prepared, _resumeFree, _running;
+    private bool _started, _prepared, _resumeFree, _running, _manual;
     private DateTime _deadline;
     internal OverlayViewModel View { get; set; } = null!;
     internal event Action? Ending;
@@ -103,7 +103,9 @@ public sealed partial class VirtualMicPanel : ObservableObject
         var saved = _host.Settings.AudioChoices;
         if (Active || !Requested || _host.IsClosing || Installing || View.SwitchingAudio) return;
         var source = _phones.FirstOrDefault(p => p.Device == saved.Device && p.SyncChoices && Available(p));
-        if (source != null) Start(source);
+        if (source == null) return;
+        if (CableKnown && !_cableReady) _ = RecheckCableAsync();
+        else Start(source);
     }
 
     internal bool EnableSharing(PhoneSpeech phone)
@@ -120,9 +122,26 @@ public sealed partial class VirtualMicPanel : ObservableObject
     {
         if (_retryAt is not { } at || DateTime.UtcNow < at) return;
         _retryAt = null;
+        if (CableKnown && !_cableReady) _ = RecheckCableAsync();
+        else Resume();
+    }
+
+    private void Resume()
+    {
         if (_host.Settings.AudioChoices.ResumeVirtual && View.AudioOwner is { IsIos: true, Selected: true } phone)
             EnableSharing(phone);
         else Restore();
+    }
+
+    /// <summary>A cable that was missing or busy is looked for again without holding back the view.</summary>
+    private async Task RecheckCableAsync()
+    {
+        await ProbeCableAsync();
+        if (_host.IsClosing || Active) return;
+        if (_cableReady) { Resume(); return; }
+        if (Requested) _notice = CableStatus;
+        _retryAt = DateTime.UtcNow.AddSeconds(10);
+        Refresh();
     }
 
     private void Start(PhoneSpeech source, bool manual = false)
@@ -147,12 +166,48 @@ public sealed partial class VirtualMicPanel : ObservableObject
             return;
         }
         if (manual) Remember(source);
+        _manual = manual;
         _source = source;
         _previous = View.AudioOwner;
         Active = true;
         _timer.Start();
         Advance();
         RoutingChanged?.Invoke();
+        _ = VerifyCableAsync(source, ++_attempt);
+    }
+
+    private int _attempt;
+
+    /// <summary>
+    /// The cable was there the last time. To open both of its ends again takes half a second, and seconds during a call of another app. The
+    /// virtual microphone restarts often then, so that must not happen on the thread of the view.
+    /// </summary>
+    private async Task VerifyCableAsync(PhoneSpeech source, int attempt)
+    {
+        if (!_verifyLater) return;
+        _verifyLater = false;
+        CableState? state = null;
+        Exception? problem = null;
+        try { state = await Task.Run(Probe); }
+        catch (Exception ex) { problem = ex; }
+        // Once the cable is open, only the microphone itself can tell.
+        if (_host.IsClosing || !Active || _started || attempt != _attempt) return;
+        if (problem != null) SetupError(problem);
+        else ShowCable(state!.Value);
+        if (_cableReady) return;
+        Log.Info($"Virtual mic not started: cable {state?.ToString() ?? problem!.GetType().Name}");
+        if (_manual)
+        {
+            // The phone can still serve as a normal mic if the cable went away.
+            ClearVirtual();
+            View.KeepPhoneWithoutCable(source);
+            source.VirtualError = CableStatus;
+            source.NotifyAudio();
+            RetrySharing();
+            return;
+        }
+        Stop(CableStatus);
+        _retryAt = DateTime.UtcNow.AddSeconds(10);
     }
 
     // Do not tear down capture, pending transcription or an unsent utterance.
@@ -239,6 +294,8 @@ public sealed partial class VirtualMicPanel : ObservableObject
     internal void Stop(string? notice = null, bool restore = true)
     {
         if (!Active) return;
+        // Free mic goes off and on again with it, which looks like a click in the log.
+        Log.Info($"Virtual mic stopped started={_started} ready={_running || Ready} reason={notice ?? "route changed"}");
         _timer.Stop();
         var phone = _source;
         var previous = _previous;

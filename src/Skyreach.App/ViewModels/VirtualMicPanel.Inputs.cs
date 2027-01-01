@@ -51,7 +51,8 @@ public sealed partial class VirtualMicPanel
         T("Playback") + " · " + (View?.Muted == true ? T("No playback") : View?.PhoneOnPc == true ? T("Computer") : View?.AudioOwner?.DeviceName ?? T("Computer"))) + (Requested ? "\n" + Status : "");
 
     internal bool Busy => View.HasPendingCapture || View.AudioOwner?.HasPendingCapture == true;
-    internal IReadOnlyList<MicInput> Inputs()
+    /// <param name="names">The microphones that the overlay already knows. Without them Windows is asked, which can take long during a call.</param>
+    internal IReadOnlyList<MicInput> Inputs(IReadOnlyList<string>? names = null)
     {
         var choices = new List<MicInput>();
         var owner = View.AudioOwner;
@@ -69,7 +70,7 @@ public sealed partial class VirtualMicPanel
                 (owner == null || View.SwitchingAudio) && (phone == _source || Requested && phone.Selected)));
         }
 
-        var names = _host.Dictation.InputDevices();
+        names ??= _host.Dictation.InputDevices();
         var current = _host.Settings.SttInputDevice;
         bool Selected(string name) => View.PcAudio && !Requested && current == name;
         var confirm = CancelsPhoneRecording;
@@ -105,7 +106,7 @@ public sealed partial class VirtualMicPanel
     }
 
     // Only the click commits a preference. Losing a device or receiving a hello is never a PC choice.
-    internal void Select(MicInput input)
+    internal void Select(MicInput input, IReadOnlyList<string>? names = null)
     {
         if (!input.Enabled) return;
         if (input.Full)
@@ -122,7 +123,7 @@ public sealed partial class VirtualMicPanel
             if (!Active && Available(phone) && !Installing) Start(phone, manual: true);
             return;
         }
-        if (input.Device is not { } name || name.Length > 0 && name != _host.Settings.SttInputDevice && !_host.Dictation.InputDevices().Contains(name)) return;
+        if (input.Device is not { } name || name.Length > 0 && name != _host.Settings.SttInputDevice && !(names ?? _host.Dictation.InputDevices()).Contains(name)) return;
         UsePc(name);
     }
 

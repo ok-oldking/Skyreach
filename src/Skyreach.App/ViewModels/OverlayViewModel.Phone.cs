@@ -165,9 +165,7 @@ public sealed partial class OverlayViewModel
         if (action.StartsWith("mic.", StringComparison.Ordinal)) return MicPanel.Control(phone, action);
         if (action == "released" && _releasing && _phoneAudio == phone)
         {
-            RouteAudio(_nextPhone);
-            MicPanel.Advance();
-            if (_phoneAudio == null && phone.SyncChoices && phone.Selected) ApplySavedAudio(phone);
+            FinishRelease(phone);
             return null;
         }
         if (MicPanel.Active || _releasing) return "busy";
@@ -191,6 +189,23 @@ public sealed partial class OverlayViewModel
         AudioEpoch = Guid.NewGuid().ToString("N");
         phone.EnableAudio(false);
         ShowAudio();
+        var epoch = AudioEpoch;
+        DispatcherTimer.RunOnce(() =>
+        {
+            if (_host.IsClosing || !_releasing || _phoneAudio != phone || AudioEpoch != epoch) return;
+            Log.Warning("The phone did not confirm that it released the audio. The switch goes on without it.");
+            FinishRelease(phone);
+        }, ReleaseLimit);
+    }
+
+    /// <summary>A phone that never answers must not block the microphone mode and every device for good.</summary>
+    internal TimeSpan ReleaseLimit = TimeSpan.FromSeconds(10);
+
+    private void FinishRelease(PhoneSpeech phone)
+    {
+        RouteAudio(_nextPhone);
+        MicPanel.Advance();
+        if (_phoneAudio == null && phone.SyncChoices && phone.Selected) ApplySavedAudio(phone);
     }
 
     private void RouteAudio(PhoneSpeech? next)

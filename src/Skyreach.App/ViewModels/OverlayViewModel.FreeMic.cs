@@ -201,18 +201,20 @@ public sealed partial class OverlayViewModel
         {
             var enable = !owner.FreeMicOn;
             RememberFreeMic(enable);
-            owner.SetFreeMic(enable);
+            if (owner.SetFreeMic(enable) is { } problem) RefuseMicMode(problem);
             return;
         }
-        if (!PcAudio) return;
+        if (!PcAudio) { RefuseMicMode(); return; }
         if (WaitingForInput)
         {
             var enable = !FreeMicSelected;
             RememberFreeMic(enable);
             if (!enable) StopFreeMic();
+            Log.Info($"Free mic chosen on={enable} while the microphone is not ready");
+            AnnounceProactive(enable ? T("Free mic starts when the {0} microphone is ready", OfflinePhone && !OfflineIPhone ? T("Phone") : "iPhone") : T("Free mic is off"));
             return;
         }
-        if (MicPanel.Pending) return;
+        if (MicPanel.Pending) { RefuseMicMode("starting"); return; }
         _suspendSavedMic = false;
         if (FreeMicOn)
         {
@@ -276,6 +278,20 @@ public sealed partial class OverlayViewModel
         if (error == null) return;
         if (_freeMicStarting) AnnounceProactive(UserErrors.Explain(error));
         else ShowError(error, 8_000);
+    }
+
+    /// <summary>The user agreed to lose what free mic hears now, to get away from this microphone. The mode stays.</summary>
+    private void CancelPendingSpeech()
+    {
+        if (AudioOwner is { FreeMicOn: true, HasPendingCapture: true } owner)
+        {
+            owner.SetFreeMic(false);
+            owner.SetFreeMic(true);
+        }
+        if (!FreeMicOn || UserIsQuiet) return;
+        foreach (var turn in _freeTurns) EndSnapshots(turn.Snapshots);
+        _freeTurns.Clear();
+        SyncFreeMic(restart: true);
     }
 
     /// <summary>Open or close the microphone to match the mode, the chat, the settings and hold-to-talk.</summary>

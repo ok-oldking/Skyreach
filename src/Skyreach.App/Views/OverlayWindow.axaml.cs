@@ -168,6 +168,9 @@ public partial class OverlayWindow : Window
         Pet.ContextMenu = _audioMenu;
         _audioMenu.Opening += (_, _) => BuildAudioMenu();
         MicrophonePicker.Flyout = SceneMenu.Create(vm, MicrophonePicker, () => VirtualMicSettingsRequested?.Invoke());
+        // The waveform comes and goes while others talk in a call. The button must not get narrower under a click that has begun.
+        Mic.AddHandler(PointerPressedEvent, (_, _) => Mic.MinWidth = Mic.Bounds.Width, RoutingStrategies.Tunnel);
+        Mic.PointerCaptureLost += (_, _) => Mic.ClearValue(MinWidthProperty);
         SetPetHeight(host.Settings.PetHeight);
         MinWidth = MinimumViewWidth;
         Pet.PointerWheelChanged += ZoomPet;

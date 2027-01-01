@@ -61,6 +61,8 @@ writes what was said.
 - `Free mic possible` and `Free mic utterance`: `playback` tells whether the PC or phone played something during the turn, `route` which way
   the sound takes (`pc`, `virtual`, `phone-pc`, `phone-phone`), and the end of the line why the turn was accepted or ignored.
   `Phone free mic turn` tells what became of an accepted one.
+- `Virtual mic stopped`: why the virtual microphone ended. It starts again by itself, and free mic goes off and on with it, so `Free mic off`
+  and `Free mic on` after this line are not clicks. `Microphone mode not switched` is a click that could not change the mode, with the reason.
 
 ### Testing Microsoft Store PowerShell
 
