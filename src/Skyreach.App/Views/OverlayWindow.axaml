@@ -88,7 +88,6 @@
           </ItemsControl.ItemTemplate>
         </ItemsControl>
         <StackPanel IsVisible="{Binding CanSend}" Spacing="4" Margin="0,4,8,0">
-          <TextBlock Text="{Binding ModelSummary}" FontSize="12" TextWrapping="Wrap" />
           <ContentControl Content="{Binding DraftPicker}" HorizontalContentAlignment="Stretch">
             <ContentControl.ContentTemplate>
               <DataTemplate x:DataType="vm:AgentModelPicker">
@@ -147,6 +146,7 @@
     <DataTemplate x:Key="TaskEntry" x:DataType="vm:TaskItem">
       <Border Classes="task compact" Classes.draft="{Binding IsDraft}" Classes.running="{Binding IsRunning}" Classes.ended="{Binding IsEnded}" Classes.needsUser="{Binding NeedsUser}" Classes.pendingDispatch="{Binding IsPendingDispatch}"
               Classes.routine="{Binding !IsAttention}" Classes.failed="{Binding HasFailed}">
+        <StackPanel>
         <c:TaskCardPanel>
           <Panel VerticalAlignment="Center">
             <Border Classes="queueHandle" Background="Transparent" Cursor="SizeAll" IsVisible="{Binding Movable}"
@@ -180,7 +180,6 @@
                   <ScrollViewer MaxHeight="280" Width="320" HorizontalScrollBarVisibility="Disabled"
                                 VerticalScrollBarVisibility="Auto" AllowAutoHide="False" Focusable="True">
                     <StackPanel>
-                      <ContentControl Content="{Binding}" ContentTemplate="{StaticResource DraftOptions}" HorizontalContentAlignment="Stretch" IsVisible="{Binding CanSend}" />
                       <ContentControl Content="{Binding QueueEditor}" ContentTemplate="{StaticResource QueueOptions}" HorizontalContentAlignment="Stretch" IsVisible="{Binding QueueEditor, Converter={x:Static ObjectConverters.IsNotNull}}" />
                     </StackPanel>
                   </ScrollViewer>
@@ -191,6 +190,16 @@
           </WrapPanel>
           <ContentControl Content="{Binding}" ContentTemplate="{StaticResource TaskLinks}" VerticalAlignment="Center" />
         </c:TaskCardPanel>
+        <ContentControl HorizontalContentAlignment="Stretch" Classes="draftEditor" IsVisible="{Binding CanSend}" Margin="0,6,4,0">
+          <ScrollViewer Classes="draftScroll" MaxHeight="280" HorizontalScrollBarVisibility="Disabled"
+                        VerticalScrollBarVisibility="Auto" AllowAutoHide="False" Focusable="True">
+            <StackPanel>
+              <ContentControl Content="{Binding}" ContentTemplate="{StaticResource DraftOptions}" HorizontalContentAlignment="Stretch" />
+              <ContentControl Content="{Binding QueueEditor}" ContentTemplate="{StaticResource QueueOptions}" HorizontalContentAlignment="Stretch" IsVisible="{Binding CanEditProposal}" />
+            </StackPanel>
+          </ScrollViewer>
+        </ContentControl>
+        </StackPanel>
       </Border>
     </DataTemplate>
     <DataTemplate x:Key="SmallTaskEntry" x:DataType="vm:TaskItem">
@@ -626,7 +635,7 @@
       <Setter Property="BorderBrush" Value="{StaticResource PanelBorderBrush}" />
       <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
     </Style>
-    <Style Selector="FlyoutPresenter.draftEditor">
+    <Style Selector="ContentControl.draftEditor">
       <Style.Resources>
         <ResourceDictionary>
           <ResourceDictionary.ThemeDictionaries>
@@ -654,27 +663,27 @@
       <Setter Property="Padding" Value="12" />
       <Setter Property="CornerRadius" Value="12" />
     </Style>
-    <Style Selector="FlyoutPresenter.draftEditor TextBox">
+    <Style Selector=".draftEditor TextBox">
       <Setter Property="Background" Value="{DynamicResource ComboBoxBackground}" />
       <Setter Property="Foreground" Value="{DynamicResource ComboBoxForeground}" />
       <Setter Property="CaretBrush" Value="{DynamicResource ComboBoxForeground}" />
     </Style>
-    <Style Selector="FlyoutPresenter.draftEditor ComboBox.draftModel">
+    <Style Selector=".draftEditor ComboBox.draftModel">
       <Setter Property="Grid.ColumnSpan" Value="3" />
       <Setter Property="Margin" Value="0,0,0,6" />
     </Style>
-    <Style Selector="FlyoutPresenter.draftEditor ComboBox.draftEffort">
+    <Style Selector=".draftEditor ComboBox.draftEffort">
       <Setter Property="Grid.ColumnSpan" Value="2" />
       <Setter Property="Grid.Row" Value="1" />
     </Style>
-    <Style Selector="FlyoutPresenter.draftEditor Button.refreshModels">
+    <Style Selector=".draftEditor Button.refreshModels">
       <Setter Property="Grid.Row" Value="1" />
     </Style>
-    <Style Selector="FlyoutPresenter.draftEditor Button.chip, FlyoutPresenter.draftEditor Button.refreshModels">
+    <Style Selector=".draftEditor Button.chip, .draftEditor Button.refreshModels">
       <Setter Property="Background" Value="{DynamicResource ComboBoxBackground}" />
       <Setter Property="Foreground" Value="{DynamicResource ComboBoxForeground}" />
     </Style>
-    <Style Selector="FlyoutPresenter.draftEditor Button:pointerover /template/ ContentPresenter">
+    <Style Selector=".draftEditor Button:pointerover /template/ ContentPresenter">
       <Setter Property="Background" Value="{DynamicResource ComboBoxBackgroundPointerOver}" />
       <Setter Property="Foreground" Value="{DynamicResource ComboBoxForeground}" />
     </Style>

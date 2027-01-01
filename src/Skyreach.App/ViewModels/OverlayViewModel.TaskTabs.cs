@@ -167,7 +167,7 @@ public sealed partial class OverlayViewModel
         CanClearProblems = IsExpanded && SelectedTab == TaskTab.NeedsYou && ActiveTasks.Count(t => t.IsAttention && t.CanDismiss) > 1;
         foreach (var item in ActiveTasks.Concat(EndedTasks))
             item.IsShown = IsExpanded ? item.Tab == SelectedTab && (SelectedTab != TaskTab.Queue || ProjectComparer.Equals(item.ProjectKey, _selectedProject))
-                : item.IsAttention && !item.IsEnded;
+                : item.ShowInMini;
         Arrange(VisibleTasks, ActiveTasks.Concat(EndedTasks).Where(t => t.IsShown).ToList());
         EmptyTab = IsExpanded && VisibleTasks.Count == 0;
     }

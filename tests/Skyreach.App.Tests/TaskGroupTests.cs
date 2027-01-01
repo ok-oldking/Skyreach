@@ -56,10 +56,10 @@ public partial class CompanionOverlayTests
                 $"Viewport {viewport}, cards {string.Join(", ", heights)}");
             Assert.All(lines, row => Assert.True(row.Children.Last().Bounds.Right <= row.Bounds.Right + 1));
             vm.ShowTaskList([run with { Stage = AgentTaskStage.Draft, CanSend = true, ProposedModel = true }], Now);
-            Assert.StartsWith("web · Proposed Sonnet · High · Awaiting confirmation", Assert.Single(vm.VisibleTasks).Caption);
+            Assert.StartsWith("web · Account name · Sonnet · High · Awaiting confirmation", Assert.Single(vm.VisibleTasks).Caption);
             vm.ShowTaskList([run with { Stage = AgentTaskStage.Queued, Blocked = "Waiting for files", NeverSent = true }], Now);
             vm.SelectedTab = TaskTab.Queue;
-            Assert.Equal("Sonnet · High · Waiting for files", Assert.Single(vm.VisibleTasks).Caption);
+            Assert.Equal("Account name · Sonnet · High · Waiting for files", Assert.Single(vm.VisibleTasks).Caption);
         }
         finally { window.Close(); }
     });
@@ -119,16 +119,16 @@ public partial class CompanionOverlayTests
         };
         vm.ShowTaskList([draft], Now);
         var row = Assert.Single(vm.VisibleTasks);
-        Assert.Equal("web · Proposed requested · High", row.Metadata);
+        Assert.Equal("web · Codex · requested · High", row.Metadata);
         void Check(AgentTaskView task, string metadata)
         {
             vm.ShowTaskList([task], Now);
             Assert.Same(row, Assert.Single(vm.VisibleTasks));
             Assert.Equal(metadata, row.Metadata);
         }
-        Check(draft with { Stage = AgentTaskStage.PendingDispatch }, "web · Proposed requested · High");
-        Check(draft with { Effective = new("", "high") }, "web · High");
-        Check(draft with { Stage = AgentTaskStage.Queued }, "requested · High");
+        Check(draft with { Stage = AgentTaskStage.PendingDispatch }, "web · Codex · requested · High");
+        Check(draft with { Effective = new("", "high") }, "web · Codex · High");
+        Check(draft with { Stage = AgentTaskStage.Queued }, "Codex · requested · High");
         var run = draft with { Stage = AgentTaskStage.Working, NeverSent = false };
         Check(run, "web");
         Assert.DoesNotContain("requested", row.FullState);
@@ -318,7 +318,7 @@ public partial class CompanionOverlayTests
             Assert.All(vm.VisibleTasks, row =>
             {
                 Assert.True(row.Movable && row.CanJoin && !row.ShowCombine && row.CanResumeProject);
-                Assert.Equal("Queue paused by X", row.Caption);
+                Assert.Equal("Codex · Queue paused by X", row.Caption);
             });
             var buttons = list.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible).ToList();
             Assert.DoesNotContain(buttons, b => b.Classes.Contains("combineTask"));

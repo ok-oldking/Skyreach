@@ -20,6 +20,9 @@ public sealed class QueuedRequestFields(QueuedRequest source)
 
 public sealed partial class QueueEditor(AgentTasks agents, string id, QueuedRequest[] original, Action close) : ObservableObject
 {
+    internal string TaskId => id;
+    internal bool Proposal => original[0].Proposal;
+    internal bool Changed => !original.SequenceEqual(Requests.Select(r => r.Value));
     public QueuedRequestFields[] Requests { get; } = [.. original.Select(r => new QueuedRequestFields(r))];
     [ObservableProperty] private string _error = "";
 
@@ -47,7 +50,7 @@ public sealed partial class TaskItem(string id) : ObservableObject
 
     internal void UpdatePicker(AgentTasks agents, AgentTaskView task)
     {
-        var options = UsageLimits.Agents.Select(a => new Choice(a.App, (a.App == task.App ? "✓ " : "") + a.Name)).ToList();
+        var options = UsageLimits.Agents.Where(a => a.App != task.App).Select(a => new Choice(a.App, a.Name)).ToList();
         if (!AgentChoices.SequenceEqual(options)) AgentChoices = options;
         if (!task.CanSend)
         {
@@ -124,6 +127,7 @@ public sealed partial class TaskItem(string id) : ObservableObject
     public string Line => Step.Length > 0 && !IsAttention ? $"{ShortPlace} · {Step}" : Place;
     /// <summary>It is over and left something open.</summary>
     public bool Tracked { get; set; }
+    public bool ShowInMini => IsAttention && !IsEnded && !IsDraft && !IsPendingDispatch;
     public bool ShowDetail => IsAttention && Detail.Length > 0;
     /// <summary>The same in one quiet line, for an entry that needs nothing. The stage of one that waits for its limit says it already.</summary>
     public string Remark => IsAttention || IsWaitingForReset ? "" : Detail.ReplaceLineEndings(" · ");
@@ -188,7 +192,7 @@ public sealed partial class OverlayViewModel
     // Attention and the pet-to-panel grace period can keep the small view visible
     // after an exit. Task updates alone must never open its list.
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowTasks))] private bool _overSmallView;
-    public bool ShowTasks => IsExpanded ? !HasOpenTask && (HasTasks || EmptyQueues.Count > 0) : OverSmallView && (TaskNeedsUser || HasPendingDispatch);
+    public bool ShowTasks => IsExpanded ? !HasOpenTask && (HasTasks || EmptyQueues.Count > 0) : OverSmallView && ActiveTasks.Any(t => t.ShowInMini);
     private int _taskTicks;
 
     partial void OnIsExpandedChanged(bool value)
@@ -369,8 +373,7 @@ public sealed partial class OverlayViewModel
         {
             if (!_host.Agents.ChangeDraftAgent(item.Id, app)) ShowError("This agent is unavailable or the draft has already been sent.");
         };
-        var selection = task.Selection.Length == 0 ? "" :
-            (isDraftStage ? T("Proposed agent: {0}", task.AppName) : T("Selected agent: {0}", task.AppName)) + " · " + task.Selection;
+        var selection = task.Selection;
         item.Requirements = string.Join("\n", task.Requirements.Select(r => string.Join("\n",
             new[] { $"{r.Id} · {r.Summary}", r.Message, T("Acceptance · {0}", r.Acceptance), r.Reason,
                 r.Evidence.Length > 0 ? $"{(r.Outcome == "pass" ? "✓" : "…")} {r.Revision} · {r.Configuration} · {r.Evidence}" : "" }.Where(s => s.Length > 0))));
@@ -447,9 +450,8 @@ public sealed partial class OverlayViewModel
         };
         if (item.Tab == TaskTab.Queue && held && !task.BlockedByPause)
             reason = T("Queue paused") + " · " + reason;
-        if (isDraftStage && task.ProposedModel && name.Length > 0) name = T("Proposed {0}", name);
-        item.Metadata = string.Join(" · ", new[] { item.Tab == TaskTab.Queue ? "" : task.Project, name, effort }
-            .Where(s => !string.IsNullOrWhiteSpace(s)));
+        item.Metadata = string.Join(" · ", new[] { item.Tab == TaskTab.Queue ? "" : task.Project, isDraftStage || item.Tab == TaskTab.Queue ? task.AppName : "", name, effort }
+            .Where(s => !string.IsNullOrWhiteSpace(s)).Distinct(StringComparer.CurrentCultureIgnoreCase));
         item.InlineTime = item.CardTime.Length == 0 || item.Metadata.Length == 0 ? item.CardTime : " · " + item.CardTime;
         item.CardNote = reason.Length == 0 ? "" : (item.Metadata.Length + item.CardTime.Length == 0 ? "" : " · ") + reason.ReplaceLineEndings(" ");
         item.IsWaitingForReset = task.Stage == AgentTaskStage.WaitsForReset;
@@ -457,8 +459,15 @@ public sealed partial class OverlayViewModel
         item.IsPendingDispatch = task.Stage == AgentTaskStage.PendingDispatch;
         item.IsCountdownHeld = task.CountdownLeft != null;
         item.CanSend = task.CanSend;
-        item.CanEdit = task.CanSend || item.Tab == TaskTab.Queue && task.CanEditQueue;
+        item.CanEdit = item.Tab == TaskTab.Queue && task.CanEditQueue;
         item.CanEditProposal = task.CanSend && task.InvestigationId != null;
+        if (item.CanEditProposal)
+        {
+            if (item.QueueEditor?.TaskId != task.Id) ResetProposal();
+            void ResetProposal() => item.QueueEditor = _host.Agents.QueuedRequests(task.Id) is { } requests
+                ? new(_host.Agents, task.Id, requests, ResetProposal) : null;
+        }
+        else if (item.QueueEditor?.Proposal == true) item.QueueEditor = null;
         item.SendLabel = task.Stage == AgentTaskStage.PendingDispatch ? T("Send now") : T("Send");
         item.IsRunning = item.Tab == TaskTab.Running;
         item.IsWorking = item.IsRunning && task.Stage == AgentTaskStage.Working;
@@ -517,6 +526,12 @@ public sealed partial class OverlayViewModel
     [RelayCommand(AllowConcurrentExecutions = true)]
     private async Task SendDraftAsync(TaskItem task)
     {
+        if (!task.CanSend) return;
+        if (task.QueueEditor is { Proposal: true, Changed: true } editor)
+        {
+            editor.SaveCommand.Execute(null);
+            if (editor.Error.Length > 0) return;
+        }
         task.CanSend = task.CanEdit = false;
         if (!await _host.Agents.SendDraftAsync(task.Id)) ShowError("This draft could not be sent.");
         RefreshTasks();

@@ -265,9 +265,12 @@ public partial class CompanionOverlayTests
             vm.ShowTaskList([draft], Now);
             var pet = s.PetAt;
             await s.Point((pet.X + 40, pet.Y + 50));
-            Assert.True(vm.IsSmallView && list.IsEffectivelyVisible);
+            Assert.True(vm.IsSmallView && !list.IsEffectivelyVisible);
             if (i % 2 == 0)
             {
+                vm.ShowTaskList([draft with { Stage = AgentTaskStage.NeedsUser }], Now);
+                await s.Look();
+                Assert.True(list.IsEffectivelyVisible);
                 var row = list.PointToScreen(new Point(list.Bounds.Width / 2, list.Bounds.Height / 2));
                 await s.Point((row.X, row.Y));
                 Assert.True(vm.IsExpanded && list.IsEffectivelyVisible);

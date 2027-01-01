@@ -14,8 +14,7 @@ public partial class OverlayWindow
     private void DraftEditorOpened(object? sender, EventArgs e)
     {
         _vm.EditingDraft = true;
-        if (sender is not Flyout { Content: ScrollViewer { DataContext: TaskItem row } } flyout ||
-            row.CanSend && !row.CanEditProposal) return;
+        if (sender is not Flyout { Content: ScrollViewer { DataContext: TaskItem row } } flyout) return;
         if (_host.Agents.QueuedRequests(row.Id) is not { } requests)
         {
             flyout.Hide();

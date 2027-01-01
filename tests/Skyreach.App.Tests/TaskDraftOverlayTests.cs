@@ -47,20 +47,21 @@ public partial class CompanionOverlayTests
             Assert.Equal((source, TaskTab.Completed), (completed.Id, completed.Tab));
             Assert.Same(completed, row.Investigation);
             Assert.Equal(TaskTab.NeedsYou, row.Tab);
-            Assert.True(row.IsDraft && row.CanEdit && row.CanSend && row.CanStop);
+            Assert.True(row.IsDraft && !row.CanEdit && row.CanSend && row.CanStop);
             Button Action(string label) => window.FindControl<ItemsControl>("ActiveTaskItems")!.GetVisualDescendants()
                 .OfType<Button>().Single(b => b.IsEffectivelyVisible && b.Content as string == label);
-            var edit = Action("Edit");
-            var flyout = Assert.IsType<Flyout>(edit.Flyout);
-            flyout.ShowAt(edit);
-            await Drawn();
-            var scroll = Assert.IsType<ScrollViewer>(flyout.Content);
+            var scroll = window.GetVisualDescendants().OfType<ScrollViewer>().Single(b => b.IsEffectivelyVisible && b.Classes.Contains("draftScroll"));
             var request = scroll.GetVisualDescendants().OfType<TextBox>().Single(t => t.Classes.Contains("queuedRequest"));
             Assert.Contains("Replay audio", request.Text);
             request.SetCurrentValue(TextBox.TextProperty, "Batch only two frames and verify playback");
-            scroll.GetVisualDescendants().OfType<Button>().Single(b => b.Content as string == "Save").Command!.Execute(null);
+            vm.IsExpanded = false;
+            Assert.Empty(vm.VisibleTasks);
+            vm.IsExpanded = true;
             await Drawn();
-            Assert.False(flyout.IsOpen);
+            Assert.Equal("Batch only two frames and verify playback", row.QueueEditor!.Requests[0].Message);
+            window.GetVisualDescendants().OfType<Button>().Single(b => b.IsEffectivelyVisible && b.Content as string == "Save").Command!.Execute(null);
+            await Drawn();
+            Assert.True(row.CanSend);
             Assert.Equal("Batch only two frames and verify playback", agents.Read(row.Id)!.Request);
             Assert.Equal(AgentTaskStage.Draft, agents.Snapshot().Single(t => t.Id == row.Id).Stage);
             var link = Action("Investigation report");
@@ -180,12 +181,8 @@ public partial class CompanionOverlayTests
                 Notes = string.Join("\n", Enumerable.Range(1, 24).Select(i => $"Review step {i}"))
             }], Now);
             await Drawn();
-            var edit = window.FindControl<ItemsControl>("ActiveTaskItems")!.GetVisualDescendants().OfType<Button>().Single(b => b.Content as string == "Edit");
-            var flyout = Assert.IsType<Flyout>(edit.Flyout);
-            flyout.ShowAt(edit);
-            await Drawn();
-            var scroll = Assert.IsType<ScrollViewer>(flyout.Content);
-            var card = scroll.FindAncestorOfType<FlyoutPresenter>()!;
+            var scroll = window.GetVisualDescendants().OfType<ScrollViewer>().Single(b => b.IsEffectivelyVisible && b.Classes.Contains("draftScroll"));
+            var card = scroll.FindAncestorOfType<ContentControl>()!;
             var boxes = scroll.GetVisualDescendants().OfType<ComboBox>().ToArray();
             Assert.Equal(2, boxes.Length);
             Assert.True(boxes[0].Bounds.Width > boxes[1].Bounds.Width);
@@ -243,7 +240,6 @@ public partial class CompanionOverlayTests
             await Drawn();
             Capture(card, "editor-end");
             Assert.InRange(scroll.Extent.Height - scroll.Viewport.Height - scroll.Offset.Y, -1, 1);
-            flyout.Hide();
         }
         finally { window.Close(); }
     });
@@ -358,12 +354,13 @@ public partial class CompanionOverlayTests
                 };
                 var ended = Task_("done1", AgentTaskStage.Completed, "旧任务", ended: true);
 
-                // Drafts and countdowns appear in the small view while hovered.
+                // Drafts stay in Needs you, including during the countdown.
                 vm.IsExpanded = false;
                 vm.ShowTaskList([draft, pending, ended], now);
                 Assert.False(vm.ShowTasks);
                 vm.OverSmallView = true;
-                Assert.True(vm.ShowTasks);
+                Assert.False(vm.ShowTasks);
+                Assert.Empty(vm.VisibleTasks);
                 Assert.True(vm.TaskNeedsUser);
                 Assert.True(vm.HasPendingDispatch);
 
@@ -385,24 +382,20 @@ public partial class CompanionOverlayTests
                     (draftItem.Id, draftItem.Stage, draftItem.SendLabel, draftItem.StopLabel, draftItem.CanSend, draftItem.CanStop));
                 Assert.Contains("Claude Code · skyreach · Settings refactor", draftItem.Place);
                 Assert.Contains("Split settings cards", draftItem.Notes);
-                var draftButtons = cards[0].GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible && b.Classes.Contains("chip")).Select(b => b.Content?.ToString() ?? "").ToArray();
-                Assert.Equal(["Edit", "Send", "Cancel"], draftButtons);
+                var draftButtons = cards[0].GetVisualDescendants().OfType<WrapPanel>().Single(p => p.Classes.Contains("taskControls")).GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible && b.Classes.Contains("chip")).Select(b => b.Content?.ToString() ?? "").ToArray();
+                Assert.Equal(["Send", "Cancel"], draftButtons);
 
                 // Second card: PendingDispatch (15s live countdown + Send now + Cancel)
                 var pendingItem = vm.ActiveTasks[1];
                 Assert.Equal(("p1", "Sending in 15s", "Send now", "Cancel", true, true),
                     (pendingItem.Id, pendingItem.Stage, pendingItem.SendLabel, pendingItem.StopLabel, pendingItem.CanSend, pendingItem.CanStop));
-                var pendingButtons = cards[1].GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible && b.Classes.Contains("chip")).Select(b => b.Content?.ToString() ?? "").ToArray();
-                Assert.Equal(["Edit", "Send now", "Cancel"], pendingButtons);
-                var edit = cards[1].GetVisualDescendants().OfType<Button>().Single(b => b.Content as string == "Edit");
-                edit.Flyout!.ShowAt(edit);
-                await Drawn();
-                var options = Assert.IsType<ScrollViewer>(Assert.IsType<Flyout>(edit.Flyout).Content);
+                var pendingButtons = cards[1].GetVisualDescendants().OfType<WrapPanel>().Single(p => p.Classes.Contains("taskControls")).GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible && b.Classes.Contains("chip")).Select(b => b.Content?.ToString() ?? "").ToArray();
+                Assert.Equal(["Send now", "Cancel"], pendingButtons);
+                var options = cards[1].GetVisualDescendants().OfType<ScrollViewer>().Single(b => b.Classes.Contains("draftScroll"));
                 Assert.Equal(2, options.GetVisualDescendants().OfType<ComboBox>().Count(b => b.IsEffectivelyVisible));
-                Assert.Equal(UsageLimits.Agents.Select(a => a.App == "codex" ? "✓ Codex" : a.Name),
+                Assert.Equal(UsageLimits.Agents.Where(a => a.App != "codex").Select(a => a.Name),
                     options.GetVisualDescendants().OfType<Button>().Where(b => b.Classes.Contains("chip")).Select(b => b.Content));
-                edit.Flyout.Hide();
-                Assert.Contains("Proposed agent: Codex", pendingItem.Notes);
+                Assert.Contains("Codex", pendingItem.Metadata);
                 Assert.Contains("Most remaining quota (82%)", pendingItem.Notes);
 
                 // Live countdown updates smoothly as time passes
@@ -513,22 +506,22 @@ public partial class CompanionOverlayTests
                 Assert.True(card.IsDraft && card.CanSend);
                 Assert.Equal(0, other.Starts);
 
-                Assert.Contains("Proposed agent: Codex", card.Notes);
+                Assert.Contains("Codex", card.Metadata);
                 Assert.True(card.CanChooseAgent);
-                Assert.Equal("✓ Codex", card.AgentChoices.Single(c => c.Value == "codex").Label);
+                Assert.DoesNotContain(card.AgentChoices, c => c.Value == "codex");
                 Assert.NotNull(card.DraftPicker);
                 card.DraftPicker.Model = new Choice("tier:economy", "Economy");
                 vm.RefreshTasks();
                 Assert.Contains("tier:economy", card.ModelSummary);
                 card.PickAgentCommand.Execute("claude");
                 vm.RefreshTasks();
-                Assert.Contains("Proposed agent: Claude Code", card.Notes);
-                Assert.Equal("✓ Claude Code", card.AgentChoices.Single(c => c.Value == "claude").Label);
+                Assert.Contains("Claude Code", card.Metadata);
+                Assert.DoesNotContain(card.AgentChoices, c => c.Value == "claude");
                 Assert.DoesNotContain("tier:economy", card.ModelSummary);
                 Assert.DoesNotContain("87%", card.Notes);
                 Assert.True(agents.ChangeDraftModel(card.Id, "claude", new("opus", "high")));
                 vm.RefreshTasks();
-                Assert.Contains("Proposed opus · High", card.Metadata);
+                Assert.Contains("Claude Code · opus · High", card.Metadata);
 
                 // Click Send on the card -> launches directly in C#, ZERO main-chat LLM messages!
                 await vm.SendDraftCommand.ExecuteAsync(card);

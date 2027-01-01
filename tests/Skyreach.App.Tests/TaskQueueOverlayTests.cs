@@ -75,7 +75,7 @@ public partial class CompanionOverlayTests
             vm.RefreshTasks();
             vm.SelectTabCommand.Execute(TaskTab.Queue);
             var row = Assert.Single(vm.VisibleTasks);
-            Assert.StartsWith("Queue paused", row.Caption);
+            Assert.Contains("Queue paused", row.Caption);
             Assert.DoesNotContain(a.Project, row.Caption);
             Assert.True(await agents.StopTaskAsync(a.Id));
             vm.RefreshTasks();
@@ -291,7 +291,7 @@ public partial class CompanionOverlayTests
                 Assert.Contains(actions, b => b.Command == vm.ShowTaskCommand);
                 Assert.Contains(actions, b => b.Command == vm.SendDraftCommand);
                 Assert.Contains(actions, b => b.Command == vm.StopTaskCommand);
-                Assert.Contains(actions, b => b.Content as string == "Edit");
+                Assert.DoesNotContain(actions, b => b.Content as string == "Edit");
             }
             Picture(window, "busy-drafts");
             var a = vm.VisibleTasks.Single(t => t.Summary == "Confirm A");
@@ -300,7 +300,7 @@ public partial class CompanionOverlayTests
             vm.CloseTaskCommand.Execute(null);
             a.DraftPicker!.Model = new Choice("tier:economy", "Economy");
             vm.RefreshTasks();
-            Assert.Contains("Proposed Economy", a.Caption);
+            Assert.Contains("Economy", a.Caption);
             await vm.SendDraftCommand.ExecuteAsync(a);
             vm.RefreshTasks();
             Assert.Equal(("Running 1", "Needs you 2", "Queue 1", "Completed 0"), (vm.RunningTitle, vm.NeedsTitle, vm.QueueTitle, vm.CompletedTitle));
