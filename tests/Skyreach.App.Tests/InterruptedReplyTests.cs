@@ -170,7 +170,10 @@ public partial class CompanionOverlayTests
             await Complete(vm, chat);
             Say(vm, "Yes, send it");
             Assert.False((await SendDraft()).Error);
-            await Until(() => other.Messages.Count == 1);
+            // The relay records the message before the task ends. Until then the
+            // identical second request is a duplicate and returns the first id.
+            await Until(() => host.Agents.Snapshot().Single().Ended != null);
+            Assert.Single(other.Messages);
             await Complete(vm, chat);
 
             Say(vm, $"In {title}, fix the whale");
