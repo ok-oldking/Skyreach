@@ -13,6 +13,10 @@ public sealed class AudioChoices
     // Virtual describes the requested route shared with the phone. Keep the switch
     // preference locally while a different input or a missing driver suspends it.
     public bool ResumeVirtual { get; set; }
+    /// <summary>The phone plays while it is the virtual microphone. An ordinary phone microphone has <see cref="PhoneInputPcOutput"/>.</summary>
+    public bool PhoneOutputOnVirtual { get; set; }
+    /// <summary>The phone stays the microphone without the cable, and the replies keep the device that plays them.</summary>
+    public void KeepOutput() => PhoneInputPcOutput = !PhoneOutputOnVirtual;
     public void SuspendVirtual()
     {
         ResumeVirtual |= Virtual == true;

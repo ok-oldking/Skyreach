@@ -46,6 +46,7 @@ public sealed partial class VirtualMicPanel : ObservableObject
             _phones.Remove(phone);
             if (_previous == phone) { _previous = null; _resumeFree = false; }
             if (_source == phone) Stop(T("iPhone disconnected"));
+            if (_host.Settings.AudioChoices.Device == phone.Device) _outputBlocked = false;
         }
         Refresh();
     }
@@ -69,9 +70,12 @@ public sealed partial class VirtualMicPanel : ObservableObject
 
     private void Remember(PhoneSpeech source)
     {
+        // The replies stay where they are read now.
+        var onPhone = View.ReadingOnPhone;
         _host.Store.Update(s =>
         {
             var saved = s.AudioChoices;
+            saved.PhoneOutputOnVirtual = onPhone;
             saved.Virtual = saved.IPhone = true;
             saved.ResumeVirtual = false;
             saved.Device = source.Device;
@@ -82,6 +86,7 @@ public sealed partial class VirtualMicPanel : ObservableObject
     internal void StopByUser(bool keepPhone = false)
     {
         _retryAt = null;
+        var free = View.FreeMicSelected;
         _host.Store.Update(s =>
         {
             s.AudioChoices.Virtual = false;
@@ -90,7 +95,9 @@ public sealed partial class VirtualMicPanel : ObservableObject
             if (keepPhone)
             {
                 s.AudioChoices.FreeOnVirtual = false;
-                s.AudioChoices.PhoneInputPcOutput = true;
+                s.AudioChoices.KeepOutput();
+                // It can be on since before there was a saved choice. Only the user turns it off.
+                if (free) s.AudioChoices.Free ??= true;
             }
         });
         Stop(restore: false);
@@ -165,7 +172,11 @@ public sealed partial class VirtualMicPanel : ObservableObject
             Refresh();
             return;
         }
-        if (manual) Remember(source);
+        if (manual)
+        {
+            Remember(source);
+            _outputBlocked = false;
+        }
         _manual = manual;
         _source = source;
         _previous = View.AudioOwner;
@@ -280,7 +291,13 @@ public sealed partial class VirtualMicPanel : ObservableObject
             return null;
         }
         if (action is not ("mic.stop" or "mic.denied" or "mic.failed" or "mic.background")) return "conflict";
-        if (action == "mic.stop") { StopByUser(); return null; }
+        if (action == "mic.stop") { View.ChangeRoute(() => StopByUser()); return null; }
+        if (action == "mic.failed" && PlayingBrokeTheMic(phone))
+        {
+            Stop(T("Starting the microphone…"));
+            _retryAt = DateTime.UtcNow.AddSeconds(1);
+            return null;
+        }
         Stop(action switch
         {
             "mic.denied" => T("Allow microphone access in iPhone Settings."),
@@ -293,7 +310,11 @@ public sealed partial class VirtualMicPanel : ObservableObject
 
     internal void Stop(string? notice = null, bool restore = true)
     {
-        if (!Active) return;
+        if (Active) View.ChangeRoute(() => End(notice, restore));
+    }
+
+    private void End(string? notice, bool restore)
+    {
         // Free mic goes off and on again with it, which looks like a click in the log.
         Log.Info($"Virtual mic stopped started={_started} ready={_running || Ready} reason={notice ?? "route changed"}");
         _timer.Stop();
@@ -322,6 +343,7 @@ public sealed partial class VirtualMicPanel : ObservableObject
 
     internal void Refresh()
     {
+        RouteReading();
         OnPropertyChanged(nameof(Requested));
         OnPropertyChanged(nameof(Active));
         OnPropertyChanged(nameof(Idle));

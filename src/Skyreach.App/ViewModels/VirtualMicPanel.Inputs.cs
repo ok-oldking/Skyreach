@@ -48,7 +48,7 @@ public sealed partial class VirtualMicPanel
     /// <summary>The full name of the input, which the picker can cut off, and where the sound plays.</summary>
     public string Tip => (View?.SwitchingAudio == true ? InputLabel :
         T("Microphone") + " · " + (View?.AudioOwner?.DeviceName ?? InputLabel) + "\n" +
-        T("Playback") + " · " + (View?.Muted == true ? T("No playback") : View?.PhoneOnPc == true ? T("Computer") : View?.AudioOwner?.DeviceName ?? T("Computer"))) + (Requested ? "\n" + Status : "");
+        T("Playback") + " · " + (View?.Muted == true ? T("No playback") : View?.ReadingOnPhone == true ? View.RecordingPhone?.DeviceName ?? "iPhone" : T("Computer"))) + (Requested ? "\n" + Status : "");
 
     internal bool Busy => View.HasPendingCapture || View.AudioOwner?.HasPendingCapture == true;
     /// <param name="names">The microphones that the overlay already knows. Without them Windows is asked, which can take long during a call.</param>

@@ -22,6 +22,9 @@ public interface IAudioOutput
     IReadOnlyDictionary<string, string> Devices() => new Dictionary<string, string>();
     string SelectedDevice { get => ""; set { } }
 
+    /// <summary>Another device that plays everything opened from now on instead of this PC, such as a phone. Pauses apply there too.</summary>
+    IAudioOutput? Remote { get => null; set { } }
+
     IAudioStream Open(int sampleRate);
 
     /// <summary>

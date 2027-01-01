@@ -9,7 +9,7 @@ internal sealed class PhoneVoice(PhoneAudioOutput output, Action<float[]> delive
     Func<SpeakerTimeline, bool>? speakers = null) : IPhoneVoice
 {
     private const long Ms = TimeSpan.TicksPerMillisecond;
-    private readonly Queue<(long Time, float[] Frame)> _rendered = [];
+    private readonly PhoneReference _rendered = new();
     private DirectVoice? _voice;
     private IAudioOutput? _local;
     private uint _source, _next;
@@ -67,21 +67,11 @@ internal sealed class PhoneVoice(PhoneAudioOutput output, Action<float[]> delive
         _voice.Add(block.Samples, _end);
     }
 
-    // The phone sender runs ahead in bursts. Preserve its scheduled render times
-    // and copy the reusable mix buffer before the next packet overwrites it.
-    internal void OnRendered(long time, float[] frame)
-    {
-        lock (_rendered)
-        {
-            if (_rendered.Count == 25) _rendered.Dequeue();
-            _rendered.Enqueue((time, (float[])frame.Clone()));
-        }
-    }
+    internal void OnRendered(long time, float[] frame) => _rendered.Add(time, frame);
 
     private bool ReadPhone(SpeakerTimeline timeline)
     {
-        lock (_rendered)
-            while (_rendered.TryDequeue(out var packet)) timeline.Add(packet.Time, packet.Frame);
+        _rendered.Read(timeline);
         return true;
     }
 
@@ -91,7 +81,7 @@ internal sealed class PhoneVoice(PhoneAudioOutput output, Action<float[]> delive
     {
         if (_voice == null) return;
         if (_local == null) output.Rendered -= OnRendered;
-        lock (_rendered) _rendered.Clear();
+        _rendered.Clear();
         _voice.Dispose();
         _voice = null;
     }

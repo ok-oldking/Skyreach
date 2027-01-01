@@ -196,7 +196,7 @@ public partial class CompanionOverlayTests
     }
 
     [Fact]
-    public Task AnIPhoneIsOnlyIPhoneInEnglish() => Run(async (host, vm, _) =>
+    public Task AnIPhoneIsOnlyIPhoneInBothLanguages() => Run(async (host, vm, _) =>
     {
         ((SyntheticMicrophone)host.Platform.Microphone).VirtualMic = new TestCable();
         var window = new OverlayWindow(host, vm) { KeepPosition = true, Width = 700 };
@@ -228,14 +228,33 @@ public partial class CompanionOverlayTests
             Assert.Null(phone.SceneAction(new() { ["outputs"] = new System.Text.Json.Nodes.JsonObject() }));
             Localizer.Instance.SetLanguage("zh");
             vm.RefreshDevices();
-            await Are("iPhone · 手机", "iPhone · 手机");
+            await Are("iPhone", "iPhone");
+            Assert.Null(phone.SceneAction(new() { ["outputs"] = new System.Text.Json.Nodes.JsonObject { ["own"] = "手机", ["bt"] = "Pods" } }));
+            vm.RefreshDevices();
+            await Are("iPhone", "iPhone", "iPhone · Pods");
+            phone.ReadAloud = true;
+            Assert.Equal(("iPhone", "iPhone"), (vm.RecordingDevice.Description, vm.ReadingDevice.Description));
+            // What the iPhone app really sends.
+            Assert.Null(phone.SceneAction(new() { ["outputs"] = new System.Text.Json.Nodes.JsonObject { ["speaker"] = "扬声器", ["earpiece"] = "内置听筒" }, ["current"] = "speaker" }));
+            vm.RefreshDevices();
+            await Are("iPhone", "iPhone", "iPhone · 听筒");
+            Assert.Equal("iPhone", vm.ReadingDevice.Description);
+            Assert.DoesNotContain(host.MicPanel.Inputs().Concat(host.MicPanel.PhoneInputs()), i => i.Label.Contains("手机"));
+            Assert.Null(vm.ChooseScene(phone, "phone", null, null));
+            phone.Peer = null;
+            vm.RefreshDevices();
+            await Drawn();
+            // What is wrong with the phone is still said.
+            Assert.Equal("iPhone（未连接）", vm.RecordingDevice.Description);
+            phone.Peer = new AudioPeer();
+            Assert.Null(phone.SceneAction(new() { ["outputs"] = new System.Text.Json.Nodes.JsonObject() }));
             Localizer.Instance.SetLanguage("en");
             // Two of them have to be told apart.
             var (other, _) = ConnectIPhone(vm, "b", "Work");
             using var second = other;
             vm.RefreshDevices();
             await Drawn();
-            Assert.Equal(["iPhone · Work", "iPhone · 手机"], Phones().Distinct().Order(StringComparer.Ordinal));
+            Assert.Equal(["iPhone", "iPhone · Work"], Phones().Distinct().Order(StringComparer.Ordinal));
         }
         finally { phone.Peer = null; window.Close(); Localizer.Instance.SetLanguage("en"); }
     }, provider: Fake(new SkilledChat()));

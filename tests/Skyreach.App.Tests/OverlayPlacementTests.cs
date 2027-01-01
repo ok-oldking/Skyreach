@@ -133,7 +133,8 @@ public partial class CompanionOverlayTests
 
     /// <param name="right">The pet is in the rightmost quarter of the screen.</param>
     /// <param name="top">It is near the top.</param>
-    private Task OnStage(Func<Stage, Task> test, bool right = false, List<int>? geometry = null, bool top = false, bool wasOnRight = false, int petHeight = 100)
+    private Task OnStage(Func<Stage, Task> test, bool right = false, List<int>? geometry = null, bool top = false, bool wasOnRight = false, int petHeight = 100,
+        Func<PlatformServices, PlatformServices>? change = null)
     {
         var desktop = (FakeDesktop)DispatchProxy.Create<IDesktopIntegration, FakeDesktop>();
         return Run(async (host, vm, _) =>
@@ -154,7 +155,12 @@ public partial class CompanionOverlayTests
                 await test(stage);
             }
             finally { vm.ComposerText = ""; window.Close(); }
-        }, services => { desktop.Real = services.Desktop; return services with { Desktop = (IDesktopIntegration)(object)desktop }; });
+        }, services =>
+        {
+            desktop.Real = services.Desktop;
+            services = services with { Desktop = (IDesktopIntegration)(object)desktop };
+            return change?.Invoke(services) ?? services;
+        });
     }
 
     [Theory]

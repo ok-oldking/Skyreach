@@ -34,13 +34,16 @@ public sealed class VirtualMicrophone : IVirtualMicrophone
     public CableLevels? Result => _levels;
     private volatile bool _echo;
     private volatile LocalVoiceProcessor? _processor;
+    /// <summary>Takes out what the phone itself plays, before <see cref="_processor"/>.</summary>
+    private volatile PhoneEcho? _phoneEcho;
     internal bool Processes(string id) => _outputId == id;
     internal bool CancelsEcho(string id) => Processes(id) && _echo;
-    internal string? EchoDiagnostics(string id) => Processes(id) ? _processor?.Diagnostics : null;
+    internal string? EchoDiagnostics(string id) => !Processes(id) ? null :
+        _phoneEcho is { Active: true } phone ? $"reference=phone {phone.Diagnostics}" : _processor?.Diagnostics;
 
-    internal bool SpeakersOnly(string id) => Processes(id) && _processor?.SpeakersOnly == true;
+    internal bool SpeakersOnly(string id) => Processes(id) && (_processor?.SpeakersOnly == true || _phoneEcho?.SpeakersOnly == true);
 
-    internal Func<SpeakerCheck>? Recheck(string id, double seconds) => Processes(id) ? _processor?.Recheck(seconds) : null;
+    internal Func<SpeakerCheck>? Recheck(string id, double seconds) => Processes(id) ? _phoneEcho?.Recheck(seconds) ?? _processor?.Recheck(seconds) : null;
 
     public Action<uint, uint, byte[]> StartPhone()
     {
@@ -81,6 +84,7 @@ public sealed class VirtualMicrophone : IVirtualMicrophone
                 started.TrySetResult(false);
                 _outputId = null;
                 _processor = null;
+                _phoneEcho = null;
                 _measure = false;
             }
         }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
@@ -152,6 +156,8 @@ public sealed class VirtualMicrophone : IVirtualMicrophone
         using var check = Open(output);
         using var processor = new LocalVoiceProcessor(echo: true, noise: true);
         _processor = processor;
+        using var phoneEcho = new PhoneEcho(() => Playback?.Remote);
+        _phoneEcho = phoneEcho;
         var writer = new Writer(sink);
         var reference = new Reader(loopback, loopback.MixFormat.Channels);
         var speakerId = speakers.ID;
@@ -168,8 +174,8 @@ public sealed class VirtualMicrophone : IVirtualMicrophone
 
         void OnFrame(long time, ReadOnlySpan<float> samples)
         {
-            writer.Write(processor.Process(time, samples, Playback, speakerId, hybrid: true));
-            _echo = processor.HasReference;
+            writer.Write(processor.Process(time, phoneEcho.Process(time, samples), Playback, speakerId, hybrid: true));
+            _echo = processor.HasReference || phoneEcho.Active;
             written++;
             lastMic = Stopwatch.GetTimestamp();
             comparison?.Mic.Add(samples);

@@ -1043,7 +1043,7 @@
         <!-- Small view: a few subtitle rows of the reply, following the voice. -->
         <StackPanel x:Name="SmallView" Grid.Row="2" Spacing="6" IsVisible="{Binding IsSmallView}">
           <!-- Free mic, or that it records, as a label above the words that it is about. Why it waits is below them. -->
-          <Border x:Name="SmallFreeMic" Classes="freeMic" Classes.hearing="{Binding FreeMicHearing}" Classes.waiting="{Binding SmallMicWaits}" IsVisible="{Binding ShowFreeMicStatus}">
+          <Border x:Name="SmallFreeMic" Classes="freeMic" Classes.hearing="{Binding IsTakingSpeech}" Classes.waiting="{Binding SmallMicWaits}" IsVisible="{Binding ShowFreeMicStatus}">
             <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="6">
               <c:FreeMicGlyph Live="{Binding FreeMicLive}" ReducedMotion="{Binding ReducedMotion}" Width="20" Height="16" VerticalAlignment="Center" />
               <TextBlock x:Name="SmallMicText" Grid.Column="1" Text="{Binding SmallMicLabel}" AutomationProperties.LiveSetting="Polite" FontSize="13" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />

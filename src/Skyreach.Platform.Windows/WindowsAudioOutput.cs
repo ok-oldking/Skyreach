@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Skyreach.Core.Diagnostics;
 using Skyreach.Core.Platform;
 using NAudio.CoreAudioApi;
@@ -10,7 +11,20 @@ namespace Skyreach.Platform.Windows;
 /// <summary>Plays mono float audio through the selected WASAPI device as it arrives.</summary>
 public sealed class WindowsAudioOutput : IAudioOutput
 {
-    public IAudioStream Open(int sampleRate) => new Stream(sampleRate, this);
+    public IAudioStream Open(int sampleRate) => _remote is { } remote ? remote.Open(sampleRate) : new Stream(sampleRate, this);
+
+    private volatile IAudioOutput? _remote;
+    public IAudioOutput? Remote
+    {
+        get => _remote;
+        set
+        {
+            if (_remote == value) return;
+            if (_remote is { } before) before.Paused = false;
+            if (value != null) value.Paused = _paused;
+            _remote = value;
+        }
+    }
 
     private volatile string _device = "";
     public string SelectedDevice { get => _device; set => _device = value; }
@@ -42,7 +56,15 @@ public sealed class WindowsAudioOutput : IAudioOutput
     }
 
     private volatile bool _paused;
-    public bool Paused { get => _paused; set => _paused = value; }
+    public bool Paused
+    {
+        get => _paused;
+        set
+        {
+            _paused = value;
+            if (_remote is { } remote) remote.Paused = value;
+        }
+    }
 
     // WASAPI can start returning loopback packets after capture already needed
     // them. Retain the last half second submitted to this endpoint, after pause
@@ -78,7 +100,65 @@ public sealed class WindowsAudioOutput : IAudioOutput
         }
     }
 
-    public IDisposable? Monitor(Action<float[]> played) => new SpeakerMonitor(this, played);
+    public IDisposable? Monitor(Action<float[]> played) => new PlayedMonitor(this, played);
+
+    /// <summary>What this PC plays, or what the remote device plays while it does. The two are never mixed into one stream.</summary>
+    private sealed class PlayedMonitor : IDisposable
+    {
+        private static readonly TimeSpan RemoteLasts = TimeSpan.FromMilliseconds(500);
+        private readonly WindowsAudioOutput _owner;
+        private readonly Action<float[]> _played;
+        private readonly Lock _gate = new();
+        private readonly SpeakerMonitor _speakers;
+        private readonly Timer _timer;
+        private IAudioOutput? _followed;
+        private IDisposable? _remote;
+        private long _heard;
+        private bool _disposed;
+
+        public PlayedMonitor(WindowsAudioOutput owner, Action<float[]> played)
+        {
+            (_owner, _played) = (owner, played);
+            _timer = new Timer(_ => Follow());
+            Follow();
+            _speakers = new SpeakerMonitor(owner, samples =>
+            {
+                var heard = Volatile.Read(ref _heard);
+                if (heard == 0 || Stopwatch.GetElapsedTime(heard) > RemoteLasts) _played(samples);
+            });
+        }
+
+        // The output can move while free mic listens.
+        private void Follow()
+        {
+            lock (_gate)
+            {
+                if (_disposed) return;
+                if (_owner._remote is var remote && remote != _followed)
+                {
+                    _remote?.Dispose();
+                    _followed = remote;
+                    _remote = remote?.Monitor(samples =>
+                    {
+                        Volatile.Write(ref _heard, Stopwatch.GetTimestamp());
+                        _played(samples);
+                    });
+                }
+                _timer.Change(200, Timeout.Infinite);
+            }
+        }
+
+        public void Dispose()
+        {
+            lock (_gate)
+            {
+                _disposed = true;
+                _timer.Dispose();
+                _remote?.Dispose();
+            }
+            _speakers.Dispose();
+        }
+    }
 
     /// <summary>Follows the selected output. It opens again when that changes or stops.</summary>
     private sealed class SpeakerMonitor : IDisposable

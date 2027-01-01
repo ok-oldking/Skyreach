@@ -91,7 +91,7 @@ public sealed class AppHost : IAsyncDisposable
     private CancellationTokenSource _previews = new();
     internal async Task PlayPreviewAsync(Uri source, CancellationToken cancel)
     {
-        if (!PcAudio) return;
+        if (!PcAudio || Platform.Audio.Remote != null || MicPanel.Silent) return;
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancel, _previews.Token);
         await Platform.Audio.PlayPreviewAsync(source, linked.Token);
     }
@@ -108,11 +108,15 @@ public sealed class AppHost : IAsyncDisposable
             _previews.Dispose();
             _previews = new();
         }
+        MicPanel.RouteReading();
         ApplyPcReader();
     }
 
-    private void ApplyPcReader() => Voice.SetSynthesizer(PcAudio ? _reader : null,
-        PcAudio && PlayingBackend == "codex" ? Platform.CodexReader : null);
+    internal void ApplyPcReader()
+    {
+        var reads = PcAudio && !MicPanel.Silent;
+        Voice.SetSynthesizer(reads ? _reader : null, reads && PlayingBackend == "codex" ? Platform.CodexReader : null);
+    }
     public SpeechModelDownload DetectorDownload { get; } = new();
     public bool HasSpeechDetector => Platform.SpeechDetector != null || SpeechModels.IsInstalled(SpeechModels.Silero);
     public void DownloadSpeechDetector() => DetectorDownload.Start(SpeechModels.Silero, SpeechModelSource.GitHub);

@@ -6,12 +6,12 @@ namespace Skyreach.App.ViewModels;
 
 public sealed partial class OverlayViewModel
 {
-    internal bool PhoneOnPc => Settings.AudioChoices.PhoneInputPcOutput;
+    internal bool PhoneOnPc => MicPanel.Requested ? !Settings.AudioChoices.PhoneOutputOnVirtual : Settings.AudioChoices.PhoneInputPcOutput;
     internal bool Narrating => AudioOwner?.ReadAloud ?? ReadAloud;
     public bool StopVisible => FreeMicSelected;
     public bool TalkActive => RecordingNow;
     public bool Muted => !Narrating;
-    internal string ListeningState => !StopVisible ? "off" : SwitchingAudio || WaitingForInput ? "waiting" :
+    internal string ListeningState => !StopVisible ? "off" : SwitchingAudio || WaitingForInput || AudioOwner is { InputProblem.Length: > 0 } ? "waiting" :
         AudioOwner?.State ?? (FreeMicWaiting ? "waiting" : FreeMicHearing ? "hearing" :
         _freeMicStarting ? "starting" : "listening");
     public string RecordingLabel => Instance.Language == "zh" ? T("Recording now") : T("Recording");
@@ -40,7 +40,7 @@ public sealed partial class OverlayViewModel
                 "hearing" or "listening" => "",
                 "transcribing" => T("Transcribing…"),
                 "starting" => T("Starting…"),
-                _ => WaitingForInput ? FreeMicTip : T("Free mic · waiting")
+                _ => WaitingForInput ? FreeMicTip : PhoneMicProblem is { Length: > 0 } problem ? problem : T("Free mic · waiting")
             };
             return (status.Length > 0 ? status + "\n" : "") + TipWithKey(T("Click to switch to hold to talk"), Settings.HotkeyFreeMic);
         }
@@ -129,7 +129,17 @@ public sealed partial class OverlayViewModel
         finally { _checkingDevices = false; _nextDevices = DateTime.UtcNow.AddSeconds(3); }
     }
 
+    private bool _settingNarration;
     internal void SetNarration(bool enabled)
+    {
+        // A phone that plays as the virtual microphone passes its switch on to the PC.
+        if (_settingNarration) return;
+        _settingNarration = true;
+        try { ApplyNarration(enabled); }
+        finally { _settingNarration = false; }
+    }
+
+    private void ApplyNarration(bool enabled)
     {
         if (!enabled) StopPlayback(announce: false);
         _host.Store.Update(s =>
@@ -142,7 +152,10 @@ public sealed partial class OverlayViewModel
         RefreshScene();
     }
 
-    internal string? ChooseScene(PhoneSpeech? phone, string scene, string? input, string? output, bool confirmed = false)
+    internal string? ChooseScene(PhoneSpeech? phone, string scene, string? input, string? output, bool confirmed = false) =>
+        ChangeRoute(() => TakeScene(phone, scene, input, output, confirmed));
+
+    private string? TakeScene(PhoneSpeech? phone, string scene, string? input, string? output, bool confirmed)
     {
         if (SwitchingAudio) return "busy";
         if (confirmed) CancelPendingSpeech();

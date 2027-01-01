@@ -334,6 +334,10 @@ can hear you. They are faint and still while it cannot, and they do not move whe
 says **Free mic**, or **Recording** while you speak. The tooltip of the button tells why free mic waits. Skyreach closes the microphone while the
 overlay is hidden to the tray, and after ten minutes without speech, mouse, keyboard or controller input. It opens
 again when you are back. The overlay does not hide by itself while free mic listens. The talk keys keep working.
+With an iPhone as the microphone, free mic can be on while the iPhone has closed its microphone, which iOS does not open again in the
+background. After a few seconds without sound a message and the tooltip of the button say so. Open Skyreach Client on the iPhone, and free
+mic continues by itself. Skyreach does not use the microphone of this PC instead.
+
 If the microphone is disconnected while free mic is on, free mic waits for that same microphone and continues by itself
 within seconds after it is back. The tooltip of the button and a message above the message box name the microphone. Skyreach does not switch to another one meanwhile.
 Turn free mic off to stop waiting, or choose another microphone in **Settings → Recording**. A sentence that the disconnection cut off is not sent.
@@ -550,6 +554,9 @@ The next way is tried only when one is unreachable or does not answer. A refusal
   to a second and a half. The button shows **Starting…** until then. What you say before is not recorded. A current iPhone app
   then keeps the microphone open for a minute, or as long as the iPhone is on power, so the next press starts at once. In
   between it only sends silence, and nothing is recorded. If the microphone is closed, Skyreach has to be open on the screen of the phone.
+- **An iPhone as a virtual microphone can also play the replies.** Choose **iPhone** under **Reading aloud** in the audio menu. Turning
+  **Virtual microphone** on or off keeps this choice. A headset on the iPhone cannot be chosen meanwhile, because iOS moves the microphone
+  along with it. If the iPhone is away or cannot play, the replies stay silent until you choose another device.
 - **What stays apart.** A phone uses the same conversation, but not your draft, microphone or speakers. Speech from the phone is transcribed or sent as you chose in
   **Settings → Recording**. Whether replies are read on the phone is set there, with the voice of this PC or a Windows voice, and this PC stays quiet for them.
 - A paired phone can have the agents work on this PC, with the same rights as you have in Skyreach. Pair only your own.

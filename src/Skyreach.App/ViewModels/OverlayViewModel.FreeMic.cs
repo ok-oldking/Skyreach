@@ -72,18 +72,21 @@ public sealed partial class OverlayViewModel
     // Codex decided that the current message was not meant for it.
     private bool _ignored;
 
-    private bool UserIsTalking => IsDictating || FreeMicHearing;
+    private bool UserIsTalking => IsDictating || FreeMicHearing || PhoneHearsUser;
+    /// <summary>Words that come from the microphone of a phone. Noise that is not speech does not count.</summary>
+    private bool PhoneHearsUser => AudioOwner?.TakingSpeech == true;
 
     /// <summary>No reply is read while the user speaks. It continues from the same place, and a new one waits.</summary>
     private IDisposable? _openingPause;
 
-    private void HoldPlayback()
+    internal void HoldPlayback()
     {
         if (!PcAudio) return;
-        var hold = UserIsTalking || _openingPause != null;
+        var hold = UserIsTalking || _openingPause != null || MicPanel.HoldsReading;
         if (_host.Platform.Audio.Paused == hold) return;
         _host.Platform.Audio.Paused = hold;
-        Log.Info(!hold ? "Reading may continue" : UserIsTalking ? "Reading paused while the user speaks" : "Reading paused while opening free mic");
+        Log.Info(!hold ? "Reading may continue" : UserIsTalking ? "Reading paused while the user speaks" :
+            _openingPause != null ? "Reading paused while opening free mic" : "Reading waits for the iPhone to play it");
     }
 
     private void WireFreeMic()

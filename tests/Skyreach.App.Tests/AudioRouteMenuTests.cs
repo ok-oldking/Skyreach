@@ -443,8 +443,9 @@ public partial class CompanionOverlayTests
             Assert.Null(phone.SwitchAudio("released"));
             OpenVirtual(panel, phone, peer);
             await Drawn();
-            Assert.True(panel.Requested && !vm.ReadingOnPhone);
-            Assert.False(Item("iPhone", true).IsEnabled);
+            // The iPhone played before, and goes on as the virtual microphone.
+            Assert.True(panel.Requested && vm.ReadingOnPhone && phone.AudioOwner == "phone");
+            Assert.True(Item("iPhone", true).IsEnabled);
             await Click("电脑音箱");
             Assert.True(panel.Ready && peer.AcceptsUplink);
             Assert.Equal("desk", host.Platform.Audio.SelectedDevice);

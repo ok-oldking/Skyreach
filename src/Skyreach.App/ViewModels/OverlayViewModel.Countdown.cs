@@ -28,12 +28,12 @@ public sealed partial class OverlayViewModel
     internal CountdownHold CountdownHoldAt(DateTime now)
     {
         if (ComposerText.Length == 0) _spokenDraft = false;
-        var speaks = FreeMicHearing || Dictation == DictationPhase.Listening;
+        var speaks = FreeMicHearing || PhoneHearsUser || Dictation == DictationPhase.Listening;
         if (speaks || IsReplyPending) _lastActivity = now;
         if (speaks) return CountdownHold.Speech;
         var quiet = now - _lastActivity >= QuietLimit;
         // What the user said is written down, waits to be sent, or is on its way.
-        if (!quiet && (IsDictating || HasRecording || _spokenDraft || _freeTurns.Count > 0 || _afterReply.Count > 0 || FollowUp != null || AwaitingSend && !IsReplyPending || !_attaching.IsCompleted))
+        if (!quiet && (IsDictating || HasRecording || _spokenDraft || _freeTurns.Count > 0 || AudioOwner?.HasPendingCapture == true || _afterReply.Count > 0 || FollowUp != null || AwaitingSend && !IsReplyPending || !_attaching.IsCompleted))
             return CountdownHold.Speech;
         if (IsReplyPending) return CountdownHold.Reply;
         // A hint that Skyreach gives by itself is not about the task.

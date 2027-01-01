@@ -44,16 +44,16 @@ public sealed partial class OverlayViewModel
         : SwitchingAudio ? _nextPhone : AudioOwner;
     internal bool OfflinePhone => RecordingPhone == null && WaitingForInput && !SwitchingAudio;
     internal bool OfflineIPhone => OfflinePhone && Settings.AudioChoices.IPhone;
-    internal bool ReadingOnPhone => !MicPanel.Requested && !PhoneOnPc && (RecordingPhone != null || OfflinePhone);
-    /// <summary>In English an iPhone is only "iPhone", unless there is another one to tell it from.</summary>
+    internal bool ReadingOnPhone => !PhoneOnPc && (RecordingPhone != null || OfflinePhone);
+    /// <summary>An iPhone is only "iPhone", unless there is another one to tell it from.</summary>
     internal AudioDevice PhoneDevice(PhoneSpeech phone, bool input) =>
-        AudioDevice.Phone(phone, input, !phone.IsIos || Instance.Language == "zh" || ConnectedPhones.Count(p => p.IsIos) > 1);
-    /// <summary>An output of the phone, or the phone alone when the output has only its name.</summary>
-    internal AudioDevice PhoneOutput(PhoneSpeech phone, string output)
+        AudioDevice.Phone(phone, input, !phone.IsIos || ConnectedPhones.Count(p => p.IsIos) > 1);
+    /// <summary>An output of the phone, or the phone alone for its own loudspeaker. The phone names them in its language.</summary>
+    internal AudioDevice PhoneOutput(PhoneSpeech phone, string id, string output)
     {
         var device = PhoneDevice(phone, false);
-        var itself = phone.IsIos && Instance.Language != "zh" && (output == phone.DeviceName || output is "iPhone" or "手机");
-        return itself ? device : device with { Name = device.Name + " · " + output };
+        var itself = phone.IsIos && (id == "speaker" || output == phone.DeviceName || output is "iPhone" or "手机");
+        return itself ? device : device with { Name = device.Name + " · " + (phone.IsIos && id == "earpiece" ? T("Earpiece") : output) };
     }
     public AudioDevice RecordingDevice => RecordingPhone is { } phone ? PhoneDevice(phone, true) :
         OfflinePhone ? new(OfflineIPhone ? "iPhone" : T("Phone"), AudioIconKind.PhoneMic, true) :
@@ -68,7 +68,7 @@ public sealed partial class OverlayViewModel
             if (Muted) return new(T("Off"), AudioIconKind.Muted);
             if (!ReadingOnPhone) return PcSpeaker;
             return RecordingPhone is { SelectedOutput: { } id } phone && phone.Outputs.TryGetValue(id, out var name)
-                ? PhoneOutput(phone, name) : RecordingDevice with { Icon = AudioIconKind.PhoneSpeaker };
+                ? PhoneOutput(phone, id, name) : RecordingDevice with { Icon = AudioIconKind.PhoneSpeaker };
         }
     }
     public string DeviceTip => T("Recording: {0}\nReading aloud: {1}", RecordingDevice.Description +
@@ -83,7 +83,9 @@ public sealed partial class OverlayViewModel
         DevicesChanged?.Invoke();
     }
 
-    internal bool PickInput(PhoneSpeech? phone, string input, bool confirmed)
+    internal bool PickInput(PhoneSpeech? phone, string input, bool confirmed) => ChangeRoute(() => MoveInput(phone, input, confirmed));
+
+    private bool MoveInput(PhoneSpeech? phone, string input, bool confirmed)
     {
         if (SwitchingAudio) return false;
         if (confirmed) CancelPendingSpeech();
@@ -118,15 +120,21 @@ public sealed partial class OverlayViewModel
 
     internal bool PickReading(PhoneSpeech? phone, string? output, bool confirmed)
     {
-        if (SwitchingAudio || phone != null && (MicPanel.Requested || phone != AudioOwner)) return false;
+        if (SwitchingAudio || phone != null && phone != RecordingPhone) return false;
         if (phone != null && output != null && !phone.Outputs.ContainsKey(output)) return false;
+        if (phone != null && output != null && PhoneOutputProblem(output) != null) return false;
         if (phone == null && (output == null || output.Length > 0 && !KnownOutputs.ContainsKey(output)))
             return false;
         if (confirmed) CancelPendingSpeech();
 
         // Moving the reading route leaves the input grant and the read-aloud switch intact.
         var readOnPhone = phone != null;
-        if (ReadingOnPhone != readOnPhone)
+        if (MicPanel.Requested)
+        {
+            _host.Store.Update(s => s.AudioChoices.PhoneOutputOnVirtual = readOnPhone);
+            MicPanel.ChooseOutput();
+        }
+        else if (ReadingOnPhone != readOnPhone)
         {
             if (AudioOwner is { } owner)
             {
@@ -143,21 +151,30 @@ public sealed partial class OverlayViewModel
         return true;
     }
 
+    /// <summary>
+    /// Why an output of the phone cannot be chosen now. iOS moves the microphone along to a headset, and the virtual microphone only takes
+    /// the one in the iPhone.
+    /// </summary>
+    internal string? PhoneOutputProblem(string output) =>
+        MicPanel.Requested && output is not ("speaker" or "earpiece") ? T("Turn off virtual microphone first") : null;
+
     /// <summary>The cable went away while the phone was to become a virtual microphone.</summary>
-    internal void KeepPhoneWithoutCable(PhoneSpeech phone)
+    internal void KeepPhoneWithoutCable(PhoneSpeech phone) => ChangeRoute(() =>
     {
         _host.Store.Update(s =>
         {
             s.AudioChoices.SuspendVirtual();
             s.AudioChoices.Owner = "phone";
-            s.AudioChoices.PhoneInputPcOutput = true;
+            s.AudioChoices.KeepOutput();
         });
         if (SwitchingAudio) _nextPhone = phone;
         else SelectAudio(phone);
         ShowAudio();
-    }
+    });
 
-    internal bool ToggleSharing(PhoneSpeech? phone, bool confirmed)
+    internal bool ToggleSharing(PhoneSpeech? phone, bool confirmed) => ChangeRoute(() => SwitchSharing(phone, confirmed));
+
+    private bool SwitchSharing(PhoneSpeech? phone, bool confirmed)
     {
         if (confirmed) CancelPendingSpeech();
         if (RecordingNow && !confirmed || MicPanel.Busy && !RecordingNow) return false;

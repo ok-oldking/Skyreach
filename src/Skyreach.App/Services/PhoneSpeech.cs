@@ -84,6 +84,7 @@ internal sealed partial class PhoneSpeech : IPhoneSpeech
             $"Phone state {state.Full}");
         // Also ends the processing of the last sounds of a turn.
         if (RestsOpen) _microphone.Forget();
+        NoteMicrophone(state.IsClosed);
         if (state.IsOpen && before?.IsOpen != true) ConfirmInput("state", state.OpenMs);
         else if (state.CannotOpen && _state == "starting") _press?.Problem($"phone cannot open its microphone reason={state.Reason}");
     }
@@ -126,7 +127,8 @@ internal sealed partial class PhoneSpeech : IPhoneSpeech
     {
         IsAndroid = platform == "android";
         IsIos = platform == "iOS";
-        DeviceName = name is { Length: > 0 and <= 64 } && !name.Any(char.IsControl)
+        // Without a name of its own an iPhone only says what it is, in its language.
+        DeviceName = name is { Length: > 0 and <= 64 } && !name.Any(char.IsControl) && !(IsIos && name is "手机" or "Phone")
             ? name : IsAndroid ? "Android" : IsIos ? "iPhone" : T("Phone");
         if (!resumed) ChosePc = false;
         _readerOptions = null;
@@ -149,7 +151,7 @@ internal sealed partial class PhoneSpeech : IPhoneSpeech
     public bool VirtualMicRequested => _host.MicPanel.Opening(this);
     public string AudioEpoch => VirtualMicRequested ? _host.MicPanel.Epoch! : _vm.AudioEpoch;
     public string? SwitchAudio(string action) => _vm.ChooseAudio(this, action);
-    internal void NotifyAudio() => Changed?.Invoke();
+    internal void NotifyAudio() { if (!_vm.RouteChanging) Changed?.Invoke(); }
 
     public IPhonePeer? Peer
     {
@@ -163,7 +165,21 @@ internal sealed partial class PhoneSpeech : IPhoneSpeech
             }
             _peer = value;
             _phone = null;
+            _closedSince = null;
             if (value != null) _vm.PhonePresence(this, true);
+        }
+    }
+
+    internal Skyreach.Core.Platform.IAudioOutput Output => _output;
+    private bool _playsForPc;
+    /// <summary>The phone is the virtual microphone and plays what the PC reads. It records nothing for this class then.</summary>
+    internal void PlayForPc(bool on)
+    {
+        lock (_audioGate)
+        {
+            if (_feed != null) return;
+            _playsForPc = on;
+            _output.Peer = on ? _peer : null;
         }
     }
 
@@ -171,6 +187,7 @@ internal sealed partial class PhoneSpeech : IPhoneSpeech
     {
         lock (_audioGate)
         {
+            _playsForPc = false;
             if (_peer != null && _feed != null) _peer.Audio -= _feed;
             _feed = null;
             _output.Peer = null;
@@ -221,6 +238,7 @@ internal sealed partial class PhoneSpeech : IPhoneSpeech
             var previous = _free;
             _free = null;
             previous?.Dispose();
+            StopWatchingInput();
             _pendingTurns = 0;
             _microphone.Forget();
             _output.Paused = false;
@@ -300,6 +318,7 @@ internal sealed partial class PhoneSpeech : IPhoneSpeech
             Finish(said.Id, problem);
         });
         mic.Failed += _ => Post(() => { SetFreeMic(false); Show("idle", "unavailable"); });
+        WatchInput();
         Show("starting");
         mic.Start(_host.FreeMicOptions() with { Device = "Phone", Headphones = false });
         return null;
@@ -322,7 +341,7 @@ internal sealed partial class PhoneSpeech : IPhoneSpeech
     {
         (_state, _error) = (state, error);
         _vm.RefreshScene();
-        Changed?.Invoke();
+        NotifyAudio();
     }
 
     private string? _preparing;
@@ -400,6 +419,8 @@ internal sealed partial class PhoneSpeech : IPhoneSpeech
             {
                 // Free mic may still be waiting for the user's first iOS permission prompt.
                 if (_vm.RecordingClock.GetElapsedTime(_since) < TimeSpan.FromSeconds(FreeMicOn ? 30 : 5)) return;
+                // A phone that says what its microphone does continues as soon as the user opens the app there.
+                if (FreeMicOn && _phone != null) return;
                 if (FreeMicOn) Log.Warning($"Phone audio: timed out waiting for the first decoded samples {StateText}");
                 else _press?.Problem("timeout, no audio from the phone");
                 _timer.Stop();
@@ -562,7 +583,7 @@ internal sealed partial class PhoneSpeech : IPhoneSpeech
     {
         _voice.SetSynthesizer(reader, codex);
         _preview = true;
-        Changed?.Invoke();
+        NotifyAudio();
     }
 
     internal async Task<(bool Success, string Message)> PreviewAsync(string sample, CancellationToken cancel)
@@ -589,14 +610,15 @@ internal sealed partial class PhoneSpeech : IPhoneSpeech
     {
         StopReading();
         _readerOptions = null;
-        Changed?.Invoke();
+        NotifyAudio();
     }
 
     public bool ReadAloud
     {
-        get => _readAloud;
+        get => _playsForPc ? _vm.ReadAloud : _readAloud;
         set
         {
+            if (_playsForPc && _vm.ReadAloud != value) _vm.SetNarration(value);
             if (_readAloud == value) return;
             _readAloud = value;
             _vm.RefreshDevices();
@@ -652,7 +674,7 @@ internal sealed partial class PhoneSpeech : IPhoneSpeech
         _progress = progress;
         if (!started && DateTime.UtcNow - _progressTold < TimeSpan.FromMilliseconds(400)) return;
         _progressTold = DateTime.UtcNow;
-        Changed?.Invoke();
+        NotifyAudio();
     }
 
     private void EndReading()
@@ -660,7 +682,7 @@ internal sealed partial class PhoneSpeech : IPhoneSpeech
         if (_readMessage == null && !_preview) return;
         _preview = false;
         (_readMessage, _progress) = (null, 0);
-        Changed?.Invoke();
+        NotifyAudio();
     }
 
     public void StopReading()

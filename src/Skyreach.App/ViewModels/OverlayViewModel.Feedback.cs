@@ -1,6 +1,7 @@
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Skyreach.App.Services;
 using static Skyreach.Core.Localization.Localizer;
 
 namespace Skyreach.App.ViewModels;
@@ -50,10 +51,41 @@ public sealed partial class OverlayViewModel
     }
 
     /// <summary>Why free mic cannot listen, for as long as no error says so already.</summary>
-    public string FreeMicNotice => !FreeMicOn ? ""
+    public string FreeMicNotice => PhoneMicProblem is { Length: > 0 } phone ? StatusIsError && Status == phone ? "" : phone
+        : !FreeMicOn ? ""
         : !_host.HasSpeechDetector ? T("Free mic · downloading the speech detector…")
         : _freeMicMissing != null && !(StatusIsError && Status == _freeMicMissingNotice) ? T("Free mic · disconnected, waiting for {0}", _freeMicMissing)
         : "";
+
+    /// <summary>Free mic is on, but the phone sends nothing of what the user says. Only the user can open its microphone again.</summary>
+    internal string PhoneMicProblem => AudioOwner is not { FreeMicOn: true } phone ? "" : phone.InputProblem switch
+    {
+        PhoneSpeech.Denied => T("Allow microphone access in iPhone Settings."),
+        PhoneSpeech.Closed => T("Free mic is on, but the {0} microphone is closed. Open Skyreach Client on the phone.", phone.Kind),
+        PhoneSpeech.NoAudio => T("Free mic is on, but no sound arrives from the {0}. Open Skyreach Client on the phone.", phone.Kind),
+        _ => ""
+    };
+    private string? _phoneMicNotice;
+
+    internal void ShowPhoneMicProblem()
+    {
+        var problem = PhoneMicProblem;
+        if (problem.Length > 0)
+        {
+            ShowError(problem, 8_000, explain: false);
+            _phoneMicNotice = Status;
+        }
+        // Take back only this message.
+        else if (_phoneMicNotice != null)
+        {
+            if (StatusIsError && Status == _phoneMicNotice) SetStatus("");
+            _phoneMicNotice = null;
+        }
+        OnPropertyChanged(nameof(FreeMicNotice));
+    }
+
+    /// <summary>What the chat is told: whether what the user says arrives.</summary>
+    internal bool HearsUser => AudioOwner is { } phone ? phone.Hears : SpeakFreely && (OverlayShown || MinimizedToTaskbar) && !WaitingForInput;
 
     /// <summary>Why free mic dropped what it heard. It lies over the gap above the message box for a moment, so that nothing moves.</summary>
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowMicNote), nameof(ShowRecordingRow))] private string _micNote = "";
@@ -103,13 +135,19 @@ public sealed partial class OverlayViewModel
     public bool FreeMicLive => StopVisible && ListeningState is "listening" or "hearing" or "transcribing";
     /// <summary>The label of the small view: the mode, or that the user is being recorded.</summary>
     public string SmallMicLabel => IsTakingSpeech ? RecordingLabel : OfflineIPhone ? T("iPhone not connected") : T("Free mic");
-    public bool SmallMicWaits => FreeMicWaiting || OfflineIPhone;
-    public bool ShowFreeMicStatus => (FreeMicOn || FreeMicSelected && OfflineIPhone) && !IsDictating;
+    public bool SmallMicWaits => FreeMicWaiting || OfflineIPhone || PhoneMicProblem.Length > 0;
+    /// <summary>Also for the microphone of a phone, whose states do not pass through <see cref="FreeMicOn"/> and dictation.</summary>
+    public bool ShowFreeMicStatus => (FreeMicOn || AudioOwner?.FreeMicOn == true || IsTakingSpeech || FreeMicSelected && OfflineIPhone) && !IsDictating;
 
     /// <summary>Without words, a label or news, the small view still says what it is for.</summary>
     public bool ShowSmallHint => !HasConversation || !ShowFreeMicStatus && !HasReplyText && SubtitlePrompt.Length == 0;
 
-    partial void OnIsTakingSpeechChanged(bool value) => ShowMicMode();
+    partial void OnIsTakingSpeechChanged(bool value)
+    {
+        ShowMicMode();
+        PauseCountdowns();
+        UpdatePet();
+    }
 
     private void WireFeedback()
     {

@@ -24,6 +24,8 @@ internal sealed record PhoneState(bool? Foreground, bool? Power, string Mic, str
     private static long? Time(long? ms) => ms is >= 0 and <= 86_400_000 ? ms : null;
 
     public bool IsOpen => Mic == "open";
+    /// <summary>Nothing of what the user says arrives. A microphone that is held sends silence.</summary>
+    public bool IsClosed => Mic is "closed" or "held";
 
     /// <summary>The microphone could not be opened. The other reasons say why it was closed before.</summary>
     public bool CannotOpen => Mic == "closed" && Reason is not (null or "timer" or "manual" or "input_changed" or "disconnected" or "interrupted" or "released");

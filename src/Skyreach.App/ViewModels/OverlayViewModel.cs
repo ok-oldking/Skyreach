@@ -427,12 +427,12 @@ public sealed partial class OverlayViewModel : ObservableObject
         AutoHideRequested?.Invoke(hideAfterMs);
     }
 
-    public bool CanAutoHide => !KeepExpanded && !Watching && !SpeakFreely && _freeMicMissing == null && !IsBusy && !IsDictating && !StatusIsError;
+    public bool CanAutoHide => !KeepExpanded && !Watching && !SpeakFreely && AudioOwner?.FreeMicOn != true && _freeMicMissing == null && !IsBusy && !IsDictating && !StatusIsError;
 
     private void UpdatePet()
     {
         PetState = StatusIsError ? "failed"
-            : FreeMicHearing || Dictation is DictationPhase.Listening or DictationPhase.Starting ? "waiting"
+            : FreeMicHearing || PhoneHearsUser || Dictation is DictationPhase.Listening or DictationPhase.Starting ? "waiting"
             : IsReading ? "review"
             : IsReplyPending || Dictation == DictationPhase.Finishing ? "running"
             : "idle";

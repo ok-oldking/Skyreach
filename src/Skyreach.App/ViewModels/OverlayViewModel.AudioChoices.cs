@@ -23,7 +23,9 @@ public sealed partial class OverlayViewModel
         });
     }
 
-    internal void ApplySavedAudio(PhoneSpeech phone, bool reconnecting = false)
+    internal void ApplySavedAudio(PhoneSpeech phone, bool reconnecting = false) => ChangeRoute(() => TakeSavedAudio(phone, reconnecting));
+
+    private void TakeSavedAudio(PhoneSpeech phone, bool reconnecting)
     {
         if (!phone.SyncChoices || !phone.Selected || !_connectedPhones.Contains(phone) ||
             _phoneAudio != null && _phoneAudio != phone || _host.IsClosing) return;
@@ -36,7 +38,7 @@ public sealed partial class OverlayViewModel
             {
                 s.AudioChoices.SuspendVirtual();
                 s.AudioChoices.Owner = "phone";
-                s.AudioChoices.PhoneInputPcOutput = true;
+                s.AudioChoices.KeepOutput();
             });
             MicPanel.RetrySharing();
         }

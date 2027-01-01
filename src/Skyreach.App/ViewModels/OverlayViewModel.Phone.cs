@@ -41,27 +41,49 @@ public sealed partial class OverlayViewModel
         BeginRelease(phone);
     }
 
-    internal void RestoreBeforeMic(PhoneSpeech previous, bool free)
+    internal void RestoreBeforeMic(PhoneSpeech previous, bool free) => ChangeRoute(() =>
     {
-        if (_connectedPhones.Contains(previous))
-        {
-            RouteAudio(previous);
-            if (free) previous.SetFreeMic(true);
-        }
-    }
+        if (!_connectedPhones.Contains(previous)) return;
+        RouteAudio(previous);
+        if (free) previous.SetFreeMic(true);
+    });
 
     public bool CanSwitchAudio => !_releasing && ShownPhone is { SupportsRelease: true };
     private PhoneSpeech? _nextPhone;
     internal PhoneSpeech? ShownPhone => _phoneAudio ?? MicPanel.SourcePhone ?? _connectedPhones.FirstOrDefault();
     internal IReadOnlyList<PhoneSpeech> ConnectedPhones => _connectedPhones;
     public bool SwitchingAudio => _releasing;
-    public string PlaybackLabel => _releasing ? T("Switching…") : PcAudio || PhoneOnPc ? T("PC playback") : T("Phone mic + audio");
+    public string PlaybackLabel => _releasing ? T("Switching…") : MicPanel.Requested && ReadingOnPhone ? T("iPhone playback") :
+        PcAudio || PhoneOnPc ? T("PC playback") : T("Phone mic + audio");
     public string AudioStatus => _releasing ? T("Switching…") : !PcAudio ? PhoneOnPc ? T("{0} → PC", _phoneAudio?.Kind ?? T("Phone")) : T("Phone audio") :
         MicPanel.Requested ? MicPanel.InputLabel + " · " + PlaybackLabel : T("Computer audio");
     public bool CanUseMic => !MicPanel.Waiting || IsDictating;
     internal bool RecordingNow => IsDictating || _phoneAudio?.Recording == true;
 
-    internal void SelectAudio(PhoneSpeech? target)
+    private int _routeChanges;
+    /// <summary>The route is between two states that no phone may act on.</summary>
+    internal bool RouteChanging => _routeChanges > 0;
+
+    /// <summary>
+    /// A phone only learns of the result. It closes its microphone as soon as the PC seems to have the audio, and iOS does not let it open
+    /// the microphone again in the background.
+    /// </summary>
+    internal T ChangeRoute<T>(Func<T> change)
+    {
+        _routeChanges++;
+        try { return change(); }
+        finally
+        {
+            if (--_routeChanges == 0)
+                foreach (var phone in _connectedPhones.ToArray()) phone.NotifyAudio();
+        }
+    }
+
+    internal void ChangeRoute(Action change) => ChangeRoute(() => { change(); return true; });
+
+    internal void SelectAudio(PhoneSpeech? target) => ChangeRoute(() => MoveAudio(target));
+
+    private void MoveAudio(PhoneSpeech? target)
     {
         if (_releasing) return;
         if (target == _phoneAudio)
@@ -106,7 +128,8 @@ public sealed partial class OverlayViewModel
     /// <summary>The phone is already releasing its audio. Leave it on the PC afterwards.</summary>
     internal void ReleaseToPc() => _nextPhone = null;
 
-    internal string Owner(PhoneSpeech phone) => _phoneAudio == null ? "pc" :
+    // As the virtual microphone it only plays. The PC still has the audio and reads through it.
+    internal string Owner(PhoneSpeech phone) => _phoneAudio == null ? MicPanel.Speaker == phone ? "phone" : "pc" :
         _phoneAudio != phone ? "other" : _releasing ? "releasing" : "phone";
 
     internal void PhonePresence(PhoneSpeech phone, bool connected)
@@ -203,7 +226,9 @@ public sealed partial class OverlayViewModel
         if (_phoneAudio == null && phone.SyncChoices && phone.Selected) ApplySavedAudio(phone);
     }
 
-    private void RouteAudio(PhoneSpeech? next)
+    private void RouteAudio(PhoneSpeech? next) => ChangeRoute(() => TakeRoute(next));
+
+    private void TakeRoute(PhoneSpeech? next)
     {
         _holding = false;
         _remoteTalk = null;
@@ -231,6 +256,7 @@ public sealed partial class OverlayViewModel
 
     private void ShowAudio()
     {
+        MicPanel.RouteReading();
         RefreshScene();
         MicPanel.Refresh();
         OnPropertyChanged(nameof(PcAudio));

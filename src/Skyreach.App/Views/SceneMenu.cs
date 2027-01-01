@@ -224,15 +224,14 @@ internal sealed class SceneMenu(OverlayViewModel vm, Control button, Action setu
             Device(vm.RecordingDevice with { Icon = AudioIconKind.PhoneSpeaker }, vm.ReadingOnPhone, _ => false, T("Disconnected"));
         foreach (var phone in vm.ConnectedPhones)
         {
-            var reason = phone != recording ? T("Record with {0} first", phone.Kind) :
-                panel.Requested ? T("Turn off virtual microphone first") : null;
+            var reason = phone != recording ? T("Record with {0} first", phone.Kind) : null;
             var device = vm.PhoneDevice(phone, false);
             if (reason != null || phone.Outputs.Count == 0)
                 Device(device, phone == recording && vm.ReadingOnPhone, confirmed => vm.PickReading(phone, null, confirmed), reason);
             else
                 foreach (var (id, label) in phone.Outputs)
-                    Device(vm.PhoneOutput(phone, label), vm.ReadingOnPhone && phone.SelectedOutput == id,
-                        confirmed => vm.PickReading(phone, id, confirmed));
+                    Device(vm.PhoneOutput(phone, id, label), vm.ReadingOnPhone && phone.SelectedOutput == id,
+                        confirmed => vm.PickReading(phone, id, confirmed), vm.PhoneOutputProblem(id));
         }
         void PcOutput(string id, string name) => Device(AudioDevice.Output(name), !vm.ReadingOnPhone && id == vm.PcOutput,
             confirmed => vm.PickReading(null, id, confirmed), cancels: vm.ReadingOnPhone);
