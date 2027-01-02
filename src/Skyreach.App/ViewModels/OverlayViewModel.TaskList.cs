@@ -249,6 +249,7 @@ public sealed partial class TaskItem(string id) : ObservableObject
     [ObservableProperty] private bool _isShown = true;
     /// <summary>It waits for something that only the user can do, so it is above the results and the other work.</summary>
     internal bool IsPinned { get; set; }
+    internal bool HasLocalReview { get; set; }
     internal string ProjectKey = "", Project = "";
     internal bool Paused, HasQueue;
     internal DateTime Submitted;
@@ -737,6 +738,7 @@ public sealed partial class OverlayViewModel
                     _ => T("Correction waits to be read: {0}", change.Text)
                 });
         item.Detail = string.Join("\n", details);
+        item.HasLocalReview = task.PendingActions.Any(a => a.Type == "approval");
         item.Tracked = task.Stage == AgentTaskStage.Unresolved;
         var uncertainChange = task.Ended == null && task.Changes.Any(c => c.State is Delivery.NotSent or Delivery.Unconfirmed);
         var asks = item.Tracked && (task.RequiresAttention || !task.Waiting && task.Work?.Owner is null or "user");

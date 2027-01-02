@@ -40,6 +40,15 @@ public partial class CompanionOverlayTests
         public void Dispose() { Closed = true; Sent = null; Dropped?.Invoke(); }
         public JsonObject Last(string type) => (JsonObject)Got.Last(g => (string)g["type"]! == type)["data"]!;
 
+        public JsonObject Fetch(string type, JsonObject data, string response)
+        {
+            var id = Guid.NewGuid().ToString("N");
+            Receive(new JsonObject { ["v"] = 1, ["id"] = id, ["type"] = type, ["data"] = data }.ToJsonString());
+            var answer = Got.Single(g => (string?)g["replyTo"] == id);
+            Assert.Equal(response, (string?)answer["type"]);
+            return answer["data"]!.AsObject();
+        }
+
         /// <returns>"ack" or the code of the error.</returns>
         public string Ask(string type, JsonObject data)
         {
@@ -147,6 +156,146 @@ public partial class CompanionOverlayTests
             _state.Dispose();
         }
     }
+
+    [Fact]
+    public Task PhoneTopReportsFollowTheDesktopOnlyAfterDisplay() => Run(async (host, vm, _) =>
+    {
+        await using var board = new BoardFixture(host, vm, action => action());
+        const string body = "See [measurements](results.csv)";
+        async Task<string> Finish(UiFakeOther agent, string title, string text)
+        {
+            await board.SendAsync(agent, title, "immediate", "read");
+            await Until(() => agent.Starts == 1);
+            var id = board.Agents.Snapshot().Single(t => t.Summary == title).Id;
+            agent.Active!.SetResult(new(true, null, text + "\nSKYREACH: done | Checked."));
+            await Until(() => board.Agents.Read(id)?.IsResult == true);
+            board.Agents.Reported(id);
+            vm.RefreshTasks();
+            return id;
+        }
+        var first = await Finish(board.Claude, "Metrics", body);
+        var second = await Finish(board.Work, "Review", "Issue at File.cs:12");
+        var routine = await Finish(board.Dsh, "Routine", "Build succeeded.\nTests passed.");
+        vm.History.Add(new(ChatMessage.ReportRole, "Metrics")
+            { Task = vm.Tasks.Single(t => t.Id == first).Finished! with { Result = body } });
+        await board.SendAsync(board.Busy, "Running", "immediate");
+        await Until(() => board.Busy.Starts == 1);
+        var running = board.Agents.Snapshot().Single(t => t.Summary == "Running").Id;
+        vm.RefreshTasks();
+        var peer = new BoardPeer();
+        board.Session.Attach(peer);
+        peer.Hello();
+        Assert.Contains("taskMarkRead", peer.Last("welcome").ToJsonString());
+        var state = new BoardState();
+        bool Top(string id) => (bool)state.Read(peer).Tasks[id]["topReport"]!;
+        string Mark(string id) => peer.Ask("task.action", new() { ["taskId"] = id, ["action"] = "markRead" });
+        JsonObject Detail(string id) => peer.Fetch("task.get", new() { ["taskId"] = id }, "task.detail");
+        Assert.True(Top(first) && Top(second));
+        Assert.False(Top(routine));
+        Assert.False((bool)Detail(running)["isResult"]!);
+        Assert.Equal("conflict", Mark(running));
+        Assert.True((bool)Detail(routine)["isResult"]!);
+        Assert.Equal("conflict", Mark(first));
+        Assert.Equal(body, (string?)Detail(first)["text"]);
+        Assert.True(Top(first));
+        Assert.Equal("ack", Mark(first));
+        Assert.False(Top(first));
+        Assert.True(Top(second));
+        Assert.DoesNotContain(vm.VisibleTasks, t => t.Id == first);
+        Assert.Contains(vm.CreateDesk().Look().Messages, m => (string?)m.Fixed["report"]?["id"] == first);
+        Assert.Equal(body, (string?)Detail(first)["text"]);
+        Assert.Equal("ack", Mark(first));
+        vm.ShowReportCommand.Execute(vm.Tasks.Single(t => t.Id == second).Finished!);
+        board.Session.Tick();
+        Assert.False(Top(second));
+        board.Agents.Allow(false);
+        Assert.NotEqual("ack", Mark(routine));
+    });
+
+    [Fact]
+    public Task PhoneApprovalsHaveSeparateIdentitiesEvenForTheSameCommand() => Reviewing(async (host, vm, _, server) =>
+    {
+        var desk = vm.CreateDesk();
+        string[] Ids()
+        {
+            vm.RefreshTasks();
+            var task = Assert.Single(desk.Look().Tasks).Task;
+            Assert.DoesNotContain("/approve", task.ToJsonString());
+            Assert.DoesNotContain("Write-Output", task.ToJsonString());
+            var actions = task["pendingActions"]!.AsArray();
+            Assert.All(actions, a => Assert.Equal("approval", (string?)a!["type"]));
+            return actions.Select(a => (string)a!["id"]!).ToArray();
+        }
+        var first = await server.Ask(vm, host.Agents, "one", command: "Write-Output same");
+        var one = Assert.Single(Ids());
+        Assert.Equal(one, Assert.Single(Ids()));
+        vm.DecideCommand(vm.ShownRequests.Single(), false);
+        Assert.Equal("decline", await first);
+        var second = await server.Ask(vm, host.Agents, "two", command: "Write-Output same");
+        var two = Assert.Single(Ids());
+        Assert.NotEqual(one, two);
+        var third = await server.Ask(vm, host.Agents, "three");
+        var both = Ids();
+        Assert.Equal(2, both.Distinct().Count());
+        Assert.Equal(two, both[0]);
+        vm.DecideCommand(vm.ShownRequests.First(), false);
+        Assert.Equal("decline", await second);
+        Assert.Equal(both[1], Assert.Single(Ids()));
+        vm.DecideCommand(vm.ShownRequests.Single(), false);
+        Assert.Equal("decline", await third);
+        Assert.Empty(Ids());
+    });
+
+    [Fact]
+    public Task PhoneQuestionsKeepTheirIdentityAfterNotification() => Run(async (host, vm, _) =>
+    {
+        await using var board = new BoardFixture(host, vm, action => action());
+        await board.SendAsync(board.Claude, "Work", "immediate");
+        await Until(() => board.Claude.Answer != null);
+        string Id()
+        {
+            vm.RefreshTasks();
+            var action = Assert.Single(Assert.Single(vm.CreateDesk().Look().Tasks).Task["pendingActions"]!.AsArray());
+            Assert.Equal("question", (string?)action!["type"]);
+            return (string)action["id"]!;
+        }
+        board.Claude.Answer!("SKYREACH: attention | Which one?");
+        var first = Id();
+        board.Agents.Reported(board.Agents.NextReport()!.Id);
+        Assert.Equal(first, Id());
+        board.Claude.Answer!("SKYREACH: attention | What size?");
+        Assert.NotEqual(first, Id());
+    });
+
+    [Fact]
+    public Task PhoneMessageEventsSurviveReorderPagingAndReconnect() => Run(async (host, vm, _) =>
+    {
+        await using var board = new BoardFixture(host, vm, action => action());
+        vm.History.Add(new("user", "Same") { IsVoice = true });
+        vm.History.Add(new("user", "Same"));
+        var peer = new BoardPeer();
+        board.Session.Attach(peer);
+        peer.Hello();
+        JsonArray Messages() => peer.Last("snapshot")["messages"]!.AsArray();
+        string Event(int i) => (string)Messages()[i]!["eventId"]!;
+        var (voice, typed) = (Event(0), Event(1));
+        Assert.NotEqual(voice, typed);
+        Assert.True((bool)Messages()[0]!["isVoice"]!);
+        Assert.False((bool)Messages()[1]!["isVoice"]!);
+        vm.History.Move(0, 1);
+        board.Session.Tick();
+        Assert.Equal((typed, voice), (Event(0), Event(1)));
+        vm.History.Insert(0, new("assistant", "Earlier"));
+        board.Session.Tick();
+        Assert.Equal((typed, voice), (Event(1), Event(2)));
+        peer.Leave();
+        peer = new BoardPeer();
+        board.Session.Attach(peer);
+        peer.Hello();
+        Assert.Equal((typed, voice), (Event(1), Event(2)));
+        var page = peer.Fetch("history.get", new() { ["beforeId"] = (string)Messages()[2]!["id"]! }, "history.page");
+        Assert.Equal(typed, (string?)page["messages"]![1]!["eventId"]);
+    });
 
     [Fact]
     public Task APhoneWorksWithQueuesAndDraftsOfThisPc() => Run(async (host, vm, _) =>

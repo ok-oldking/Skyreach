@@ -543,6 +543,7 @@ public sealed partial class OverlayViewModel
             _humanWords = before.HumanWords;
             _droppedLast = true;
             var archived = History.Count > before.HistoryCount ? History[before.HistoryCount] : null;
+            Desk?.RestoreExchange(archived, History.ElementAtOrDefault(before.HistoryCount + 1));
             while (History.Count > before.HistoryCount) History.RemoveAt(History.Count - 1);
             LocalCaption = null;
             // The previous bubble may have received its transcript while this one was on screen.

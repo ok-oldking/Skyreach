@@ -446,10 +446,13 @@ public partial class CompanionOverlayTests
             Assert.Equal(("complete", "idle", "A draft"), (desk.Look().Messages[^1].Status, (string?)desk.Look().Turn["state"], vm.ComposerText));
             // The phone already has these messages, so their IDs stay.
             Assert.Equal(view.Messages.Select(m => m.Id), desk.Look().Messages.Select(m => m.Id));
+            var events = view.Messages.Select(m => (string)m.Fixed["eventId"]!).ToList();
+            Assert.Equal(events, desk.Look().Messages.Select(m => (string)m.Fixed["eventId"]!));
 
             // A message that the agent refuses goes back to the phone, and not into the box here, also when that is empty.
             vm.ComposerText = "";
             Assert.Null(desk.Send(new("phone", "m2", "typed"), "Again"));
+            Assert.Equal(events, desk.Look().Messages.Take(events.Count).Select(m => (string)m.Fixed["eventId"]!));
             chat.Refuse();
             await Until(() => lost.Count == 1);
             Assert.Equal((("m2", "agent_error"), ""), (lost[0], vm.ComposerText));

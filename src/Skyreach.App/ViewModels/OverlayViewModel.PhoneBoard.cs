@@ -26,10 +26,24 @@ public sealed partial class OverlayViewModel
         {
             json["projectKey"] = ProjectId(item.ProjectKey);
             json["hasBegun"] = item.HasBegun;
+            json["topReport"] = item.Unread;
+            var pending = new JsonArray();
+            void Add(string type, string key) => pending.Add(new JsonObject
+            {
+                ["type"] = type, ["id"] = Opaque(type, task.Id + "\n" + key)
+            });
+            foreach (var action in task.PendingActions) Add(action.Type, action.Id);
+            foreach (var merge in task.MergeActions) Add("merge", merge.Id);
+            if (item.CanSend) Add("draft", task.Id);
+            if (item.OffersSwitch) Add("quota", task.ResumeAt?.Ticks.ToString() ?? "");
+            if (pending.Count == 0 && item.NeedsUser) Add("attention", StageOf(task));
+            json["pendingActions"] = pending;
             json["tab"] = item.Tab switch { TaskTab.Running => "running", TaskTab.NeedsYou => "needsUser", TaskTab.Queue => "queue", TaskTab.Completed => "completed", _ => "none" };
             if (item.Movable) json["movable"] = true;
             // The state of a draft counts seconds, which the phone does itself.
-            if (!item.IsDraft && !item.IsPendingDispatch && item.CardReason.Length > 0) json["reason"] = item.CardReason;
+            // Command review text includes local decision codes. Only the opaque request goes to the phone.
+            if (item.HasLocalReview) json["detail"] = "";
+            else if (!item.IsDraft && !item.IsPendingDispatch && item.CardReason.Length > 0) json["reason"] = item.CardReason;
             // Since when, and not for how long: that would be another message every minute, and wrong after a break.
             if (task is { Ended: null, Stage: AgentTaskStage.Working, Step: { } step } && step.Stalled(DateTime.UtcNow) != null) json["stalledSince"] = PhoneTime.Text(step.Progress);
             if (task.CountdownLeft is { } left) (json["countdownLeft"], json["countdownPaused"]) = (Math.Max(1, (int)Math.Ceiling(left.TotalSeconds)), task.CountdownPaused);

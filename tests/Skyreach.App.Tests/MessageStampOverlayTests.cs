@@ -68,6 +68,8 @@ public partial class CompanionOverlayTests
             chat.Accept();
             Dispatcher.UIThread.RunJobs();
             var shown = desk.Look().Messages.Last();
+            var eventId = (string)shown.Fixed["eventId"]!;
+            Assert.True((bool)shown.Fixed["isVoice"]!);
             await vm.SendKeepingDraftAsync("噪声", freeMic: true);
             chat.Correct(first.Stamp!.VoiceId!, "刚才 Skyreach 做的图标");
             Dispatcher.UIThread.RunJobs();
@@ -77,9 +79,11 @@ public partial class CompanionOverlayTests
             Assert.Equal(("刚才 Skyreach 做的图标", first.Text), (archived.Text, archived.OriginalText));
             Assert.True(archived.IsVoice);
             Assert.Equal(archived.Text, desk.Look().Messages.Single(m => m.Id == shown.Id).Text);
+            Assert.Equal(eventId, (string?)desk.Look().Messages.Single(m => m.Id == shown.Id).Fixed["eventId"]);
             chat.Ignore();
             Dispatcher.UIThread.RunJobs();
             Assert.Equal((archived.Text, first.Text), (vm.DisplayPrompt, vm.OriginalPrompt));
+            Assert.Equal(eventId, (string?)desk.Look().Messages.Last(m => (string?)m.Fixed["role"] == "user").Fixed["eventId"]);
             Assert.True(vm.PromptIsVoice);
             chat.Correct(chat.Steered[0].Stamp!.VoiceId!, "late");
             chat.End();

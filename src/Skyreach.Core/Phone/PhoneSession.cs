@@ -340,7 +340,7 @@ internal sealed class PhoneSession : IDisposable
         // What has happened since becomes events, so the phone only gets what it missed.
         Compare();
         var capabilities = new JsonArray("wifiHandoff");
-        if (_board) foreach (var name in new[] { "queuePause", "queueMove", "draftAssignment" }) capabilities.Add(name);
+        if (_board) foreach (var name in new[] { "queuePause", "queueMove", "draftAssignment", "taskMarkRead" }) capabilities.Add(name);
         if (_speech.Scenes != null) { capabilities.Add("scenes"); capabilities.Add("audioPick"); }
         if (_speech.AudioChoices != null) capabilities.Add("audioChoices");
         if (virtualMic) capabilities.Add("virtualMic2");
@@ -382,6 +382,15 @@ internal sealed class PhoneSession : IDisposable
                     ? ("history.page", new() { ["messages"] = new JsonArray(page.Messages.Select(m => (JsonNode)m.ToJson()).ToArray()), ["hasMore"] = page.HasMore }) : Error("not_found");
             case "task.get": return data.Text("taskId") is not { } wanted ? Error("bad_message") : _desk.TaskDetail(wanted) is { } detail ? ("task.detail", detail) : Error("not_found");
             case "task.action":
+                if (data.Text("action") == "markRead")
+                {
+                    if (!_board) return Error("unavailable");
+                    if (data.Text("taskId") is not { Length: > 0 } resultId) return Error("bad_message");
+                    // Only acknowledge a result fetched in this paired session. A fetch alone never reads it.
+                    if (!_done.Values.Any(d => d.Type == "task.detail" && d.Data?.Text("taskId") == resultId && d.Data.Flag("isResult") == true))
+                        return Error("conflict");
+                    return Result(_desk.TaskAction(resultId, "markRead"));
+                }
                 return (data.Text("taskId"), data.Text("action")) is ({ } task, "send" or "run" or "skip" or "retry" or "stop" or "dismiss")
                     ? Result(_desk.TaskAction(task, data.Text("action")!)) : Error("bad_message");
             case "queue.pause" or "queue.move" or "draft.select" when !_board: return Error("unavailable");

@@ -69,6 +69,7 @@ public sealed record AgentTaskView(string Id, string App, string AppName, string
     public bool CanContinue { get; init; }
     public bool ApprovalTimedOut => Stage == AgentTaskStage.Stopped && Problem == CodexAppServerBackend.ApprovalTimeout;
     public string Question { get; init; } = "";
+    internal IReadOnlyList<(string Type, string Id)> PendingActions { get; init; } = [];
     public DateTime Submitted { get; init; }
     public bool CanResumeProject { get; init; }
     /// <summary>Resuming lets a merge have the folder that a paused task still holds.</summary>
@@ -208,16 +209,28 @@ public sealed partial class AgentTasks
     // The text of an old result can be gone.
     private static bool IsUnread(AgentTask task) => task is { Unread: true, Ended: "completed", Result.Length: > 0 };
 
-    /// <summary>The user has opened the result of this task. The task and the result stay as they are.</summary>
-    public void MarkRead(string id)
+    internal bool TryMarkResultRead(string id)
     {
         lock (_gate)
         {
-            if (_tasks.FirstOrDefault(t => t.Id == id) is not { Unread: true } task) return;
-            task.Unread = false;
-            // The user has seen it, also when this cannot be saved.
-            Save();
+            if (_closing || _denied || _tasks.FirstOrDefault(t => t.Id == id) is not { Ended: "completed", Result.Length: > 0 } task) return false;
+            MarkRead(task);
+            return true;
         }
+    }
+
+    /// <summary>The user has opened the result of this task. The task and the result stay as they are.</summary>
+    public void MarkRead(string id)
+    {
+        lock (_gate) MarkRead(_tasks.FirstOrDefault(t => t.Id == id));
+    }
+
+    private void MarkRead(AgentTask? task)
+    {
+        if (task is not { Unread: true }) return;
+        task.Unread = false;
+        // The user has seen it, also when this cannot be saved.
+        Save();
     }
 
     private static string WithNotes(string result, IEnumerable<string> texts)
@@ -348,6 +361,7 @@ public sealed partial class AgentTasks
         ProposedEffort = task.Actual?.Effort is not { Length: > 0 },
         Work = WorkOf(task), RequiresAttention = task.IsOpen,
         CanContinue = CanContinueFailed(task), Question = CanAnswer(task) ? task.Asked! : "",
+        PendingActions = PendingActionsOf(task),
         Attention = task.PendingCommand?.Report.CommandReview ?? task.AccessRequest?.Report.Say ?? (task.IsOpen ? task.Attention! : AsksNow(task) ? task.Asked! : ""), Waiting = task.IsOpen && task.Waiting,
         Selection = ShownSelection(task), Notes = task.DraftNotes, DispatchAt = task.DispatchAt, CountdownLeft = task.DispatchAt == null ? task.Countdown : null, CountdownPaused = task.CountdownBegun || _countdownHold == CountdownHold.Speech, CanSend = !_denied && task is { Ended: null, IsDraft: true }
     };
@@ -420,6 +434,22 @@ public sealed partial class AgentTasks
         else (task.Waited, task.WaitsSince) = (task.Waited + (UtcNow - task.WaitsSince!.Value), null);
         // A restart goes on counting from here.
         if (!ended) Save();
+    }
+
+    // Only identities, never an approval key or command. Keep simultaneous requests separate.
+    private IReadOnlyList<(string Type, string Id)> PendingActionsOf(AgentTask task)
+    {
+        if (_closing || _denied || task.Ended != null || task.Stop.IsCancellationRequested ||
+            task.Commands.Count == 0 && task.AccessRequest == null && task.Asked == null) return [];
+        List<(string, string)> actions = [];
+        if (!task.Followed)
+            foreach (var command in task.Commands)
+                if (!command.Request.Answer.IsCompleted && (command.Admin || command.Request.Thread == task.Chat))
+                    actions.Add(("approval", command.Report.Id));
+        if (task.AccessRequest is { Stop.IsCancellationRequested: false, Answer.Task.IsCompleted: false } access)
+            actions.Add(("access", access.Report.Id));
+        if (AsksNow(task) && task.QuestionId is { } question) actions.Add(("question", question));
+        return actions;
     }
 
     /// <summary>It asked for something and has done nothing else since. A new step tells that it goes on, also when nobody answered in Skyreach.</summary>

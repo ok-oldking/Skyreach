@@ -146,6 +146,8 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         public CommandPrompt? PendingCommand => Commands.FirstOrDefault(c => !c.Request.Answer.IsCompleted);
         /// <summary>What the running task asked the user for, which the list shows also after it was told, and what the task did last before that.</summary>
         public string? Asked;
+        // Reporting a question clears Prompt, but the same question can still be awaiting its answer.
+        public string? QuestionId;
         public string AskedAfter = "";
         public int PromptNumber;
         /// <summary>What is still open, as the agent of a completed task said. "" when it did not say what, and null when it said nothing of that kind.</summary>
@@ -2196,6 +2198,8 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         lock (_gate)
         {
             if (_closing || task.Stop.IsCancellationRequested || task.Ended != null) return;
+            if (say != null && (task.PromptAnswer != answer || !AsksNow(task)))
+                task.QuestionId = Guid.NewGuid().ToString("N");
             (task.Asked, task.AskedAfter) = (say, task.Relay?.Step?.Text ?? "");
             CountWait(task);
             if (task.PromptAnswer == answer) return;

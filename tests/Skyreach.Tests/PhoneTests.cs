@@ -562,6 +562,9 @@ public class PhoneTests : IDisposable
         // An older app.
         peer = Connect(session);
         Assert.DoesNotContain("queuePause", peer.Last("welcome").ToJsonString());
+        Assert.DoesNotContain("taskMarkRead", peer.Last("welcome").ToJsonString());
+        peer.Say("task.action", "old-read", new() { ["taskId"] = "a", ["action"] = "markRead" });
+        Assert.Equal("unavailable", (string?)peer.Last("error")["data"]!["code"]);
         foreach (var type in new[] { "queue.pause", "queue.move", "draft.select" })
         {
             peer.Say(type, "old-" + type, new() { ["projectKey"] = "k", ["paused"] = false });

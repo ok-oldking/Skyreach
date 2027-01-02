@@ -720,6 +720,8 @@ public sealed partial class OverlayViewModel : ObservableObject
             PromptTask = question.Task;
             PromptAttachments = question.Attachments;
         }
+        Desk?.RestoreExchange(messages.ElementAtOrDefault(end) is { IsReply: false } prompt ? prompt : null,
+            messages[^1].IsReply ? messages[^1] : null);
         foreach (var message in messages.Take(end)) History.Add(message);
         OnPropertyChanged(nameof(HasConversation));
         HistoryChanged?.Invoke();
@@ -879,8 +881,11 @@ public sealed partial class OverlayViewModel : ObservableObject
     /// <param name="joined">The next message joined the same reply, so an early message on the screen is not its answer.</param>
     private void ArchiveCurrentExchange(bool joined = false)
     {
-        if (HasPrompt) History.Add(CurrentQuestion());
-        if (HasAnswer && !(joined && _replyIsEarly)) History.Add(new ChatMessage("assistant", ReplyText, ReplyHtml) { IsApproval = IsApprovalReply });
+        var question = HasPrompt ? CurrentQuestion() : null;
+        var reply = HasAnswer && !(joined && _replyIsEarly) ? new ChatMessage("assistant", ReplyText, ReplyHtml) { IsApproval = IsApprovalReply } : null;
+        Desk?.Archive(question, reply);
+        if (question != null) History.Add(question);
+        if (reply != null) History.Add(reply);
         OnPropertyChanged(nameof(ShowPromptBubble));
     }
 

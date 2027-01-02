@@ -1,4 +1,5 @@
 using System.Collections.Specialized;
+using System.Runtime.CompilerServices;
 using System.Text.Json.Nodes;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.Input;
@@ -290,7 +291,7 @@ public sealed partial class OverlayViewModel
     private void NotePhoneQuestion(PhoneOrigin? origin)
     {
         _phoneQuestion = origin;
-        Desk?.NoteQuestion(History.Count, origin);
+        Desk?.NoteQuestion(origin);
     }
 
     /// <summary>Like a message from the box or from speech here. Returns an error code of the phone protocol, or null.</summary>
@@ -333,10 +334,16 @@ public sealed partial class OverlayViewModel
         private static readonly TimeSpan UsageLasts = TimeSpan.FromMinutes(10);
         private readonly OverlayViewModel _vm;
         private readonly AppHost _host;
-        // The place of a message in the conversation is its ID. It changes when another conversation, or an earlier part of it, takes the place.
+        // Keep the positional cursor for paging and deltas. Event identity follows the message itself.
         private string _epoch = NewEpoch();
-        private readonly Dictionary<int, PhoneOrigin> _origins = [];
-        private readonly Dictionary<int, string> _times = [];
+        private sealed class MessageEvent(PhoneOrigin? origin = null)
+        {
+            public readonly string Id = Guid.NewGuid().ToString("N");
+            public readonly string At = PhoneTime.Text(DateTime.UtcNow);
+            public readonly PhoneOrigin? Origin = origin;
+        }
+        private readonly ConditionalWeakTable<ChatMessage, MessageEvent> _events = new();
+        private MessageEvent _question = new(), _reply = new();
         private readonly Dictionary<string, AgentModels> _models = [];
         private DateTime _usageRead, _tasksRead;
         private IReadOnlyList<(string, JsonObject)> _tasks = [];
@@ -347,22 +354,38 @@ public sealed partial class OverlayViewModel
             (_vm, _host) = (vm, host);
             vm.History.CollectionChanged += (_, change) =>
             {
-                if (change.Action == NotifyCollectionChangedAction.Reset || change.Action == NotifyCollectionChangedAction.Add && change.NewStartingIndex != vm.History.Count - 1)
+                if (change.Action == NotifyCollectionChangedAction.Replace)
+                {
+                    // Caption corrections replace the immutable message in place.
+                    if (change.OldItems?[0] is ChatMessage old && change.NewItems?[0] is ChatMessage next &&
+                        old.Role == next.Role && _events.TryGetValue(old, out var previous))
+                        _events.GetValue(next, _ => previous);
+                }
+                else if (change.Action != NotifyCollectionChangedAction.Add || change.NewStartingIndex != vm.History.Count - 1)
                 {
                     _epoch = NewEpoch();
-                    _origins.Clear();
-                    _times.Clear();
+                    if (change.Action == NotifyCollectionChangedAction.Reset) NoteQuestion(null);
                 }
             };
             host.Agents.Changed += () => _tasksChanged = true;
+            // A decision can leave the overlay before the command's continuation raises Changed.
+            vm.PendingChanged += (_, _) => _tasksChanged = true;
         }
 
         private static string NewEpoch() => Guid.NewGuid().ToString("N")[..8];
-        internal void NoteQuestion(int index, PhoneOrigin? origin)
+        internal void NoteQuestion(PhoneOrigin? origin) => (_question, _reply) = (new(origin), new());
+
+        internal void RestoreExchange(ChatMessage? question, ChatMessage? reply)
         {
-            _times.Remove(index);
-            if (origin == null) _origins.Remove(index);
-            else _origins[index] = origin;
+            MessageEvent Restore(ChatMessage? message) => message == null ? new() : _events.GetValue(message, static _ => new());
+            (_question, _reply) = (Restore(question), Restore(reply));
+        }
+
+        internal void Archive(ChatMessage? question, ChatMessage? reply)
+        {
+            if (question != null) _events.Add(question, _question);
+            if (reply != null) _events.Add(reply, _reply);
+            NoteQuestion(null);
         }
 
         /// <summary>A phone has connected: read what is only read when somebody looks.</summary>
@@ -396,14 +419,21 @@ public sealed partial class OverlayViewModel
 
         private string Id(int index) => $"{_epoch}-{index}";
 
-        private PhoneMessage Message(int index, ChatMessage message, string status = "complete")
+        private PhoneMessage Message(int index, ChatMessage message, MessageEvent? current = null, string status = "complete")
         {
-            if (!_times.TryGetValue(index, out var at)) at = _times[index] = PhoneTime.Text(DateTime.UtcNow);
-            var json = new JsonObject { ["role"] = message.IsUser ? "user" : message.IsReport ? "report" : message.IsDivider ? "divider" : "assistant", ["at"] = at };
-            if (message.IsUser && _origins.GetValueOrDefault(index) is { } origin)
+            var identity = current ?? _events.GetValue(message, static _ => new());
+            var json = new JsonObject { ["role"] = message.IsUser ? "user" : message.IsReport ? "report" : message.IsDivider ? "divider" : "assistant",
+                ["at"] = identity.At, ["eventId"] = identity.Id };
+            if (message.IsUser && identity.Origin is { } origin)
             {
                 json["input"] = origin.Input;
                 if (origin.ClientId != null) json["clientId"] = origin.ClientId;
+            }
+            if (message.IsUser)
+            {
+                var voice = message.IsVoice || identity.Origin?.Input == "voice";
+                json["isVoice"] = voice;
+                if (voice) json["input"] = "voice";
             }
             if (message.Task is { } task) json["report"] = Report(_host.Agents.ReviewedReport(task));
             var text = message.Text.Length == 0 && message.Attachments.Count > 0 ? Attachment.Names(message.Attachments) : message.IsReply && !message.IsApproval ? Core.Localization.ProductName.Assistant(message.Text) : message.Text;
@@ -426,9 +456,9 @@ public sealed partial class OverlayViewModel
             for (var i = Math.Max(0, from); i < Math.Min(count, to); i++) list.Add(Message(i, _vm.History[i]));
             if (to <= count) return list;
             if (_vm.HasPrompt)
-                list.Add(Message(count++, new ChatMessage(_vm.PromptIsReport ? ChatMessage.ReportRole : "user", _vm.DisplayPrompt) { Attachments = _vm.PromptAttachments, Task = _vm.PromptTask }));
+                list.Add(Message(count++, _vm.CurrentQuestion(), _question));
             if (_vm.ReplyText.Length > 0)
-                list.Add(Message(count, new ChatMessage("assistant", _vm.ReplyText) { IsApproval = _vm.IsApprovalReply }, _vm.IsReplyPending ? "streaming" : _vm._continueStopped ? "stopped" : _vm.CanContinue ? "interrupted" : "complete"));
+                list.Add(Message(count, new ChatMessage("assistant", _vm.ReplyText) { IsApproval = _vm.IsApprovalReply }, _reply, _vm.IsReplyPending ? "streaming" : _vm._continueStopped ? "stopped" : _vm.CanContinue ? "interrupted" : "complete"));
             return list;
         }
 
@@ -460,6 +490,8 @@ public sealed partial class OverlayViewModel
         }
 
         // ---- Tasks
+
+        internal void TasksChanged() => _tasksChanged = true;
 
         private IReadOnlyList<(string, JsonObject)> Tasks()
         {
@@ -510,6 +542,11 @@ public sealed partial class OverlayViewModel
 
         public string? TaskAction(string id, string action)
         {
+            if (action == "markRead")
+            {
+                if (Current(id) == null) return "not_found";
+                return Changed(_host.Agents.TryMarkResultRead(id));
+            }
             if (_vm.Tasks.FirstOrDefault(t => t.Id == id) is not { } task) return "not_found";
             var (allowed, command) = action switch
             {

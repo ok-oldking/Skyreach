@@ -83,6 +83,7 @@ public sealed partial class OverlayViewModel
     {
         if (!TaskIsResult) return;
         _host.Agents.MarkRead(task.Id);
+        Desk?.TasksChanged();
         if (!task.Unread) return;
         task.Unread = false;
         _justRead = task;
