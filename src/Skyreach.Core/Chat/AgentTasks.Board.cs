@@ -113,6 +113,8 @@ public sealed record AgentTaskView(string Id, string App, string AppName, string
     public bool Here { get; init; }
     /// <summary>It was completed with something to read, and the user has not opened that yet.</summary>
     public bool Unread { get; init; }
+    /// <summary>The unread body has details worth opening from the overlay.</summary>
+    internal bool HasDetailedResult { get; init; }
     /// <summary>When Skyreach will automatically resume this task after a usage limit reset, in UTC.</summary>
     public DateTime? ResumeAt { get; init; }
     public MergeAction[] MergeActions { get; init; } = [];
@@ -332,6 +334,8 @@ public sealed partial class AgentTasks
             : Paused(task) && Memory.Left.GetValueOrDefault(task.Id) is { Length: > 0 } left ? Localization.Localizer.T("Unfinished changes: {0}", BranchMerges.List(left)) : ""),
         Usage = task.Usage, Tokens = Tokens(task), OwnTokens = task.Used, NeverSent = task.Delivery == Delivery.NotSent, Ran = Ran(task), Clock = ClockOf(task), InQueue = InQueue(task),
         Schedule = task.Scheduled?.Schedule ?? "", Here = task.Here != null, Unread = IsUnread(task), Step = StepOf(task), LookingUp = task.Lookup?.Active == true,
+        // A pending proposal refers the user to its investigation, even when the findings are brief.
+        HasDetailedResult = IsUnread(task) && (HasProposal(task) || TaskOutcome.HasDetails(task.Result, task.Say)),
         MergeActions = task.Ended == null ? [] : _merges.All.Where(m => m.NeedsUser && !m.Dismissed && IsAuto(m)
             && MergeOwner(m) == task).Select(ActionFor).ToArray(),
         QuotaBlocks = task.ResumeAt == null ? [] : _tasks.Where(t => t != task && t is { Ended: null, IsDraft: false, JoinedTo.Length: 0 }

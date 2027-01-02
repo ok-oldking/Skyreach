@@ -220,7 +220,7 @@ public partial class CompanionOverlayTests
             Control[] Visible(int most = 4)
             {
                 var visible = Enumerable.Range(0, list.ItemCount).Select(i => list.ContainerFromIndex(i)!)
-                    .Where(c => On(c, scroll).Bottom > 0.5 && On(c, scroll).Top < scroll.Bounds.Height - 0.5 && On(c, list).Top < (list.Clip?.Bounds.Bottom ?? double.MaxValue) - 0.5).ToArray();
+                    .Where(c => On(c, scroll).Bottom > 0.5 && On(c, scroll).Top < scroll.Bounds.Height - 0.5).ToArray();
                 Assert.InRange(visible.Length, 1, most);
                 Assert.True(scroll.Extent.Width <= scroll.Viewport.Width + 1);
                 foreach (var card in visible)
@@ -270,7 +270,7 @@ public partial class CompanionOverlayTests
             {
                 scroll.Offset = new Vector(0, (scroll.Extent.Height - scroll.Viewport.Height) * i / 4);
                 await Drawn();
-                // While something waits for the user, no card is hidden, so a part of a fifth one can be in view between two rows.
+                // Parts of two cards can be visible at opposite edges.
                 Visible(most: 5);
             }
             scroll.ScrollToEnd();
@@ -294,6 +294,115 @@ public partial class CompanionOverlayTests
             vm.SearchChanged("lookup", false, Now.AddSeconds(11));
             vm.IsReplyPending = false;
             Assert.DoesNotContain(vm.VisibleTasks, row => row.IsSearch);
+        }
+        finally { vm.ShowTaskList([], Now); window.Close(); }
+    });
+
+    [Theory]
+    [InlineData(390, "zh")]
+    [InlineData(360, "en")]
+    [InlineData(390, "en")]
+    [InlineData(360, "zh")]
+    [InlineData(700, "zh")]
+    [InlineData(700, "en")]
+    public Task TaskRowsScrollContinuouslyAcrossWaitingCards(int width, string language) => Run(async (host, vm, _) =>
+    {
+        var window = Overlay(host, vm, width, language);
+        host.Settings.ExpandedReplyHeight = 844 - 228 - (width < 520 ? 88 : 0);
+        try
+        {
+            window.Show();
+            vm.IsExpanded = true;
+            await Drawn();
+            vm.KeepExpanded = true;
+            (vm.Prompt, vm.ReplyText) = ("Question", "Answer");
+            await Drawn();
+            var outer = window.Bounds.Size;
+            Assert.Equal(new Size(width, 844), outer);
+            var list = window.FindControl<ItemsControl>("ActiveTaskItems")!;
+            var scroll = window.FindControl<ScrollViewer>("ActiveTaskList")!;
+            var title = string.Concat(Enumerable.Repeat(Say(language, "检查前置任务的运行状态", "Check prerequisite status "), 6));
+            var reason = Say(language, "等待前置任务", "Waiting for prerequisite");
+            AgentTaskView[] tasks = [.. Working(3), .. Enumerable.Range(1, 6).Select(i =>
+                Task_("q" + i, AgentTaskStage.WaitsForTask, title, canStop: true) with
+                { WaitsFor = "build", Blocked = reason, Position = i, Movable = true, CanEditQueue = true })];
+            Control Row(int i) => list.ContainerFromIndex(i)!;
+            Rect Bounds(int i) => On(Row(i), scroll);
+            foreach (var count in new[] { 1, 4, tasks.Length })
+            {
+                vm.ShowTaskList(tasks[..count], Now);
+                await Drawn();
+                Assert.Equal(outer, window.Bounds.Size);
+                Assert.Equal(Bounds(Math.Min(count, 4) - 1).Bottom, scroll.Viewport.Height, 1);
+                NoLineAboveTheChat(window, scroll);
+                Look(window, $"rows-{width}-{language}-{count}");
+            }
+
+            var point = On(scroll, window).Center;
+            window.MouseWheel(point, new Vector(0, -0.5));
+            await Drawn();
+            Look(window, $"rows-{width}-{language}-wheel");
+            var offset = scroll.Offset;
+            Assert.InRange(offset.Y, 1, Bounds(0).Height - 1);
+            Assert.Equal(-offset.Y, Bounds(0).Top, 1);
+            var incoming = new Point(30, scroll.Viewport.Height - offset.Y / 2);
+            Assert.True(scroll.InputHitTest(incoming) is Visual hit && Row(4).IsVisualAncestorOf(hit),
+                $"Offset {offset}, viewport {scroll.Viewport}, fifth {Bounds(4)}, clip {list.Clip?.Bounds}, row heights {Bounds(0).Height}, {Bounds(3).Height}");
+            Assert.InRange(Bounds(3).Height - Bounds(0).Height, -2, 2);
+            Assert.DoesNotContain(Row(3).GetVisualDescendants().OfType<TextBlock>(), t => t.IsEffectivelyVisible && t.Text == reason);
+            var label = Row(3).GetVisualDescendants().OfType<TextBlock>().Single(t => t.Classes.Contains("taskTitle"));
+            Assert.Single(label.TextLayout.TextLines);
+            foreach (var action in Row(3).GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible && b.Classes.Contains("chip")))
+            {
+                Assert.True(On(label, Row(3)).Right <= On(action, Row(3)).Left);
+                Assert.InRange(On(action, Row(3)).Right, 0, Bounds(3).Width);
+            }
+            vm.ShowTaskList(tasks, Now.AddSeconds(3));
+            await Drawn();
+            Assert.Equal(offset, scroll.Offset);
+            var review = Result("t1", 1, title);
+            var routine = Result("t2", 2) with { HasDetailedResult = false };
+            vm.ShowTaskList([review, routine, .. tasks[2..]], Now.AddSeconds(4));
+            await Drawn();
+            Assert.Equal(offset, scroll.Offset);
+            Assert.Equal("t1", vm.VisibleTasks[0].Id);
+            Assert.DoesNotContain(vm.VisibleTasks, t => t.Id == "t2");
+            Assert.Contains(Row(0).GetVisualDescendants().OfType<Border>(), b => b.IsEffectivelyVisible && b.Classes.Contains("completedReport"));
+            window.MouseWheel(point, new Vector(0, 0.25));
+            await Drawn();
+            Assert.InRange(scroll.Offset.Y, 1, offset.Y - 1);
+            // A taller card above shorter rows still fits with the next three.
+            var first = Row(0).GetVisualDescendants().OfType<TextBlock>().Single(t => t.Classes.Contains("taskTitle"));
+            first.FontSize = 26;
+            await Drawn();
+            Assert.True(Bounds(0).Height > Bounds(1).Height);
+            Assert.Equal(On(Row(3), list).Bottom, scroll.Viewport.Height, 1);
+            scroll.ScrollToEnd();
+            await Drawn();
+            Assert.Equal(scroll.Viewport.Height, Bounds(list.ItemCount - 1).Bottom, 1);
+            Assert.Equal("q6", vm.VisibleTasks.Last().Id);
+            Assert.Equal(outer, window.Bounds.Size);
+            vm.ShowTaskList(tasks[..4], Now);
+            await Drawn();
+            var four = scroll.Viewport.Height;
+            vm.ShowTaskList([review, routine, .. tasks[2..4]], Now.AddSeconds(5));
+            await Drawn();
+            Assert.True(scroll.Viewport.Height < four);
+            Assert.Equal(Bounds(2).Bottom, scroll.Viewport.Height);
+            Assert.Equal(default, scroll.Offset);
+            vm.ReadTask = _ => new("Request", "Detailed findings", true, true);
+            await OpenCard(window, vm, review.Id);
+            Assert.Equal("Detailed findings", vm.TaskMarkdown);
+            Assert.Equal(["t3", "q1"], Ids(vm.VisibleTasks));
+            vm.CloseTaskCommand.Execute(null);
+            vm.ShowTaskList(tasks[3..4], Now);
+            await Drawn();
+            var waiting = scroll.Viewport.Height;
+            vm.ShowTaskList([tasks[3] with { Blocked = "", WaitsFor = "", Stage = AgentTaskStage.Queued }], Now);
+            await Drawn();
+            Assert.Equal(waiting, scroll.Viewport.Height);
+            Assert.Equal(Bounds(0).Height, scroll.Viewport.Height);
+            Assert.Equal(outer, window.Bounds.Size);
         }
         finally { vm.ShowTaskList([], Now); window.Close(); }
     });

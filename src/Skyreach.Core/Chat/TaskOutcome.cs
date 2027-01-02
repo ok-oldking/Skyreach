@@ -77,13 +77,39 @@ internal static partial class TaskOutcome
     private static readonly HashSet<string> BareStatus = ["done", "alldone", "completed", "complete", "finished", "success", "successful", "ok", "okay", "taskdone", "taskcompleted", "taskcomplete",
         "taskfinished", "完成", "已完成", "完成了", "任务完成", "任务已完成", "已处理", "已处理完成", "好的"];
 
+    private static string Letters(string text) => string.Concat(text.Where(char.IsLetterOrDigit)).ToLowerInvariant();
+
     /// <summary>The answer holds something to read, and not only that the task is over. The status lines for Skyreach and a sentence that repeats them are no output.</summary>
     internal static bool HasOutput(string answer)
     {
-        static string Letters(string text) => string.Concat(text.Where(char.IsLetterOrDigit)).ToLowerInvariant();
         var said = Line().Matches(answer).Select(m => Letters(m.Groups[2].Value)).ToHashSet();
         var body = Letters(string.Join("\n", Line().Replace(answer, "").Split('\n').Where(l => !l.TrimStart().StartsWith("SKYREACH-", StringComparison.Ordinal))));
         return body.Length > 0 && !said.Contains(body) && !BareStatus.Contains(body);
+    }
+
+    [GeneratedRegex(@"\.\w{1,12}[:#]\d+\b")] private static partial Regex SourceLocation();
+
+    // Only for the top list. The report, speech and persisted unread state are independent of this estimate.
+    internal static bool HasDetails(string result, string? spoken)
+    {
+        var summary = Letters(spoken ?? "");
+        var lines = 0;
+        var length = 0;
+        foreach (var raw in result.AsSpan().EnumerateLines())
+        {
+            var line = raw.Trim();
+            if (line.IsEmpty || line.StartsWith("SKYREACH-") || line.StartsWith("SKYREACH:") || line.TrimStart('#').StartsWith(" ")) continue;
+            var words = Letters(line.ToString());
+            if (words.Length == 0 || BareStatus.Contains(words) || summary.Contains(words, StringComparison.Ordinal)) continue;
+            // A specific reference or a linked deliverable can be useful even in one short finding.
+            if (line.Contains("](", StringComparison.Ordinal) || line.Contains("://", StringComparison.Ordinal) ||
+                SourceLocation().IsMatch(line)) return true;
+            // Count compact CJK text more heavily. Several findings need less text than a single paragraph.
+            length += words.Sum(c => c >= '\u2e80' ? 3 : 1);
+            lines++;
+            if (length >= 120 || lines >= 2 && length >= 48) return true;
+        }
+        return false;
     }
 
     internal static string? ExplicitFailure(string answer)
