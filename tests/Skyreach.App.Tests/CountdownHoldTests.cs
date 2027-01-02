@@ -52,6 +52,29 @@ public partial class CompanionOverlayTests
         finally { folder.Delete(recursive: true); }
     });
 
+    [Fact]
+    public Task ACountdownKeepsRunningBesideAPermissionRequest() => RunCounting(async (_, countdown, _) =>
+    {
+        var vm = countdown.Overlay;
+        vm.IsExpanded = true;
+        await countdown.Create();
+        countdown.Pass(1);
+        var left = countdown.Left;
+        using var lifetime = new CancellationTokenSource();
+        var request = AskTool(vm, "files.read", lifetime.Token);
+        await Until(() => vm.HasPermission);
+        vm.RefreshTasks();
+        Assert.True(vm.HasPermission);
+        Assert.Contains(vm.ListRows, row => row is TaskItem { IsPendingDispatch: true });
+        countdown.Pass(1);
+        Assert.Equal(left - 1, countdown.Left);
+        countdown.Pass(countdown.Left);
+        await Until(() => countdown.Starts == 1);
+        Assert.False(request.IsCompleted);
+        lifetime.Cancel();
+        Assert.Null(await request);
+    });
+
     [Theory]
     [InlineData("free")]
     [InlineData("hold")]

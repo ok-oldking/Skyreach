@@ -474,6 +474,66 @@ public partial class CompanionOverlayTests
         await Task.CompletedTask;
     }));
 
+    [Theory]
+    [InlineData(360, "zh")]
+    [InlineData(360, "en")]
+    [InlineData(390, "zh")]
+    [InlineData(390, "en")]
+    [InlineData(520, "zh")]
+    [InlineData(700, "en")]
+    public Task WhatHoldsTheQueueOrAMergeStaysInTheListWithAWayOn(int width, string language) => Run(async (host, vm, _) =>
+    {
+        string S(string zh, string en) => Say(language, zh, en);
+        var window = Overlay(host, vm, width, language);
+        try
+        {
+            window.Show();
+            vm.IsExpanded = true;
+            await Drawn();
+            (vm.Prompt, vm.ReplyText) = ("Question", "Answer");
+            var failed = Task_("failed", AgentTaskStage.Failed, S("修复登录页", "Fix the login page"), ended: true) with { ProjectKey = "web", PausedProject = true, CanResumeProject = true };
+            var later = Task_("later", AgentTaskStage.Queued, S("检查设置", "Check settings"), canStop: true) with { ProjectKey = "web", Position = 2, Movable = true, BlockedByPause = true };
+            var merge = Task_("merge:m1", AgentTaskStage.Queued, S("合并：登录页", "Merge: Login page")) with
+            {
+                Here = true, NeverSent = true, CanResumeProject = true, FreesFolder = true,
+                Blocked = S("已暂停的任务 failed 占用主目录，尚有 12 个文件未完成。", "Paused task failed holds the main folder (12 unfinished files).")
+            };
+            var list = window.FindControl<ItemsControl>("ActiveTaskItems")!;
+            Button[] Ways() => list.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible && (b.Content as string) is { } text &&
+                (text == S("恢复队列", "Resume queue") || text == S("解除占用", "Free the folder"))).ToArray();
+
+            // Something waits behind the failed task.
+            vm.ShowTaskList([failed, later], Now);
+            await Drawn();
+            Assert.Equal(["failed", "later"], Ids(vm.VisibleTasks));
+            Assert.Equal(S("恢复队列", "Resume queue"), Assert.Single(Ways()).Content);
+            Look(window, $"held-queue-{width}-{language}");
+
+            // Only a merge waits, and the task that holds its folder has ended.
+            vm.ShowTaskList([merge, failed with { Stage = AgentTaskStage.Stopped }], Now);
+            await Drawn();
+            Assert.Equal(["failed", "merge:m1"], Ids(vm.VisibleTasks).Order());
+            Assert.Equal(2, Ways().Length);
+            Look(window, $"held-merge-{width}-{language}");
+
+            // The user has removed the card of that task.
+            vm.ShowTaskList([merge], Now);
+            await Drawn();
+            var free = Assert.Single(Ways());
+            Assert.Equal(S("解除占用", "Free the folder"), free.Content);
+            Assert.Contains(S("未完成的文件保持原样", "unfinished files stay"), (string)ToolTip.GetTip(free)!);
+            Assert.Contains("12", vm.VisibleTasks.Single().CardReason);
+            var card = list.ContainerFromIndex(0)!;
+            Assert.InRange(On(free, card).Right, 0, card.Bounds.Width + 0.5);
+            Assert.InRange(On(free, window.FindControl<ScrollViewer>("TaskArea")!).Bottom, 0, window.FindControl<ScrollViewer>("TaskArea")!.Bounds.Height + 0.5);
+
+            // An ended task that holds nothing is only history.
+            vm.ShowTaskList([failed with { PausedProject = false, CanResumeProject = false }], Now);
+            Assert.Empty(vm.VisibleTasks);
+        }
+        finally { window.Close(); }
+    });
+
     [Fact]
     public Task QueueStatusExplainsWhatIsBlockedAndShowsVerification() => Run((_, vm, _) => InChinese(async () =>
     {
