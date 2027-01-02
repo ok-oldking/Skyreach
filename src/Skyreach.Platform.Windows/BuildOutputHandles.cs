@@ -6,7 +6,7 @@ namespace Skyreach.Platform.Windows;
 
 /// <summary>Pin every ancestor without delete sharing, opening each component itself, never a reparse target.
 /// The file we compare is also the file we dispose of, even if its name could otherwise be replaced.</summary>
-internal sealed class BuildOutputHandles : ILandingFiles
+internal sealed class BuildOutputHandles : IDisposable
 {
     private readonly Dictionary<string, SafeFileHandle> _directories = new(StringComparer.Ordinal);
 
@@ -27,40 +27,20 @@ internal sealed class BuildOutputHandles : ILandingFiles
         return new FileStream(Open(path, directory: false, delete: forDeletion), FileAccess.Read);
     }
 
-    public FileStream OpenForUpdate(string path, bool create)
+    private static SafeFileHandle Open(string path, bool directory, bool delete)
     {
-        path = Path.GetFullPath(path);
-        var folder = Path.GetDirectoryName(path)!;
-        if (create && !Directory.Exists(folder)) Create(folder);
-        Pin(folder);
-        return new FileStream(Open(path, directory: false, delete: create, write: true), FileAccess.ReadWrite);
-
-        void Create(string directory)
-        {
-            var parent = Path.GetDirectoryName(directory) ?? throw new IOException();
-            if (!Directory.Exists(parent)) Create(parent);
-            Pin(parent);
-            Directory.CreateDirectory(directory);
-        }
-    }
-
-    public void RemoveNew(FileStream stream) => Remove(stream.SafeFileHandle);
-
-    private static SafeFileHandle Open(string path, bool directory, bool delete, bool write = false)
-    {
-        const uint read = 0x80000000, modify = 0x40000000, remove = 0x10000, readAttributes = 0x80;
-        const uint createNew = 1, openExisting = 3, openReparsePoint = 0x00200000, backupSemantics = 0x02000000;
+        const uint read = 0x80000000, remove = 0x10000, readAttributes = 0x80;
+        const uint openExisting = 3, openReparsePoint = 0x00200000, backupSemantics = 0x02000000;
         var name = Path.GetFileName(path);
         if (name.Length == 0 || name.EndsWith('.') || name.EndsWith(' ') || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
             throw new IOException();
-        var access = read | (delete ? remove : 0) | (write ? modify : 0);
-        var handle = CreateFileW(@"\\?\" + path, directory ? readAttributes : access,
+        var handle = CreateFileW(@"\\?\" + path, directory ? readAttributes : delete ? read | remove : read,
             directory ? FileShare.ReadWrite : delete ? FileShare.None : FileShare.Read,
-            0, write && delete ? createNew : openExisting, openReparsePoint | backupSemantics, 0);
+            0, openExisting, openReparsePoint | backupSemantics, 0);
         if (handle.IsInvalid || !GetFileInformationByHandle(handle, out var info) ||
             info.Attributes.HasFlag(FileAttributes.Directory) != directory ||
             (info.Attributes & (FileAttributes.ReparsePoint | FileAttributes.Offline | FileAttributes.Device)) != 0 ||
-            (delete || write) && (info.Links != 1 || (info.Attributes & (FileAttributes.Hidden | FileAttributes.System | FileAttributes.ReadOnly)) != 0))
+            delete && (info.Links != 1 || (info.Attributes & (FileAttributes.Hidden | FileAttributes.System | FileAttributes.ReadOnly)) != 0))
         {
             handle.Dispose();
             throw new IOException();

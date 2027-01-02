@@ -255,7 +255,7 @@ public sealed partial class AgentTasks
             }
             else
             {
-                var running = _tasks.Count(t => t is { Ended: null, Followed: false, ResumeAt: null, IsDraft: false } && !RunsApart(t));
+                var running = _tasks.Count(t => t is { Ended: null, Followed: false, ResumeAt: null, IsDraft: false, Checkout: null } && !RunsApart(t));
                 foreach (var task in pending.Where(t => t.DispatchAt <= nowUtc).OrderBy(t => t.DispatchAt))
                 {
                     if (running >= MostRunning) break;
@@ -552,7 +552,7 @@ public sealed partial class AgentTasks
     private async Task<ToolResult> LaunchAndSettleAsync(AgentTask task, bool side, IOtherAgent? other, CancellationToken token)
     {
         Start(task);
-        if (await SettleAsync(task, () => task.Delivery == Delivery.Active || !task.Now && task.Delivery == Delivery.Queued || task.ResumeAt != null || task.Ticket != null || task.WaitingForResume || Pending(task) && task.Delivery == Delivery.Queued, token) is { } failed)
+        if (await SettleAsync(task, () => task.Delivery == Delivery.Active || !task.Now && task.Delivery == Delivery.Queued || task.ResumeAt != null || task.Ticket != null || task.Checkout != null || task.WaitingForResume || Pending(task) && task.Delivery == Delivery.Queued, token) is { } failed)
             return failed == BecameBusy ? Busy(At(task.App, task.Chat, other), task.Title, task.Folder)
                 : new($"Task {task.Id} for \"{task.Title}\" ({AppName(task.App)}) failed. {failed}\n" + Details(task), true);
 

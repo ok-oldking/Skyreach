@@ -119,7 +119,7 @@ public static class AgentTools
                     "\"queue\": wait behind the current work of this chat. It has no effect on that work." },
                 after = new { type = "string", description = "Prerequisite task id, only if the user requested this next step now. Sends once on success. Tell the new chat where to find the previous result." },
                 continues = new { type = "string", description = "Resume task id within its chat or project." },
-                repairs = new { type = "string", description = "Blocked task or merge id that this replaces or repairs, in any chat." },
+                repairs = new { type = "string", description = "Blocked task or merge id. For a checkout hold, link only a separate diagnosis or repair." },
                 model = new { type = "string", description = "Model ID or tier:flagship, tier:balanced, tier:economy. default clears it." },
                 effort = new { type = "string", description = "Thinking level such as low, medium, high or xhigh. default clears it." },
                 dispatch = new { type = "string", @enum = new[] { DispatchImmediate, DispatchConfirm, DispatchBuffered }, description = "\"confirm\" if the user wants to look at it first. Otherwise omit it." },

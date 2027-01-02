@@ -79,13 +79,13 @@ public sealed class UpstreamSyncTests : ParallelWork
         await ReportAsync(tasks, id);
         tasks.Dismiss(id);
         Follow();
-        Write(_project, "notes.txt", "mine\n"); // Git does not know it, and the update does not touch it.
+        Write(_project, "notes.secret", "mine\n"); // Git does not know it, and the update does not touch it.
         var upstream = Push();
         id = await Edit(tasks, "Same");
         await UntilAsync(() => _runs.Count == 2, "second start");
         var run = _runs.Last();
         Assert.Equal((_project, upstream, "upstream\n"), (run.Folder, Main, ReadFile(_project, "upstream.txt")));
-        Assert.Equal("mine\n", ReadFile(_project, "notes.txt"));
+        Assert.Equal("mine\n", ReadFile(_project, "notes.secret"));
         Assert.Equal(upstream, Git(_project, "rev-parse", "origin/main"));
         // The agent gets exactly the same text as without a remote.
         Assert.Equal(alone.Whole, run.Whole);
@@ -101,167 +101,197 @@ public sealed class UpstreamSyncTests : ParallelWork
         Follow();
         var remote = Remote;
         var here = ahead ? CommitHere() : Main;
-        Change(_project, "two", "two in work"); // No update is needed, so this is in nobody's way.
         await using var tasks = Tasks();
         var id = await Edit(tasks, "Work");
         var run = await StartedAsync("Work");
         Assert.Equal((here, remote), (Main, Remote));
-        Assert.Contains("two in work", ReadFile(_project, "shared.txt"));
         run.Finish();
         await ReportAsync(tasks, id);
         Assert.Equal(remote, Remote);
     }
 
-    /// <summary>As in a project that was 1 behind with 12 changed files. The update itself changes one of them.</summary>
-    [Fact]
-    public async Task FastForwardBeforeDispatchKeepsBothLayersOfTheSharedFile()
-    {
-        Follow();
-        var original = ReadFile(_project, "shared.txt");
-        var upstream = Push("shared.txt", original.Replace("nine", "upstream"));
-        Change(_project, "two", "staged");
-        Git(_project, "add", "shared.txt");
-        Change(_project, "five", "working");
-        await using var tasks = Tasks();
-        var id = await Edit(tasks, "Work");
-        var run = await StartedAsync("Work");
-        Assert.Equal(upstream, Main);
-        var expected = original.Replace("nine", "upstream").Replace("two", "staged");
-        Assert.Equal(expected.Trim(), Git(_project, "show", ":shared.txt"));
-        Assert.Equal(expected.Replace("five", "working"), ReadFile(_project, "shared.txt"));
-        Assert.DoesNotContain("Before the task itself", run.Whole);
-        End(run);
-        await ReportAsync(tasks, id);
-    }
+    private static Task Waiting(AgentTasks tasks, string id, string reason) =>
+        UntilAsync(() => View(tasks, id) is { Stage: AgentTaskStage.Queued } card && card.Blocked.Contains(reason), reason);
 
-    [Fact]
-    public async Task AConflictingFastForwardLeavesTheLocalLayersAndDoesNotDispatch()
+    [Theory]
+    [InlineData("staged", "equal")]
+    [InlineData("unstaged", "ahead")]
+    [InlineData("untracked", "behind")]
+    [InlineData("both", "conflict")]
+    [InlineData("index-only", "none")]
+    public async Task NoOrdinaryDispatchOrUpdateWithAnyLocalChanges(string kind, string remote)
     {
-        Follow();
-        var before = Main;
+        if (remote != "none") Follow();
+        if (remote == "ahead") CommitHere();
+        if (remote == "behind") Push();
+        if (remote == "conflict") Push("shared.txt", "upstream\n");
         var original = ReadFile(_project, "shared.txt");
-        Push("shared.txt", original.Replace("nine", "upstream"));
-        Change(_project, "two", "staged");
-        Git(_project, "add", "shared.txt");
-        Change(_project, "nine", "working");
-        var work = ReadFile(_project, "shared.txt");
+        var file = kind == "untracked" ? "unrelated.cs" : "shared.txt";
+        Write(_project, file, "edit\n");
+        if (kind is "staged" or "both" or "index-only") Git(_project, "add", file);
+        if (kind is "both" or "index-only") Write(_project, file, kind == "both" ? "working\n" : original);
+        var before = (Main, Git(_project, "show", ":shared.txt"), ReadFile(_project, file));
         await using var tasks = Tasks();
         var id = await Edit(tasks, "Work");
-        Assert.Contains("shared.txt", await HeldAsync(tasks, id, "Work"));
-        Assert.Equal(before, Main);
-        Assert.Equal(original.Replace("two", "staged").Trim(), Git(_project, "show", ":shared.txt"));
-        Assert.Equal(work, ReadFile(_project, "shared.txt"));
+        await Waiting(tasks, id, file);
+        await UntilAsync(() => tasks.NextReport() != null, "main conversation notified");
+        Assert.Contains("repairs=" + id, tasks.NextReport()!.Text);
         Assert.Empty(_runs);
+        Assert.Equal(before, (Main, Git(_project, "show", ":shared.txt"), ReadFile(_project, file)));
+        Assert.Empty(Git(_project, "stash", "list"));
     }
 
     [Fact]
-    public async Task UncommittedWorkInTheWayIsSolvedByTheTasksOwnAgentWhichGoesOnInTheSameTurn()
+    public async Task DirtyMasterSurvivesRestartAndOnlyVerifiedCleanupReleasesTheOriginalQueueOnce()
     {
-        Follow();
-        var before = Main;
-        Write(_colleague, "shared.txt", ReadFile(_colleague, "shared.txt").Replace("nine", "nine upstream"));
-        // A removal is outside the automatic text-only path.
-        Git(_colleague, "rm", "old.txt");
-        var upstream = Commit(_colleague, "Upstream", "shared.txt");
-        Git(_colleague, "push", "-q", "origin", "main");
-        Change(_project, "two", "two in work");
-        for (var i = 0; i < 11; i++) Write(_project, $"draft{i:00}.txt", "draft\n");
-        await using var tasks = Tasks();
-        var id = await Edit(tasks, "Work");
-        var next = await Edit(tasks, "Next");
-        var run = await StartedAsync("Work");
-        Assert.Equal(("claude", _project), (run.App, run.Folder));
-        // Skyreach itself has changed nothing, and its agent knows exactly what is there.
-        Assert.Equal(before, Main);
-        foreach (var fact in new[] { before, upstream, _project, "only local: 0, only upstream: 1", "draft00.txt", "Upstream changes these too: shared.txt", "git merge --ff-only " + upstream, "Never reset" }) Assert.Contains(fact, run.Whole);
-        // The copy has the uncommitted and the new files.
-        var copy = Git(_project, "rev-parse", "refs/skyreach/sync/" + id);
-        Assert.Contains(copy, run.Whole);
-        Assert.Contains("two in work", Git(_project, "show", copy + ":shared.txt"));
-        Assert.Equal("draft", Git(_project, "show", copy + ":draft10.txt"));
-        Assert.Equal(AgentTaskStage.Queued, View(tasks, next).Stage);
-
-        Git(_project, "stash", "push", "-q", "--", "shared.txt");
-        Git(_project, "merge", "-q", "--ff-only", upstream);
-        Git(_project, "stash", "pop", "-q", "--index");
-        Write(_project, "work.txt", "done\n");
-        Commit(_project, "Work", "work.txt");
-        Assert.Contains("two in work", ReadFile(_project, "shared.txt"));
-        Assert.Contains("nine upstream", ReadFile(_project, "shared.txt"));
-        End(run);
-        await ReportAsync(tasks, id);
-        Assert.Equal(AgentTaskStage.Completed, View(tasks, id).Stage);
-        // What waited behind it starts from there, without any of this.
-        var after = await StartedAsync("Next");
-        Assert.DoesNotContain("Before the task itself", after.Whole);
-        End(after);
-        await ReportAsync(tasks, next);
-        Assert.Equal(["Work", "Next"], _runs.Select(r => r.Message));
-        Assert.Equal(upstream, Remote);
-    }
-
-    [Fact]
-    public async Task AnswersAreNotBelievedWhenTheBranchIsStillBehindAndNobodyElseTriesTheSame()
-    {
-        Follow();
-        Push();
-        Change(_project, "two", "two in work");
+        Git(_project, "branch", "-m", "master");
+        Write(_project, "draft.cs", "draft\n");
         string id, next;
         await using (var tasks = Tasks())
         {
-            id = await Edit(tasks, "Work");
+            id = await Edit(tasks, "First");
             next = await Edit(tasks, "Next");
-            End(await StartedAsync("Work"));
-            await ReportAsync(tasks, id);
-            var view = View(tasks, id);
-            Assert.Equal(AgentTaskStage.Unverified, view.Stage);
-            Assert.StartsWith(AgentTasks.SyncOpen, view.Problem);
-            Assert.True(view.PausedProject);
-            await Task.Delay(300);
-            Assert.Equal(AgentTaskStage.Queued, View(tasks, next).Stage);
+            await Waiting(tasks, id, "draft.cs");
+            Assert.Empty(_runs);
         }
-        // Also after a restart.
         await using var later = Tasks();
         later.Start();
-        await Task.Delay(300);
+        await Waiting(later, id, "draft.cs");
+        var read = await SendAsync(later, new { project = _project, app = "claude", work = "read", repairs = id, message = "Diagnose", summary = "Diagnose" });
+        End(await StartedAsync("Diagnose"));
+        await ReportAsync(later, read);
+        var missed = await Edit(later, "Claims success", repairs: id);
+        var repair = await StartedAsync("Claims success");
+        Assert.Contains("Only diagnose", repair.Whole);
+        End(repair);
+        await ReportAsync(later, missed);
+        await Waiting(later, id, "draft.cs");
+        var actual = await Edit(later, "Finish draft", repairs: id);
+        var finish = await StartedAsync("Finish draft");
+        Assert.Equal(["Diagnose", "Claims success", "Finish draft"], _runs.Select(r => r.Message));
+        Commit(_project, "Resolved", "draft.cs");
+        End(finish);
+        await ReportAsync(later, actual);
+        var first = await StartedAsync("First");
+        Assert.Equal("master", Git(first.Folder, "branch", "--show-current"));
+        Assert.Empty(Git(first.Folder, "status", "--porcelain"));
         Assert.Equal(AgentTaskStage.Queued, View(later, next).Stage);
-        Assert.Single(_runs);
-        Assert.Contains("two in work", ReadFile(_project, "shared.txt"));
-        // The user goes on with it, which solves it, and the queue follows.
-        await Edit(later, "Go on", continues: id);
-        var on = await StartedAsync("Go on");
-        Assert.Contains("Before the task itself", on.Whole);
-        Git(_project, "merge", "-q", "--ff-only", "origin/main");
-        End(on);
+        End(first);
+        await ReportAsync(later, id);
         End(await StartedAsync("Next"));
         await ReportAsync(later, next);
-        Assert.Equal(3, _runs.Count);
+        Assert.Equal(["Diagnose", "Claims success", "Finish draft", "First", "Next"], _runs.Select(r => r.Message));
     }
 
     [Fact]
-    public async Task UncommittedChangesThatGotLostAreNoticedAndCanBeFoundInTheCopy()
+    public async Task NamedBranchChecksBothTheProjectAndTheIntendedIndex()
     {
-        Follow();
-        var upstream = Push("same.txt", "same\n");
-        Change(_project, "two", "two in work");
-        Write(_project, "draft.txt", "draft\n");
-        Write(_project, "same.txt", "same\n"); // The upstream has exactly this, so it is not lost.
-        File.Delete(Path.Combine(_project, "old.txt"));
+        var master = Path.Combine(_root.FullName, "master");
+        Git(_project, "worktree", "add", "-q", "-b", "master", master);
+        Change(master, "two", "staged");
+        Git(master, "add", "shared.txt");
+        Write(_project, "draft.cs", "unrelated");
         await using var tasks = Tasks();
         var id = await Edit(tasks, "Work");
-        var next = await Edit(tasks, "Next");
+        await Waiting(tasks, id, "draft.cs");
+        var fix = await Edit(tasks, "Fix project", repairs: id);
+        var runFix = await StartedAsync("Fix project");
+        Assert.Equal(_project, runFix.Folder);
+        Commit(_project, "Draft", "draft.cs");
+        End(runFix);
+        await ReportAsync(tasks, fix);
+        await Waiting(tasks, id, "shared.txt");
+        Assert.Same(runFix, Assert.Single(_runs));
+        Commit(master, "Local", "shared.txt");
         var run = await StartedAsync("Work");
-        File.Delete(Path.Combine(_project, "same.txt"));
-        Git(_project, "merge", "-q", "--ff-only", upstream);
-        Git(_project, "checkout", "-q", "--", "shared.txt");
-        Commit(_project, "Draft", "draft.txt");
+        Assert.Equal(master, run.Folder);
         End(run);
         await ReportAsync(tasks, id);
-        var view = View(tasks, id);
-        Assert.Equal(AgentTaskStage.Unverified, view.Stage);
-        Assert.Contains($"nor a new commit: shared.txt. The checkout as it was before is in commit {Git(_project, "rev-parse", "refs/skyreach/sync/" + id)}", view.Problem);
-        Assert.True(view.PausedProject);
-        Assert.Equal(AgentTaskStage.Queued, View(tasks, next).Stage);
+        Assert.Equal(["Fix project", "Work"], _runs.Select(r => r.Message));
+    }
+
+    [Fact]
+    public async Task ANewWorktreeIsCheckedAfterCreationAndReusedAfterCleanup()
+    {
+        Write(_project, ".git/hooks/post-checkout", "#!/bin/sh\necho new > hook.cs\ngit add hook.cs\n");
+        await using var tasks = Merging();
+        tasks.Start();
+        var id = await Edit(tasks, "Apart", dispatch: "confirm");
+        Assert.Null(await tasks.StartParallelAsync(id));
+        await Waiting(tasks, id, "hook.cs");
+        Assert.Empty(_runs);
+        var folder = tasks.Merges.Find(id)!.Top;
+        Assert.NotEqual(_project, folder);
+        Assert.Equal("new", Git(folder, "show", ":hook.cs"));
+        Commit(folder, "Hook", "hook.cs");
+        var run = await StartedAsync("Apart");
+        Assert.Equal(folder, run.Folder);
+        End(run);
+        await ReportAsync(tasks, id);
+        Assert.Single(_runs);
+    }
+
+    [Fact]
+    public async Task AnOrdinaryReadAlsoWaitsAndARepairCannotReleaseADependency()
+    {
+        Write(_project, "pending.cs", "pending");
+        await using var tasks = Tasks();
+        var id = await SendAsync(tasks, new { project = _project, app = "claude", work = "read", message = "Read", summary = "Read" });
+        await Waiting(tasks, id, "pending.cs");
+        var next = await SendAsync(tasks, new { project = _project, app = "claude", message = "After", summary = "After", after = id });
+        var repair = await Edit(tasks, "Resolve", repairs: id);
+        var run = await StartedAsync("Resolve");
+        Assert.Single(_runs);
+        Assert.True(tasks.SetQueuePaused(View(tasks, id).ProjectKey, true));
+        Commit(_project, "Done", "pending.cs");
+        End(run);
+        await ReportAsync(tasks, repair);
+        Assert.Single(_runs);
+        Assert.True(tasks.SetQueuePaused(View(tasks, id).ProjectKey, false));
+        var read = await StartedAsync("Read");
+        Assert.Equal(AgentTaskStage.WaitsForTask, View(tasks, next).Stage);
+        End(read);
+        End(await StartedAsync("After"));
+        await ReportAsync(tasks, next);
+        Assert.Equal(["Resolve", "Read", "After"], _runs.Select(r => r.Message));
+    }
+
+    [Fact]
+    public async Task AnUnreadableIndexAllowsOnlyDiagnosisAndNeverRetriesItsOwnRepair()
+    {
+        var index = Path.Combine(_project, ".git", "index");
+        var saved = File.ReadAllBytes(index);
+        File.WriteAllText(index, "invalid");
+        await using var tasks = Tasks();
+        var id = await Edit(tasks, "Work");
+        await UntilAsync(() => View(tasks, id).Blocked.Length > 0, "status failed");
+        var read = await SendAsync(tasks, new { project = _project, app = "claude", work = "read", repairs = id, message = "Diagnose", summary = "Diagnose" });
+        End(await StartedAsync("Diagnose"));
+        await ReportAsync(tasks, read);
+        var repair = await Edit(tasks, "Repair", repairs: id);
+        await UntilAsync(() => View(tasks, repair).Stage == AgentTaskStage.Failed, "cannot verify the repair safely");
+        Assert.Contains("Cannot verify", View(tasks, repair).Problem);
+        Assert.Single(_runs);
+        File.WriteAllBytes(index, saved);
+        End(await StartedAsync("Work"));
+        await ReportAsync(tasks, id);
+        Assert.Equal(["Diagnose", "Work"], _runs.Select(r => r.Message));
+    }
+
+    [Fact]
+    public async Task PostMergeHookCanBlockAnOtherwiseCleanFastForward()
+    {
+        Follow();
+        var upstream = Push();
+        Write(_project, ".git/hooks/post-merge", "#!/bin/sh\necho late > late.cs\n");
+        await using var tasks = Tasks();
+        var id = await Edit(tasks, "Work");
+        await Waiting(tasks, id, "late.cs");
+        Assert.Equal(upstream, Main);
+        Assert.Empty(_runs);
+        Commit(_project, "Hook output", "late.cs");
+        End(await StartedAsync("Work"));
+        await ReportAsync(tasks, id);
         Assert.Single(_runs);
     }
 
@@ -278,66 +308,36 @@ public sealed class UpstreamSyncTests : ParallelWork
         Assert.Equal((before, "mine\n"), (Main, ReadFile(_project, "key.secret")));
     }
 
-    /// <summary>As in a project with 2 commits of its own and 1 of its upstream.</summary>
     [Theory]
-    [InlineData("claude")]
-    [InlineData(Second)]
-    public async Task ADivergedBranchIsBroughtTogetherByTheTasksOwnAgentWhichGoesOnInTheSameTurn(string app)
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DivergenceRequiresASeparateRepairAndVerifiedCleanHistory(bool apart)
     {
         Follow();
-        CommitHere("first.txt");
-        var here = CommitHere("second.txt");
+        var here = CommitHere();
         var upstream = Push();
-        await using var tasks = Tasks();
-        var id = await SendAsync(tasks, new { project = _project, app, message = "Work", summary = "Work" });
-        var next = await Edit(tasks, "Next");
-        var run = await StartedAsync("Work");
-        Assert.Equal((app, _project, here), (run.App, run.Folder, Main));
-        foreach (var fact in new[] { here, upstream, "only local: 2, only upstream: 1", "Local first.txt", "Local second.txt", "git merge --no-edit " + upstream, "git merge --abort" }) Assert.Contains(fact, run.Whole);
+        await using var tasks = Merging();
+        tasks.Start();
+        var id = await Edit(tasks, "Work", dispatch: apart ? "confirm" : "");
+        if (apart) Assert.Null(await tasks.StartParallelAsync(id));
+        await Waiting(tasks, id, "diverged");
+        Assert.Empty(_runs);
+        var repair = await Edit(tasks, "Resolve", repairs: id);
+        var fix = await StartedAsync("Resolve");
+        Assert.Equal(_project, fix.Folder);
         Git(_project, "merge", "-q", "--no-edit", upstream);
-        Write(_project, "work.txt", "done\n");
-        Commit(_project, "Work", "work.txt");
+        Write(_project, "late.txt", "late");
+        End(fix);
+        await ReportAsync(tasks, repair);
+        await Waiting(tasks, id, "late.txt");
+        Assert.Single(_runs);
+        Commit(_project, "Late", "late.txt");
+        var run = await StartedAsync("Work");
+        Assert.True(Has(run.Folder, here) && Has(run.Folder, upstream));
+        Assert.Equal(apart, run.Folder != _project);
         End(run);
         await ReportAsync(tasks, id);
-        Assert.Equal(AgentTaskStage.Completed, View(tasks, id).Stage);
-        var after = await StartedAsync("Next");
-        Assert.DoesNotContain("Before the task itself", after.Whole);
-        Assert.True(Has(_project, here) && Has(_project, upstream));
-        End(after);
-        await ReportAsync(tasks, next);
-        Assert.Equal(["Work", "Next"], _runs.Select(r => r.Message));
-        Assert.Equal(upstream, Remote);
-    }
-
-    [Fact]
-    public async Task AConflictThatTheAgentCannotDecideHoldsTheQueueUntilItsRepairStarts()
-    {
-        Follow();
-        Change(_project, "two", "two here");
-        var here = Commit(_project, "Here", "shared.txt");
-        var upstream = Push("shared.txt", "one\ntwo upstream\n");
-        await using var tasks = Tasks();
-        var id = await Edit(tasks, "Work");
-        var next = await Edit(tasks, "Next");
-        End(await StartedAsync("Work"), "Both sides changed line two.\nSKYREACH: attention | Which version of line two is right?");
-        await ReportAsync(tasks, id);
-        var view = View(tasks, id);
-        Assert.Contains("line two", view.Attention);
-        Assert.True(view.PausedProject);
-        await Task.Delay(300);
-        // It left the checkout as it was, and the next agent does not run into the same.
-        Assert.Equal(AgentTaskStage.Queued, View(tasks, next).Stage);
-        Assert.Single(_runs);
-        Assert.Equal((here, upstream), (Main, Remote));
-
-        await Edit(tasks, "Keep ours", repairs: id);
-        var repair = await StartedAsync("Keep ours");
-        Assert.Contains("only local: 1, only upstream: 1", repair.Whole);
-        Git(_project, "merge", "-q", "--no-edit", "-s", "ours", upstream);
-        End(repair);
-        End(await StartedAsync("Next"));
-        await ReportAsync(tasks, next);
-        Assert.Equal(3, _runs.Count);
+        Assert.Equal(2, _runs.Count);
     }
 
     [Theory]
@@ -352,8 +352,7 @@ public sealed class UpstreamSyncTests : ParallelWork
         if (what == "merge") File.WriteAllText(Path.Combine(_project, ".git", "MERGE_HEAD"), here + "\n");
         await using var tasks = Merging();
         var id = await Edit(tasks, "Work");
-        var problem = await HeldAsync(tasks, id, "Work");
-        Assert.Contains(what == "merge" ? "MERGE_HEAD" : "key.secret", problem);
+        await Waiting(tasks, id, what == "merge" ? "MERGE_HEAD" : "diverged");
         Assert.Equal(here, Main);
         if (what == "ignored") Assert.Equal("mine\n", ReadFile(_project, "key.secret"));
         Assert.Empty(_runs);
@@ -374,47 +373,24 @@ public sealed class UpstreamSyncTests : ParallelWork
         Assert.Empty(_runs);
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task ATaskInItsOwnWorktreeSolvesItThereAndIsMergedWithIt(bool diverged)
+    [Fact]
+    public async Task IsolationDoesNotBypassTheProjectCheckout()
     {
-        Follow();
-        var here = diverged ? CommitHere() : Main;
-        var upstream = Push();
-        if (!diverged) Change(_project, "two", "two in work");
+        Write(_project, "draft.cs", "unrelated");
         await using var tasks = Merging();
         tasks.Start();
         var id = await Edit(tasks, "Apart", dispatch: "confirm");
         Assert.Null(await tasks.StartParallelAsync(id));
+        await Waiting(tasks, id, "draft.cs");
+        Assert.Empty(_runs);
+        Assert.Empty(Git(_project, "branch", "--list", "skyreach/*"));
+        var clean = Commit(_project, "Draft", "draft.cs");
         var run = await StartedAsync("Apart");
         Assert.NotEqual(_project, run.Folder);
-        Assert.Equal((here, here), (Main, Git(run.Folder, "rev-parse", "HEAD")));
-        Assert.Contains("This one merge is allowed", run.Whole);
-        Assert.DoesNotContain("git stash push", run.Whole);
-        Git(run.Folder, "merge", "-q", "--no-edit", upstream);
-        Write(run.Folder, "apart.txt", "x\n");
-        Commit(run.Folder, "Apart", "apart.txt");
+        Assert.Equal(clean, Git(run.Folder, "rev-parse", "HEAD"));
         End(run);
-        await MergeAsync(tasks, id, MergeState.Merged);
-        Assert.True(Has(_project, here) && Has(_project, upstream));
-        Assert.Equal(!diverged, ReadFile(_project, "shared.txt").Contains("two in work"));
-        Assert.Equal(upstream, Remote);
+        await ReportAsync(tasks, id);
         Assert.Single(_runs);
-    }
-
-    [Fact]
-    public async Task AWorktreeThatSkyreachDoesNotMergeIsNoPlaceToSolveIt()
-    {
-        Follow();
-        var here = CommitHere();
-        Push();
-        await using var tasks = Tasks();
-        var id = await Edit(tasks, "Apart", dispatch: "confirm");
-        Assert.Null(await tasks.StartParallelAsync(id));
-        Assert.Contains("A separate worktree cannot solve this", await HeldAsync(tasks, id, "Apart"));
-        Assert.Equal(here, Main);
-        Assert.Empty(Git(_project, "branch", "--list", "skyreach/*"));
     }
 
     [Theory]
@@ -506,12 +482,17 @@ public sealed class UpstreamSyncTests : ParallelWork
         var upstream = Push();
         Git(_project, "pull", "-q", "--ff-only");
         Write(_project, "half.txt", "half done\n");
-        await NewAsync(tasks, "antigravity", "Beside");
+        var queued = await Edit(tasks, "Beside", dispatch: "confirm");
+        Assert.Null(await tasks.StartParallelAsync(queued));
+        await Waiting(tasks, queued, "half.txt");
+        Assert.Single(_runs);
+        Assert.Null(tasks.NextReport());
+        File.Delete(Path.Combine(_project, "half.txt"));
+        pulls.Finish();
         var beside = await StartedAsync("Beside");
         Assert.NotEqual(_project, beside.Folder);
         Assert.Equal(upstream, Git(beside.Folder, "rev-parse", "HEAD"));
         Assert.False(File.Exists(Path.Combine(beside.Folder, "half.txt")));
-        pulls.Finish();
         beside.Finish();
     }
 

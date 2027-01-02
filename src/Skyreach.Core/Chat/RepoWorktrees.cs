@@ -196,18 +196,10 @@ internal sealed partial class RepoWorktrees
     private static async Task<string> CommitAsync(string top, string tree, string parent, CancellationToken token) =>
         (await MustAsync(top, token, "-c", "user.name=Skyreach", "-c", "user.email=skyreach@localhost", "commit-tree", tree, "-p", parent, "-m", "Skyreach snapshot")).Trim();
 
-    /// <summary>A new worktree on its own branch, with the project as it is in <paramref name="start"/> or now, and what is not committed there. Call it inside the <see cref="Gate"/>.</summary>
-    /// <param name="committed">Only takes what is committed. It gets the new worktree and the commit, and saves them, or the worktree is taken back.</param>
-    /// <param name="upstream">The commit that the worktree has to have, or "". See <see cref="SyncAsync"/>.</param>
-    public async Task<TaskWorktree> CreateAsync(Repository repo, string id, string project, string? start, CancellationToken token, Func<TaskWorktree, string, bool>? committed = null, string upstream = "")
+    /// <summary>Start from HEAD only. Never copy edits made while the worktree is being prepared.</summary>
+    public async Task<TaskWorktree> CreateAsync(Repository repo, string id, string project, CancellationToken token, Func<TaskWorktree, string, bool>? committed = null, string upstream = "")
     {
-        // A running task can have updated the branch itself, so what was there when it started is too old.
-        if (committed != null || start != null && upstream.Length > 0 && !await BranchMerges.HasAsync(repo.Top, upstream, start, token))
-        {
-            var head = (await MustAsync(repo.Top, token, "rev-parse", "HEAD")).Trim();
-            start = await CommitAsync(repo.Top, (await MustAsync(repo.Top, token, "rev-parse", head + "^{tree}")).Trim(), head, token);
-        }
-        start ??= (await SnapshotAsync(repo.Top, "base/" + id, token)).Commit;
+        var start = (await MustAsync(repo.Top, token, "rev-parse", "HEAD")).Trim();
         await MustAsync(repo.Top, token, "update-ref", "refs/skyreach/base/" + id, start);
         var branch = "skyreach/" + id;
         var parent = Path.GetDirectoryName(repo.Top);
@@ -218,7 +210,7 @@ internal sealed partial class RepoWorktrees
         foreach (var place in places)
         {
             var path = Path.Combine(place, Path.GetFileName(repo.Top), id);
-            var made = await GitAsync(repo.Top, token, "-c", "core.longpaths=true", "worktree", "add", "-b", branch, path, start + "^1");
+            var made = await GitAsync(repo.Top, token, "-c", "core.longpaths=true", "worktree", "add", "-b", branch, path, start);
             if (made.Code == 0)
             {
                 top = path;
@@ -233,7 +225,6 @@ internal sealed partial class RepoWorktrees
         try
         {
             if (upstream.Length > 0 && !await BranchMerges.HasAsync(top, upstream, "HEAD", token)) throw new AgentError("The new worktree does not have the latest commit of its upstream.");
-            await ApplyAsync(top, start + "^1", start, token);
             var folder = Path.Combine(top, Path.GetRelativePath(repo.Top, project) is var inside and not "." ? inside : "");
             Directory.CreateDirectory(folder);
             var worktree = new TaskWorktree { Id = id, Repo = repo.Common, Project = project, ProjectTop = repo.Top, Top = top, Folder = Path.TrimEndingDirectorySeparator(folder), Branch = branch, Base = start };
@@ -282,6 +273,7 @@ internal sealed partial class RepoWorktrees
                 await gate.WaitAsync(token);
                 try
                 {
+                    if (await CheckoutProblemAsync(work.ProjectTop, token) is { } problem) return Failed(problem);
                     if (theirs == null)
                     {
                         if (Unresolved(work) is { Count: > 0 } open) return Failed("Conflicts are still marked in the worktree: " + List(open));
@@ -317,6 +309,9 @@ internal sealed partial class RepoWorktrees
                     // What was checked has to be what the project gets.
                     if ((await SnapshotAsync(work.ProjectTop, "project/" + work.Id, token)).Tree != ours.Tree) continue;
                     step("applying");
+                    if (await CheckoutProblemAsync(work.ProjectTop, token) is { } problem) return Failed(problem);
+                    if ((await SnapshotAsync(work.Top, "task/" + work.Id, token)).Tree != theirs.Tree)
+                        return Failed("The worktree changed during verification. Nothing was integrated.");
                     var files = await ApplyAsync(work.ProjectTop, ours.Commit, theirs.Commit, default);
                     (work.Base, work.Integrated, work.ReusedSinceIntegration) = (theirs.Commit, DateTime.UtcNow, false);
                     Save();

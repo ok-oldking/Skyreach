@@ -15,10 +15,6 @@ public sealed class MergeLandingTests : ParallelWork
     [Fact]
     public async Task FinishedCommitsReachMainWithoutACheckAndNothingElseIsTouched()
     {
-        Write(_project, "staged.txt", "staged\n");
-        Git(_project, "add", "staged.txt");
-        Write(_project, "old.txt", "edited by the user\n");
-        Write(_project, "untracked.txt", "untracked\n");
         Write(_project, "my.secret", "ignored\n");
         var status = Git(_project, "status", "--porcelain", "--ignored");
         await using var tasks = Merging();
@@ -28,7 +24,6 @@ public sealed class MergeLandingTests : ParallelWork
         // Only what is committed is there.
         Assert.Equal("old\n", ReadFile(run.Folder, "old.txt"));
         Assert.Equal("", Git(run.Folder, "status", "--porcelain", "--ignored"));
-        Assert.Contains("staged.txt", run.Whole);
         Assert.Contains("SKYREACH-HOLD", run.Whole);
         Write(run.Folder, "a.cs", "a\n");
         var one = Commit(run.Folder, "One", "a.cs");
@@ -44,7 +39,7 @@ public sealed class MergeLandingTests : ParallelWork
         Assert.True(InMain(one) && InMain(two));
         Assert.Equal("a\n", ReadFile(_project, "a.cs"));
         Assert.Equal(status, Git(_project, "status", "--porcelain", "--ignored"));
-        Assert.Equal(("edited by the user\n", "ignored\n"), (ReadFile(_project, "old.txt"), ReadFile(_project, "my.secret")));
+        Assert.Equal(("old\n", "ignored\n"), (ReadFile(_project, "old.txt"), ReadFile(_project, "my.secret")));
         Assert.Contains("skyreach/" + id, Git(_project, "branch", "--list"));
         Assert.True(Directory.Exists(run.Folder));
         Assert.Contains(tasks.Snapshot(), t => t.Id == AgentTasks.MergePrefix + id && t.Stage == AgentTaskStage.Completed);

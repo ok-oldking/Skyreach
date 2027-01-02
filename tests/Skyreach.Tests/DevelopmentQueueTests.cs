@@ -221,6 +221,7 @@ public sealed class DevelopmentQueueTests : ParallelWork
         Git(_project, "branch", "master");
         Git(_project, "branch", "topic/a");
         Write(_project, "user.txt", "keep");
+        Commit(_project, "User", "user.txt");
         await using var tasks = Tasks();
         var id = await Edit(tasks, "Default");
         var first = await StartedAsync("Default");

@@ -85,6 +85,8 @@ public sealed class StaleRecoveryTests : ParallelWork
         Assert.Contains("three", View(last, next).Blocked);
         Assert.Empty(_runs);
         Assert.True(last.ResumeProject("three"));
+        await UntilAsync(() => View(last, next).Blocked.Contains("sync.txt"), "new changes still block");
+        Commit(_project, "Resolved", "sync.txt", "shared.txt", "voice.txt", "later0.txt", "later1.txt", "later2.txt");
         End(await StartedAsync("Next"));
         await ReportAsync(last, next);
         Assert.Empty(Paused(last));
@@ -115,6 +117,7 @@ public sealed class StaleRecoveryTests : ParallelWork
             tasks.Start();
             await LookedAsync(tasks);
             Assert.Empty(Paused(tasks));
+            Commit(_project, "Later", "old.txt", $"mine{restart}.txt");
             await Edit(tasks, "Next " + restart);
             End(await StartedAsync("Next " + restart));
             await UntilAsync(() => tasks.Snapshot().All(t => t.Summary != "Next " + restart || t.Ended != null), "the next one ends");
@@ -131,6 +134,7 @@ public sealed class StaleRecoveryTests : ParallelWork
         {
             tasks.Start();
             Change(_project, "nine", "mine");
+            Commit(_project, "Mine", "shared.txt");
             old = await Edit(tasks, "Old");
             var run = await StartedAsync("Old");
             Change(_project, "two", "unfinished");
@@ -174,6 +178,7 @@ public sealed class StaleRecoveryTests : ParallelWork
         await CheckAsync([]);
         await using var last = Tasks();
         last.Start();
+        Commit(_project, "Others", "other.txt", "shared.txt", "draft.txt", "picture.bin");
         await Edit(last, "Next");
         End(await StartedAsync("Next"));
     }
@@ -220,7 +225,10 @@ public sealed class StaleRecoveryTests : ParallelWork
         await LookedAsync(last);
         // Letting the project go on does not do what the others wait for.
         Assert.True(last.ResumeProject(cards));
-        await Edit(last, "Independent");
+        var independent = await Edit(last, "Independent");
+        await UntilAsync(() => View(last, independent).Blocked.Contains("later0.txt"), "independent work blocked");
+        Commit(_project, "Resolved", "shared.txt", "later0.txt", "later1.txt", "later2.txt");
+        Commit(client, "Resolved", "later0.txt", "later1.txt", "later2.txt");
         End(await StartedAsync("Independent"));
         Assert.DoesNotContain(_runs, r => r.Message is "Phone" or "Notices");
         await SendAsync(last, new { project = _project, app = "claude", message = "Go on", continues = cards });

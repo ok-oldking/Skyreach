@@ -24,7 +24,7 @@ public sealed class BlockedRepairTests : ParallelWork
 
     // An untracked local file prevents the branch from landing until the repair moves it.
     private void Break() => Write(_project, "accounts.txt", "local");
-    private void Fix() => File.Move(Path.Combine(_project, "accounts.txt"), Path.Combine(_project, "saved.txt"));
+    private void Fix() => File.Move(Path.Combine(_project, "accounts.txt"), Path.Combine(_root.FullName, "saved.txt"));
 
     private async Task<(string Id, string Card, string Commit)> BlockedMergeAsync(AgentTasks tasks)
     {
@@ -46,11 +46,8 @@ public sealed class BlockedRepairTests : ParallelWork
         Assert.Equal(AgentTaskStage.Unresolved, View(tasks, card).Stage);
         // Something else that runs hides nothing, and neither does a repair that still waits.
         await Edit(tasks, "Unrelated");
-        var unrelated = await StartedAsync("Unrelated");
         var repair = await Edit(tasks, "Repair main", repairs: id);
-        Assert.Equal((AgentTaskStage.Queued, AgentTaskStage.Unresolved), (View(tasks, repair).Stage, View(tasks, card).Stage));
-        Assert.Contains("Accounts", View(tasks, repair).Repairs);
-        End(unrelated);
+        Assert.DoesNotContain(_runs, r => r.Message == "Unrelated");
         var run = await StartedAsync("Repair main");
         await UntilAsync(() => Card(tasks, card) == null, "the merge gives its card away");
         Assert.Equal(AgentTaskStage.Working, View(tasks, repair).Stage);
@@ -59,6 +56,7 @@ public sealed class BlockedRepairTests : ParallelWork
         End(run);
         await MergeAsync(tasks, id, MergeState.Merged);
         Assert.True(InMain(commit));
+        End(await StartedAsync("Unrelated"));
         await UntilAsync(() => View(tasks, repair) is { Stage: AgentTaskStage.Completed, Attention: "" }, "settled");
     }
 
@@ -110,8 +108,9 @@ public sealed class BlockedRepairTests : ParallelWork
     {
         await using var tasks = Merging();
         var first = await Edit(tasks, "First");
+        var started = await StartedAsync("First");
         Break();
-        (await StartedAsync("First")).Finish("It broke");
+        started.Finish("It broke");
         await UntilAsync(() => View(tasks, first).PausedProject, "paused");
         var next = await Edit(tasks, "Next");
         // Not linked, it only waits and hides nothing.
@@ -128,8 +127,9 @@ public sealed class BlockedRepairTests : ParallelWork
         Assert.Null(Card(tasks, first));
         Assert.DoesNotContain(_runs, r => r.Message == "Next");
         var last = await Edit(tasks, "Another try", repairs: first);
+        var again = await StartedAsync("Another try");
         Fix();
-        End(await StartedAsync("Another try"));
+        End(again);
         await StartedAsync("Next");
         Assert.Equal(AgentTaskStage.Completed, View(tasks, last).Stage);
         Assert.Null(Card(tasks, first));
@@ -142,13 +142,10 @@ public sealed class BlockedRepairTests : ParallelWork
         await using var tasks = Merging();
         tasks.Start();
         var (id, card, _) = await BlockedMergeAsync(tasks);
-        await Edit(tasks, "Serial");
-        var serial = await StartedAsync("Serial");
-        var repair = await Edit(tasks, "Repair main", repairs: id);
+        var repair = await Edit(tasks, "Repair main", repairs: id, dispatch: "confirm");
         Assert.Equal(AgentTaskStage.Unresolved, View(tasks, card).Stage);
         Assert.True(await tasks.StopTaskAsync(repair));
         Assert.Equal(AgentTaskStage.Unresolved, View(tasks, card).Stage);
-        End(serial);
     }
 
     [Fact]
@@ -159,15 +156,19 @@ public sealed class BlockedRepairTests : ParallelWork
         var (id, card, _) = await BlockedMergeAsync(tasks);
         var sent = await Request(tasks, "Look into main");
         Assert.DoesNotContain("replaces or repairs one of these blocked items", sent.Text);
-        Assert.Contains(card, sent.Text); // A real merge blocker still explains the wait.
         var task = Details(sent).Str("id");
-        await StartedAsync("Look into main");
+        await UntilAsync(() => View(tasks, task).Blocked.Contains("accounts.txt"), "checkout hold");
+        // The queue can briefly name the merge card while it holds the folder. The merge record uses its own id.
+        var status = Details(await Call(tasks, AgentTools.Status, new { }));
+        var merge = Assert.Single(status.GetProperty("merges").EnumerateArray());
+        Assert.Equal(id, merge.Str("id"));
+        Assert.Contains("accounts.txt", status.GetProperty("tasks")[0].Str("problem"));
         // Without a link nothing is guessed from what it says.
         Assert.NotNull(Card(tasks, card));
         Assert.True((await Call(tasks, AgentTools.Steer, new { id = task, repairs = "nothing" })).Error);
         Assert.True((await Call(tasks, AgentTools.Steer, new { id = task, repairs = task })).Error);
-        Assert.True((await Request(tasks, "Other", repairs: task)).Error);
         Assert.False((await Call(tasks, AgentTools.Steer, new { id = task, repairs = id })).Error);
+        await StartedAsync("Look into main");
         Assert.Null(Card(tasks, card));
         Assert.True((await Request(tasks, "Twice", repairs: id)).Error);
         Assert.True((await Call(tasks, AgentTools.Steer, new { id = task, repairs = "none" })).Error);
@@ -175,15 +176,19 @@ public sealed class BlockedRepairTests : ParallelWork
     }
 
     [Fact]
-    public async Task AContinuationNeedsNoLink()
+    public async Task AContinuationCanBeLinkedToRepairItsOwnUnfinishedFiles()
     {
         await using var tasks = Merging();
         var first = await Edit(tasks, "First");
+        var started = await StartedAsync("First");
         Break();
-        (await StartedAsync("First")).Finish("It broke");
+        started.Finish("It broke");
         await UntilAsync(() => View(tasks, first).PausedProject, "paused");
-        var next = await Edit(tasks, "Go on", continues: first);
-        End(await StartedAsync("Go on"));
+        var next = await Edit(tasks, "Go on", continues: first, repairs: first);
+        var repair = await StartedAsync("Go on");
+        Assert.Contains("Only diagnose", repair.Whole);
+        Fix();
+        End(repair);
         await UntilAsync(() => View(tasks, next).Stage == AgentTaskStage.Completed, "done");
         Assert.Null(Card(tasks, first));
     }

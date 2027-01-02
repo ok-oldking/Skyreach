@@ -323,13 +323,13 @@ public sealed partial class AgentTasks
         Movable = Pending(task), CanEditQueue = EditableInQueue(task), PausedProject = Paused(task), CanResumeProject = Needed(task) != null || CanDetach(task) || (Paused(task) ? task : HiddenPause(task)) is { } pause && pause.Delivery != Delivery.Unconfirmed,
         Branch = BranchOf(task), IsUsualBranch = IsUsual(task), ChoosesBranch = task is { Ended: null, Development.Git: true } && BranchOf(task).Length == 0,
         Joins = JoinsOf(task), Fit = ShownFit(task), Parallel = AdviceOf(task),
-        Blocked = blocker == task && Memory.Needs.TryGetValue(task.Id, out var lost) ? Localization.Localizer.T("Waiting for {0}", lost)
+        Blocked = task.Checkout?.Reason ?? (blocker == task && Memory.Needs.TryGetValue(task.Id, out var lost) ? Localization.Localizer.T("Waiting for {0}", lost)
             : task.After is { } id ? Localization.Localizer.T("Waiting for {0}", _tasks.FirstOrDefault(t => t.Id == id)?.Label ?? id) : BlockedTasks(task) is { } names ? Localization.Localizer.T("Blocks queued work: {0}", string.Join(", ", names))
             : blocker is { } first
             ? Paused(first) && Front(first.Id) is not { Ended: null } ? Localization.Localizer.T("Queue paused by {0} · {1}", (Front(first.Id) ?? first).Label, PauseReason(first))
                 : Localization.Localizer.T("Waiting for {0}", (Front(first.Id) ?? first).Label)
             : task.Ticket?.Blocker is { } owner ? Localization.Localizer.T("Waiting for {0}", owner.Label)
-            : Paused(task) && Memory.Left.GetValueOrDefault(task.Id) is { Length: > 0 } left ? Localization.Localizer.T("Unfinished changes: {0}", BranchMerges.List(left)) : "",
+            : Paused(task) && Memory.Left.GetValueOrDefault(task.Id) is { Length: > 0 } left ? Localization.Localizer.T("Unfinished changes: {0}", BranchMerges.List(left)) : ""),
         Usage = task.Usage, Tokens = Tokens(task), OwnTokens = task.Used, NeverSent = task.Delivery == Delivery.NotSent, Ran = Ran(task), Clock = ClockOf(task), InQueue = InQueue(task),
         Schedule = task.Scheduled?.Schedule ?? "", Here = task.Here != null, Unread = IsUnread(task), Step = StepOf(task), LookingUp = task.Lookup?.Active == true,
         MergeActions = task.Ended == null ? [] : _merges.All.Where(m => m.NeedsUser && !m.Dismissed && IsAuto(m)
