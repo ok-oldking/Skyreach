@@ -1805,8 +1805,10 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                 (task.CanStop ? "Stop it with stop_task and send the corrected task again.\n" : "Look at task_status again in a moment.\n") + Details(task), true);
 
         var added = new Addition(message, ClaudeSessions.Preview(summary));
+        int promptNumber;
         lock (_gate)
         {
+            promptNumber = task.PromptNumber;
             if (task.Added.FirstOrDefault(a => a.Text == message && a.State != Delivery.NotSent) is { } same)
                 return new($"This message was already added to task {id}. Its delivery is {Name(same.State)}. It was not sent again.");
             // Listed before it is sent, so nothing is forgotten when this call is cut short.
@@ -1826,8 +1828,8 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                 lock (_gate)
                 {
                     added.State = state;
-                    // The task has something new to go on with.
-                    if (state is Delivery.Active or Delivery.NewTurn) task.Asked = null;
+                    // A late receipt must not dismiss a question asked after this message.
+                    if (task.PromptNumber == promptNumber && state is Delivery.Active or Delivery.NewTurn) task.Asked = null;
                     CountWait(task);
                 }
                 Changed?.Invoke();

@@ -934,6 +934,143 @@ public partial class CompanionOverlayTests
         finally { window.Close(); }
     });
 
+    [Theory]
+    [InlineData(390, "zh")]
+    [InlineData(390, "en")]
+    [InlineData(360, "zh")]
+    [InlineData(360, "en")]
+    [InlineData(700, "zh")]
+    [InlineData(700, "en")]
+    public Task ARequestLeavesTheKeyboardWithTheTaskAnswer(int width, string language) => Run(async (host, vm, _) =>
+    {
+        var window = Overlay(host, vm, width, language);
+        using var lifetime = new CancellationTokenSource();
+        try
+        {
+            window.Show();
+            vm.IsExpanded = true;
+            await Drawn();
+            var task = Task_("ask", AgentTaskStage.NeedsUser) with { Question = Say(language, "选哪个？", "Which one?") };
+            var answer = Say(language, "第一个", "The first one");
+            vm.ShowTaskList([task], Now);
+            vm.ShowTaskCommand.Execute(vm.Tasks.Single());
+            await Drawn();
+            var details = window.FindControl<Grid>("TaskDetails")!;
+            var box = details.GetVisualDescendants().OfType<TextBox>().Single(b => b.IsEffectivelyVisible);
+            Assert.True(box.Focus());
+            box.Text = answer;
+            var request = AskTool(vm, "files.read", lifetime.Token);
+            await Drawn();
+            Assert.True(vm.HasPermission);
+            Assert.Same(box, window.FocusManager!.GetFocusedElement());
+            Assert.Equal(answer, vm.OpenTask!.Answer);
+            lifetime.Cancel();
+            Assert.Null(await request);
+            vm.ShowTaskList([task with { Question = "" }], Now);
+            await Drawn();
+            Assert.True(box.IsEffectivelyVisible);
+            Assert.Equal(answer, box.Text);
+            var reply = details.GetVisualDescendants().OfType<Button>().Single(b => b.Command == vm.AnswerTaskCommand);
+            Assert.False(reply.IsEffectivelyEnabled);
+
+            vm.ShowTaskList([task], Now);
+            await Drawn();
+            Assert.Equal(answer, box.Text);
+            Assert.True(reply.IsEffectivelyVisible && reply.IsEffectivelyEnabled);
+            Assert.InRange(On(reply, details).Right, 0, details.Bounds.Width);
+            Assert.InRange(On(reply, details).Bottom, 0, details.Bounds.Height);
+            Look(window, $"task-answer-{width}-{language}");
+
+            // The same card can be reused for a continuation.
+            vm.ShowTaskList([task with { Id = "next", Continues = [task.Id] }], Now);
+            Assert.Same(vm.OpenTask, vm.Tasks.Single());
+            Assert.Empty(vm.OpenTask.Answer);
+        }
+        finally { lifetime.Cancel(); window.Close(); }
+    });
+
+    [Theory]
+    [InlineData("refused")]
+    [InlineData("edited")]
+    [InlineData("next")]
+    [InlineData("uncertain")]
+    [InlineData("ended")]
+    [InlineData("taken")]
+    public Task AnAnswerToATaskStaysUntilItArrives(string way) => Run(async (host, vm, _) =>
+    {
+        using var state = new TempState();
+        var agent = new UiFakeOther(state.Directory.CreateSubdirectory("one").FullName)
+        {
+            Active = new(TaskCreationOptions.RunContinuationsAsynchronously),
+            Step = new("Reading files", DateTime.UtcNow)
+        };
+        var sent = new List<string>();
+        var receipt = new TaskCompletionSource<Delivery?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        agent.Steer = async (message, delivered) =>
+        {
+            sent.Add(message);
+            if (await receipt.Task is { } delivery) delivered(delivery);
+        };
+        await using var agents = new AgentTasks(_ => Task.FromResult<ICodexAppServer>(new UiDummyCodex()), state.Directory.CreateSubdirectory("state").FullName, agent);
+        host.Agents = agents;
+        Assert.False((await agents.AskAsync(AgentTools.Send, JsonSerializer.SerializeToElement(new
+        {
+            project = agent.Project, app = "claude", message = "Work", summary = "Work", when = "now", dispatch = "immediate"
+        }), true, default)).Error);
+        await Until(() => agent.Answer != null && agents.Snapshot().Single().Stage == AgentTaskStage.Working);
+        agent.Answer!("There are two.\n\nSKYREACH: attention | Which one?");
+        vm.RefreshTasks();
+        var row = vm.Tasks.Single();
+        Assert.Equal("Which one?", row.Question);
+        row.Answer = "The first one";
+        var answering = vm.AnswerTaskCommand.ExecuteAsync(row);
+        vm.RefreshTasks();
+        // No second answer while the first is on its way.
+        Assert.Equal(("", "The first one"), (row.Question, row.Answer));
+        if (way == "ended")
+        {
+            agent.Active.TrySetResult(new(true, "Stopped", "", ""));
+            await Until(() => agents.Snapshot().Single().Ended != null);
+        }
+        receipt.SetResult(way switch { "uncertain" => null, "taken" => Delivery.Active, _ => Delivery.NotSent });
+        await answering;
+        vm.RefreshTasks();
+        row = vm.Tasks.Single();
+        Assert.Equal(["The first one"], sent);
+        Assert.Equal(way == "taken" ? "" : "The first one", row.Answer);
+        Assert.Equal(way != "taken", row.ShowAnswer);
+        // What may have arrived is not asked for again.
+        var retry = way is "refused" or "edited" or "next";
+        Assert.Equal(retry ? "Which one?" : "", row.Question);
+        if (retry)
+        {
+            receipt = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            var again = vm.AnswerTaskCommand.ExecuteAsync(row);
+            vm.RefreshTasks();
+            if (way == "edited") row.Answer = "A newer draft";
+            if (way == "next")
+            {
+                agent.Answer!("One more.\n\nSKYREACH: attention | Which size?");
+                vm.RefreshTasks();
+                Assert.Equal(("Which size?", ""), (row.Question, row.Answer));
+                // Even the same words now belong to a different question.
+                row.Answer = "The first one";
+            }
+            var expected = way switch { "edited" => "A newer draft", "next" => "The first one", _ => "" };
+            var question = way == "next" ? "Which size?" : "";
+            receipt.SetResult(Delivery.Active);
+            await again;
+            Assert.Equal(["The first one", "The first one"], sent);
+            Assert.Equal((question, expected, expected.Length > 0), (row.Question, row.Answer, row.ShowAnswer));
+        }
+        if (way == "ended") return;
+        // Another question needs other words.
+        agent.Answer!("One more.\n\nSKYREACH: attention | And the colour?");
+        vm.RefreshTasks();
+        Assert.Equal(("And the colour?", ""), (vm.Tasks.Single().Question, vm.Tasks.Single().Answer));
+        agent.Active.TrySetResult(new(true, null, "Done", ""));
+    });
+
     private sealed class UiFakeOther(string project, string app = "claude") : IOtherAgent
     {
         public string App => app;
@@ -947,6 +1084,9 @@ public partial class CompanionOverlayTests
         public Action<ModelUse>? ReportModel;
         public TaskCompletionSource<RelayResult>? Active;
         public AgentStep? Step;
+        /// <summary>Takes what the user adds while it runs. Without it, nothing can be added.</summary>
+        public Func<string, Action<Delivery>, Task>? Steer;
+        public Action<string>? Answer;
         public string Project => project;
         public Task<List<OtherChat>> ChatsAsync(CancellationToken token) => Task.FromResult<List<OtherChat>>([new(App, "c1", "Chat", project, DateTime.UtcNow)]);
         public Task<IReadOnlyList<ChatMessage>> HistoryAsync(OtherChat chat, CancellationToken token)
@@ -965,7 +1105,8 @@ public partial class CompanionOverlayTests
         {
             public bool OwnsRunningTask => owner.Step != null;
             public bool RunsElsewhere => false;
-            public bool CanSteer => false;
+            public bool CanSteer => owner.Steer != null;
+            public event Action<string>? TurnResult;
             public string Written => "";
             public TokenUse? Tokens => null;
             public AgentStep? Step => owner.Step;
@@ -980,6 +1121,7 @@ public partial class CompanionOverlayTests
             {
                 (owner.Sent, owner.Folder) = (message, folder);
                 owner.ReportModel = Used;
+                owner.Answer = TurnResult;
                 Interlocked.Increment(ref owner.Starts);
                 RunsHere?.Invoke();
                 Placed?.Invoke($"c-{id}", id);
@@ -994,7 +1136,7 @@ public partial class CompanionOverlayTests
             }
             public Task<RelayResult> RejoinAsync(OtherChat chat, string id, string place, bool ranHere, CancellationToken token) => Task.FromResult(new RelayResult(true, null, "Done", ""));
             public Task<RelayResult> FollowAsync(OtherChat chat, string place, CancellationToken token) => Task.FromResult(new RelayResult(true, null, "Done", ""));
-            public Task SteerAsync(string message, Action<Delivery> delivered, CancellationToken token) => Task.CompletedTask;
+            public Task SteerAsync(string message, Action<Delivery> delivered, CancellationToken token) => owner.Steer?.Invoke(message, delivered) ?? Task.CompletedTask;
             public ValueTask DisposeAsync() => ValueTask.CompletedTask;
         }
     }

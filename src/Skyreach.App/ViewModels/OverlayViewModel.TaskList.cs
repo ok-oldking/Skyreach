@@ -276,8 +276,11 @@ public sealed partial class TaskItem(string id) : ObservableObject
     [ObservableProperty] private bool _canRetry;
     [ObservableProperty] private bool _canContinue;
     [ObservableProperty] private bool _continueAfterTimeout;
-    [ObservableProperty] private string _question = "";
-    [ObservableProperty] private string _answer = "";
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowAnswer))] private string _question = "";
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowAnswer))] private string _answer = "";
+    public bool ShowAnswer => Question.Length > 0 || Answer.Length > 0;
+    /// <summary>The question that the words in the box belong to.</summary>
+    internal string AnswerTo = "";
     [ObservableProperty] private bool _movable;
     [ObservableProperty] private bool _canResumeProject;
     [ObservableProperty] private string _resumeLabel = "";
@@ -408,8 +411,12 @@ public sealed partial class OverlayViewModel
             while (at < Tasks.Count && Tasks[at].Id != shown[i].Id && !shown[i].Continues.Contains(Tasks[at].Id)) at++;
             if (at == Tasks.Count) Tasks.Insert(i, new TaskItem(shown[i].Id));
             else if (at != i) Tasks.Move(at, i);
-            if (OpenTask == Tasks[i] && Tasks[i].Id != shown[i].Id) _reported = null;
-            Tasks[i].Id = shown[i].Id;
+            if (Tasks[i].Id != shown[i].Id)
+            {
+                if (OpenTask == Tasks[i]) _reported = null;
+                Tasks[i].Id = shown[i].Id;
+                Tasks[i].Answer = Tasks[i].AnswerTo = "";
+            }
             Fill(Tasks[i], shown[i], now);
         }
         while (Tasks.Count > shown.Count) Tasks.RemoveAt(Tasks.Count - 1);
@@ -752,7 +759,9 @@ public sealed partial class OverlayViewModel
         item.CanStop = task.Ended == null && (task.CanStop || task.Followed);
         item.CanRetry = task.CanRetry;
         item.CanContinue = task.CanContinue;
-        if (item.Question != task.Question) item.Answer = "";
+        // Sending claims the question until the relay reports delivery. Keep the draft across that gap.
+        if (task.Question.Length > 0 && item.AnswerTo != task.Question)
+            (item.Answer, item.AnswerTo) = ("", task.Question);
         item.Question = task.Question;
         (item.IsScheduled, item.CanRun) = (task.Schedule.Length > 0, task.Stage == AgentTaskStage.Missed);
         item.CanDismiss = task.Ended != null;
@@ -900,9 +909,12 @@ public sealed partial class OverlayViewModel
     [RelayCommand]
     private async Task AnswerTaskAsync(TaskItem task)
     {
-        if (string.IsNullOrWhiteSpace(task.Answer)) return;
-        if (await _host.Agents.AnswerTaskAsync(task.Id, task.Question, task.Answer)) task.Answer = "";
-        else ShowError("Check the task status before resuming.");
+        var (id, question, answer) = (task.Id, task.Question, task.Answer);
+        if (question.Length == 0 || string.IsNullOrWhiteSpace(answer)) return;
+        if (!await _host.Agents.AnswerTaskAsync(id, question, answer))
+            ShowError("Check the task status before resuming.");
+        else if (task.Id == id && task.AnswerTo == question && task.Answer == answer)
+            task.Answer = "";
         RefreshTasks();
     }
 

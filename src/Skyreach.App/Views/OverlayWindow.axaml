@@ -1104,10 +1104,11 @@
                     </DataTemplate>
                   </ItemsControl.ItemTemplate>
                 </ItemsControl>
-                <StackPanel Spacing="4" IsVisible="{Binding OpenTask.Question, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                <StackPanel Spacing="4" IsVisible="{Binding OpenTask.ShowAnswer, FallbackValue=False}">
                   <TextBlock TextWrapping="Wrap" Text="{Binding OpenTask.Question}" />
                   <TextBox Text="{Binding OpenTask.Answer, Mode=TwoWay}" TextWrapping="Wrap" />
-                  <Button Classes="chip" Content="{l:Tr 'Reply to agent'}" Command="{Binding AnswerTaskCommand}" CommandParameter="{Binding OpenTask}" />
+                  <Button Classes="chip" Content="{l:Tr 'Reply to agent'}" Command="{Binding AnswerTaskCommand}" CommandParameter="{Binding OpenTask}"
+                          IsEnabled="{Binding OpenTask.Question, Converter={x:Static StringConverters.IsNotNullOrEmpty}, FallbackValue=False}" />
                 </StackPanel>
                 <Button Classes="chip" Content="{l:Tr 'Continue task'}" IsVisible="{Binding OpenTask.CanContinue}"
                         Command="{Binding ContinueTaskCommand}" CommandParameter="{Binding OpenTask}" />

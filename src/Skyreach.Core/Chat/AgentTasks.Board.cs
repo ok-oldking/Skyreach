@@ -452,14 +452,26 @@ public sealed partial class AgentTasks
     public async Task<bool> AnswerTaskAsync(string id, string question, string answer)
     {
         AgentTask? task;
+        string? prompt;
         lock (_gate)
         {
             task = _tasks.FirstOrDefault(t => t.Id == id);
             if (task == null || !CanAnswer(task) || task.Asked != question || string.IsNullOrWhiteSpace(answer)) return false;
             // Claim this exact question. A late answer must never start another task.
+            prompt = task.PromptAnswer;
             task.Asked = null;
         }
         var result = await SteerAsync(id, answer, "", "", "", "", new(), _shutdown.Token);
+        if (result.Error)
+        {
+            lock (_gate)
+            {
+                // A missing receipt is not a refusal. Never invite a duplicate or revive a superseded question.
+                if (task is { Ended: null, Asked: null } && task.PromptAnswer == prompt
+                    && !task.Added.Any(a => a.Text == answer && a.State != Delivery.NotSent))
+                    task.Asked = question;
+            }
+        }
         Changed?.Invoke();
         return !result.Error;
     }
