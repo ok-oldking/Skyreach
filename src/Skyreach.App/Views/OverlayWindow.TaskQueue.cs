@@ -60,30 +60,38 @@ public partial class OverlayWindow
         row.ChoosingAgent = !row.ChoosingAgent;
     }
 
-    // The accounts of a draft close with the choice. The keyboard stays on its card.
+    // The accounts close with the choice. The keyboard stays on its card.
     private void AgentPicked(object? sender, RoutedEventArgs e)
     {
         if (sender is not Button button || button.GetVisualAncestors().OfType<Border>().FirstOrDefault(b => b.Classes.Contains("task")) is not { } card) return;
         Avalonia.Threading.Dispatcher.UIThread.Post(() =>
         {
-            if (!button.IsEffectivelyVisible)
-                card.GetVisualDescendants().OfType<Button>().FirstOrDefault(b => b.Classes.Contains("assignment") && b.IsEffectivelyVisible)?.Focus();
+            if (!button.IsAttachedToVisualTree() || !button.IsEffectivelyVisible)
+                card.GetVisualDescendants().OfType<Button>()
+                    .FirstOrDefault(b => (b.Classes.Contains("assignment") || b.Classes.Contains("editAssignment")) && b.IsEffectivelyVisible)?.Focus();
         });
+    }
+
+    private void WatchAgentOptionTip(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button button) ToolTip.AddToolTipOpeningHandler(button, OnAgentOptionTipOpening);
+    }
+
+    private void UnwatchAgentOptionTip(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button button) ToolTip.RemoveToolTipOpeningHandler(button, OnAgentOptionTipOpening);
+    }
+
+    private void OnAgentOptionTipOpening(object? sender, CancelRoutedEventArgs e)
+    {
+        if (sender is Control { DataContext: AgentOption option }) _vm.LookAtOptionUsage(option);
     }
 
     private void EditAssignment(object? sender, RoutedEventArgs e)
     {
         if (sender is not Button { DataContext: TaskItem row }) return;
-        if (row.EditingAssignment) row.FinishAssignment(_host.Agents, false);
+        if (row.EditingAssignment) row.CloseAssignment();
         else row.BeginAssignment(_host.Agents);
-    }
-
-    private void FinishAssignment(object? sender, RoutedEventArgs e)
-    {
-        if (sender is not Button { DataContext: TaskItem row } button) return;
-        if (row.FinishAssignment(_host.Agents, button.Classes.Contains("saveAssignment")) is { } error)
-            _vm.ShowError(error);
-        _vm.RefreshTasks();
     }
 
     // The button that was pressed goes away. The keyboard goes on with the harmless answer, and after it back to Stop.

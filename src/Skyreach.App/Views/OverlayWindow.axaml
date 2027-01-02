@@ -55,10 +55,10 @@
       </StackPanel>
     </DataTemplate>
     <DataTemplate x:Key="AccountQuota" x:DataType="vm:AgentOption">
-      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+      <Grid ColumnDefinitions="*,Auto">
         <TextBlock Classes="account" Text="{Binding Account.Label}" VerticalAlignment="Center" MaxWidth="190" TextTrimming="CharacterEllipsis" />
         <TextBlock Grid.Column="1" Classes="quota" Classes.plenty="{Binding IsPlenty}" Classes.low="{Binding IsLow}" Classes.critical="{Binding IsCritical}"
-                   Text="{Binding Quota}" FontFeatures="tnum" VerticalAlignment="Center" />
+                   Text="{Binding Quota}" FontFeatures="tnum" VerticalAlignment="Center" Margin="6,0,0,0" IsVisible="{Binding HasQuota}" />
       </Grid>
     </DataTemplate>
     <DataTemplate x:Key="TaskActions" x:DataType="vm:TaskItem">
@@ -142,7 +142,7 @@
             </StackPanel>
           </Button>
           <WrapPanel Classes="taskControls" ItemSpacing="4" LineSpacing="4" VerticalAlignment="Center">
-            <Button Classes="chip" Content="{l:Tr 'Edit'}" IsVisible="{Binding CanEdit}" Click="EditAssignment" />
+            <Button Classes="chip editAssignment" Content="{l:Tr 'Edit'}" IsVisible="{Binding CanEdit}" Click="EditAssignment" />
             <!-- Who does the draft and what that account has left. A click opens the other ones. -->
             <Button Classes="chip assignment" Classes.open="{Binding ChoosingAgent}" IsVisible="{Binding CanSend}" ToolTip.Tip="{Binding AssignmentTip}"
                     AutomationProperties.Name="{Binding AssignmentTip}" Click="ToggleAgents">
@@ -186,8 +186,24 @@
             </ItemsControl.ItemsPanel>
             <ItemsControl.ItemTemplate>
               <DataTemplate x:DataType="vm:AgentOption">
-                <Button Classes="chip draftAgent" Classes.assigned="{Binding Selected}" AutomationProperties.Name="{Binding Tip}" ToolTip.Tip="{Binding Tip}" Click="AgentPicked"
+                <Button Classes="chip draftAgent" Classes.assigned="{Binding Selected}" AutomationProperties.Name="{Binding Tip}"
+                        ToolTip.ShowDelay="200" ToolTip.Placement="Top" ToolTip.VerticalOffset="-4"
+                        Click="AgentPicked" Loaded="WatchAgentOptionTip" Unloaded="UnwatchAgentOptionTip"
                         Command="{Binding $parent[ItemsControl].((vm:TaskItem)DataContext).PickAgentCommand}" CommandParameter="{Binding Account.Value}">
+                  <ToolTip.Tip>
+                    <ToolTip Padding="14,10,14,12">
+                      <StackPanel DataContext="{Binding Usage}" x:DataType="vm:UsageAgent" Width="320" Spacing="4">
+                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+                          <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="14" />
+                          <TextBlock Grid.Column="1" Classes="caption" Text="{Binding Note}" TextWrapping="Wrap" TextAlignment="Right" VerticalAlignment="Center" />
+                        </Grid>
+                        <TextBlock Classes="caption" Text="{l:Tr 'Limits of the account, not of a single task'}" TextWrapping="Wrap" />
+                        <c:UsageRows />
+                        <TextBlock Text="{l:Tr 'Its limits are not known yet.'}" FontSize="12" TextWrapping="Wrap" IsVisible="{Binding IsUnknown}" />
+                        <TextBlock Classes="caption" Text="{Binding RingNote}" TextWrapping="Wrap" IsVisible="{Binding Rows.Count}" />
+                      </StackPanel>
+                    </ToolTip>
+                  </ToolTip.Tip>
                   <Grid ColumnDefinitions="Auto,*">
                     <PathIcon Classes="agentCheck" IsVisible="{Binding Selected}" Margin="0,0,4,0" Data="{StaticResource IconCheck}" Width="12" Height="12" />
                     <ContentControl Grid.Column="1" Content="{Binding}" ContentTemplate="{StaticResource AccountQuota}" VerticalAlignment="Center" />
@@ -197,10 +213,6 @@
             </ItemsControl.ItemTemplate>
           </ItemsControl>
           <TextBlock Classes="caption agentNotice" Text="{Binding AgentNotice}" IsVisible="{Binding !!AgentNotice.Length}" TextWrapping="Wrap" />
-          <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right" IsVisible="{Binding EditingAssignment}">
-            <Button Classes="chip cancelAssignment" Content="{l:Tr 'Cancel'}" Click="FinishAssignment" />
-            <Button Classes="chip saveAssignment" Content="{l:Tr 'Save'}" Click="FinishAssignment" />
-          </StackPanel>
         </StackPanel>
         <ContentControl Content="{Binding}" ContentTemplate="{StaticResource DraftSummary}" HorizontalContentAlignment="Stretch" Margin="16,4,8,0" IsVisible="{Binding CanSend}" />
         </StackPanel>

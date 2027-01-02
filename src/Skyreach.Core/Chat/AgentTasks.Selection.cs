@@ -134,7 +134,7 @@ public sealed partial class AgentTasks
 
     /// <summary>What an account has left, for the choice on a card.</summary>
     /// <param name="Left">In percent, of the window that has the least. Null when nobody knows, which does not mean that it is used up.</param>
-    public sealed record AccountQuota(string App, double? Left, UsageLimit? Window = null)
+    public sealed record AccountQuota(string App, double? Left, UsageLimit? Window = null, AgentLimits? Limits = null, GlobalReset? Announced = null)
     {
         public bool IsUsedUp => Left <= LimitReset.ExhaustedThreshold;
     }
@@ -155,7 +155,8 @@ public sealed partial class AgentTasks
         var now = reader.Now();
         var results = wanted.Select<(string App, ModelChoice Choice), (Quota Quota, AccountQuota Shown)>(w =>
         {
-            if (reader.Known(w.App) is not { } read) return (new(w.App, default, ""), new(w.App, null));
+            if (reader.Known(w.App) is not { } rawRead) return (new(w.App, default, ""), new(w.App, null));
+            var read = rawRead;
             // The numbers stay until the next ones are there, which takes a few seconds. A reset that has passed makes them unknown.
             if (read.Problem.Length == 0 && now - read.Read is var age && age >= UsageLimits.Fresh && age < UsageLimits.RefreshInterval + UsageLimits.Fresh) read = read with { Read = now };
             ModelRun? run = null;
@@ -166,7 +167,8 @@ public sealed partial class AgentTasks
             var left = Remaining(read, model, now).Left;
             // What had nothing left before a failed reading has nothing until its reset.
             if (left == null && Remaining(Lasting(read, now), model, now).Left is <= LimitReset.ExhaustedThreshold and var none) left = none;
-            return (Judge(reader, read, w.App, model, run, demand), new AccountQuota(w.App, left, read.ForModel(model).Limits.Where(l => l.Left == left).MaxBy(l => l.Resets)));
+            return (Judge(reader, read, w.App, model, run, demand), new AccountQuota(w.App, left,
+                read.ForModel(model).Limits.Where(l => l.Left == left).MaxBy(l => l.Resets), rawRead, AnnouncedReset?.Invoke(w.App, now)));
         }).ToList();
         var ranked = Ranked(results.Select(r => r.Quota)).Select(q => q.App).ToList();
         return [.. results.Select(r => r.Shown).OrderBy(s => s.IsUsedUp ? 3 : s.Left == null ? 2 : ranked.Contains(s.App) ? 0 : 1)
