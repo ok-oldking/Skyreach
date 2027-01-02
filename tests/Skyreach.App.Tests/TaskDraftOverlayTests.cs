@@ -692,7 +692,7 @@ public partial class CompanionOverlayTests
                 Assert.Single(selector.GetVisualDescendants().OfType<PathIcon>(), i => i.IsEffectivelyVisible && i.Classes.Contains("agentCheck"));
                 Picture(window, "default-agent");
                 Assert.True(card.CanChooseAgent);
-                Assert.Equal([("codex", "87% left"), ("claude", "32% left")], card.AgentChoices.Select(c => (c.Account.Value, c.Quota)));
+                Assert.Equal([("codex", "87%"), ("claude", "32%")], card.AgentChoices.Select(c => (c.Account.Value, c.Quota)));
                 // A model that the user named in the chat belongs to this account.
                 Assert.True(agents.ChangeDraftModel(card.Id, "codex", new("tier:economy", "")));
                 vm.RefreshTasks();
