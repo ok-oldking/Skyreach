@@ -47,7 +47,7 @@ public sealed partial class AgentTasks
 
     /// <summary>Another card shows this one. Nothing that is open goes away together with that card.</summary>
     private bool IsShownElsewhere(AgentTask task) => Continuation(task) is { } next && (task.Delivery == Delivery.NotSent || GoesOn(next))
-        || Front(task.Id) is { } front && !(front.Dismissed && NeedsCare(task));
+        || Front(task.Id) is { } front && !(front.Dismissed && NeedsCare(task)) || LaterCheck(task) != null;
 
     /// <summary>It is the same work after an interruption, so one card is enough from its turn on, also when it cannot be sent. One that waits or was cancelled hides nothing.</summary>
     private static bool GoesOn(AgentTask next) => Took(next) || next.Ended is not (null or "stopped") || next is { Ended: null, IsDraft: false, After: null } && !Pending(next);
@@ -82,7 +82,7 @@ public sealed partial class AgentTasks
     }
 
     /// <summary>Something that this card stands for is not settled, so it stays, also after a restart.</summary>
-    private bool Carries(AgentTask task) => task.Ended != null && !task.Dismissed && Owned(task) is var (tasks, merges) && (tasks.Any(NeedsCare) || merges.Any(m => !m.Dismissed && (m.NeedsUser || IsUnderWay(m))));
+    private bool Carries(AgentTask task) => task.Ended != null && !task.Dismissed && Owned(task) is var (tasks, merges) && (tasks.Any(t => NeedsCare(t) || !t.Dismissed && NeededByQueue(t)) || merges.Any(m => !m.Dismissed && (m.NeedsUser || IsUnderWay(m))));
 
     private static bool IsUnderWay(BranchMerge merge) => merge.Hold == null && !merge.NeedsUser && (merge.State is not (MergeState.Merged or MergeState.Nothing) || merge.Regression is RegressionState.Pending or RegressionState.Running);
 

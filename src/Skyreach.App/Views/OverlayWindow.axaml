@@ -117,7 +117,11 @@
         <c:TaskCardPanel>
           <Panel VerticalAlignment="Center">
             <Ellipse Classes="task" Margin="0" VerticalAlignment="Center" Classes.queued="{Binding QueuedOnDesktop}" Classes.running="{Binding IsRunning}"
-                     Classes.working="{Binding IsWorking}" Classes.needsUser="{Binding NeedsUser}" Classes.failed="{Binding HasFailed}" IsVisible="{Binding !Unread}" />
+                     Classes.working="{Binding IsWorking}" Classes.needsUser="{Binding NeedsUser}" Classes.failed="{Binding HasFailed}" IsVisible="{Binding ShowDot}" />
+            <Border Classes="blocker" IsVisible="{Binding ShowBlockerWarning}">
+              <PathIcon Data="{StaticResource IconAlert}" Width="12" Height="12" />
+            </Border>
+            <Arc Classes="blocker" IsVisible="{Binding ShowBlockerProgress}" />
             <Border Classes="state completedReport" IsVisible="{Binding Unread}">
               <PathIcon Data="{StaticResource IconCheck}" Width="12" Height="12" />
             </Border>
@@ -816,6 +820,31 @@
     <Style Selector="Ellipse.task.needsUser">
       <Setter Property="Fill" Value="{StaticResource WarningBrush}" />
     </Style>
+    <Style Selector="Border.blocker">
+      <Setter Property="Width" Value="18" />
+      <Setter Property="Height" Value="18" />
+      <Setter Property="CornerRadius" Value="9" />
+      <Setter Property="Background" Value="#FFD84D" />
+    </Style>
+    <Style Selector="Border.blocker PathIcon">
+      <Setter Property="Foreground" Value="#111C42" />
+    </Style>
+    <Style Selector="Arc.blocker">
+      <Setter Property="Width" Value="18" />
+      <Setter Property="Height" Value="18" />
+      <Setter Property="StartAngle" Value="0" />
+      <Setter Property="SweepAngle" Value="270" />
+      <Setter Property="Stroke" Value="{StaticResource AccentBrush}" />
+      <Setter Property="StrokeThickness" Value="2" />
+    </Style>
+    <Style Selector="Arc.blocker[IsVisible=True]">
+      <Style.Animations>
+        <Animation Duration="0:0:1.2" IterationCount="INFINITE">
+          <KeyFrame Cue="0%"><Setter Property="RotateTransform.Angle" Value="0" /></KeyFrame>
+          <KeyFrame Cue="100%"><Setter Property="RotateTransform.Angle" Value="360" /></KeyFrame>
+        </Animation>
+      </Style.Animations>
+    </Style>
     <Style Selector="Ellipse.connection">
       <Setter Property="Fill" Value="{StaticResource DangerBrush}" />
     </Style>
@@ -1151,6 +1180,9 @@
                   <Button Classes="chip" Content="{l:Tr 'Reply to agent'}" Command="{Binding AnswerTaskCommand}" CommandParameter="{Binding OpenTask}"
                           IsEnabled="{Binding OpenTask.Question, Converter={x:Static StringConverters.IsNotNullOrEmpty}, FallbackValue=False}" />
                 </StackPanel>
+                <Button Classes="chip verifyTask" Content="{l:Tr 'Verify again'}" IsVisible="{Binding OpenTask.CanVerify, FallbackValue=False}"
+                        ToolTip.Tip="{l:Tr 'Checks the open points once more in the same chat. It changes no files, and only a verified result releases the waiting tasks.'}"
+                        Command="{Binding VerifyTaskCommand}" CommandParameter="{Binding OpenTask}" />
                 <Button Classes="chip" Content="{l:Tr 'Continue task'}" IsVisible="{Binding OpenTask.CanContinue}"
                         Command="{Binding ContinueTaskCommand}" CommandParameter="{Binding OpenTask}" />
                 <Button Classes="chip" Content="{Binding OpenTask.ResumeLabel}" IsVisible="{Binding OpenTask.CanResumeProject}" ToolTip.Tip="{Binding OpenTask.ResumeTip}"

@@ -17,6 +17,9 @@ public sealed partial class OverlayViewModel
         private string ProjectId(string key) => Opaque("project", key.ToUpperInvariant());
         private string AccountId(string app) => Opaque("account", app);
 
+        /// <summary>The number is always complete. Only the names have a limit.</summary>
+        private const int MostAffected = 50;
+
         private JsonArray Projects() => new(_vm.QueueProjects.Select(p => (JsonNode)new JsonObject
         {
             ["key"] = ProjectId(p.Key), ["name"] = QueueName(p), ["paused"] = p.Held, ["canPause"] = p.CanPause
@@ -40,6 +43,11 @@ public sealed partial class OverlayViewModel
             json["pendingActions"] = pending;
             json["tab"] = item.Tab switch { TaskTab.Running => "running", TaskTab.NeedsYou => "needsUser", TaskTab.Queue => "queue", TaskTab.Completed => "completed", _ => "none" };
             if (item.Movable) json["movable"] = true;
+            if (task.Blocker is { } blocker) json["blocker"] = new JsonObject
+            {
+                ["state"] = item.BlockerHandled ? "recovering" : "needsAttention", ["reason"] = item.CardReason, ["count"] = blocker.Affected.Count, ["canVerify"] = item.CanVerify,
+                ["tasks"] = new JsonArray(blocker.Affected.Take(MostAffected).Select(a => (JsonNode)new JsonObject { ["id"] = a.Id, ["title"] = a.Summary, ["direct"] = a.Direct }).ToArray())
+            };
             // The state of a draft counts seconds, which the phone does itself.
             // Command review text includes local decision codes. Only the opaque request goes to the phone.
             if (item.HasLocalReview) json["detail"] = "";

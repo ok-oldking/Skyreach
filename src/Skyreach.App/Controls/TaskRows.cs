@@ -79,7 +79,8 @@ public sealed class TaskCardLine : Panel
         alert.Measure(availableSize);
         var clock = _clock ? time.DesiredSize.Width : 0;
         var room = Math.Max(0, availableSize.Width - clock - alert.DesiredSize.Width);
-        var limit = Math.Max(0, room - Math.Min(note.DesiredSize.Width, room * 0.6));
+        // Why a task holds up others matters more than the whole name of its project.
+        var limit = Math.Max(0, room - Math.Min(note.DesiredSize.Width, room * (DataContext is ViewModels.TaskItem { IsBlocker: true, IsEnded: true } ? 0.85 : 0.6)));
         // A long folder name cannot push the running account off the card. Beside a stall or a reason, both only stay recognizable.
         var reserve = Math.Min(fields.DesiredSize.Width, Math.Min(150, limit * (_clock ? 0.8 : 0.55)));
         project.Measure(availableSize.WithWidth(Math.Max(0, limit - reserve)));

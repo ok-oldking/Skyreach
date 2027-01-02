@@ -250,6 +250,15 @@ public sealed partial class TaskItem(string id) : ObservableObject
     /// <summary>It waits for something that only the user can do, so it is above the results and the other work.</summary>
     internal bool IsPinned { get; set; }
     internal bool HasLocalReview { get; set; }
+    /// <summary>Its work is over but not settled, and queued tasks wait for that. The card stays at the very top until it is settled.</summary>
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowBlockerWarning), nameof(ShowBlockerProgress), nameof(ShowDot))] private bool _isBlocker;
+    /// <summary>Somebody settles it now, and nobody else is needed for that.</summary>
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowBlockerWarning), nameof(ShowBlockerProgress))] private bool _blockerHandled;
+    public bool ShowBlockerWarning => IsBlocker && !BlockerHandled;
+    public bool ShowBlockerProgress => IsBlocker && BlockerHandled;
+    public bool ShowDot => !IsBlocker && !Unread;
+    /// <summary>The open points can be checked again in the same chat.</summary>
+    [ObservableProperty] private bool _canVerify;
     internal string ProjectKey = "", Project = "";
     internal bool Paused, HasQueue;
     internal DateTime Submitted;
@@ -261,7 +270,7 @@ public sealed partial class TaskItem(string id) : ObservableObject
     [ObservableProperty] private string _mergeError = "";
     [ObservableProperty] private TaskReport? _finished;
     /// <summary>It is done, and the user has not opened its result yet.</summary>
-    [ObservableProperty] private bool _unread;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowDot))] private bool _unread;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(InlineMetadata), nameof(InlineFields), nameof(InlineTime), nameof(CardNote))]
     private string _metadata = "";
     [ObservableProperty, NotifyPropertyChangedFor(nameof(InlineMetadata), nameof(InlineFields), nameof(InlineTime), nameof(CardNote))]
@@ -480,9 +489,9 @@ public sealed partial class OverlayViewModel
     // Submission order supplies each project's slots. Scheduler order fills only those slots.
     private void Arrange()
     {
-        var active = Tasks.Where(t => t.Unread || !t.IsEnded || t.ContinueAfterTimeout || t.MergeActions.Length > 0 || t.HoldsOthers || t == OpenTask && _reported == null && t != _justRead)
-            // What waits for the user comes first, and of that the drafts, because a countdown ends by itself.
-            .OrderBy(t => t.IsPinned ? t.CanSend ? 0 : 1 : t.Unread ? 2 : 3).ThenByDescending(t => t.Unread ? t.Finished?.Ended : null)
+        var active = Tasks.Where(t => t.Unread || !t.IsEnded || t.IsBlocker || t.ContinueAfterTimeout || t.MergeActions.Length > 0 || t.HoldsOthers || t == OpenTask && _reported == null && t != _justRead)
+            // What holds up other work comes first. Then what waits for the user, and of that the drafts, because a countdown ends by itself.
+            .OrderBy(t => t.IsBlocker ? -1 : t.IsPinned ? t.CanSend ? 0 : 1 : t.Unread ? 2 : 3).ThenByDescending(t => t.Unread && !t.IsBlocker ? t.Finished?.Ended : null)
             .ThenBy(t => !t.IsPinned && t.QueuedOnDesktop).ThenBy(t => t.Submitted).ToList();
         if (_searchCard != null) active.Insert(active.TakeWhile(t => t.IsPinned || !t.QueuedOnDesktop).Count(), _searchCard);
         // Each part of the list has the order of the queue for itself. Nothing else about the queue changes.
@@ -705,7 +714,9 @@ public sealed partial class OverlayViewModel
         var quotaBlock = task.Stage == AgentTaskStage.WaitsForReset && task.QuotaBlocks.Length > 0;
         var blocked = quotaBlock ? T("Blocks queued work: {0}", string.Join(", ", task.QuotaBlocks)) : "";
         if (quotaBlock) details.Add(blocked);
-        if (task.Blocked.Length > 0) details.Add(task.Blocked);
+        if (task.Blocker is { } holds) details.Add(Affected(holds));
+        // The list above has these names already.
+        if (task.Blocked.Length > 0 && (task.Blocker == null || task.Ended == null)) details.Add(task.Blocked);
         if (task.Repairs.Length > 0) details.Add(T("Takes over: {0}", task.Repairs));
         if (task.StillOpen.Length > 0) details.Add(T("Open there until this is done:") + "\n" + task.StillOpen);
         if (task.Parallel is { } advice) details.Add(T(advice.Recommended ? "Parallel: recommended. {0}" : advice.Possible ? "Parallel: better wait. {0}" : "Parallel: not possible. {0}", advice.Reason));
@@ -747,16 +758,22 @@ public sealed partial class OverlayViewModel
         item.NeedsUser |= task.MergeActions.Length > 0 || item.ContinueAfterTimeout;
         item.IsAttention = item.ContinueAfterTimeout || task.MergeActions.Length > 0 || quotaBlock || task.PausedProject || task.Stage is AgentTaskStage.NeedsUser or AgentTaskStage.Missed or AgentTaskStage.Draft or AgentTaskStage.PendingDispatch or AgentTaskStage.Failed or AgentTaskStage.Unverified
             || task is { Stage: AgentTaskStage.Unconfirmed, Ended: not null } || asks || uncertainChange;
+        // A long command that is only quiet asks for nothing.
+        var needsHelp = item.NeedsUser && task.Stage != AgentTaskStage.Quiet;
+        (item.IsBlocker, item.CanVerify) = (task.Blocker != null, task.Blocker?.CanVerify == true);
+        // One that runs and asks for something needs the user again.
+        item.BlockerHandled = task.Blocker?.Handled == true && !(task.Ended == null && needsHelp) && task.MergeActions.Length == 0;
+        if (item.IsBlocker && task.Ended != null) item.NeedsUser = item.IsAttention = item.ShowBlockerWarning;
         item.IsWaiting = task.Stage is AgentTaskStage.WaitsForTask or AgentTaskStage.WaitsForReset or AgentTaskStage.Queued;
         item.WaitsForOutside = item.Tracked && task.Waiting && task.Work?.Handling == null;
         item.HasFailed = task.Stage == AgentTaskStage.Failed;
         item.IsDone = task.Stage == AgentTaskStage.Completed;
         item.IsEnded = task.Ended != null || task.Stage is AgentTaskStage.Completed or AgentTaskStage.Stopped or AgentTaskStage.NoLongerFollowed;
         item.Tab = isDraftStage || item.IsAttention || item.NeedsUser ? TaskTab.NeedsYou :
-            item.Tracked ? null : item.IsEnded ? TaskTab.Completed :
+            item.Tracked || item.IsBlocker && item.IsEnded ? null : item.IsEnded ? TaskTab.Completed :
             item.IsWaiting || item.Movable ? TaskTab.Queue : TaskTab.Running;
         // A usage limit ends by itself, and a task that is only quiet asks for nothing.
-        item.IsPinned = item.Tab == TaskTab.NeedsYou && !quotaBlock && (item.IsAttention || task.CanRetry) || item.OffersSwitch;
+        item.IsPinned = item.Tab == TaskTab.NeedsYou && !quotaBlock && (item.IsAttention || task.CanRetry) || item.OffersSwitch || item.IsBlocker;
         // What still needs the user keeps its place and its buttons.
         item.Unread = task.Unread && task.HasDetailedResult && task.Stage == AgentTaskStage.Completed && item.Tab == TaskTab.Completed;
         item.ProjectKey = task.ProjectKey.Length > 0 ? task.ProjectKey :
@@ -788,6 +805,9 @@ public sealed partial class OverlayViewModel
             reason = blocked;
             item.State = state + " · " + task.Project;
         }
+        if (task.Blocker is { } blocking && !quotaBlock)
+            reason = string.Join(" · ", new[] { item.BlockerHandled ? T("Resolving") : task.Ended == null || task.MergeActions.Length > 0 ? reason : WhyItBlocks(task),
+                blocking.Affected.Count == 1 ? T("blocks 1 task") : T("blocks {0} tasks", blocking.Affected.Count) }.Where(r => r.Length > 0));
         if ((item.Tab == TaskTab.Queue || quotaBlock) && held && !task.BlockedByPause)
             reason = T("Queue paused") + " · " + reason;
         item.Finished = item.Tab != TaskTab.Completed ? null : new TaskReport(task.Id, task.Stage switch
@@ -798,12 +818,13 @@ public sealed partial class OverlayViewModel
         { Ended = task.Ended, Model = name, Effort = task.ProposedEffort ? "" : task.Effective.Effort };
         // What the user should do needs the room more than the model, which the ring and the details tell.
         var asksUser = item.Tab == TaskTab.NeedsYou && !isDraftStage && !quotaBlock;
-        item.ReasonStands = asksUser || isDraftStage;
+        item.ReasonStands = asksUser || isDraftStage || item.ShowBlockerWarning;
         string Metadata(string account) => quotaBlock ? state : item.Finished != null ? task.Project : string.Join(" · ", new[]
         {
             task.Project,
-            isDraftStage || item.Tab == TaskTab.Queue || asksUser || item.Tab == TaskTab.Running && !task.Here ? account : "",
-            asksUser ? "" : name, asksUser ? "" : effort
+            // The reason and the number of tasks need the room.
+            task.Ended != null && item.IsBlocker ? "" : isDraftStage || item.Tab == TaskTab.Queue || asksUser || item.Tab == TaskTab.Running && !task.Here ? account : "",
+            asksUser || item.IsBlocker ? "" : name, asksUser || item.IsBlocker ? "" : effort
         }
             .Where(s => !string.IsNullOrWhiteSpace(s)).Distinct(StringComparer.CurrentCultureIgnoreCase));
         item.Metadata = Metadata(task.AppName);
@@ -823,7 +844,7 @@ public sealed partial class OverlayViewModel
         item.CanEdit = (item.Tab == TaskTab.Queue || quotaBlock) && task.CanEditQueue;
         item.SendLabel = fit != null ? T("Send separately") : task.Stage == AgentTaskStage.PendingDispatch ? T("Send now") : T("Send");
         item.QueuedOnDesktop = isDraftStage || item.IsWaiting || item.Movable || task.Stage == AgentTaskStage.Missed;
-        item.AccessibleName = string.Join(" · ", new[] { T(item.Unread ? "Completed" : item.QueuedOnDesktop ? "Queued" : "Running"), item.Project, item.Summary, reason }.Where(s => s.Length > 0));
+        item.AccessibleName = string.Join(" · ", new[] { item.IsBlocker && item.IsEnded ? "" : T(item.Unread ? "Completed" : item.QueuedOnDesktop ? "Queued" : "Running"), item.Project, item.Summary, reason }.Where(s => s.Length > 0));
         item.IsRunning = !item.IsEnded && !item.QueuedOnDesktop;
         item.IsWorking = item.IsRunning && task.Stage == AgentTaskStage.Working;
         // Following is Skyreach's own part, so it can always end.
@@ -840,6 +861,22 @@ public sealed partial class OverlayViewModel
         item.HasBegun = !task.Followed && !isDraftStage && !waits;
         item.StopLabel = task.Followed ? T("Stop following") : item.HasBegun ? T("Stop") : T("Cancel");
     }
+
+    /// <summary>In a few words, because the second line also names the number of tasks. The details have the rest.</summary>
+    private static string WhyItBlocks(AgentTaskView task) => task.Stage switch
+    {
+        AgentTaskStage.Failed => T(task.CanRetry ? "Not delivered" : "Failed"),
+        AgentTaskStage.Stopped => T("Stopped"),
+        AgentTaskStage.Unconfirmed => T("Delivery not certain"),
+        _ when task.Work?.Owner == "user" => T("Your action"),
+        _ when task.Requirements.Any(r => r.Outcome != "pass") => T("Unverified"),
+        _ when task.Waiting => T("Waiting outside"),
+        AgentTaskStage.Unresolved or AgentTaskStage.Unfinished => T("Something is still open"),
+        _ => T("Not confirmed")
+    };
+
+    private static string Affected(WorkBlocker blocker) => T("Affected tasks: {0}", blocker.Affected.Count) + "\n" + string.Join("\n",
+        blocker.Affected.Select(a => "• " + (a.Direct ? $"{a.Summary} ({a.Id})" : T("{0} (indirectly)", $"{a.Summary} ({a.Id})"))));
 
     /// <summary>What the user can do about a task or why it stands still, in its own words when it has any. Otherwise how it goes.</summary>
     private static string WhatIsNeeded(AgentTaskView task, string state, DateTime now)
@@ -991,6 +1028,16 @@ public sealed partial class OverlayViewModel
     {
         task.CanContinue = false;
         if (!await _host.Agents.ContinueFailedAsync(task.Id)) ShowError("Check the task status before resuming.");
+        RefreshTasks();
+    }
+
+    /// <summary>Checks what a blocking card left open once more, in the same chat and without changing files.</summary>
+    [RelayCommand(AllowConcurrentExecutions = true)]
+    private async Task VerifyTaskAsync(TaskItem task)
+    {
+        if (!task.CanVerify) return;
+        task.CanVerify = false;
+        if (!await _host.Agents.VerifyBlockerAsync(task.Id)) ShowError("The check could not be started. Look at the task status and try again.");
         RefreshTasks();
     }
 

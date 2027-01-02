@@ -556,6 +556,7 @@ public sealed partial class OverlayViewModel
                 "retry" => (task.CanRetry, _vm.RetryTaskCommand),
                 "stop" => (task.CanStop, _vm.StopTaskCommand),
                 "dismiss" => (task.CanDismiss, _vm.DismissTaskCommand),
+                "verify" => (task.CanVerify, _vm.VerifyTaskCommand),
                 _ => (false, _vm.DismissTaskCommand)
             };
             if (!allowed) return "conflict";
@@ -566,7 +567,8 @@ public sealed partial class OverlayViewModel
 
         public void ClearTasks(IReadOnlyList<string> ids)
         {
-            _vm.DismissAll(_vm.Tasks.Where(t => t.CanDismiss && ids.Contains(t.Id)));
+            // An older phone takes a blocker for finished. Clearing the history must not hide it.
+            _vm.DismissAll(_vm.Tasks.Where(t => t is { CanDismiss: true, IsBlocker: false } && ids.Contains(t.Id)));
             _tasksChanged = true;
         }
 

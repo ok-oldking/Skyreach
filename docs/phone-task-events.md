@@ -68,3 +68,50 @@ acknowledgement, a successful display clears only its own top card on both
 devices, and reconnect does not replay notifications. Exercise desktop reads
 in the opposite direction as well. The optional Flutter loopback test
 `TheAppForPhonesWorksWithThisDesk` requires `SKYREACH_CLIENT` and Flutter.
+
+## Work that holds up other tasks
+
+`snapshot.data.tasks[]` and `task.changed.data.task` can have an optional
+`blocker` object. It is only there while work that ended without being settled,
+or the task that settles it now, keeps queued tasks from starting. When the
+field is missing, the task is an ordinary one again. Replace the whole object
+with each update and never keep an earlier one.
+
+```json
+"blocker": {
+  "state": "needsAttention",
+  "reason": "Unverified · blocks 2 tasks",
+  "count": 2,
+  "canVerify": true,
+  "tasks": [{"id": "…", "title": "…", "direct": true}]
+}
+```
+
+* `state` is `needsAttention` or `recovering`. Show a yellow exclamation mark for
+  the first and a progress ring for the second. Treat an unknown value like
+  `needsAttention`.
+* `reason` is one short line in the language of the desktop, with the number.
+* `count` has each affected queued task once, also those that wait indirectly.
+  `tasks` names at most 50 of them. `direct` is false for one that only waits for
+  something behind the blocker. These tasks keep their own cards without a mark.
+* Show these cards above all other tasks, also above drafts and questions, and
+  also when `stage` is `completed`. The order of `tasks[]` is no pin. Without the
+  field, the card goes back to its usual place.
+* While somebody settles the work, the card can change its `id`: `task.removed`
+  for the old one and `task.changed` for the task that took it over. There is one
+  card for both.
+* If `canVerify` is true and `welcome.data.capabilities` contains `taskVerify`,
+  the details can offer to verify again. Send `task.action` with
+  `{"taskId":"…","action":"verify"}` and a fresh request ID, only after the user
+  pressed the button. `ack` means that the desktop accepted it, and the next
+  updates show what came of it. `conflict` means that it no longer applies,
+  `not_found` that the task is gone, and `unavailable` that the board was not
+  negotiated. `verify` is never in `actions`, which older apps show as buttons.
+* `needsUser`, `tab`, `pendingActions`, `reason` and `detail` have their usual
+  meaning. `detail` also lists the affected tasks, so older apps show them too.
+  While an ended card only waits for its check, `tab` is `none`.
+* `tasks.clear` leaves blockers in the list. `dismiss` still removes one.
+
+`APhoneSeesTheBlockerAndStartsTheCheckThroughTheSameTaskFlow` covers the fields,
+the action and a phone that did not negotiate the board. `BlockingTaskTests`
+covers what counts as a blocker.

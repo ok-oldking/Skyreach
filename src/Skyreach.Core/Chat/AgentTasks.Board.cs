@@ -88,6 +88,8 @@ public sealed record AgentTaskView(string Id, string App, string AppName, string
     /// <summary>The one of them that the agent recommends for this draft. Null without one.</summary>
     public TaskFit? Fit { get; init; }
     public string Blocked { get; init; } = "";
+    /// <summary>It ended without being settled and keeps queued work from starting. Null for everything else.</summary>
+    public WorkBlocker? Blocker { get; init; }
     public string Selection { get; init; } = "";
     /// <summary>The interrupted tasks that this one continues. They have no line of their own any more.</summary>
     public IReadOnlyList<string> Continues { get; init; } = [];
@@ -187,6 +189,7 @@ public sealed partial class AgentTasks
         {
             manualPauses = _manualPauses.AsReadOnly();
             var scheduled = Waiting();
+            var blockers = Blockers();
             var shown = _tasks.Where(t => !t.Dismissed && !t.Hidden && t.SupersededBy == null &&
                 // A bare legacy reminder is history only. Keep real unresolved results
                 // available to the paired board and prerequisites without reporting them again.
@@ -201,8 +204,8 @@ public sealed partial class AgentTasks
             // displace a finished card nor push an older decision out of view.
             var finished = 0;
             var ended = shown.Where(t => t.Ended != null).OrderByDescending(t => t.EndedAt)
-                .Where(t => t.IsOpen || NeededByQueue(t) || HasProposal(t) || Carries(t) || InterruptedForContinuation(t) || t.Delivery == Delivery.Unconfirmed || finished++ < ShownEnded || IsUnread(t) && finished <= KeptDone);
-            return scheduled.Concat(MergeRows()).Concat(live.Concat(ended).Select(View)).ToList();
+                .Where(t => t.IsOpen || NeededByQueue(t) || blockers.ContainsKey(t.Id) || HasProposal(t) || Carries(t) || InterruptedForContinuation(t) || t.Delivery == Delivery.Unconfirmed || finished++ < ShownEnded || IsUnread(t) && finished <= KeptDone);
+            return scheduled.Concat(MergeRows()).Concat(live.Concat(ended).Select(t => View(t) with { Blocker = blockers.GetValueOrDefault(t.Id) })).ToList();
         }
     }
 
