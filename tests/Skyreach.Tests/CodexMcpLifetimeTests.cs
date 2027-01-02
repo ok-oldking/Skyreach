@@ -22,6 +22,19 @@ public partial class CodexAppServerTests
         }
     }
 
+    private static async Task<(HttpStatusCode Status, bool Accepted)> CallTool(HttpClient http, CodexMcpHost host,
+        string? key, string name, string threadId = "t1")
+    {
+        http.DefaultRequestHeaders.Authorization = key == null ? null : new("Bearer", key);
+        object arguments = name == AgentTools.Status ? new { } : new { text = "Test" };
+        using var response = await http.PostAsJsonAsync(host.Url, new
+        {
+            jsonrpc = "2.0", id = 1, method = "tools/call", @params = new { name, arguments, _meta = new { threadId } }
+        });
+        return (response.StatusCode, response.IsSuccessStatusCode &&
+            (await response.Content.ReadFromJsonAsync<JsonElement>()).Prop("result").Prop("isError").ValueKind == JsonValueKind.False);
+    }
+
     [Fact]
     public async Task MainChatRenewsExpiredToolsBetweenTurnsWithoutInterruptingOrReplayingCalls()
     {
@@ -55,17 +68,8 @@ public partial class CodexAppServerTests
         chat.Start();
         var session = await opened.Task.WaitAsync(Timeout);
         using var http = new HttpClient(new HttpClientHandler { UseProxy = false }) { Timeout = Timeout };
-        async Task<(HttpStatusCode Status, bool Accepted)> Call(string? key, string name, string threadId = "t1")
-        {
-            http.DefaultRequestHeaders.Authorization = key == null ? null : new("Bearer", key);
-            object arguments = name == AgentTools.Status ? new { } : new { text = "Test" };
-            using var response = await http.PostAsJsonAsync(tools.Host.Url, new
-            {
-                jsonrpc = "2.0", id = 1, method = "tools/call", @params = new { name, arguments, _meta = new { threadId } }
-            });
-            return (response.StatusCode, response.IsSuccessStatusCode &&
-                (await response.Content.ReadFromJsonAsync<JsonElement>()).Prop("result").Prop("isError").ValueKind == JsonValueKind.False);
-        }
+        Task<(HttpStatusCode Status, bool Accepted)> Call(string? key, string name, string threadId = "t1") =>
+            CallTool(http, tools.Host, key, name, threadId);
 
         var previousKey = "invalid";
         for (var turn = 1; turn <= 2; turn++)
@@ -99,6 +103,99 @@ public partial class CodexAppServerTests
             Assert.Equal((HttpStatusCode.Unauthorized, false), await Call(key, "speak"));
             previousKey = key;
         }
+    }
+
+    [Theory]
+    [InlineData("t1", "mine", true)]
+    [InlineData("other", "mine", false)]
+    [InlineData("t1", "other", false)]
+    [InlineData("t1", "", false)]
+    [InlineData("", "", false)]
+    [InlineData("t1", "mine", false, true)]
+    [InlineData("t1", "mine", true, false, true)]
+    [InlineData("t1", "mine", true, false, false, "item/agentMessage/delta")]
+    [InlineData("t1", "other", false, false, false, "item/agentMessage/delta")]
+    [InlineData("t1", "mine", false, true, false, "item/agentMessage/delta")]
+    [InlineData("t1", "mine", false, false, false, "item/agentMessage/delta", "before")]
+    [InlineData("t1", "mine", false, false, false, "item/completed", "before")]
+    [InlineData("t1", "mine", true, false, false, "item/agentMessage/delta", "after")]
+    public async Task OnlyProgressOnTheActiveTurnKeepsMainChatToolsBound(string threadId, string turnId, bool active,
+        bool fixedLimit = false, bool reachCap = false, string method = "item/started", string? steeredItem = null)
+    {
+        var server = new Server((method, data) => method switch
+        {
+            "thread/read" => new { thread = Thread([]) },
+            "thread/turns/list" => new { data = Array.Empty<object>() },
+            "thread/loaded/list" => new { data = new[] { "t1" } },
+            "thread/queue/add" => Queued(data.Str("clientUserMessageId"), data),
+            "thread/queue/list" => new { data = new[] { new { id = "q1" } } },
+            "thread/queue/start" => new { turn = new { id = "mine" } },
+            "turn/steer" => new { turnId = "mine" },
+            _ => null
+        });
+        var clock = new HandClock(DateTimeOffset.UnixEpoch);
+        var limit = TimeSpan.FromMinutes(20);
+        await using var chat = new CodexAppServerBackend(_ => Task.FromResult<ICodexAppServer>(server))
+        {
+            EnablePresentation = true, RestoreChat = "t1", ReplyClock = clock, Patience = fixedLimit ? limit : null
+        };
+        using var processed = new SemaphoreSlim(0);
+        chat.ContextCompacted += _ => processed.Release();
+        var opened = new TaskCompletionSource<ChatSession>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var done = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        chat.SessionChanged += s => { if (s != null) opened.TrySetResult(s); };
+        chat.ResponseFinished += (_, message) => done.TrySetResult(message);
+        chat.Start();
+        var session = await opened.Task.WaitAsync(Timeout);
+        chat.RequestSend(new(session.Id, "Test", []));
+        await UntilAsync(() => chat.OwnsRunningTask && clock.WaitsFor(limit));
+        var host = Assert.IsType<CodexMcpHost>(chat.OutputHost);
+        var launch = new ProcessStartInfo();
+        host.ConfigureProcess(launch);
+        using var http = new HttpClient(new HttpClientHandler { UseProxy = false }) { Timeout = Timeout };
+        var key = launch.Environment[CodexMcpHost.TokenVariable];
+        async Task<bool> CanSpeak() => (await CallTool(http, host, key, "speak")).Accepted;
+        Assert.True(await CanSpeak());
+        // The non-item marker runs on the same reader, after even an ignored notification.
+        async Task Processed()
+        {
+            server.Notify("thread/compacted", new { threadId = "t1", turnId = "mine" });
+            Assert.True(await processed.WaitAsync(Timeout));
+        }
+        if (steeredItem != null)
+        {
+            // An item from before an added message belongs to the earlier answer, so its late output is no progress.
+            server.Notify("item/started", new { threadId = "t1", turnId = "mine", item = new { id = "before", type = "agentMessage" } });
+            await Processed();
+            Assert.True(await chat.SteerAsync(new(session.Id, "More", [])));
+            await Processed();
+        }
+        var step = TimeSpan.FromMinutes(15);
+        var progress = reachCap ? (int)(TimeSpan.FromHours(12) / step) - 1 : 1;
+        for (var i = 0; i < progress; i++)
+        {
+            clock.Advance(step);
+            if (threadId.Length > 0)
+            {
+                var id = steeredItem ?? $"i{i}";
+                server.Notify(method, method == "item/agentMessage/delta"
+                    ? new { threadId, turnId, itemId = id, delta = "Word" }
+                    : new { threadId, turnId, item = new { id, type = "commandExecution" } });
+            }
+            await Processed();
+            Assert.Equal(active, clock.WaitsFor(limit));
+        }
+        clock.Advance((reachCap ? step : limit - step) - TimeSpan.FromTicks(1));
+        Assert.True(await CanSpeak());
+        clock.Advance(TimeSpan.FromTicks(1));
+        var stop = active && !reachCap;
+        if (stop)
+        {
+            Assert.True(await CanSpeak());
+            chat.RequestStopReply();
+        }
+        Assert.Equal(stop ? "Stopped" : CodexAppServerBackend.TimedOut, await done.Task.WaitAsync(Timeout));
+        Assert.False(await CanSpeak());
     }
 
     [Fact]

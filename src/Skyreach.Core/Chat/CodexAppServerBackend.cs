@@ -23,7 +23,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IVoiceCorrections
     // An app that has the chat open gets first pickup. An active writer still prevents a local resume after this window.
     internal static TimeSpan PickupWait = TimeSpan.FromSeconds(2);
     internal static TimeSpan PollInterval = TimeSpan.FromMilliseconds(350);
-    internal static TimeSpan ReplyTimeout = TimeSpan.FromMinutes(20);
+    internal static readonly TimeSpan ReplyTimeout = TimeSpan.FromMinutes(20);
+    internal TimeProvider ReplyClock { get; init; } = TimeProvider.System;
     internal static TimeSpan QuietWait = TimeSpan.FromSeconds(30);
 
     private readonly Func<CancellationToken, Task<ICodexAppServer>> _connect;
@@ -1880,12 +1881,15 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IVoiceCorrections
         var working = new HashSet<string>();
         var delegated = false;
         var begun = false;
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-        timeout.CancelAfter(ReplyLimit);
+        // Only main chat can renew its idle timer. A dispatched task keeps its fixed limit.
+        using var deadline = _current != null && Patience == null ? new CancellationTokenSource(AgentTasks.Patience, ReplyClock) : null;
+        using var idle = new CancellationTokenSource(ReplyLimit, ReplyClock);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token, idle.Token, deadline?.Token ?? default);
         try
         {
             await foreach (var (method, data, review) in _events.Reader.ReadAllAsync(timeout.Token))
             {
+                timeout.Token.ThrowIfCancellationRequested();
                 if (review != null)
                 {
                     if (review.Thread == threadId && review.Turn == turnId && ReviewCommand != null && !timeout.IsCancellationRequested)
@@ -1920,6 +1924,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IVoiceCorrections
                         continue;
                     }
                     started.Add(itemId);
+                    if (deadline != null && turnId.Length > 0 && eventTurn == turnId && method.StartsWith("item/", StringComparison.Ordinal))
+                        idle.CancelAfter(ReplyTimeout);
                 }
                 if (method is "item/started" or "item/completed")
                 {
