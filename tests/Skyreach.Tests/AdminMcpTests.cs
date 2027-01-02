@@ -23,7 +23,7 @@ internal sealed class AdminProject
     }
 
     /// <summary>Goes on once <see cref="ServerAsync"/> has the server, which could be ended before anyone looks at it.</summary>
-    internal const string Starts = "$child = Start-Process ping -ArgumentList '-n','90','127.0.0.1' -PassThru -WindowStyle Hidden; Set-Content server.tmp $child.Id; Move-Item server.tmp server.txt -Force\n" +
+    internal const string Starts = "$child = Start-Process ping -ArgumentList '-n','90','127.0.0.1' -PassThru -WindowStyle Hidden; Set-Content server.txt $child.Id; Set-Content ready.txt ok\n" +
         "while (!(Test-Path seen.txt)) { Start-Sleep -Milliseconds 20 }\n";
     internal static string Says(string id = "$($child.Id)", string game = "", string admin = "True") =>
         $"\"Verified PID {id} at http://127.0.0.1:8123/mcp admin={admin} game={(game.Length > 0 ? game : Game)} config={Config}\"\n";
@@ -44,7 +44,9 @@ internal sealed class AdminProject
 
     internal async Task<Process> ServerAsync()
     {
-        for (var until = DateTime.UtcNow.AddSeconds(30); !File.Exists(ServerFile); await Task.Delay(20)) Assert.True(DateTime.UtcNow < until);
+        // A renamed PID file can already be visible while Windows still holds the rename handle.
+        var ready = Path.Combine(Folder, "ready.txt");
+        for (var until = DateTime.UtcNow.AddSeconds(30); !File.Exists(ready); await Task.Delay(20)) Assert.True(DateTime.UtcNow < until);
         var server = Process.GetProcessById(int.Parse(File.ReadAllText(ServerFile)));
         _ = server.SafeHandle;
         File.WriteAllText(Path.Combine(Folder, "seen.txt"), "");
