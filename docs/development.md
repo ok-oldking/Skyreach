@@ -258,16 +258,29 @@ With `ApproveSafeCommands` on, Skyreach evaluates each request before publishing
 
 | Entry point | Decision |
 | --- | --- |
-| Codex task `item/commandExecution/requestApproval` | Assess locally and through the idle main Codex guardian, including removal, overwrite and Git concerns. Only `allow` with low risk and high authorization can pass. An explicit `/authorize-test` also requires its exact live grant. Buttons, typed replies and voice target the same pending request. |
+| Codex task `item/commandExecution/requestApproval` | Approve the cleanup of this turn's own temporary files by local proof alone, as described below. Assess everything else locally and through the idle main Codex guardian, including removal, overwrite and Git concerns. Only `allow` with low risk and high authorization can pass. An explicit `/authorize-test` also requires its exact live grant. Buttons, typed replies and voice target the same pending request. |
 | Administrator MCP launch from Codex or Claude | Assess the launch command, then require the user's button or typed approval even for low risk. Voice can refuse. |
 | Task PC or browser access from Codex, Claude or Antigravity | Local policy requires a user turn and a specific target. No access follows from a worker's description. |
 | Main chat MCP client | Discovery, HTTP connection, local process start, identity trust, each invocation and forgetting a connection require explicit local consent. The requester cannot assess itself. No targets, arguments, tokens or identity text go to the guardian. Credentials stay in the local flow. Listing tools uses only the active discovery grant. |
 | Main chat changes that return `needs_confirmation` | Require the user's own confirmation. The automatic setting cannot turn itself on. |
 | Other providers and external UI | Codex requests for unsupported permissions stay closed. ACP permission calls from Antigravity and DeepSeek Harness are rejected. Claude Code and Antigravity restrictions, another app's prompts and Windows UAC are outside Skyreach approval. Task drafts, queue choices and user-operated settings dialogs are separate. |
 
-Temporary cleanup requires a successful single `New-Item -ItemType Directory -Path ...` in the same live turn. Skyreach must see that the path was missing and the resulting directory empty. A subsequent single `Remove-Item -LiteralPath ... -Recurse` can qualify with optional `-Force` for a unique `build-<hex>` child of the project's `.cache` or the system temp directory. The Windows inspector checks local NTFS identity and compares bounded tree metadata across the review. Missing evidence, concurrent work, links, busy writers and changes prevent automatic approval. Only the provider executes a command. Skyreach never removes files in this approval path.
+#### Cleanup of a task's own temporary files
 
-`AgentTasks.ApproveSafeAsync` answers a Codex command request with `accept` only if `SafeCommand` and the assessment of the main chat (`CommandReviewer`) both agree. This is how somebody could try to trick it, and what stops that:
+A task may delete what it made itself in the same turn, without an assessment by an agent. This is a decision of its own and not what happens when the assessment fails, times out or refuses. If any part is missing, the request takes the normal way with the reason in the log, without paths. `SafeCommand.Cleanup` and `TemporaryBuilds` require all of this:
+
+- **Proof of creation.** `TemporaryBuilds` follows the commands of the live turn. A path counts if it was missing when the command started and there when it ended, or, for a name that the command makes up (`CreateTempSubdirectory`, `NewGuid`), if exactly one new entry fits the name and the command printed it. It has to be newer than the start of the command. Only paths in the temp folder or in `.cache` of the project count. No folder is taken as the task's own because of its name or because a scan finds it. Evidence ends with the turn, when anything could have been moved, or when it was used.
+- **The same thing, and nothing else in it.** `BuildOutputHandles.Inspect` compares the NTFS identity and reads the whole tree twice. Links, junctions, hard links, read-only, hidden or busy files, repositories, `.env` files, keys, and entries that are older than their folder end it, and so do more than 16384 entries.
+- **A script that is understood completely.** `ScriptReader` reads a small part of PowerShell without running it: variables, `if`, `foreach`, `throw`, and a closed list of commands and methods that only look. Every branch counts and no condition is trusted. Each value that `Remove-Item` can get has to be a fixed path with proof. Aliases, wildcards, `..`, other programs, network access and writes end it. So does a PowerShell profile of the user, unless the command has `-NoProfile`.
+- **Nothing that speaks against it.** The setting is on, the task may write, no other command runs, and nobody refused such an operation before. These are checked again under the lock that gives the answer, which is only ever `accept` for this one request.
+
+After the answer was written to Codex, the overlay shows one message with the task, the project and the name of the folder (`TaskNoticeKind.CleanupApproved`). It says what was approved, not that it is deleted. Skyreach never deletes anything in this path itself. `CleanupBacktests` has the requests of past tasks that shaped these rules.
+
+Known limits: a file that somebody else puts into such a folder during the turn looks like one of the task. Folders that only a program made, such as `bin` and `obj`, have no proof.
+
+#### Other commands
+
+Apart from such a cleanup, `AgentTasks.ApproveSafeAsync` answers a Codex command request with `accept` only if `SafeCommand` and the assessment of the main chat (`CommandReviewer`) both agree. This is how somebody could try to trick it, and what stops that:
 
 | Trick | What stops it |
 | --- | --- |

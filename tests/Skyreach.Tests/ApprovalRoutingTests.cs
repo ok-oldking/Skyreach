@@ -133,18 +133,17 @@ public sealed partial class AgentTasksTests
     [InlineData("other turn")]
     [InlineData("identity changed")]
     [InlineData("contents changed")]
-    [InlineData("risky")]
-    [InlineData("unauthorized")]
     [InlineData("mixed")]
     [InlineData("wildcard")]
     [InlineData("other path")]
-    public async Task TemporaryBuildNeedsLiveCreationProofAndIndependentConsent(string scenario)
+    public async Task ATemporaryBuildIsApprovedByItsProofAloneAndEverythingElseGoesToTheReview(string scenario)
     {
         string identity = "original", tree = "inventory";
+        var (changing, looks) = (false, 0);
         var dir = Path.Combine(_wow, Build);
         Directory.CreateDirectory(Path.Combine(_wow, ".cache"));
         if (scenario == "preexisting") Directory.CreateDirectory(dir);
-        await using var run = await new SafeRun(this).StartAsync(inspect: (path, all) => all ? tree : identity);
+        await using var run = await new SafeRun(this).StartAsync(inspect: (path, all) => !all ? identity : changing ? tree + ++looks : tree);
         void Event(bool done) => run.Codex.Notify(done ? "item/completed" : "item/started", new
         {
             threadId = ChatId, turnId = scenario == "other turn" ? "other" : "own",
@@ -152,7 +151,8 @@ public sealed partial class AgentTasksTests
             {
                 type = "commandExecution", id = "create", cwd = _wow,
                 command = SafeCommandTests.Shown($"New-Item -ItemType Directory -Path '{Build}'"),
-                status = done ? "completed" : "inProgress", exitCode = scenario == "failed creation" ? 1 : 0
+                status = done ? "completed" : "inProgress", exitCode = scenario == "failed creation" ? 1 : 0,
+                aggregatedOutput = scenario == "failed creation" ? "New-Item: An item with the specified name already exists." : ""
             }
         });
         Event(false);
@@ -170,26 +170,24 @@ public sealed partial class AgentTasksTests
             "other path" => Cleanup.Replace("637", "638"),
             _ => Cleanup
         };
-        var pending = run.Ask(script);
-        await run.Guardian.Called.Task.WaitAsync(Timeout);
-        Assert.Null(run.Tasks.NextReport());
+        // The same barrier again, so that the proof is complete before anything changes.
+        before = run.Ask("Get-Location");
+        await run.Assess();
+        Assert.Equal("accept", await SafeRun.Decision(before));
         if (scenario == "identity changed") identity = "replacement";
-        if (scenario == "contents changed") tree = "new contents";
-        await run.Assess(risk: scenario == "risky" ? "high" : "low", authorization: scenario == "unauthorized" ? "low" : "high");
+        if (scenario == "contents changed") changing = true;
+        var pending = run.Ask(script);
         if (scenario is "approved" or "switch order")
         {
             Assert.Equal("accept", await SafeRun.Decision(pending));
+            Assert.False(run.Guardian.Called.Task.IsCompleted);
             Assert.Null(run.Tasks.NextReport());
+            // The proof is gone with the first answer.
             pending = run.Ask(script);
-            await run.Assess();
         }
-        await run.LeftToUser(pending, scenario switch
-        {
-            "contents changed" => CommandConcern.Changed,
-            "unauthorized" => CommandConcern.NotAsked,
-            "risky" => CommandConcern.Risk,
-            _ => CommandConcern.Deleting
-        });
+        // A clear yes of the main chat does not replace the proof.
+        await run.Assess();
+        await run.LeftToUser(pending, scenario == "contents changed" ? CommandConcern.Changed : CommandConcern.Deleting);
         Assert.True(Directory.Exists(dir));
     }
 }

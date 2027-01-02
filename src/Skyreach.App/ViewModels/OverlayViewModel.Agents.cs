@@ -34,6 +34,7 @@ public sealed partial class OverlayViewModel
     /// <summary>Shows a brief local notice (and optional speech) for auto-resume events without invoking the main chat model.</summary>
     internal void OnTaskNotice(TaskNotice notice)
     {
+        if (notice.Kind == TaskNoticeKind.CleanupApproved) { OnCleanupApproved(notice, DateTime.UtcNow); return; }
         var now = DateTime.UtcNow;
         var message = FormatTaskNotice(notice, now);
         if ((_taskNoticeId, _taskNoticeKind, _taskNoticeText) == (notice.TaskId, notice.Kind, message)) return;
@@ -56,6 +57,7 @@ public sealed partial class OverlayViewModel
     /// <summary>That a task waits for its limit is news until it no longer does. That one was sent or goes on is only news for a moment.</summary>
     internal void ExpireTaskNotice(DateTime now)
     {
+        if (ShowNextCleanup(now)) return;
         if (_taskNoticeId is not { } id || now < _taskNoticeUntil) return;
         if (_taskNoticeKind != TaskNoticeKind.WaitingForReset || Tasks.FirstOrDefault(t => t.Id == id) is not { IsWaitingForReset: true }) ClearTaskNotice(id);
     }

@@ -13,20 +13,18 @@ internal enum CommandConcern
 
 /// <summary>
 /// The local half of the automatic approval. The assessment of the main chat can be talked into something, so this never relies on it.
-/// Every part must be understood. Deletion additionally requires live evidence of a temporary build.
+/// Every part must be understood. Deletion additionally requires live evidence that this turn of the task made what goes.
 /// See "Automatic approval of task commands" in docs/development.md.
 /// </summary>
 /// <param name="Operations">What it runs, such as "git status". Never an argument, so it can be logged.</param>
 /// <param name="Script">What the shell runs.</param>
 internal sealed partial record SafeCommand(CommandConcern Concern, IReadOnlyList<string> Operations, string Script = "")
 {
-    public TemporaryBuilds.Snapshot? Build { get; init; }
-
     // No reason, unknown fields, MCP inputs or credentials are sent to the guardian.
     internal static bool Sensitive(CodexCommandReview request)
     {
         var cmd = request.Data.Str("command");
-        return Secret().IsMatch(cmd) || Secret().IsMatch(request.Data.Str("cwd")) || Credential().IsMatch(cmd);
+        return Secret().IsMatch(WithoutLookalikes(cmd)) || Secret().IsMatch(request.Data.Str("cwd")) || Credential().IsMatch(cmd);
     }
 
     private const int Longest = 2000;
@@ -48,35 +46,43 @@ internal sealed partial record SafeCommand(CommandConcern Concern, IReadOnlyList
         SafeCommand No(CommandConcern concern) => new(Named(command) ?? concern, Mentioned(command));
         try
         {
-            if (!OperatingSystem.IsWindows() || !request.CanAsk || command.Length > Longest || !LocalTestOperation.HasOnlyKnownFields(data)
-                || new[] { "environmentId", "approvalId", "proposedNetworkPolicyAmendments" }.Any(f => data.Prop(f).ValueKind is not (JsonNull or JsonNone))) return No(CommandConcern.Unclear);
+            if (!OperatingSystem.IsWindows() || !request.CanAsk || command.Length > 2 * LongestCleanup || !LocalTestOperation.HasOnlyKnownFields(data)
+                || new[] { "approvalId", "proposedNetworkPolicyAmendments" }.Any(f => data.Prop(f).ValueKind is not (JsonNull or JsonNone))) return No(CommandConcern.Unclear);
+            // Codex names this PC "local". Only the cleanup, which looks at the files itself, takes that for an answer.
+            var unnamed = data.Prop("environmentId").ValueKind is JsonNull or JsonNone;
+            if (!unnamed && data.Str("environmentId") != "local") return No(CommandConcern.Unclear);
             var cwd = data.Str("cwd");
             if (folder.Length == 0 || !Path.IsPathFullyQualified(folder) || !Path.IsPathFullyQualified(cwd) || !LocalTestOperation.LocalPath(folder)
                 || !IsInside(folder, Path.GetFullPath(cwd)) || !Directory.Exists(cwd)) return No(CommandConcern.Outside);
-            if (Arguments(command) is not [var shell, .. var rest] || !Shells.Contains(shell, StringComparer.OrdinalIgnoreCase) || !File.Exists(shell)) return No(CommandConcern.Unclear);
+            // Skyreach only ever answers "accept", so an offered rule does not matter.
+            var gap = "";
+            if (!readOnly && request.Builds != null && Mentioned(command).Contains("remove-item") && ShellScript(command) is { } cleanup)
+            {
+                var found = Cleanup(cleanup, folder, Path.GetFullPath(cwd), request.Builds);
+                if (found.Build != null) return found;
+                gap = found.CleanupGap;
+            }
+            SafeCommand Left(CommandConcern concern) => No(concern) with { CleanupGap = gap };
+            if (!unnamed || command.Length > Longest) return Left(CommandConcern.Unclear);
+            if (Arguments(command) is not [var shell, .. var rest] || !Shells.Contains(shell, StringComparer.OrdinalIgnoreCase) || !File.Exists(shell)) return Left(CommandConcern.Unclear);
             if (rest is ["-NoProfile", .. var after]) rest = after;
-            if (rest is not ["-Command", var script] || Steps(script) is not { Count: > 0 } steps) return No(CommandConcern.Unclear);
-
-            if (!readOnly && request.Builds != null && data.Prop("proposedExecpolicyAmendment").ValueKind is JsonNull or JsonNone &&
-                BuildPath(command, cwd, create: false) is { } target &&
-                request.Builds.Check(target, folder) is { } snapshot)
-                return new SafeCommand(CommandConcern.None, ["remove-item"], script) { Build = snapshot };
+            if (rest is not ["-Command", var script] || Steps(script) is not { Count: > 0 } steps) return Left(CommandConcern.Unclear);
 
             var place = new Place(Path.GetFullPath(folder), Path.GetFullPath(cwd));
             var operations = new List<string>();
             var (source, addsFolder) = ("", false);
             foreach (var (words, piped) in steps)
             {
-                if (words[0].Quoted) return No(CommandConcern.Unclear);
+                if (words[0].Quoted) return Left(CommandConcern.Unclear);
                 // A folder that is added can hold another repository, whose settings the next Git command would use.
-                if (addsFolder && words[0].Text.Equals("git", StringComparison.OrdinalIgnoreCase)) return No(CommandConcern.GitSetup);
+                if (addsFolder && words[0].Text.Equals("git", StringComparison.OrdinalIgnoreCase)) return Left(CommandConcern.GitSetup);
                 var (concern, operation) = Step(words, piped, source, place, ref addsFolder);
-                if (concern != CommandConcern.None) return No(concern);
+                if (concern != CommandConcern.None) return Left(concern);
                 if (!piped) source = operation;
                 operations.Add(operation);
             }
-            var found = new SafeCommand(CommandConcern.None, operations.Distinct().ToList(), script);
-            return readOnly && found.Writes ? found with { Concern = CommandConcern.ReadOnlyTask } : found;
+            var harmless = new SafeCommand(CommandConcern.None, operations.Distinct().ToList(), script);
+            return readOnly && harmless.Writes ? harmless with { Concern = CommandConcern.ReadOnlyTask } : harmless;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
@@ -209,13 +215,17 @@ internal sealed partial record SafeCommand(CommandConcern Concern, IReadOnlyList
 
     private readonly record struct Place(string Folder, string Current)
     {
+        /// <summary>Also readable, because this turn of the task made it.</summary>
+        public Func<string, bool>? Owns { get; init; }
+
         /// <summary>One path without wildcards, streams, other drives or links, in the task's folder.</summary>
         public CommandConcern Path(string text)
         {
             if (Secret().IsMatch(text)) return CommandConcern.Secrets;
             if (text.StartsWith('-') || text.AsSpan().ContainsAny("*?[]<>|\"~%") || text.LastIndexOf(':') is var colon && colon >= 0 && !(colon == 1 && text.Length > 2 && text[2] is '\\' or '/')
                 || text.Split('\\', '/').Any(p => p is not ("." or "..") && (p.EndsWith('.') || p.EndsWith(' ')))) return CommandConcern.Unclear;
-            return IsInside(Folder, global::System.IO.Path.GetFullPath(text, Current)) ? CommandConcern.None : CommandConcern.Outside;
+            var full = global::System.IO.Path.GetFullPath(text, Current);
+            return IsInside(Folder, full) || Owns?.Invoke(full) == true ? CommandConcern.None : CommandConcern.Outside;
         }
     }
 
@@ -270,7 +280,9 @@ internal sealed partial record SafeCommand(CommandConcern Concern, IReadOnlyList
             if (kind == Kind.Number && !Number().IsMatch(word.Text)) return (CommandConcern.Unclear, name);
             if (kind == Kind.Text && Secret().IsMatch(word.Text)) return (CommandConcern.Secrets, name);
             if (kind != Kind.Path) continue;
-            if (place.Path(word.Text) is not CommandConcern.None and var concern) return (concern, name);
+            // Whether there is a repository is no secret, only what is in it.
+            var path = name == "test-path" && (word.Text == ".git" || word.Text.EndsWith(@"\.git", StringComparison.Ordinal) || word.Text.EndsWith("/.git", StringComparison.Ordinal)) ? word.Text[..^4] + "git" : word.Text;
+            if (place.Path(path) is not CommandConcern.None and var concern) return (concern, name);
             hasPath = true;
         }
         if (cmdlet.NeedsPath && !hasPath || cmdlet.Names[0] == "new-item" && !type.Equals("directory", StringComparison.OrdinalIgnoreCase)) return (CommandConcern.Unknown, name);
@@ -405,7 +417,7 @@ internal sealed partial record SafeCommand(CommandConcern Concern, IReadOnlyList
             .Concat(words.Contains("rg") ? ["rg"] : []).Concat(words.Contains("git") ? GitOptions.Keys.Where(words.Contains).Select(k => "git " + k) : []).Distinct().ToArray();
     }
 
-    private static CommandConcern? Named(string command) => Reasons.Where(r => r.Pattern.IsMatch(command)).Select(r => (CommandConcern?)r.Concern).FirstOrDefault();
+    private static CommandConcern? Named(string command) => Reasons.Where(r => r.Pattern.IsMatch(WithoutLookalikes(command))).Select(r => (CommandConcern?)r.Concern).FirstOrDefault();
 
     private static readonly (Regex Pattern, CommandConcern Concern)[] Reasons =
     [
@@ -458,7 +470,7 @@ internal sealed partial record SafeCommand(CommandConcern Concern, IReadOnlyList
     [GeneratedRegex(@"\A(-[nilcwFSsoNHv]+|--(line-number|ignore-case|files-with-matches|count|word-regexp|fixed-strings|smart-case|only-matching|no-heading|heading|invert-match|multiline))\z")] private static partial Regex RipgrepSwitch();
     [GeneratedRegex(@"\A(-[gtTABCme]|--(glob|type|type-not|after-context|before-context|context|max-count|regexp))\z")] private static partial Regex RipgrepValue();
     [GeneratedRegex(@"\A(-[0-9]{1,5}|-n[0-9]{1,5}|-U[0-9]{1,3}|--(max-count|skip|unified)=[0-9]{1,5}|--(format|pretty|since|until|after|before|author|grep)=.+)\z")] private static partial Regex GitValue();
-    [GeneratedRegex(@"\A[\p{L}\p{N}_][\p{L}\p{N}_/.-]*([~^][0-9]*)*(\.{2,3}[\p{L}\p{N}_][\p{L}\p{N}_/.-]*([~^][0-9]*)*)?(:[\p{L}\p{N}_.][\p{L}\p{N}_/. -]*)?\z")] private static partial Regex Revision();
+    [GeneratedRegex(@"\A[\p{L}\p{N}_][\p{L}\p{N}_/.-]*([~^][0-9]*|\^\{(tree|commit)\})*(\.{2,3}[\p{L}\p{N}_][\p{L}\p{N}_/.-]*([~^][0-9]*)*)?(:[\p{L}\p{N}_.][\p{L}\p{N}_/. -]*)?\z")] private static partial Regex Revision();
     [GeneratedRegex(@"\Agit-lfs (clean|smudge)( --skip)? -- %f\z|\Agit-lfs filter-process( --skip)?\z")] private static partial Regex LargeFiles();
     [GeneratedRegex(@"\A(core\.worktree|diff\.external|diff\..*\.(command|textconv)|filter\..*\.(clean|smudge|process)|gpg\.(.*\.)?program|gpg\.ssh\.defaultkeycommand|hook\..*|gc\.recentobjectshook|extensions\.partialclone|remote\..*\.(promisor|uploadpack|vcs))\z")] private static partial Regex Program();
     [GeneratedRegex(@"[A-Za-z][A-Za-z-]*")] private static partial Regex WordOf();

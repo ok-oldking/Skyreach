@@ -19,6 +19,8 @@ internal sealed class CodexCommandReview(JsonElement id, JsonElement data)
     private readonly TaskCompletionSource<string?> _answer = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public Task<string?> Answer => _answer.Task;
     public Action? OnTimeout { get; set; }
+    /// <summary>The answer "accept" is with Codex. Not called when it was withdrawn or could not be sent.</summary>
+    public Action? OnAccepted { get; set; }
     public bool Decide(bool allow) => _answer.TrySetResult(allow ? "accept" : CancelsTurn ? "cancel" : "decline");
     public void Withdraw() => _answer.TrySetResult(null);
 
@@ -49,7 +51,19 @@ internal sealed class CodexCommandReviews(TimeProvider? clock = null)
     private readonly HashSet<string> _seen = [];
     public Action<CodexCommandReview>? Requested { get; set; }
 
-    public async Task<object?> ReplyAsync(JsonElement request)
+    public async Task<object?> ReplyAsync(JsonElement request) => (await AnswerAsync(request)).Reply;
+
+    /// <summary>Sends the answer, if there is one, and only then tells that it was given.</summary>
+    public async Task ReplyAsync(JsonElement request, Func<object, Task> send)
+    {
+        var (reply, accepted) = await AnswerAsync(request);
+        if (reply == null) return;
+        await send(reply);
+        try { accepted?.Invoke(); }
+        catch (Exception error) when (error is not OutOfMemoryException) { Diagnostics.Log.Warning($"Could not tell about an approved command ({error.GetType().Name})."); }
+    }
+
+    private async Task<(object? Reply, Action? Accepted)> AnswerAsync(JsonElement request)
     {
         var id = request.Prop("id");
         var review = new CodexCommandReview(id, request.Prop("params"));
@@ -61,14 +75,14 @@ internal sealed class CodexCommandReviews(TimeProvider? clock = null)
                 // A reused id with a different payload invalidates the original decision too.
                 if (_pending.TryGetValue(key, out var prior) && prior.Data.GetRawText() != review.Data.GetRawText())
                     prior.Decide(false);
-                return null;
+                return default;
             }
             _pending[key] = review;
         }
         try
         {
             if (Requested is not { } ask || !review.CanAsk)
-                return new { jsonrpc = "2.0", id, error = new { code = -32601, message = "Skyreach cannot review this command." } };
+                return (new { jsonrpc = "2.0", id, error = new { code = -32601, message = "Skyreach cannot review this command." } }, null);
             ask(review);
             using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(5), clock ?? TimeProvider.System);
             // Only the winning decision counts. Finish recording it before sending the reply to Codex.
@@ -77,7 +91,7 @@ internal sealed class CodexCommandReviews(TimeProvider? clock = null)
                 if (review.Decide(false)) review.OnTimeout?.Invoke();
             });
             var decision = await review.Answer;
-            return decision == null ? null : new { jsonrpc = "2.0", id, result = new { decision } };
+            return decision == null ? default : (new { jsonrpc = "2.0", id, result = new { decision } }, decision == "accept" ? review.OnAccepted : null);
         }
         finally { _pending.TryRemove(key, out _); }
     }

@@ -56,6 +56,26 @@ public sealed class SafeCommandTests : IDisposable
     }
 
     [Theory]
+    [InlineData("Remove-Item old -Recurse; Test-Path (Join-Path $base '.git')", false)]
+    [InlineData("if (Test-Path -LiteralPath (Join-Path $base '.git')) { throw 'x' }; Remove-Item $base", false)]
+    [InlineData("Test-Path -LiteralPath 'C:\\copy\\.git'; Remove-Item C:\\copy", false)]
+    [InlineData("Test-Path .git", false)]
+    [InlineData("python C:\\Users\\me\\.codex\\skills\\checks\\run.py; Remove-Item x", false)]
+    [InlineData("Test-Path .git; Get-Content .git\\config", true)]
+    [InlineData("Test-Path .git\\config", true)]
+    [InlineData("Get-Content (Join-Path $base '.git')", true)]
+    [InlineData("Test-Path .env", true)]
+    [InlineData("Get-Content C:\\Users\\me\\.codex\\auth.json", true)]
+    [InlineData("python C:\\Users\\me\\.codex\\skills\\..\\auth.py", true)]
+    [InlineData("Get-Content C:\\Users\\me\\.codex\\skills\\checks\\.env", true)]
+    public void AskingWhetherThereIsARepositoryIsNoSecret(string script, bool sensitive)
+    {
+        var request = Request(Shown(script));
+        Assert.Equal(sensitive, SafeCommand.Sensitive(request));
+        Assert.Equal(sensitive, SafeCommand.Check(request, _project).Concern == CommandConcern.Secrets);
+    }
+
+    [Theory]
     [InlineData("git push", "Publishing")]
     [InlineData("git status; git push origin main", "Publishing")]
     [InlineData("gh release create v1", "Publishing")]

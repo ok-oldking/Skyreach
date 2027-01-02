@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
+using Skyreach.Core.Chat;
 
 namespace Skyreach.Platform.Windows;
 
@@ -48,19 +49,25 @@ internal sealed class BuildOutputHandles : IDisposable
     }
 
     /// <summary>Read-only evidence for a proposed command. Pin the route, reject links, shared
-    /// files and active writers, and compare the complete bounded inventory across reviews.</summary>
+    /// files and active writers, and compare the complete bounded inventory across reviews.
+    /// What is older than the folder it is in was moved there, and repositories and keys need the user.</summary>
     internal static string Inspect(string path, bool tree)
     {
         using var held = new BuildOutputHandles();
-        held.Pin(path);
+        var isFile = !File.GetAttributes(path).HasFlag(FileAttributes.Directory);
+        held.Pin(isFile ? Path.GetDirectoryName(path)! : path);
         if (new DriveInfo(Path.GetPathRoot(path)!).DriveFormat != "NTFS") throw new IOException();
         var entries = new List<string>();
+        var made = long.MinValue;
 
         void Record(string name, SafeFileHandle handle, bool directory)
         {
             if (!GetFileInformationByHandle(handle, out var info) || !directory && info.Links != 1 ||
                 (info.Attributes & (FileAttributes.Hidden | FileAttributes.System | FileAttributes.ReadOnly | FileAttributes.ReparsePoint)) != 0)
                 throw new IOException();
+            var creation = (long)info.Creation.dwHighDateTime << 32 | (uint)info.Creation.dwLowDateTime;
+            if (creation < made) throw new IOException();
+            if (entries.Count == 0) made = creation;
             var identity = $"{info.Volume}:{info.IndexHigh}:{info.IndexLow}:{info.Creation.dwHighDateTime}:{info.Creation.dwLowDateTime}";
             entries.Add(!tree ? identity : $"{name}:{identity}:{info.Attributes}:{info.Write.dwHighDateTime}:{info.Write.dwLowDateTime}:{info.SizeHigh}:{info.SizeLow}");
         }
@@ -73,17 +80,20 @@ internal sealed class BuildOutputHandles : IDisposable
             if (!tree) return;
             foreach (var child in Directory.EnumerateFileSystemEntries(directory))
             {
-                if (entries.Count >= 8192 || Path.GetFileName(child).StartsWith('.')) throw new IOException();
+                if (entries.Count >= 16384 || TemporaryBuilds.IsProtected(Path.GetFileName(child))) throw new IOException();
                 if (File.GetAttributes(child).HasFlag(FileAttributes.Directory)) Visit(child, depth + 1);
-                else
-                {
-                    using var file = held.Read(child);
-                    Record(child, file.SafeFileHandle, false);
-                }
+                else RecordFile(child);
             }
         }
 
-        Visit(path, 0);
+        void RecordFile(string name)
+        {
+            using var file = held.Read(name);
+            Record(name, file.SafeFileHandle, false);
+        }
+
+        if (isFile) RecordFile(path);
+        else Visit(path, 0);
         return string.Join('\n', entries.Order(StringComparer.Ordinal));
     }
 

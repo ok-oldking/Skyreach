@@ -143,7 +143,7 @@ internal sealed class CodexAppServer : ICodexAppServer
     {
         try
         {
-            if (await Reviews.ReplyAsync(request) is { } reply) await WriteAsync(reply, CancellationToken.None);
+            await Reviews.ReplyAsync(request, reply => WriteAsync(reply, CancellationToken.None));
         }
         catch (Exception error) when (error is IOException or ObjectDisposedException or InvalidOperationException)
         {
