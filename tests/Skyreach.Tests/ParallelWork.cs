@@ -74,7 +74,16 @@ public abstract class ParallelWork : IDisposable
     {
         // Git makes its objects read-only.
         foreach (var file in folder.EnumerateFiles("*", SearchOption.AllDirectories)) file.Attributes = FileAttributes.Normal;
-        folder.Delete(recursive: true);
+        // Windows can still be releasing a Git working directory at teardown. Only retry
+        // ERROR_SHARING_VIOLATION on this fixture's temporary tree. A lasting lock still fails.
+        var elapsed = Stopwatch.StartNew();
+        var wait = new SpinWait();
+        while (true)
+        {
+            try { folder.Delete(recursive: true); return; }
+            catch (IOException e) when (OperatingSystem.IsWindows() && e.HResult == unchecked((int)0x80070020)
+                && elapsed.Elapsed < TimeSpan.FromSeconds(1)) { wait.SpinOnce(); }
+        }
     }
 
     /// <summary>With automatic merging off. <see cref="Merging"/> has it on.</summary>
