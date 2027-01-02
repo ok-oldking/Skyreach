@@ -232,6 +232,7 @@ public sealed partial class OverlayViewModel
         if (AudioOwner is { } phone) { phone.EndDesktopTurn(action); return; }
         if (action == "cancel") { _remoteTalk = null; CancelTalking(); return; }
         _sendOnFinish = action == "send";
-        FinishDictation(keepShortRecording: !_sendOnFinish);
+        // A phone tells a tap from a press itself.
+        FinishDictation(keepShortRecording: !_sendOnFinish || _remoteTalk != null);
     }
 }

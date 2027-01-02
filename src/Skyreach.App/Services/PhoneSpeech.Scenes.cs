@@ -1,4 +1,6 @@
 using System.Text.Json.Nodes;
+using Skyreach.App.ViewModels;
+using Skyreach.Core.Diagnostics;
 using Skyreach.Core.Phone;
 using static Skyreach.Core.Localization.Localizer;
 
@@ -41,6 +43,51 @@ internal sealed partial class PhoneSpeech
         if (free) SetFreeMic(false);
         _output.Local = local ? _host.Platform.Audio : null;
         if (free) SetFreeMic(true);
+    }
+
+    private string? PcTalkProblem => _vm.StopVisible ? "free_mic" : _vm.RecordingNow ? "recording" : _vm.HasRecording ? "unsent_recording" :
+        !_vm.PcAudio ? "phone_audio" : !_vm.CanUseMic ? "virtual_microphone" : null;
+
+    /// <summary>
+    /// As the virtual microphone this phone has no recording of its own, also while it plays the replies. Then it takes the audio for its
+    /// own and sends a press as one, which the PC records through the cable.
+    /// </summary>
+    private bool RecordsOnPc => _feed == null && VirtualMicRequested;
+    private string? _pcTurn;
+
+    private string? StartOnPc(string turn)
+    {
+        var problem = PcTalkProblem;
+        if (problem == null)
+        {
+            _draft = _mobileDraft = false;
+            _turn = _pcTurn = turn;
+            _vm.BeginTalk(remote: this);
+            if (_vm.RecordingNow)
+            {
+                Log.Info($"Phone press recorded by the PC route=virtual {StateText}");
+                return null;
+            }
+            _pcTurn = null;
+            problem = "pc_not_ready";
+        }
+        LogRefusedPress(problem);
+        return "busy";
+    }
+
+    /// <summary>The phone shows the recording of the PC as the turn that it asked for.</summary>
+    internal void FollowPc(DictationPhase phase)
+    {
+        if (_pcTurn == null) return;
+        var state = phase switch
+        {
+            DictationPhase.Starting => "starting",
+            DictationPhase.Listening => "listening",
+            DictationPhase.Finishing => "transcribing",
+            _ => "idle"
+        };
+        if (state == "idle") _pcTurn = null;
+        Show(state);
     }
 
     internal string? StartDesktopTurn(long? down = null)
@@ -137,7 +184,7 @@ internal sealed partial class PhoneSpeech
         {
             if (action == "start")
             {
-                if (_vm.StopVisible || _vm.RecordingNow || _vm.HasRecording || !_vm.PcAudio) return "busy";
+                if (PcTalkProblem != null) return "busy";
                 _vm.BeginTalk(remote: this);
             }
             else if (action is "draft" or "cancel" or "send") _vm.EndRemoteTalk(this, action);

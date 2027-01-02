@@ -16,7 +16,7 @@ public sealed partial class VirtualMicPanel : ObservableObject
     private PhoneSpeech? _source, _previous;
     private PhoneMicPacket? _input;
     private string? _notice;
-    private bool _started, _prepared, _resumeFree, _running, _manual;
+    private bool _started, _prepared, _resumeFree, _running, _manual, _reopen;
     private DateTime _deadline;
     internal OverlayViewModel View { get; set; } = null!;
     internal event Action? Ending;
@@ -221,6 +221,23 @@ public sealed partial class VirtualMicPanel : ObservableObject
         _retryAt = DateTime.UtcNow.AddSeconds(10);
     }
 
+    /// <summary>
+    /// A press on the phone replaced the virtual microphone with an ordinary one, which the phone has closed again. It goes on sending
+    /// silence, and only opens the virtual microphone for a new invitation. One comes as soon as nothing said is pending.
+    /// </summary>
+    internal void PhoneMicClosed(PhoneSpeech phone)
+    {
+        if (_source != phone || !_running) return;
+        _reopen = true;
+        Advance();
+    }
+
+    private void Reopen(PhoneSpeech phone) => View.ChangeRoute(() =>
+    {
+        End("The phone closed its microphone after a press. It is asked to open it again.", restore: false);
+        Start(phone);
+    });
+
     // Do not tear down capture, pending transcription or an unsent utterance.
     // Wait for the ordinary end event, then hand over the route exactly once.
     internal void Advance()
@@ -234,6 +251,7 @@ public sealed partial class VirtualMicPanel : ObservableObject
                 _retryAt = DateTime.UtcNow.AddSeconds(5);
                 return;
             }
+            if (_reopen && !View.HasPendingCapture && _source is { } phone) { Reopen(phone); return; }
             if (Ready && !_running)
             {
                 _running = true;
@@ -325,7 +343,7 @@ public sealed partial class VirtualMicPanel : ObservableObject
         if (_running || Ready) Ending?.Invoke();
         _host.VirtualMic?.Stop();
         _input = null;
-        Active = _started = _prepared = _running = false;
+        Active = _started = _prepared = _running = _reopen = false;
         _source = _previous = null;
         Epoch = null;
         _notice = notice;

@@ -566,6 +566,8 @@ The next way is tried only when one is unreachable or does not answer. A refusal
 - **An iPhone as a virtual microphone can also play the replies.** Choose **iPhone** under **Reading aloud** in the audio menu. Turning
   **Virtual microphone** on or off keeps this choice. A headset on the iPhone cannot be chosen meanwhile, because iOS moves the microphone
   along with it. If the iPhone is away or cannot play, the replies stay silent until you choose another device.
+  You can still hold to talk on the iPhone. This PC records it through the virtual microphone. Depending on the version of the app, other apps
+  hear silence for a moment afterwards, until the iPhone has opened the virtual microphone again.
 - **What stays apart.** A phone uses the same conversation, but not your draft, microphone or speakers. Speech from the phone is transcribed or sent as you chose in
   **Settings → Recording**. Whether replies are read on the phone is set there, with the voice of this PC or a Windows voice, and this PC stays quiet for them.
 - **Tasks on the phone.** The phone shows the same tabs, order and project queues as this PC. It can pause or resume the queue of one project,

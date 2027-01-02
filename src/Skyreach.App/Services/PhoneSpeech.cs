@@ -90,6 +90,7 @@ internal sealed partial class PhoneSpeech : IPhoneSpeech
         // Also ends the processing of the last sounds of a turn.
         if (RestsOpen) _microphone.Forget();
         NoteMicrophone(state.IsClosed);
+        if (before?.IsOpen == true && state is { Mic: "closed", Reason: "input_changed" }) _host.MicPanel.PhoneMicClosed(this);
         if (!state.IsOpen) _confirmed = false;
         else if (before?.IsOpen != true) ConfirmInput("state", state.OpenMs);
         if (state.CannotOpen && _press is { } press && _state is "starting" or "listening" or "hearing") Refused(press, state);
@@ -389,6 +390,8 @@ internal sealed partial class PhoneSpeech : IPhoneSpeech
     // pending speech without opening a capture or advancing the output queue.
     public string? Prepare(string turn)
     {
+        // The PC records this one and holds its own voice.
+        if (CanListen && RecordsOnPc) return null;
         if (!CanListen || _feed == null) return "unavailable";
         if (FreeMicOn || _state != "idle" || _preparing != null) return "busy";
         _preparing = turn;
@@ -411,9 +414,15 @@ internal sealed partial class PhoneSpeech : IPhoneSpeech
 
     public string? Start(string turn)
     {
-        if (!CanListen || _feed == null)
+        if (!CanListen)
         {
-            LogRefusedPress("unavailable");
+            LogRefusedPress("speech_unavailable");
+            return "unavailable";
+        }
+        if (RecordsOnPc) return StartOnPc(turn);
+        if (_feed == null)
+        {
+            LogRefusedPress("audio_not_attached");
             return "unavailable";
         }
         if (FreeMicOn || _state != "idle" || (_preparing != null && _preparing != turn))
@@ -485,6 +494,7 @@ internal sealed partial class PhoneSpeech : IPhoneSpeech
     public string? Stop(string turn, bool commit)
     {
         if (turn == _preparing && !commit) { ClearPreparation(); return null; }
+        if (turn == _pcTurn) { _vm.EndRemoteTalk(this, !commit ? "cancel" : _draft ? "draft" : "send"); return null; }
         if (turn != _turn) return "conflict";
         if (_state is not ("starting" or "listening" or "hearing")) return "conflict";
         _timer.Stop();

@@ -461,6 +461,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     }
     partial void OnDictationChanged(DictationPhase value)
     {
+        foreach (var phone in _connectedPhones) phone.FollowPc(value);
         RefreshScene();
         OnPropertyChanged(nameof(CanUseMic));
         HoldPlayback();

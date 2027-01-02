@@ -62,7 +62,8 @@ writes what was said.
 - `Phone press <n>`: one press of hold to talk, with the time since the key went down in `after_ms`: `key down`, `open requested`,
   `phone confirmed`, `first audio`, `listening shown`, `released`, `recording ended` and `done`. The last line repeats `first_audio_ms`.
   The first audio is the first block that is not silent, because a microphone that stays open sends silence. A press that could not
-  start is `Phone press refused`. `listening shown` tells what proved that the microphone is open: `microphone_open` is audio after the phone
+  start is `Phone press refused`. Its `reason` tells `speech_unavailable`, when this PC cannot recognize speech, from `audio_not_attached`,
+  when the audio of the phone does not go to Skyreach. The app shows both as unavailable. `listening shown` tells what proved that the microphone is open: `microphone_open` is audio after the phone
   reported it, `sound` is a block that is not silent, and `stream_started` is the first block of a turn from the phone. No time that passes
   does. `phone cannot open its microphone` ends a press from the PC with `done result=no_audio`, as five seconds without proof do.
 - `Phone state`: what the iPhone app reports about itself with `phoneState`: `app`, `power` and `mic`. Apps that do not send it show as
@@ -74,6 +75,9 @@ writes what was said.
   (`no_audio`). `Phone free mic hears the phone again` ends it.
 - `Virtual mic: the phone plays the replies`: from here on the PC reads through the phone that is its virtual microphone, and
   `reference=phone` in the echo details is what that phone plays.
+- `Phone press recorded by the PC route=virtual`: a press on the phone while it is the virtual microphone and plays the replies. The PC
+  records it through the cable. Apps that open their ordinary microphone for it close the virtual one, so afterwards
+  `Virtual mic stopped` with `after a press` follows, and the PC asks the phone to open it again.
 - `Virtual mic stopped`: why the virtual microphone ended. It starts again by itself, and free mic goes off and on with it, so `Free mic off`
   and `Free mic on` after this line are not clicks. `Microphone mode not switched` is a click that could not change the mode, with the reason.
 
