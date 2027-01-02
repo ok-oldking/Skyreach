@@ -383,7 +383,8 @@ public sealed class SettingsStore
 
     private readonly string _path;
     private readonly object _gate = new();
-    private Timer? _saveTimer;
+    internal TimeProvider Clock { get; init; } = TimeProvider.System;
+    private ITimer? _saveTimer;
 
     public AppSettings Settings { get; }
     public bool IsFirstRun { get; }
@@ -485,23 +486,29 @@ public sealed class SettingsStore
         {
             change(Settings);
             Settings.Normalize();
-            _saveTimer ??= new Timer(_ => SaveNow());
-            _saveTimer.Change(400, Timeout.Infinite);
+            _saveTimer ??= Clock.CreateTimer(_ => Save(pendingOnly: true), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+            _saveTimer.Change(TimeSpan.FromMilliseconds(400), Timeout.InfiniteTimeSpan);
         }
         Changed?.Invoke();
     }
 
     /// <returns>Whether the file was written.</returns>
-    public bool SaveNow()
+    public bool SaveNow() => Save(pendingOnly: false);
+
+    private bool Save(bool pendingOnly)
     {
         lock (_gate)
         {
+            // Closing flushes settings immediately. Even a timer callback already queued must then leave the next start alone.
+            if (pendingOnly && _saveTimer == null) return false;
             try
             {
                 Directory.CreateDirectory(System.IO.Path.GetDirectoryName(_path)!);
                 var temporary = _path + ".tmp";
                 File.WriteAllText(temporary, JsonSerializer.Serialize(Settings, JsonOptions));
                 File.Move(temporary, _path, overwrite: true);
+                _saveTimer?.Dispose();
+                _saveTimer = null;
                 return true;
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)

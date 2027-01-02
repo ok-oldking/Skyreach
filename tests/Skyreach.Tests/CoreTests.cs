@@ -59,6 +59,26 @@ public class SettingsTests : IDisposable
     }
 
     [Fact]
+    public void ClosingThePreviousOverlayCannotOverwriteTheNextStartup()
+    {
+        var path = Path.Combine(_folder, "config.json");
+        var clock = new HandClock(DateTimeOffset.UnixEpoch);
+        var first = new SettingsStore(path) { Clock = clock };
+        first.Update(s => (s.KeepExpanded, s.AutoHide, s.WindowLocked) = (true, false, true));
+        Assert.True(first.SaveNow());
+        var nextClock = new HandClock(clock.GetUtcNow());
+        var next = new SettingsStore(path) { Clock = nextClock };
+        next.Update(s => s.AutoHide = true);
+        Assert.True(next.SaveNow());
+        clock.Advance(TimeSpan.FromSeconds(1));
+        var saved = new SettingsStore(path).Settings;
+        Assert.Equal((true, true, true), (saved.KeepExpanded, saved.AutoHide, saved.WindowLocked));
+        next.Update(s => s.WindowLocked = false);
+        nextClock.Advance(TimeSpan.FromSeconds(1));
+        Assert.False(new SettingsStore(path).Settings.WindowLocked);
+    }
+
+    [Fact]
     public void AutomaticScreenshotsAreOnByDefaultAndOffStaysOff()
     {
         var path = Path.Combine(_folder, "fresh", "config.json");
