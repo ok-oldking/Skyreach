@@ -15,16 +15,16 @@ public sealed class ParallelWorkTests : ParallelWork
     [Fact]
     public async Task DifferentAgentsAndAccountsWorkInOneRepositoryAtTheSameTime()
     {
-        Write(_project, "mine.txt", "not committed\n");
+        Write(_project, "mine.txt", "committed\n");
         Change(_project, "five", "five of the user");
-        var before = Git(_project, "rev-parse", "HEAD");
+        var before = Commit(_project, "User", "mine.txt", "shared.txt");
         await using var tasks = Tasks();
         var a = await NewAsync(tasks, "claude", "A");
         var first = await StartedAsync("A");
-        Change(first.Folder, "one", "one by Claude, half done");
 
         string[] others = [await NewAsync(tasks, "codex", "B"), await NewAsync(tasks, Second, "C"), await NewAsync(tasks, "antigravity", "D")];
         Run[] runs = [first, await StartedAsync("B"), await StartedAsync("C"), await StartedAsync("D")];
+        Change(first.Folder, "one", "one by Claude, half done");
         Assert.Equal(["claude", "codex", Second, "antigravity"], runs.Select(r => r.App));
         Assert.All(runs, r => Assert.False(r.Done.Task.IsCompleted));
         Assert.Equal(_project, first.Folder);
@@ -32,8 +32,8 @@ public sealed class ParallelWorkTests : ParallelWork
         Assert.Equal(4, runs.Select(r => Git(r.Folder, "branch", "--show-current")).Distinct().Count());
         foreach (var run in runs.Skip(1))
         {
-            // What the user had not committed is there. What the first task has half done is not.
-            Assert.Equal("not committed\n", ReadFile(run.Folder, "mine.txt"));
+            // What the user committed is there. What the first task has half done is not.
+            Assert.Equal("committed\n", ReadFile(run.Folder, "mine.txt"));
             Assert.Contains("five of the user", ReadFile(run.Folder, "shared.txt"));
             Assert.DoesNotContain("Claude", ReadFile(run.Folder, "shared.txt"));
             Assert.Contains("worktree of its own", run.Whole);
@@ -52,21 +52,25 @@ public sealed class ParallelWorkTests : ParallelWork
         foreach (var id in others) Assert.Contains("not in the project's folder", await ReportAsync(tasks, id));
         Assert.DoesNotContain("Codex", ReadFile(_project, "shared.txt"));
 
-        // All three are asked for at once. They wait for the task that still works in the project, and then go one by one.
-        var integrations = new List<string>();
-        foreach (var id in others) integrations.Add(Details(await Call(tasks, AgentTools.Integrate, new { id, verify = "git --version" })).Str("id"));
-        await Task.Delay(300);
+        // Each manual integration leaves the project dirty until its owner commits.
+        var integration = Details(await Call(tasks, AgentTools.Integrate, new { id = others[0], verify = "git --version" })).Str("id");
         Assert.DoesNotContain("Codex", ReadFile(_project, "shared.txt"));
         Change(first.Folder, "one by Claude, half done", "one by Claude");
+        Commit(_project, "Claude", "shared.txt");
         first.Finish();
         await ReportAsync(tasks, a);
-        foreach (var id in integrations) Assert.Contains("\"state\": \"completed\"", await IntegrationReportAsync(tasks, id));
+        Assert.Contains("\"state\": \"completed\"", await IntegrationReportAsync(tasks, integration));
+        Assert.False((await IntegrateAsync(tasks, others[1])).Done);
+        Commit(_project, "B", "shared.txt", "old.txt");
+        Assert.True((await IntegrateAsync(tasks, others[1])).Done);
+        var last = Commit(_project, "C", "shared.txt", "new folder/näw.txt");
+        Assert.True((await IntegrateAsync(tasks, others[2])).Done);
 
         Assert.Equal("one by Claude\ntwo\nthree by Codex\nfour\nfive of the user\nsix\nseven by the second account\neight\nnine by Antigravity\n", ReadFile(_project, "shared.txt"));
         Assert.Equal("new\n", ReadFile(_project, "new folder/näw.txt"));
         Assert.False(File.Exists(Path.Combine(_project, "old.txt")));
         // No commit and nothing staged in the project, and every worktree is still there.
-        Assert.Equal(before, Git(_project, "rev-parse", "HEAD"));
+        Assert.Equal(last, Git(_project, "rev-parse", "HEAD"));
         Assert.Equal("main", Git(_project, "branch", "--show-current"));
         Assert.Equal("", Git(_project, "diff", "--cached", "--name-only"));
         Assert.All(runs, r => Assert.True(Directory.Exists(r.Folder)));
@@ -76,6 +80,7 @@ public sealed class ParallelWorkTests : ParallelWork
     public async Task ManySessionsOfOneAgentAreKeptApartAlsoFromASubfolderAndForTheUserTheyAreOneProject()
     {
         Write(_project, "part/x.txt", "x\n");
+        Commit(_project, "Part", "part/x.txt");
         await using var tasks = Tasks();
         // All at once, so that nothing but Skyreach keeps them in order.
         await Task.WhenAll(Enumerable.Range(0, 4).Select(i => NewAsync(tasks, "claude", "S" + i)));
@@ -157,12 +162,12 @@ public sealed class ParallelWorkTests : ParallelWork
         await using var later = Tasks();
         later.Start();
         // The same chat, and after that a new one of another agent.
-        var again = await SendAsync(later, new { chat = "claude-Big", message = "Go on", when = "now", summary = "Go on", continues = failed });
+        var again = await SendAsync(later, new { chat = "claude-Big", message = "Go on", when = "now", summary = "Go on", continues = failed, repairs = failed });
         var run = await StartedAsync("Go on");
         Assert.Equal(place, run.Folder);
         run.Finish("It broke again.");
         await ReportAsync(later, again);
-        var handed = await SendAsync(later, new { project = _project, app = Second, message = "Take over", when = "now", summary = "Take over", continues = again });
+        var handed = await SendAsync(later, new { project = _project, app = Second, message = "Take over", when = "now", summary = "Take over", continues = again, repairs = again });
         var taken = await StartedAsync("Take over");
         Assert.Equal((Second, place), (taken.App, taken.Folder));
         Assert.Equal("half\n", ReadFile(taken.Folder, "half.txt"));
@@ -238,6 +243,7 @@ public sealed class ParallelWorkTests : ParallelWork
         await ReportAsync(tasks, id);
         Change(_project, "two", "two by the user");
         Change(_project, "eight", "eight by the user");
+        Commit(_project, "User", "shared.txt");
         var (mine, theirs) = (ReadFile(_project, "shared.txt"), ReadFile(run.Folder, "shared.txt"));
 
         var stopped = await IntegrateAsync(tasks, id);
@@ -267,25 +273,31 @@ public sealed class ParallelWorkTests : ParallelWork
         run.Finish();
         await ReportAsync(tasks, id);
         Write(_project, "late.txt", "late\n");
+        Commit(_project, "Late", "late.txt");
         // The check sees both sides, and a failure changes nothing.
         var failed = await IntegrateAsync(tasks, id, "git hash-object late.txt feature.txt missing.txt");
         Assert.Contains("missing.txt", failed.Text);
         Assert.False(failed.Done);
         Assert.False(File.Exists(Path.Combine(_project, "feature.txt")));
 
-        // The project changes while the first check runs, so the new state is checked too.
+        // Changes during verification block publication even if unrelated.
         var count = Path.Combine(_root.FullName, "checks.txt");
         var during = Path.Combine(_project, "during.txt");
         var check = OperatingSystem.IsWindows() ? $"echo x>>\"{count}\" && echo during>\"{during}\"" : $"echo x>>'{count}' && echo during>'{during}'";
-        Assert.True((await IntegrateAsync(tasks, id, check)).Done);
-        Assert.Equal(2, File.ReadAllLines(count).Length);
+        Assert.False((await IntegrateAsync(tasks, id, check)).Done);
+        Assert.Single(File.ReadAllLines(count));
+        Assert.False(File.Exists(Path.Combine(_project, "feature.txt")));
+        Commit(_project, "During", "during.txt");
+        Assert.True((await IntegrateAsync(tasks, id)).Done);
         Assert.Equal("feature\n", ReadFile(_project, "feature.txt"));
         Assert.Equal("during", ReadFile(_project, "during.txt").Trim());
         TaskWorktree Registered() => new RepoWorktrees(_state).Of(run.Folder)!;
         Assert.NotNull(Registered().Integrated);
         Assert.False(Registered().ReusedSinceIntegration);
 
-        // More work in the same worktree can follow.
+        // More work in the same worktree can follow after both checkouts are clean.
+        Commit(_project, "Integrated", "feature.txt");
+        Commit(run.Folder, "Feature", "feature.txt", "late.txt", "during.txt");
         var more = await SendAsync(tasks, new { chat = "antigravity-Change", message = "More", when = "now", summary = "More" });
         run = await StartedAsync("More");
         Assert.True(Registered().ReusedSinceIntegration);

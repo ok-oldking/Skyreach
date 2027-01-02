@@ -65,7 +65,6 @@ internal sealed record BranchMerge
     public string Upstream { get; init; } = "";
     /// <summary>What was not committed in the project then, so the worktree does not have it.</summary>
     public List<string> Missing { get; init; } = [];
-    public List<LocalEdit> LocalEdits { get; init; } = [];
     public string Label { get; init; } = "";
     public MergeState State { get; init; }
     public MergeNeed Need { get; init; }
@@ -292,7 +291,7 @@ internal sealed partial class BranchMerges
     /// <summary>What Git shows as changed in a checkout, staged or not, with files that it does not know. Both names of a renamed file.</summary>
     public static async Task<List<string>> DirtyAsync(string top, CancellationToken token)
     {
-        var output = await RepoWorktrees.MustAsync(top, token, "-c", "core.fsmonitor=false", "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all");
+        var output = await RepoWorktrees.MustAsync(top, token, "-c", "core.fsmonitor=false", "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=none");
         return output.Split('\0', StringSplitOptions.RemoveEmptyEntries).Where(l => l.Length > 3).Select(l => l[3..]).ToList();
     }
 
@@ -485,30 +484,25 @@ internal sealed partial class BranchMerges
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return null; }
     }
 
-    private static readonly string[] Unfinished = ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "BISECT_LOG", "index.lock", LocalBackup];
+    internal const string DirtyFolder = "The project's folder has uncommitted changes: {0}. Resolve them before merging.";
+    private static readonly string[] Unfinished = ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "BISECT_LOG", "index.lock", "skyreach-local-landing"];
 
     /// <summary>The sign of a Git operation that somebody has begun and not finished, or null.</summary>
     /// <param name="directory">The Git directory of this one checkout.</param>
     internal static string? UnfinishedIn(string directory) => Unfinished.FirstOrDefault(f => Path.Exists(Path.Combine(directory, f)));
 
     /// <summary>Why the project's folder cannot take the checked commit now, or null.</summary>
-    /// <param name="despiteChanges">Leave out what is not committed but known to Git as changed or new. What Git ignores still counts.</param>
-    public static async Task<BranchMerge?> NotReadyAsync(BranchMerge merge, CancellationToken token, bool despiteChanges = false)
+    public static async Task<BranchMerge?> NotReadyAsync(BranchMerge merge, CancellationToken token)
     {
         var top = merge.ProjectTop;
         if (await BranchOf(top, token) is var branch && branch != merge.Target) return Wait("The project's folder is on {0} and not on {1}. Switch back when you are done there.", branch ?? "HEAD", merge.Target);
         if (UnfinishedIn(merge.Repo) is { } open) return Wait("A Git operation is not finished in the project's folder ({0}). Finish or cancel it there.", open);
         var changes = await ChangesAsync(top, merge.On, merge.Candidate, token);
-        var dirty = (await DirtyAsync(top, token)).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var overlap = changes.Where(c => dirty.Contains(c.File)).Select(c => c.File).ToList();
-        if (overlap.Count > 0 && !despiteChanges)
-        {
-            if (!CanTry(merge, changes, overlap)) return Wait(OverlapReason, List(overlap));
-            if (merge.Reason == LayerProblem) return Wait(LayerProblem, List(overlap));
-        }
+        var dirty = await DirtyAsync(top, token);
+        if (dirty.Count > 0) return Wait(DirtyFolder, List(dirty));
         // Also what Git ignores. It would be replaced without a word.
         var gone = changes.Where(c => c.IsGone).Select(c => c.File).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var hidden = changes.Where(c => c.IsNew && File.Exists(Path.Combine(top, c.File)) && !gone.Contains(c.File) && !dirty.Contains(c.File)).Select(c => c.File).ToList();
+        var hidden = changes.Where(c => c.IsNew && File.Exists(Path.Combine(top, c.File)) && !gone.Contains(c.File)).Select(c => c.File).ToList();
         return hidden.Count > 0 ? Wait("The project's folder already has files that this merge would create: {0}. Move them away.", List(hidden)) : null;
 
         BranchMerge Wait(string reason, params string[] parts) => merge.At(MergeState.Waiting, MergeNeed.Folder, reason, parts);
@@ -518,7 +512,7 @@ internal sealed partial class BranchMerges
     /// Moves the project's folder and its branch to the checked merge commit. Git itself refuses when the branch has moved or a file would be lost. Call it with the saved state
     /// <see cref="MergeState.Landing"/> and nobody else in that folder. Null when it is there, and otherwise what went wrong.
     /// </summary>
-    public static async Task<BranchMerge?> LandAsync(BranchMerge merge, Func<ILandingFiles>? files)
+    public static async Task<BranchMerge?> LandAsync(BranchMerge merge)
     {
         var top = merge.ProjectTop;
         // Git would move whatever branch is there.
@@ -526,12 +520,8 @@ internal sealed partial class BranchMerges
             return await LandedAsync(merge) ? null : Wait("{0}", $"The project's folder is no longer on {merge.Target} as it was checked.");
         if (UnfinishedIn(merge.Repo) is { } open)
             return Wait("A Git operation is not finished in the project's folder ({0}). Finish or cancel it there.", open);
-        var changes = await ChangesAsync(top, merge.On, merge.Candidate, default);
-        var dirty = (await DirtyAsync(top, default)).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var overlap = changes.Where(c => dirty.Contains(c.File)).Select(c => c.File).ToList();
-        if (overlap.Count > 0)
-            return files != null && CanTry(merge, changes, overlap) && await TryLayeredAsync(merge, changes, overlap, files)
-                ? null : Wait(LayerProblem, List(overlap));
+        var dirty = await DirtyAsync(top, default);
+        if (dirty.Count > 0) return Wait(DirtyFolder, List(dirty));
         // Closing Skyreach does not cut it short, because that could leave half of a change.
         var result = await TryAsync(top, default, "-c", "core.longpaths=true", "-c", "gc.auto=0", "merge", "--ff-only", "--no-overwrite-ignore", "--no-autostash", "--no-verify-signatures", "--no-stat", "-q", merge.Candidate);
         if (await LandedAsync(merge)) return null;

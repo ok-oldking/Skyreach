@@ -76,4 +76,18 @@ public sealed class UnreadResultTests : ParallelWork
     [InlineData("PR 12 没有发现问题。\nSKYREACH: done | 已完成审核。", true)]
     [InlineData("## Review\n\nDone.\n\nSKYREACH: done | Done.", true)]
     public void OnlyTextBesideTheStatusIsOutput(string answer, bool output) => Assert.Equal(output, TaskOutcome.HasOutput(answer));
+
+    [Theory]
+    [InlineData("## Review\nDone.\nSKYREACH-CHECK a1 | pass | abc | debug | all tests passed", "Reviewed.", false)]
+    [InlineData("更新已保存，检查通过。", "已更新。", false)]
+    [InlineData("Updated `settings.json`.", "Settings updated.", false)]
+    [InlineData("No problems in PR 12.", "Reviewed PR 12.", false)]
+    [InlineData("Build succeeded.\nTests passed.", null, false)]
+    [InlineData("**All changes are committed locally and all checks passed.**", "All changes are committed locally and all checks passed.", false)]
+    [InlineData("## Findings\n- Expired sessions can still create orders.\n- Retry charges the same order twice.", "Two issues found.", true)]
+    [InlineData("登录耗时从 3 秒降到 1 秒。\n冷启动仍会加载整个历史记录。", "测试完成。", true)]
+    [InlineData("Cache.cs:42 returns a stale token after logout.", "One issue found.", true)]
+    [InlineData("See [measurements](results.csv)", "Measurements ready.", true)]
+    public void OnlySubstantiveDetailsNeedATopCard(string body, string? spoken, bool expected) =>
+        Assert.Equal(expected, TaskOutcome.HasDetails(body, spoken));
 }

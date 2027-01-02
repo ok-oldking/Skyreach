@@ -11,6 +11,16 @@ public sealed partial class AgentTasks
 {
     private async Task<RelayResult> DeliverAsync(AgentTask task, CancellationToken token)
     {
+        if (task.Checkout is { } saved) await WaitForCheckoutAsync(task, saved, token);
+        while (true)
+        {
+            try { return await PrepareDeliveryAsync(task, token); }
+            catch (CheckoutBlocked blocked) { await WaitForCheckoutAsync(task, blocked.Hold, token); }
+        }
+    }
+
+    private async Task<RelayResult> PrepareDeliveryAsync(AgentTask task, CancellationToken token)
+    {
         NoteWait(task);
         task.Turn = await AdmitAsync(task, token);
         // From here on the message is being written, so a change would come too late for it.

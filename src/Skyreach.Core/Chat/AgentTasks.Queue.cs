@@ -19,7 +19,7 @@ public sealed partial class AgentTasks
 
     private static bool BeforeComposition(AgentTask task) =>
         task is { Ended: null, Followed: false, Here: null, Integrates: "", Composed: false, ResumeAt: null }
-        && (task.IsDraft || task.After != null || task.Ticket != null || task.WaitingForResume || task is { Development.Sending: false });
+        && (task.IsDraft || task.After != null || task.Ticket != null || task.Checkout != null || task.WaitingForResume || task is { Development.Sending: false });
 
     // A quota wait before delivery still has the original prompt. A retry of a
     // delivered turn resumes that turn instead and must never be edited as new work.

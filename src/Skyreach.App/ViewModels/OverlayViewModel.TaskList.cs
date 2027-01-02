@@ -256,7 +256,9 @@ public sealed partial class TaskItem(string id) : ObservableObject
     public string InlineMetadata => SelectedAgent == null ? Metadata : MetadataWithoutAgent;
     public string InlineTime => CardTime.Length == 0 || InlineMetadata.Length == 0 ? CardTime : " · " + CardTime;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(CardNote))] private string _extraReason = "";
-    public string CardNote => ExtraReason.Length > 0 ? "" : CardReason.Length == 0 || InlineMetadata.Length + CardTime.Length == 0 ? CardReason : " · " + CardReason;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CardNote))] private bool _hideDependency;
+    public string CardNote => ExtraReason.Length > 0 || HideDependency ? "" :
+        CardReason.Length == 0 || InlineMetadata.Length + CardTime.Length == 0 ? CardReason : " · " + CardReason;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(FullState))] private string _finishedAt = "";
     [ObservableProperty] private bool _showCombine;
     /// <summary>The place without the model and the project, which the step takes the room of.</summary>
@@ -707,7 +709,7 @@ public sealed partial class OverlayViewModel
         // A usage limit ends by itself, and a task that is only quiet asks for nothing.
         item.IsPinned = item.Tab == TaskTab.NeedsYou && !quotaBlock && (item.IsAttention || task.CanRetry) || item.OffersSwitch;
         // What still needs the user keeps its place and its buttons.
-        item.Unread = task.Unread && task.Stage == AgentTaskStage.Completed && item.Tab == TaskTab.Completed;
+        item.Unread = task.Unread && task.HasDetailedResult && task.Stage == AgentTaskStage.Completed && item.Tab == TaskTab.Completed;
         item.ProjectKey = task.ProjectKey.Length > 0 ? task.ProjectKey :
             task.ProjectFolder.Length > 0 ? task.ProjectFolder : task.Project;
         item.Project = task.Project.Length > 0 ? task.Project : T("No project");
@@ -761,8 +763,9 @@ public sealed partial class OverlayViewModel
             ? task.Project : "";
         item.MetadataWithoutAgent = isDraftStage || item.Tab == TaskTab.Queue ? Metadata("") : item.Metadata;
         item.CardReason = reason.ReplaceLineEndings(" ");
-        item.ExtraReason = task.Stage is AgentTaskStage.WaitsForReset or AgentTaskStage.NeedsUser || task.Blocked.Length > 0 || task.ApprovalTimedOut
-            ? item.CardReason : "";
+        // Keep dependencies in the full caption and accessible name. Only the timeout warning needs its own explanation.
+        item.HideDependency = item.Tab == TaskTab.Queue && (task.Stage == AgentTaskStage.WaitsForTask || task.Blocked.Length > 0);
+        item.ExtraReason = task.ApprovalTimedOut ? item.CardReason : "";
         item.IsWaitingForReset = task.Stage == AgentTaskStage.WaitsForReset;
         item.IsDraft = task.Stage == AgentTaskStage.Draft;
         item.IsPendingDispatch = task.Stage == AgentTaskStage.PendingDispatch;

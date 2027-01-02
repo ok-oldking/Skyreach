@@ -25,6 +25,7 @@ public sealed partial class AgentTasks
     /// <summary>Why a waiting task has to stay in the queue, or null. Call it inside the lock.</summary>
     private string? CannotRunApart(AgentTask task) =>
         task.Development is not { } entry || !Pending(task) || !Unstarted(task) ? "It has already started or ended."
+        : task.Repairs.StartsWith(CheckoutPrefix, StringComparison.Ordinal) ? "This repair must use the blocked checkout."
         : task.EditingRequest ? "Save or cancel the draft edit first."
         : ManuallyPaused(task) ? "Queue paused"
         : !entry.Git ? "Only a project in Git can give it a separate worktree."

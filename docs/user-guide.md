@@ -753,18 +753,16 @@ The agent is asked to check and locally commit each finished change separately u
   run. A task for an existing chat or a named branch, and one that belongs to another waiting task, stays in the queue.
   When such a task is done, its commits are merged as described under **Merging completed tasks**. A failure there does not
   pause the queue.
-- **Start from the latest main branch.** Before new work starts from a project's main branch, Skyreach itself fetches the
-  branch that it follows on the remote. If yours is only behind, Skyreach moves it forward first. Local commits stay as
-  they are and are never pushed. A task for a worktree of its own waits while another task uses the project's folder, when
-  the branch has to move. If both sides have new commits or uncommitted files are in the way, the task still starts once,
-  with the agent and account that it has. Its agent first brings both sides together, keeps your commits and uncommitted
-  files, checks that, and then does the task in the same turn. Before that, Skyreach keeps a copy of the project's folder in
-  the repository. If the agent cannot decide a conflict, it does not begin the task and tells you what to decide. Skyreach
-  also checks the branch when the task ends. If it is still not up to date, the queue pauses and no other task tries the
-  same. The task does not start at all when the remote cannot be reached, a Git operation is unfinished, another chat uses
-  the folder, or a file that Git ignores would be replaced. The chat tells you why, and Skyreach does not try again by
-  itself. Ask for a repair, or solve it and continue the task. This does not apply to
-  read-only and scheduled tasks, another branch that you name, work that has already begun, and projects without a remote.
+- **Start with a clean checkout.** Before dispatch, Skyreach checks the project and the worktree the task will use.
+  Staged changes, unstaged changes and new files outside Git's ignore rules keep the task queued, even when the files
+  are unrelated or the task will run separately. Skyreach waits for an active writer. If ownership is unclear, the main
+  chat reports the blocker. Ask for a separate diagnosis or repair linked to the waiting task. The original request
+  keeps its place across restarts. Skyreach checks Git again before releasing it.
+- **Start from the latest main branch.** Before new development from the main branch, Skyreach fetches its upstream
+  and fast-forwards a branch that is only behind. It keeps local commits and never pushes. If the histories diverge,
+  resolve them separately. Skyreach checks that both commits are present and the checkout is clean before dispatch.
+  A failed fetch or an ignored file that would be overwritten needs attention before you retry. Read-only and scheduled
+  work, other branches and projects without a remote skip the upstream update.
 - **Repair blocked work.** Ask for a fix of a failed task or a blocked merge, in the same chat or a new one. The agent links
   the two. While the fix waits, the blocked card stays in the list. Once the fix has started, its card replaces the blocked
   one, names what it takes over and shows everything that follows: the merge that is tried again, another failure, or
@@ -861,7 +859,7 @@ unless you name another folder.
 - **Merging completed tasks.** If you request parallel edits or a separate preview, Skyreach can give a task its own worktree and branch. **Settings → Tasks → Automatically merge completed tasks** is one switch for
   all projects, and it is on unless you turn it off.
   - Independent worktrees can run focused tests while a task edits the main checkout. Ready merges wait for the writer to finish and take priority over the next writer.
-    Read-only work can continue. Skyreach combines eligible commits with the latest local target, checking again if it moves. It preserves local edits and never pushes or deletes branches.
+    Read-only work can continue. Skyreach combines eligible commits with the latest local target, checking again if it moves. It waits for a clean project checkout before merging and never pushes or deletes branches.
   - **Needs you** shows conflicts, uncommitted changes and unclear results with the available actions. A repair task takes over the original notice.
     Explicitly held work stays on its branch until you ask to merge it.
   - There is no required build or test command before a merge. Previous custom commands are ignored. A successful merge says nothing about test results.

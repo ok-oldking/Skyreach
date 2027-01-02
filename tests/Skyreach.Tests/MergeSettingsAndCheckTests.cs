@@ -18,6 +18,7 @@ public sealed class MergeSettingsAndCheckTests : ParallelWork
         await using var tasks = Merging();
         Assert.Null(tasks.SetAutoMerge(false));
         Write(_project, "mine.txt", "mine\n");
+        Commit(_project, "Mine", "mine.txt");
         var (id, run) = await BesideAsync(tasks);
         Assert.Equal("mine\n", ReadFile(run.Folder, "mine.txt"));
         Assert.Null(tasks.SetAutoMerge(true));
@@ -32,7 +33,7 @@ public sealed class MergeSettingsAndCheckTests : ParallelWork
         Assert.Equal("a\n", ReadFile(_project, "a.txt"));
 
         // Switched off after it was queued, it stays on its branch.
-        Git(_project, "checkout", "-q", "main");
+        Commit(_project, "Integrated", "a.txt");
         var (other, second) = await BesideAsync(tasks, "Second");
         Write(second.Folder, "b.txt", "b\n");
         commit = Commit(second.Folder, "Two", "b.txt");

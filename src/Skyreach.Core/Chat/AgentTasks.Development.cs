@@ -53,7 +53,11 @@ public sealed partial class AgentTasks
         if (Needed(task) is { } needed) return needed;
         // What it repairs or goes on with cannot hold it up.
         var recovery = Targets(task).ToHashSet();
-        return Line(task.Development!).TakeWhile(t => t != task).FirstOrDefault(t => !(Paused(t) && recovery.Contains(t.Id)) && !t.IsDraft && t.After == null && Needed(t) == null)
+        var line = Line(task.Development!).TakeWhile(t => t != task);
+        // A repair can be linked after it was queued. Keep the order of ordinary requests intact.
+        if (task.Repairs.Length > 0 && line.FirstOrDefault(t => Pending(t) && !t.IsDraft && t.After == null && Needed(t) == null) is { Checkout: { } hold }
+            && RepairsCheckout(task, hold.Top)) line = line.Where(t => !Pending(t));
+        return line.FirstOrDefault(t => !(Paused(t) && recovery.Contains(t.Id)) && !t.IsDraft && t.After == null && Needed(t) == null)
             ?? MergeBlocker(task.Development!);
     }
 

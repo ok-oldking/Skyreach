@@ -251,6 +251,37 @@ public sealed class HandedActionTests : ParallelWork
     }
 
     [Fact]
+    public async Task HeldByAnUncleanCheckoutItCanStillBeSwitchedAndStartsOnceAfterARestart()
+    {
+        string action, id;
+        await using (var tasks = Tasks())
+        {
+            action = await ActionAsync(tasks, "Login");
+            Write(_project, "draft.cs", "draft\n");
+            id = await SendAsync(tasks, Continuing(action, "claude-Login", "Finish"));
+            await Held(tasks);
+            Assert.Null(tasks.SaveAssignment(View(tasks, id), "antigravity", new(), picked: true));
+            Assert.Equal("antigravity", View(tasks, id).App);
+        }
+        await using var later = Tasks();
+        later.Start();
+        await Held(later);
+        Assert.Equal("antigravity", View(later, id).App);
+        Assert.DoesNotContain(_runs, r => r.Message == "Finish");
+        Assert.True(await IsOpen(later, action));
+        File.Delete(Path.Combine(_project, "draft.cs"));
+        var run = await StartedAsync("Finish");
+        Assert.Equal("antigravity", run.App);
+        Assert.Contains("Apply the color to the login form.", run.Whole);
+        End(run, Checked(id));
+        await ReportAsync(later, id);
+        Assert.False(await IsOpen(later, action));
+        Assert.Single(_runs, r => r.Message == "Finish");
+
+        Task Held(AgentTasks tasks) => UntilAsync(() => View(tasks, id).Blocked.Contains("draft.cs"), "held by the checkout");
+    }
+
+    [Fact]
     public async Task AGrantKeepsTheContinuationWithItsAgent()
     {
         string action;

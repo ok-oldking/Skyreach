@@ -20,7 +20,6 @@ public sealed partial class AgentTasks
     internal TimeSpan MergeRetry { get; init; } = TimeSpan.FromMinutes(1);
     /// <summary>For tests: what happens right before a step of a merge.</summary>
     internal Func<string, Task>? MergeStep { get; init; }
-    internal Func<ILandingFiles>? LandingFiles { get; init; }
     // One worker per repository. Keep the same checkout reservation across eligible tasks and any requested regression, including the handoff from an active writer.
     private sealed class MergePump
     {
@@ -59,12 +58,10 @@ public sealed partial class AgentTasks
             Log.Warning($"Task {task.Id} is not merged automatically, because the project's folder is not on the main branch.");
             return null;
         }
-        var missing = await BranchMerges.DirtyAsync(repo.Top, token);
-        var edits = LandingFiles == null ? [] : await BranchMerges.LocalEditsAsync(repo.Top, missing, token);
-        return (await _worktrees.CreateAsync(repo, task.Id, task.Folder, null, token, (work, start) => _merges.Add(new()
+        return (await _worktrees.CreateAsync(repo, task.Id, task.Folder, token, (work, start) => _merges.Add(new()
         {
             Id = work.Id, Repo = work.Repo, Project = work.Project, ProjectTop = work.ProjectTop, Top = work.Top, Branch = work.Branch, Target = target, Start = start,
-            Missing = missing.Take(20).ToList(), LocalEdits = edits, Label = task.Label, State = MergeState.Working, Hold = task.HoldMerge ? AskedToHold : null
+            Label = task.Label, State = MergeState.Working, Hold = task.HoldMerge ? AskedToHold : null
         }), upstream)).Place;
     }
     private const string AskedToHold = "It was sent with the wish not to merge it yet.";
@@ -408,9 +405,17 @@ public sealed partial class AgentTasks
                     foreach (var merge in group.ToList()) Set(merge, merge.At(MergeState.Queued));
                     return Over();
                 }
+                foreach (var merge in group.ToList())
+                {
+                    var dirty = await BranchMerges.DirtyAsync(merge.Top, token);
+                    if (dirty.Count == 0 && (await RepoWorktrees.MustAsync(merge.Top, token, "rev-parse", "HEAD")).Trim() == merge.Commit) continue;
+                    foreach (var other in group.Where(m => m != merge).ToList()) Set(other, other.At(MergeState.Queued));
+                    Set(merge, merge.At(MergeState.Blocked, MergeNeed.Commit, "The worktree changed before merging: {0}.", merge.Top));
+                    return Over();
+                }
                 foreach (var merge in group) BeginLanding(merge);
                 BranchMerge? problem;
-                try { problem = await BranchMerges.LandAsync(whole, LandingFiles); }
+                try { problem = await BranchMerges.LandAsync(whole); }
                 finally { foreach (var merge in group) ProgressOf(merge)?.End(); }
                 foreach (var merge in group) Landed(merge, problem);
                 return Over();

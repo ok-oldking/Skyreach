@@ -160,7 +160,7 @@ public sealed partial class AgentTasks
             }
             else if (now >= _resumeCalmUntil)
             {
-                var running = _tasks.Count(t => t is { Ended: null, Followed: false, ResumeAt: null, IsDraft: false } && !RunsApart(t));
+                var running = _tasks.Count(t => t is { Ended: null, Followed: false, ResumeAt: null, IsDraft: false, Checkout: null } && !RunsApart(t));
                 foreach (var task in waiting.OrderBy(t => t.ResumeAt))
                 {
                     var resumeAt = task.ResumeAt!.Value;

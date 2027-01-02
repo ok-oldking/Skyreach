@@ -60,9 +60,11 @@ public sealed class ParallelQueueTests : ParallelWork
         await Advice(other, true, true, "old.txt");
         // The running task changes a file that nobody had named.
         Write(_project, "old.txt", "changed\n");
+        await Edit(tasks, "Another");
+        await Advice(other, true, false, "same files: old.txt");
+        Commit(_project, "Also", "old.txt");
         End(await StartedAsync("Also change shared.txt"));
         await StartedAsync("Make it nicer");
-        await Advice(other, true, false, "same files: old.txt");
     }
 
     [Fact]
@@ -148,7 +150,6 @@ public sealed class ParallelQueueTests : ParallelWork
             Write(_project, "staged.txt", "staged\n");
             Git(_project, "add", "staged.txt");
         }
-        var status = Git(_project, "status", "--porcelain");
         var before = Main;
         var commit = CommitFile(run, "apart.txt", "apart\n");
         End(run);
@@ -156,11 +157,12 @@ public sealed class ParallelQueueTests : ParallelWork
         Assert.Empty(ready.Passed);
         Assert.Equal(before, Main);
         Assert.False(File.Exists(Path.Combine(_project, "apart.txt")));
+        if (dirty) Commit(_project, "Serial", "shared.txt", "staged.txt");
         End(serial);
         await StartedAsync("Next");
         Assert.True(InMain(commit));
         Assert.Empty(ready.Candidate);
-        Assert.Equal((status, "apart\n"), (Git(_project, "status", "--porcelain"), ReadFile(_project, "apart.txt")));
+        Assert.Equal(("", "apart\n"), (Git(_project, "status", "--porcelain"), ReadFile(_project, "apart.txt")));
     }
 
     [Theory]
@@ -267,6 +269,7 @@ public sealed class ParallelQueueTests : ParallelWork
         End(run);
         await MergeAsync(tasks, id, MergeState.Waiting);
         Assert.Null(tasks.HoldMerge(id));
+        Commit(_project, "Serial", "shared.txt");
         End(serial);
         await StartedAsync("Serial 1");
         Assert.Equal(MergeNeed.Hold, tasks.Merges.Find(id)!.Need);
@@ -382,6 +385,8 @@ public sealed class ParallelQueueTests : ParallelWork
         Assert.False(InMain(commit));
 
         Assert.True(tasks.ResumeProject(writer));
+        await MergeAsync(tasks, id, MergeState.Waiting, MergeNeed.Folder);
+        Commit(_project, "Resolved", "shared.txt", "draft.txt");
         await MergeAsync(tasks, id, MergeState.Merged);
         Assert.True(InMain(commit));
         Assert.Empty(View(tasks, card).Blocked);
@@ -429,6 +434,7 @@ public sealed class ParallelQueueTests : ParallelWork
         }
         Assert.False(InMain(commit));
 
+        Commit(_project, "Resolved", "shared.txt", "draft.txt");
         Assert.True(tasks.ResumeProject(from == "writer" ? writer : card));
         await MergeAsync(tasks, id, MergeState.Merged);
         Assert.True(InMain(commit));
@@ -452,7 +458,7 @@ public sealed class ParallelQueueTests : ParallelWork
         Assert.False(View(tasks, AgentTasks.MergePrefix + id).CanResumeProject);
         Assert.Equal(before, Main);
         Assert.Contains("unfinished", ReadFile(_project, "shared.txt"));
-        Commit(_project, "Mine", "shared.txt");
+        Commit(_project, "Mine", "shared.txt", "draft.txt");
         await MergeAsync(tasks, id, MergeState.Merged);
         Assert.True(InMain(commit));
         Assert.Contains("unfinished", ReadFile(_project, "shared.txt"));

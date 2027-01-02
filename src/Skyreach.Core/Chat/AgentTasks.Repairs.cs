@@ -125,9 +125,9 @@ public sealed partial class AgentTasks
             CanResumeProject = view.CanResumeProject || frees, FreesFolder = frees && !view.CanResumeProject };
     }
 
-    private string LabelOf(string id) => id.StartsWith(MergePrefix, StringComparison.Ordinal)
+    private string LabelOf(string id) => CheckoutTarget(id)?.Label ?? (id.StartsWith(MergePrefix, StringComparison.Ordinal)
         ? _merges.Find(id[MergePrefix.Length..]) is { } merge ? Localizer.T("Merge: {0}", merge.Label) : id
-        : _tasks.FirstOrDefault(t => t.Id == id)?.Label ?? id;
+        : _tasks.FirstOrDefault(t => t.Id == id)?.Label ?? id);
 
     /// <summary>What the blocked merges behind a card printed and say, for its details.</summary>
     private string OwnedDetails(AgentTask task)
@@ -172,6 +172,15 @@ public sealed partial class AgentTasks
     private string? FindBlocker(AgentTask task, string id, out string target)
     {
         target = "";
+        if (_tasks.FirstOrDefault(t => t.Id == id) is { Ended: null, Checkout: { } checkout } held)
+        {
+            if (held == task || !SameProject(task, held) || held.Repairs.StartsWith(CheckoutPrefix, StringComparison.Ordinal))
+                return "Choose the original blocked task in this project.";
+            if (_tasks.Any(t => t != task && t.Ended == null && CheckoutTarget(t.Repairs)?.Checkout?.Top.Equals(checkout.Top, StringComparison.OrdinalIgnoreCase) == true))
+                return "A diagnosis or repair is already queued for this checkout.";
+            target = CheckoutPrefix + held.Id;
+            return null;
+        }
         if (task.Read || IsOwn(task.Folder)) return "Only a task that can change a project repairs something there.";
         BranchMerge? merge = null;
         if (id.StartsWith(MergePrefix, StringComparison.Ordinal)) merge = _merges.Find(id[MergePrefix.Length..]);
@@ -211,6 +220,8 @@ public sealed partial class AgentTasks
             var target = "";
             if (id != NoRepair && FindBlocker(task, id, out target) is { } no) return no;
             if (task.Repairs == target) return null;
+            if (target.StartsWith(CheckoutPrefix, StringComparison.Ordinal) && (!Unstarted(task) || task.Checkout != null || task.Development?.Isolated == true || task.After != null))
+                return "Send a separate repair for the blocked checkout.";
             if (id == NoRepair && Took(task)) return "The task has already started and taken over that card.";
             var before = task.Repairs;
             task.Repairs = target;

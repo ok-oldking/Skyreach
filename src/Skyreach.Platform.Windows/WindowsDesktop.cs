@@ -22,7 +22,6 @@ public sealed partial class WindowsDesktop : IDesktopIntegration
             PhoneVoice = (output, deliver) => new PhoneVoice(output, deliver),
             CleanBuildOutputs = WindowsBuildOutputs.CleanAsync,
             InspectBuild = BuildOutputHandles.Inspect,
-            LandingFiles = () => new BuildOutputHandles(),
             OwnsMcpListener = McpListener.Owned
         };
     }
