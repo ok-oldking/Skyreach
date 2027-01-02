@@ -71,6 +71,15 @@ public partial class OverlayWindow
         });
     }
 
+    private async void SwitchAtLimit(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { DataContext: AgentOption option } button || button.FindAncestorOfType<ItemsControl>() is not { DataContext: TaskItem row } choices) return;
+        // The quota is read once more, which takes a moment. Another click meanwhile would choose twice.
+        choices.IsEnabled = false;
+        try { await _vm.SwitchAtLimitAsync(row, option.Account.Value); }
+        finally { choices.IsEnabled = true; }
+    }
+
     private void EditAssignment(object? sender, RoutedEventArgs e)
     {
         if (sender is not Button { DataContext: TaskItem row }) return;

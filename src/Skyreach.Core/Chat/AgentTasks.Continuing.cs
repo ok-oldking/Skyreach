@@ -37,18 +37,34 @@ public sealed partial class AgentTasks
         return changed;
     }
 
-    // A retry can carry an unconfirmed action through several attempts. A move to
-    // another chat or account breaks the evidence needed to clear a reminder.
-    private static AgentTask? ActionAttempt(AgentTask task)
+    /// <summary>
+    /// The open action that a task carries, or null. A retry can carry an unconfirmed action through several attempts. A move to
+    /// another chat or account breaks the evidence needed to clear a reminder, unless the user made it and it was linked then.
+    /// </summary>
+    private static AgentTask? ActionOf(AgentTask task)
     {
-        var first = task;
-        while (first.Earlier is { } earlier)
+        for (var part = task; ; part = part.Earlier)
         {
+            if (part.Handed is { } handed) return handed.CanGoOn ? handed : null;
+            if (part.ResumesAction is { } prior) return prior.CanGoOn && SameLine(part, prior) ? prior : null;
             // The work may have gone on in a new chat meanwhile.
-            if (!SameLine(first, earlier)) return null;
-            first = earlier;
+            if (part.Earlier is not { } earlier || !SameLine(part, earlier)) return null;
         }
-        return first.ResumesAction is { CanGoOn: true } prior && SameLine(first, prior) ? first : null;
+    }
+
+    /// <summary>
+    /// The result that verified the work settles the one action that it was linked to, and nothing else. That the message arrived, that the turn ended or
+    /// that both were in one chat proves nothing. Call it inside the lock.
+    /// </summary>
+    private void SettleAction(AgentTask task)
+    {
+        if (task.Followed || task.Scheduled != null || !Verified(task) || ActionOf(task) is not { } action || action == task) return;
+        var evidence = HandoverNote.Short(FirstText(string.Join(" · ", (task.Development?.Requests ?? []).Select(r => r.Evidence).Where(e => e.Length > 0)),
+            task.Say ?? "", task.Result).ReplaceLineEndings(" "), EvidenceLimit);
+        if (action.Work is { } work) action.Work = work with { Revision = work.Revision + 1, Open = [], History = [.. work.History, new(UtcNow, task.Id, "accepted", Criteria(action), evidence)] };
+        (action.Reminder, action.Evidence, action.SettledAt, action.ResolvedBy) = (action.Attention, evidence, UtcNow, task.Id);
+        (action.Attention, action.Waiting, action.PublicRun) = (null, false, null);
+        Log.Info($"Task {task.Id} verified what task {action.Id} had left open");
     }
 
     /// <summary>Tells the same message again after a restart, without keeping its words.</summary>
@@ -165,6 +181,39 @@ public sealed partial class AgentTasks
         if (!string.IsNullOrWhiteSpace(summary)) rows.Add(new("request", created, new(ChatMessage.ReportRole, HandoverNote.Short(summary, 240))));
         if (!string.IsNullOrWhiteSpace(result)) rows.Add(new("result", ended, new("assistant", HandoverNote.Short(result, 1000))));
         return rows.Count == 0 ? null : new(rows);
+    }
+
+    private const int HandedTextLimit = 2_000;
+
+    /// <summary>
+    /// What another agent needs to go on with an open action: the request with its limits, what is still open, what was checked, and how far each attempt got.
+    /// It is the record of Skyreach's own tasks and never the chat around them.
+    /// </summary>
+    private async Task<string> HandedNoteAsync(AgentTask task, AgentTask action, CancellationToken token)
+    {
+        var note = new System.Text.StringBuilder();
+        void Add(string title, string text)
+        {
+            if (text.Trim().Length > 0) note.Append("\n\n").Append(title).Append(":\n").Append(HandoverNote.Short(text, HandedTextLimit));
+        }
+        lock (_gate)
+        {
+            note.Append($"The user gave this task to you before it started. It finishes what task {action.Id} of {AppName(action.App)} left open in this project, and you have not seen that chat. " +
+                "What follows is a record and no new request. It may be outdated, so check the files before you rely on it. Limits in the original request still apply. " +
+                "No approval and no access to windows comes with it. Say done only when you have verified every open point yourself, and otherwise name what is still open.");
+            Add("The original request", FirstText(action.Message, action.Summary));
+            Add("Still open", string.Join("\n", Criteria(action).Where(c => c.Text.Length > 0).Select(c => $"- [{c.Owner}] {c.Text}")));
+            Add("Its requirements", string.Join("\n", (action.Development?.Requests ?? []).Select(r => $"- {r.Summary} · Acceptance: {r.Acceptance} · " +
+                (r.Outcome == "pass" ? $"passed at {r.Revision} ({r.Configuration}): {r.Evidence}" : $"not verified{(r.Evidence.Length > 0 ? ": " + r.Evidence : "")}"))));
+            Add("What its agent reported", PreviousOutput(action));
+            foreach (var attempt in Before(task).TakeWhile(t => t != action).Where(t => t.Delivery != Delivery.NotSent).Reverse())
+                Add($"A later attempt by {AppName(attempt.App)}, which ended as {attempt.Ended}", string.Join("\n", new[] { attempt.Problem ?? "", PreviousOutput(attempt) }.Where(t => t.Length > 0)));
+        }
+        var git = "";
+        try { git = await GitAsync(FolderOf(task), token); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { Log.Warning($"Could not read the project for the note of task {task.Id} ({error.GetType().Name})."); }
+        Add("The project now, from Git", git);
+        return HandoverNote.Closed(note);
     }
 
     /// <summary>A note for a new chat that goes on with work from another one, or "" when nothing is known about that.</summary>

@@ -1088,7 +1088,9 @@ public partial class CompanionOverlayTests
         public Func<string, Action<Delivery>, Task>? Steer;
         public Action<string>? Answer;
         public string Project => project;
-        public Task<List<OtherChat>> ChatsAsync(CancellationToken token) => Task.FromResult<List<OtherChat>>([new(App, "c1", "Chat", project, DateTime.UtcNow)]);
+        /// <summary>A chat that it began, if a test goes on in it.</summary>
+        public string Begun = "c1";
+        public Task<List<OtherChat>> ChatsAsync(CancellationToken token) => Task.FromResult<List<OtherChat>>([new(App, Begun, "Chat", project, DateTime.UtcNow)]);
         public Task<IReadOnlyList<ChatMessage>> HistoryAsync(OtherChat chat, CancellationToken token)
         {
             Reads++;

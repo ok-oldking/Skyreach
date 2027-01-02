@@ -42,7 +42,7 @@ public sealed partial class AgentTasks
             AgentTask? with;
             lock (_gate)
             {
-                place = Before(task).Select(t => t.Place).FirstOrDefault(p => p != null);
+                place = Before(task).Select(t => t.Place).FirstOrDefault(p => p != null) ?? task.Handed?.Place;
                 with = task.Shares.Length == 0 ? null : _tasks.FirstOrDefault(t => t.Id == task.Shares);
             }
             // It was sent only a moment ago.

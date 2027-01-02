@@ -82,12 +82,15 @@ public sealed partial class OverlayViewModel
             return T("Sent “{0}” to {1}. {2}", label, notice.AppName, notice.Selection);
         if (notice.Kind == TaskNoticeKind.Resumed)
             return T("Resumed “{0}” in {1} after the usage limit reset.", label, notice.AppName);
+        var others = string.Join(", ", notice.Alternatives);
+        if (notice.Kind == TaskNoticeKind.LimitReached)
+            return T("{0} hit its usage limit on “{1}”, and the task does not go on by itself. {2} can take it over. Tell Skyreach who should do it.", notice.AppName, label, others);
         var at = notice.ResumeAt is { } resumeAt ? When(new DateTimeOffset(resumeAt, TimeSpan.Zero), now) : T("soon");
         var left = notice.ResumeAt is { } target && target > now ? Countdown(target - now) : T("< 1m");
         return T(notice.Retry > 0
             ? "{0} is still at its usage limit on “{1}”. Will retry automatically at {2} (in {3}) unless you cancel."
             : "{0} hit its usage limit on “{1}”. Will resume automatically at {2} (in {3}) unless you cancel.",
-            notice.AppName, label, at, left);
+            notice.AppName, label, at, left) + (others.Length == 0 ? "" : " " + T("Or switch now to {0}: choose on the task card.", others));
     }
 
     private static string Shorten(string title) => title.Length > 40 ? title[..40] + "…" : title;
