@@ -109,6 +109,8 @@ public sealed record AgentTaskView(string Id, string App, string AppName, string
     public string Schedule { get; init; } = "";
     /// <summary>Skyreach's own chat does it, so its tokens are part of that conversation.</summary>
     public bool Here { get; init; }
+    /// <summary>It was completed with something to read, and the user has not opened that yet.</summary>
+    public bool Unread { get; init; }
     /// <summary>When Skyreach will automatically resume this task after a usage limit reset, in UTC.</summary>
     public DateTime? ResumeAt { get; init; }
     public MergeAction[] MergeActions { get; init; } = [];
@@ -183,7 +185,7 @@ public sealed partial class AgentTasks
                 // available to the paired board and prerequisites without reporting them again.
                 (!t.Past || t.IsOpen && !string.IsNullOrWhiteSpace(t.Written) || NeededByQueue(t) || Carries(t) ||
                     t.Problem != ClosedEarly && (InterruptedForContinuation(t) || t.Delivery == Delivery.Unconfirmed) ||
-                    t is { Ended: "completed", Done: true, SettledAt: null, Delivery: Delivery.Active } && !HasArchive(t)) && t.Problem != BecameBusy &&
+                    IsUnread(t) || t is { Ended: "completed", Done: true, SettledAt: null, Delivery: Delivery.Active } && !HasArchive(t)) && t.Problem != BecameBusy &&
                 (!(t.Unfinished || t.Represented) || t.IsOpen || NeededByQueue(t) || Carries(t)) &&
                 (t is { IsDraft: true, Ended: null } || !IsShownElsewhere(t))).ToList();
             var live = shown.Where(t => t.Ended == null).Reverse()
@@ -192,8 +194,23 @@ public sealed partial class AgentTasks
             // displace a finished card nor push an older decision out of view.
             var finished = 0;
             var ended = shown.Where(t => t.Ended != null).OrderByDescending(t => t.EndedAt)
-                .Where(t => t.IsOpen || NeededByQueue(t) || HasProposal(t) || Carries(t) || InterruptedForContinuation(t) || t.Delivery == Delivery.Unconfirmed || finished++ < ShownEnded);
+                .Where(t => t.IsOpen || NeededByQueue(t) || HasProposal(t) || Carries(t) || InterruptedForContinuation(t) || t.Delivery == Delivery.Unconfirmed || finished++ < ShownEnded || IsUnread(t) && finished <= KeptDone);
             return scheduled.Concat(MergeRows()).Concat(live.Concat(ended).Select(View)).ToList();
+        }
+    }
+
+    // The text of an old result can be gone.
+    private static bool IsUnread(AgentTask task) => task is { Unread: true, Ended: "completed", Result.Length: > 0 };
+
+    /// <summary>The user has opened the result of this task. The task and the result stay as they are.</summary>
+    public void MarkRead(string id)
+    {
+        lock (_gate)
+        {
+            if (_tasks.FirstOrDefault(t => t.Id == id) is not { Unread: true } task) return;
+            task.Unread = false;
+            // The user has seen it, also when this cannot be saved.
+            Save();
         }
     }
 
@@ -311,7 +328,7 @@ public sealed partial class AgentTasks
                 : Localization.Localizer.T("Waiting for {0}", (Front(first.Id) ?? first).Label)
             : task.Ticket?.Blocker is { } owner ? Localization.Localizer.T("Waiting for {0}", owner.Label) : "",
         Usage = task.Usage, Tokens = Tokens(task), OwnTokens = task.Used, NeverSent = task.Delivery == Delivery.NotSent, Ran = Ran(task), Clock = ClockOf(task), InQueue = InQueue(task),
-        Schedule = task.Scheduled?.Schedule ?? "", Here = task.Here != null, Step = StepOf(task), LookingUp = task.Lookup?.Active == true,
+        Schedule = task.Scheduled?.Schedule ?? "", Here = task.Here != null, Unread = IsUnread(task), Step = StepOf(task), LookingUp = task.Lookup?.Active == true,
         MergeActions = task.Ended == null ? [] : _merges.All.Where(m => m.NeedsUser && !m.Dismissed && IsAuto(m)
             && MergeOwner(m) == task).Select(ActionFor).ToArray(),
         QuotaBlocks = task.ResumeAt == null ? [] : _tasks.Where(t => t != task && t is { Ended: null, IsDraft: false, JoinedTo.Length: 0 }

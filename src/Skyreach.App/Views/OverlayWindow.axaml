@@ -138,7 +138,7 @@
         <StackPanel>
         <c:TaskCardPanel>
           <Ellipse Classes="task" Margin="0" VerticalAlignment="Center" Classes.queued="{Binding QueuedOnDesktop}" Classes.running="{Binding IsRunning}"
-                   Classes.working="{Binding IsWorking}" Classes.needsUser="{Binding NeedsUser}" Classes.failed="{Binding HasFailed}" />
+                   Classes.working="{Binding IsWorking}" Classes.needsUser="{Binding NeedsUser}" Classes.failed="{Binding HasFailed}" Classes.done="{Binding Unread}" />
           <Button Classes="task" Classes.movable="{Binding Movable}" IsHitTestVisible="{Binding !IsSearch}" Focusable="{Binding !IsSearch}" ToolTip.Tip="{Binding Tip}" AutomationProperties.Name="{Binding AccessibleName}"
                   Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).ShowTaskCommand}" CommandParameter="{Binding}">
             <StackPanel Spacing="1" VerticalAlignment="Center">

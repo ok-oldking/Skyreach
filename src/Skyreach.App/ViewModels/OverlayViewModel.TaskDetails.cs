@@ -51,6 +51,7 @@ public sealed partial class OverlayViewModel
     [ObservableProperty] private string _taskQuiet = "";
     private static readonly TimeSpan QuietAfter = TimeSpan.FromSeconds(5);
     public bool TaskIsRunning { get; private set; }
+    private bool TaskIsResult { get; set; }
     /// <summary>True when this is another text, such as the result after the progress, and false when the same one goes on.</summary>
     public event Action<bool>? TaskTextChanged;
 
@@ -61,11 +62,31 @@ public sealed partial class OverlayViewModel
     private void ShowTask(TaskItem task)
     {
         if (task == _searchCard) return;
+        // Without its text there is nothing to read, so the card stays.
+        if (task.Unread && (ReadTask ?? _host.Agents.Read)(task.Id) is not { Text.Length: > 0 })
+        {
+            ShowError("The result could not be opened. Its card stays in the list.");
+            return;
+        }
         ClosePanels();
         _reported = null;
         _lastOpened = (task, null);
         OpenTask = task;
-        RefreshOpenTask(opened: true);
+        if (RefreshOpenTask(opened: true)) MarkRead(task);
+    }
+
+    /// <summary>The result that was unread until its details opened. Its card does not wait for them to close.</summary>
+    private TaskItem? _justRead;
+
+    // Only after the result is there to read.
+    private void MarkRead(TaskItem task)
+    {
+        if (!TaskIsResult) return;
+        _host.Agents.MarkRead(task.Id);
+        if (!task.Unread) return;
+        task.Unread = false;
+        _justRead = task;
+        Arrange();
     }
 
     // What a report in the conversation says, for a task that Skyreach no longer has.
@@ -87,7 +108,7 @@ public sealed partial class OverlayViewModel
         _lastOpened = (item, report);
         _reported = new(report.Request, report.Cut ? report.Result + "\n\n…" : report.Result, true, (report.IsDone || report.IsIncomplete || report.IsUnresolved) && report.Result.Length > 0) { Folder = report.Folder };
         OpenTask = item;
-        RefreshOpenTask(opened: true);
+        if (RefreshOpenTask(opened: true)) MarkRead(item);
     }
 
     [RelayCommand]
@@ -168,9 +189,11 @@ public sealed partial class OverlayViewModel
         _ => Elapsed(time)
     };
 
-    internal void RefreshOpenTask(bool opened = false)
+    /// <summary>False when there is nothing to show.</summary>
+    internal bool RefreshOpenTask(bool opened = false)
     {
-        if (OpenTask is not { } task || ((ReadTask ?? _host.Agents.Read)(task.Id) ?? _reported) is not { } content) return;
+        if (OpenTask is not { } task || ((ReadTask ?? _host.Agents.Read)(task.Id) ?? _reported) is not { } content) return false;
+        TaskIsResult = content is { Ended: true, Text.Length: > 0 };
         TaskRequest = task.Requirements.Length == 0 ? content.Request : (content.Request + "\n\n" + task.Requirements).Trim();
         if (!content.Earlier.SequenceEqual(_earlier))
         {
@@ -207,11 +230,12 @@ public sealed partial class OverlayViewModel
         if (!isNew && content.Text == TaskMarkdown)
         {
             if (stepped) TaskTextChanged?.Invoke(false);
-            return;
+            return true;
         }
         TaskMarkdown = content.Text;
         var shown = content.Formatted();
         (TaskPlainText, TaskHtml) = (shown.Text, shown.Html);
         TaskTextChanged?.Invoke(isNew);
+        return true;
     }
 }

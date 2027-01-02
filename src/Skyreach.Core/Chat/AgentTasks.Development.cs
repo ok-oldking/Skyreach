@@ -9,7 +9,7 @@ public sealed partial class AgentTasks
         // What it probably needs of a usage window, in percent, and whether it had to wait for its turn.
         int Demand = 0, bool Queued = false);
     internal sealed record DevelopmentResult(string Ended, DateTime At, Delivery Delivery, string? Problem, string Result,
-        string? Attention, bool Waiting, bool? Done, WorkLog? Work, string? PublicRun);
+        string? Attention, bool Waiting, bool? Done, WorkLog? Work, string? PublicRun, bool Unread = false);
 
     private TaskCompletionSource _developmentChanged = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -244,5 +244,5 @@ public sealed partial class AgentTasks
     // Save a reviewed investigation with its draft in the same snapshot. Even if cancelled
     // before the report is announced, startup must never rejoin and offer the result again.
     private static DevelopmentResult? OutcomeOf(AgentTask t) => t.EndedAt is { } at && t.Ended != null
-        ? new(t.Ended, at, t.Delivery, t.Problem, t.Result, t.Attention, t.Waiting, t.Done, t.Work, t.PublicRun) : null;
+        ? new(t.Ended, at, t.Delivery, t.Problem, t.Result, t.Attention, t.Waiting, t.Done, t.Work, t.PublicRun, t.Unread) : null;
 }

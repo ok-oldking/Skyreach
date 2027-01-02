@@ -495,6 +495,8 @@ public static class ChineseCatalog
         ["Before the interruption"] = "中断之前",
         ["Before interruption {0}"] = "第 {0} 次中断之前",
         ["Result"] = "结果",
+        ["New result"] = "有新结果",
+        ["The result could not be opened. Its card stays in the list."] = "无法打开结果，任务卡会保留在列表中。",
         ["Progress so far"] = "目前进展",
         ["Progress before it ended"] = "结束前的进展",
         ["Nothing written yet. New progress appears here."] = "还没有内容，新的进展会显示在这里。",

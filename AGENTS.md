@@ -91,6 +91,7 @@ Keep MirrorChyan and GitHub release checks and downloads disabled during routine
 - Use two lines for task cards like finished chat cards. Hide detailed instructions in collapsed cards. Keep usage rings, expansion and action buttons,
   and omit the queue Combine button. Pending drafts show their assignment, countdown and send controls inline. Their request and acceptance
   criteria are changed through the chat. From its first frame, a draft takes the place of the other cards, also during its countdown. They return in their current order after it.
+- Show a completed task with an unread result at the top of the normal list, above running and queued tasks. Only opening the result marks it read and removes its card. A completion without output gets no card.
 - The microphone button switches between Free mic and hold-to-talk. It shows the icon of the mode with "Free mic" or "Hold {hotkey} to talk". Clicking the button never records. The audio menu has no Free mic switch.
 - Whenever a queued task is added, and whenever a task ends, review the existing queue for tasks to combine, reorder or run in parallel. After the user chooses parallel work, review the remaining tasks again. Do not limit parallel work to two tasks.
 - For local GPT-SoVITS, use the configured one-click package directory in place of GSV-TTS-Lite. Share reference audio across TTS settings that use it.

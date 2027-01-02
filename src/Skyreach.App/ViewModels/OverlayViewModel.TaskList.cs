@@ -198,6 +198,8 @@ public sealed partial class TaskItem(string id) : ObservableObject
     [ObservableProperty] private MergeAction[] _mergeActions = [];
     [ObservableProperty] private string _mergeError = "";
     [ObservableProperty] private TaskReport? _finished;
+    /// <summary>It is done, and the user has not opened its result yet.</summary>
+    [ObservableProperty] private bool _unread;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(InlineMetadata), nameof(InlineFields), nameof(InlineTime), nameof(CardNote))]
     private string _metadata = "";
     [ObservableProperty, NotifyPropertyChangedFor(nameof(InlineMetadata), nameof(InlineFields), nameof(InlineTime), nameof(CardNote))]
@@ -403,8 +405,9 @@ public sealed partial class OverlayViewModel
     // Submission order supplies each project's slots. Scheduler order fills only those slots.
     private void Arrange()
     {
-        var active = Tasks.Where(t => !t.IsEnded || t.ContinueAfterTimeout || t.MergeActions.Length > 0 || t == OpenTask && _reported == null)
-            .OrderBy(t => t.QueuedOnDesktop).ThenBy(t => t.Submitted).ToList();
+        var active = Tasks.Where(t => t.Unread || !t.IsEnded || t.ContinueAfterTimeout || t.MergeActions.Length > 0 || t == OpenTask && _reported == null && t != _justRead)
+            .OrderBy(t => !t.Unread).ThenByDescending(t => t.Unread ? t.Finished?.Ended : null)
+            .ThenBy(t => t.QueuedOnDesktop).ThenBy(t => t.Submitted).ToList();
         if (_searchCard != null) active.Insert(active.TakeWhile(t => !t.QueuedOnDesktop).Count(), _searchCard);
         var lines = active.Where(t => t.QueuedOnDesktop && t.Movable)
             .GroupBy(t => t.ProjectKey, ProjectComparer)
@@ -595,6 +598,8 @@ public sealed partial class OverlayViewModel
         item.Tab = isDraftStage || item.IsAttention || item.NeedsUser ? TaskTab.NeedsYou :
             item.Tracked ? null : item.IsEnded ? TaskTab.Completed :
             item.IsWaiting || item.Movable ? TaskTab.Queue : TaskTab.Running;
+        // What still needs the user keeps its place and its buttons.
+        item.Unread = task.Unread && task.Stage == AgentTaskStage.Completed && item.Tab == TaskTab.Completed;
         item.ProjectKey = task.ProjectKey.Length > 0 ? task.ProjectKey :
             task.ProjectFolder.Length > 0 ? task.ProjectFolder : task.Project;
         item.Project = task.Project.Length > 0 ? task.Project : T("No project");
@@ -615,6 +620,7 @@ public sealed partial class OverlayViewModel
             // Nothing else tells that it is on its way.
             TaskTab.Running when task.Stage == AgentTaskStage.Sending => state,
             TaskTab.Completed when task.Stage == AgentTaskStage.Unfinished => T("Something is still open"),
+            TaskTab.Completed when item.Unread => T("New result"),
             _ => ""
         };
         if (quotaBlock && task.ResumeAt is { } reset)
@@ -657,7 +663,7 @@ public sealed partial class OverlayViewModel
         item.CanEdit = (item.Tab == TaskTab.Queue || quotaBlock) && task.CanEditQueue;
         item.SendLabel = fit != null ? T("Send separately") : task.Stage == AgentTaskStage.PendingDispatch ? T("Send now") : T("Send");
         item.QueuedOnDesktop = isDraftStage || item.IsWaiting || item.Movable || task.Stage == AgentTaskStage.Missed;
-        item.AccessibleName = string.Join(" · ", new[] { T(item.QueuedOnDesktop ? "Queued" : "Running"), item.Project, item.Summary, reason }.Where(s => s.Length > 0));
+        item.AccessibleName = string.Join(" · ", new[] { T(item.Unread ? "Completed" : item.QueuedOnDesktop ? "Queued" : "Running"), item.Project, item.Summary, reason }.Where(s => s.Length > 0));
         item.IsRunning = !item.IsEnded && !item.QueuedOnDesktop;
         item.IsWorking = item.IsRunning && task.Stage == AgentTaskStage.Working;
         // Following is Skyreach's own part, so it can always end.

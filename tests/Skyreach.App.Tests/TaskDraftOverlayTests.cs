@@ -55,6 +55,8 @@ public partial class CompanionOverlayTests
             agent.Active.SetResult(new(true, null, $"Audio report\nSKYREACH-OPTIMIZE {source} | {title} | Verify audio playback\nSKYREACH: done | Reviewed.", ""));
             await Until(() => agents.Read(source)?.Ended == true);
             agents.Reported(source);
+            // This is about the drafts, so the report was opened already.
+            agents.MarkRead(source);
             var created = await agents.AskAsync(AgentTools.Send, JsonSerializer.SerializeToElement(new
             {
                 project = work.Project, app = work.App,
@@ -154,7 +156,10 @@ public partial class CompanionOverlayTests
             vm.RefreshTasks();
             await Drawn();
             var completed = Assert.Single(vm.EndedTasks);
-            var row = Assert.Single(vm.ActiveTasks);
+            // The report has a card of its own until it is opened. The draft takes the place of both.
+            Assert.Same(completed, vm.ActiveTasks[0]);
+            var row = Assert.Single(vm.ActiveTasks, t => t != completed);
+            Assert.Same(row, Assert.Single(vm.PresentedTasks));
             Assert.Equal((source, TaskTab.Completed), (completed.Id, completed.Tab));
             Assert.Same(completed, row.Investigation);
             Assert.False(row.CanChooseAgent);
@@ -180,9 +185,12 @@ public partial class CompanionOverlayTests
             link.Command!.Execute(link.CommandParameter);
             Assert.Same(completed, vm.OpenTask);
             Assert.Equal("Voice report", vm.TaskMarkdown);
+            // The link opens the same result, so its card is gone as well.
+            Assert.Same(row, Assert.Single(vm.ActiveTasks));
             Assert.True(await agents.StopTaskAsync(row.Id));
             vm.RefreshTasks();
-            Assert.Same(completed, Assert.Single(vm.ActiveTasks));
+            Assert.Same(completed, vm.OpenTask);
+            Assert.Empty(vm.ActiveTasks);
             vm.CloseTaskCommand.Execute(null);
             Assert.Empty(vm.ActiveTasks);
             Assert.Same(completed, Assert.Single(vm.EndedTasks));
