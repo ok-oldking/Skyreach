@@ -550,6 +550,60 @@ public sealed class TaskDraftTests : IDisposable
         return id;
     }
 
+    [Fact]
+    public async Task SwitchedProposalKeepsItsProjectAndReportWhileQueuedAcrossRestart()
+    {
+        var clock = new FakeClock(DateTimeOffset.UtcNow);
+        var original = new FakeOther(_project) { Reply = Investigation };
+        var chosen = new FakeOther(_project, "claude@work");
+        AgentTasks Open() => new(_ => Task.FromResult<ICodexAppServer>(new DummyCodex()), _state, clock, original, chosen);
+        string id, key, source;
+        await using (var tasks = Open())
+        {
+            source = await Investigate(tasks);
+            tasks.Reported(source);
+            var proposal = Assert.Single(tasks.Snapshot(), t => t.InvestigationId == source);
+            (id, key) = (proposal.Id, proposal.ProjectKey);
+            Assert.True(tasks.SetQueuePaused(key, true));
+            Assert.Contains(tasks.TargetsForDraft(id)!.Choices, c => c.App == chosen.App && c.Reason == "");
+            Assert.Null(tasks.SelectDraftAgent(id, chosen.App));
+            var draft = View(tasks, id);
+            Assert.Equal((key, proposal.Position, source, "", true), (draft.ProjectKey, draft.Position, draft.InvestigationId, draft.ChatId, draft.CanSend));
+            Assert.True(await tasks.SendDraftAsync(id));
+            await UntilAsync(() => View(tasks, id).Stage == AgentTaskStage.Queued);
+            Assert.Equal(0, chosen.Starts);
+        }
+        clock.Advance(TimeSpan.FromDays(8));
+        await using var after = Open();
+        after.Start();
+        Assert.Equal((chosen.App, key, source), (View(after, id).App, View(after, id).ProjectKey, View(after, id).InvestigationId));
+        Assert.False(await after.SendDraftAsync(id));
+        Assert.True(after.SetQueuePaused(key, false));
+        await UntilAsync(() => after.Read(id)?.Ended == true);
+        Assert.Equal((1, 0, 0, 1), (original.Sends, original.Starts, chosen.Sends, chosen.Starts));
+        Assert.Contains(Scope, chosen.LastMessage);
+        Assert.Contains(Verify, chosen.LastMessage);
+        Assert.Contains(Finding, chosen.LastMessage);
+        Assert.DoesNotContain("chat-1", chosen.LastMessage);
+    }
+
+    [Fact]
+    public async Task ManagedDraftCanOnlySwitchAccountsWithinItsProvider()
+    {
+        var original = new FakeOther(LocalProjects.DefaultFolder);
+        var chosen = new FakeOther(LocalProjects.DefaultFolder, "claude@work");
+        await using var tasks = new AgentTasks(_ => Task.FromResult<ICodexAppServer>(new DummyCodex()), _state, original, chosen)
+            { ChatApp = original.App };
+        var draft = await Call(tasks, AgentTools.Send, new { project = "side", message = "Check the fixture", dispatch = "confirm" });
+        Assert.False(draft.Error, draft.Text);
+        var id = Assert.Single(tasks.Snapshot()).Id;
+        Assert.False(tasks.ChangeDraftAgent(id, "codex"));
+        Assert.True((await Call(tasks, AgentTools.Steer, new { id, app = "codex" })).Error);
+        Assert.True(tasks.ChangeDraftAgent(id, chosen.App));
+        Assert.Equal((chosen.App, AgentTaskStage.Draft), (View(tasks, id).App, View(tasks, id).Stage));
+        Assert.Equal(0, original.Starts + chosen.Starts);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

@@ -54,6 +54,7 @@ public sealed partial class AgentTasksTests : IDisposable
         public volatile bool EndedAll;
         public void EndAll() => EndedAll = true;
         public string Source = "vscode";
+        public string CreatedId = NewId;
         public string? Refuses;
         /// <summary>The connection breaks during this call, after Codex may have acted on it.</summary>
         public string? Breaks;
@@ -129,8 +130,8 @@ public sealed partial class AgentTasksTests : IDisposable
                 "thread/read" when id is ChatId or OwnId or NewId => new { thread = Thread(id) },
                 "thread/read" => throw new CodexAppServerException("not found", refused: true),
                 "thread/start" when data.Str("model") is { Length: > 0 } wanted && wanted == Unknown => throw new CodexAppServerException("unknown model", refused: true),
-                "thread/start" when data.Str("model").Length + data.Prop("config").Str("model_reasoning_effort").Length > 0 => Opened(data, new { id = NewId, cwd = folder, source = Source }),
-                "thread/start" => new { thread = new { id = NewId, cwd = folder, source = Source }, reasoningEffort = "high" },
+                "thread/start" when data.Str("model").Length + data.Prop("config").Str("model_reasoning_effort").Length > 0 => Opened(data, new { id = CreatedId, cwd = folder, source = Source }),
+                "thread/start" => new { thread = new { id = CreatedId, cwd = folder, source = Source }, reasoningEffort = "high" },
                 "thread/resume" when RunsHere => Opened(data),
                 "model/list" => new { data = Offered.Select(m => new { id = m, model = m, displayName = m.ToUpperInvariant(), defaultReasoningEffort = "medium", supportedReasoningEfforts =
                     (m.Contains("luna") ? new[] { "low", "medium", "high" } : ["low", "medium", "high", "ultra"]).Select(e => new { reasoningEffort = e }) }) },
@@ -1007,6 +1008,67 @@ public sealed partial class AgentTasksTests : IDisposable
         Assert.Contains("when", AgentTools.All["send_task"].Required);
         Assert.True((await Call(tasks, "send_task", new { chat = ChatId, message = "x", when = "later" })).Error);
         Assert.True((await Call(tasks, "send_task", new { project = _wow, message = "x", when = "queue" })).Error);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SideInvestigationDraftSwitchesAccountBeforeDispatch(bool immediate)
+    {
+        File.WriteAllText(Path.Combine(_root.CreateSubdirectory(".codex-pro").FullName, "config.toml"), "");
+        using var accounts = CodexAccounts.UseForTest(_root.FullName, Path.Combine(_root.FullName, ".codex"));
+        var primary = new Codex(LocalProjects.CodexFolder) { CreatedId = OwnId };
+        var pro = new Codex(LocalProjects.CodexFolder);
+        pro.Projects.Add(new { id = "pro-project", name = ChatProject.ManagedName, roots = new[] { new { path = LocalProjects.CodexFolder } } });
+        await using var tasks = new AgentTasks((account, _) => Task.FromResult<ICodexAppServer>(account.IsDefault ? primary : pro), _state, TimeProvider.System);
+        var source = Id(await Call(tasks, AgentTools.Send, new { project = "side", work = "read", message = "Investigate gaps" }));
+        await ReportOrDeliveredAsync(primary);
+        primary.Answer = $"Writes are fragmented.\nSKYREACH-OPTIMIZE {source} | Batch writes | Replay fixture\nSKYREACH: done | Found gaps.";
+        primary.Status = "completed";
+        await UntilAsync(() => tasks.Snapshot().Any(t => t.InvestigationId == source));
+        var draft = Assert.Single(tasks.Snapshot(), t => t.InvestigationId == source);
+        var id = draft.Id;
+        Assert.Equal(("codex", OwnId, AgentTaskStage.Draft), (draft.App, draft.ChatId, draft.Stage));
+        const string app = "codex@pro";
+        // The turn that produced the investigation cannot also approve its proposal.
+        Assert.True((await tasks.CallAsync(AgentTools.Steer, Json(new { id, app, dispatch = "immediate" }), true, default)).Error);
+        tasks.AllowSideChats = false;
+        Assert.True((await Call(tasks, AgentTools.Steer, new { id, app })).Error);
+        tasks.AllowSideChats = true;
+        Assert.True((await Call(tasks, AgentTools.Steer, new { id, app = "codex@missing" })).Error);
+        Assert.Equal(draft.ChatId, tasks.Snapshot().Single(t => t.Id == id).ChatId);
+
+        tasks.UserSaid(immediate ? "Send it with Pro" : "Change it to Pro");
+        var changed = await tasks.CallAsync(AgentTools.Steer, immediate ? Json(new { id, app, dispatch = "immediate" }) : Json(new { id, app }), true, default);
+        Assert.False(changed.Error, changed.Text);
+        if (!immediate)
+        {
+            var held = Assert.Single(tasks.Snapshot(), t => t.Id == id);
+            Assert.Equal((app, "", source, AgentTaskStage.Draft), (held.App, held.ChatId, held.InvestigationId, held.Stage));
+            Assert.True(held.CanSend && held.NeverSent);
+            Assert.Null(held.CountdownLeft);
+            Assert.Equal(draft.Notes, held.Notes);
+            Assert.Null(pro.Called("thread/start"));
+            Assert.True(await tasks.SendDraftAsync(id));
+        }
+        await UntilAsync(() => pro.ClientId != null);
+        Assert.False(await tasks.SendDraftAsync(id));
+        Assert.True((await Call(tasks, AgentTools.Steer, new { id, app, dispatch = "immediate" })).Error);
+        Assert.True((await Call(tasks, AgentTools.Steer, new { id, app = "codex" })).Error);
+        Assert.Equal(2, tasks.Snapshot().Count);
+        Assert.Equal(app, tasks.Snapshot().Single(t => t.Id == id).App);
+        Assert.Equal("codex", tasks.ChatApp);
+        Assert.Single(primary.Calls, c => c.Method == "thread/queue/add");
+        var start = Assert.Single(pro.Calls, c => c.Method == "thread/start").Params;
+        Assert.Equal((LocalProjects.CodexFolder, "pro-project"), (start.Str("cwd"), start.Str("projectId")));
+        Assert.Equal(NewId, Assert.Single(pro.Calls, c => c.Method == "thread/queue/add").Params.Str("threadId"));
+        Assert.DoesNotContain(pro.Calls, c => c.Params.Str("threadId") == OwnId);
+        Assert.NotEqual(primary.ClientId, pro.ClientId);
+        Assert.Contains("Batch writes", pro.Sent);
+        Assert.Contains("Replay fixture", pro.Sent);
+        Assert.Contains("Writes are fragmented.", pro.Whole);
+        Assert.DoesNotContain(OwnId, pro.Whole);
+        Assert.DoesNotContain("Skyreach chat", pro.Whole);
     }
 
     [Fact]

@@ -432,7 +432,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         var prerequisites = saved.Where(s => s.After != null).Select(s => s.After).ToHashSet();
         prerequisites.UnionWith(Memory.Needs.Values);
         prerequisites.UnionWith(saved.Select(s => s.Shares));
-        prerequisites.UnionWith(saved.Where(s => s.IsDraft && s.InvestigationId != null).Select(s => s.InvestigationId));
+        prerequisites.UnionWith(saved.Where(s => (s.IsDraft || s.NewSession && s.Outcome == null) && s.InvestigationId != null).Select(s => s.InvestigationId));
         var history = SavedFile.Read<List<Interrupted>>(_interruptedPath) ?? [];
         var interrupted = history.Where(i => (prerequisites.Contains(i.Id) || i.Development is { Released: false, Claimed: true } && i.Ended is "failed" or Unverified || UtcNow - i.EndedAt <= Forget || i is { Ended: "completed", Attention: not null } || UtcNow - i.SettledAt <= ForgetSettled || i is { SettledAt: null, Dismissed: false } && ArchivedChecks(i.Work).Length > 0 || HasRetired(i.Work) || i.Work?.History.Any(h => h.Kind == Continued) == true || StandsForOpen(i, history)) && saved.All(s => s.Id != i.Id)).OrderBy(i => i.EndedAt).ToList();
         var past = interrupted.Select(i => new AgentTask(i.App, i.Id, i.Chat, i.ClientId ?? "", i.Created)

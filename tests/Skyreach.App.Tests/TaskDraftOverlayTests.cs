@@ -57,6 +57,10 @@ public partial class CompanionOverlayTests
             agents.Reported(source);
             // This is about the drafts, so the report was opened already.
             agents.MarkRead(source);
+            // A proposal can switch accounts until its project is no longer available.
+            var proposal = Assert.Single(agents.Snapshot(), t => t.InvestigationId == source);
+            Assert.Contains(agents.TargetsForDraft(proposal.Id)!.Choices, c => c.App == work.App && c.Reason == "");
+            Directory.Move(project, project + "-offline");
             var created = await agents.AskAsync(AgentTools.Send, JsonSerializer.SerializeToElement(new
             {
                 project = work.Project, app = work.App,
@@ -150,10 +154,14 @@ public partial class CompanionOverlayTests
             Assert.Equal([row, completed], vm.VisibleTasks);
             Assert.Equal((source, TaskTab.Completed), (completed.Id, completed.Tab));
             Assert.Same(completed, row.Investigation);
-            Assert.False(row.CanChooseAgent);
+            Assert.True(row.CanChooseAgent);
             Assert.Equal(row.App, row.Assigned?.Account.Value);
-            Assert.Contains("depends", row.AgentNotice);
-            Assert.False(agents.ChangeDraftAgent(row.Id, "codex"));
+            Assert.Contains("excerpt from the investigation", row.AgentNotice);
+            row.PickAgentCommand.Execute("codex");
+            vm.RefreshTasks();
+            Assert.Equal("codex", row.Assigned?.Account.Value);
+            Assert.Same(completed, row.Investigation);
+            Assert.Equal("", row.ChatId);
             Assert.Equal(TaskTab.NeedsYou, row.Tab);
             Assert.True(row.IsDraft && !row.CanEdit && row.CanSend && row.CanStop);
             Button Action(string label) => window.FindControl<ItemsControl>("ActiveTaskItems")!.GetVisualDescendants()

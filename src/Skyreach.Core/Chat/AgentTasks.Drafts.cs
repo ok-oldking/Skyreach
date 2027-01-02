@@ -27,7 +27,9 @@ public sealed partial class AgentTasks
 
     private static bool EditableProposal(AgentTask task) => task.InvestigationId != null && NeedsConfirmation(task) && Unstarted(task);
 
-    private bool HasProposal(AgentTask source) => source.Read && _tasks.Any(t => t.IsDraft && t.InvestigationId == source.Id);
+    // A switched proposal still needs the report while it waits in the queue.
+    private bool HasProposal(AgentTask source) => source.Read && _tasks.Any(t => t.Ended == null &&
+        (t.IsDraft || t.NewSession) && t.InvestigationId == source.Id);
 
     // Called once under _gate at completion, before dependencies are released. Never scan
     // old reports or route this through send_task, whose settings can authorize dispatch.
@@ -331,9 +333,13 @@ public sealed partial class AgentTasks
     /// </summary>
     private string? LockedTarget(AgentTask task)
     {
-        if (!(task.IsDraft ? EditableDraft(task) : EditableInQueue(task)) || task.Scheduled != null || IsOwn(task.Folder) || !Directory.Exists(task.Folder))
+        var side = IsOwn(task.Folder);
+        var validProject = side ? Clean(task.Folder).Equals(ManagedFolder(task.App), StringComparison.OrdinalIgnoreCase)
+            : Directory.Exists(task.Folder);
+        if (!validProject || task.Scheduled != null || !(task.IsDraft ? EditableDraft(task) : EditableInQueue(task)))
             return "This task needs its original project or account.";
-        if (task.IsDraft && task.InvestigationId != null || task.ResumesAction != null || task.Pc || task.Prepared != null ||
+        if (side && !AllowSideChats) return SideDisabled;
+        if (task.ResumesAction != null || task.Pc || task.Prepared != null ||
             task.ResumeDelivered || task.RanHere || task.OldChat != null)
             return "This task depends on its original chat or access grant.";
         return task.Chat.Length > 0 && _tasks.Any(t => t != task && t is { Ended: null, IsDraft: false, Followed: false } &&
@@ -348,6 +354,11 @@ public sealed partial class AgentTasks
     {
         if (app.Length == 0) return "Choose an agent.";
         if (WrongApp(app) is { } wrong) return wrong.Text;
+        // Managed workspaces belong to the provider. Even providers sharing a directory
+        // must not gain access to each other's side chats through reassignment.
+        if (IsOwn(task.Folder) && app != task.App &&
+            !(IsCodex(task.App) && IsCodex(app) || IsClaude(task.App) && IsClaude(app)))
+            return "Choose another account of the same provider for this side chat.";
         if (_others.FirstOrDefault(o => o.App == app)?.CannotStart(task.Folder) is { } reason) return reason;
         return task.Pc && (!SupportsAccess(app) || IsCodex(app) && ConnectPc == null) ? "This provider has no private Skyreach task controls." : null;
     }
@@ -370,6 +381,8 @@ public sealed partial class AgentTasks
     /// <summary>What a change of the agent does to the chat of the task. Call it inside the lock.</summary>
     private string SessionNote(AgentTask task)
     {
+        if (task.InvestigationId != null)
+            return Localizer.T("A new session in this project receives the proposal and an excerpt from the investigation, without the chat history.");
         if (task.Left is { } left)
             return Localizer.T(LastWork(task, left.App, left.Chat) != null
                 ? "New session in the same project. A summary of the last Skyreach task in the earlier chat goes with it. Switching back to {0} returns to that chat."

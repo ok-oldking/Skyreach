@@ -261,25 +261,36 @@ public partial class CompanionOverlayTests
         board.Claude.Active.SetResult(new(true, null, $"Report\nSKYREACH-OPTIMIZE {source} | Fix it | Check it\nSKYREACH: done | Reviewed.", ""));
         await Until(() => board.Agents.Read(source)?.Ended == true);
         board.Agents.Reported(source);
+        // Only the draft whose project has gone away should have its assignment locked.
+        await board.SendAsync(board.Empty, "Offline", "confirm");
+        Directory.Move(board.Empty.Project, board.Empty.Project + "-offline");
         await board.SendAsync(board.Work, "Counting", "buffered");
         var peer = new BoardPeer();
         board.Session.Attach(peer);
         peer.Hello();
         var phone = new BoardState().Read(peer);
         await Until(() => !vm.CreateDesk().ReadsModels);
-        var locked = phone.Titled("Optimization");
-        Assert.True((bool)locked["assignment"]!["locked"]!);
-        Assert.NotEqual("", (string)locked["assignment"]!["note"]!);
+        var proposal = phone.Titled("Optimization");
+        var assignment = proposal["assignment"]!;
+        Assert.False((bool)assignment["locked"]!);
         string Choose(JsonObject task, string field, string value) => peer.Ask("draft.select", new() { ["taskId"] = (string)task["id"]!, ["field"] = field, ["value"] = value });
-        Assert.Equal("conflict", Choose(locked, "agentId", "dsh"));
-        // The account is fixed, the model is not.
-        Assert.Equal("ack", Choose(locked, "modelId", "opus"));
+        var work = assignment["accounts"]!.AsArray().Single(a => (string)a!["id"]! != (string)assignment["accountId"]!);
+        Assert.Equal("ack", Choose(proposal, "accountId", (string)work!["id"]!));
+        var draft = Assert.Single(board.Agents.Snapshot(), t => t.InvestigationId == source);
+        Assert.Equal(((string)proposal["id"]!, board.Work.App, true), (draft.Id, draft.App, draft.CanSend));
+        await Until(() => !vm.CreateDesk().ReadsModels);
 
         var counting = phone.Titled("Counting");
         Assert.True(counting["dispatchAt"] != null || (int?)counting["countdownLeft"] > 0);
         Assert.Equal("ack", Choose(counting, "hold", ""));
         counting = phone.Read(peer).Titled("Counting");
         Assert.True(counting["dispatchAt"] == null && counting["countdownLeft"] == null);
+
+        var locked = phone.Read(peer).Titled("Offline");
+        Assert.True((bool)locked["assignment"]!["locked"]!);
+        Assert.NotEqual("", (string)locked["assignment"]!["note"]!);
+        Assert.Equal("conflict", Choose(locked, "agentId", "dsh"));
+        Assert.Equal("ack", Choose(locked, "modelId", "opus"));
 
         // The name that the user gave is the one on the phone.
         var old = ProductName.Current;
@@ -294,7 +305,7 @@ public partial class CompanionOverlayTests
         // The agent tools are switched off here: nothing that the phone still shows works.
         board.Agents.Allow(false);
         Assert.NotEqual("ack", Choose(counting, "modelId", "opus"));
-        Assert.Equal(1, board.Claude.Starts + board.Work.Starts);
+        Assert.Equal(1, board.Claude.Starts + board.Work.Starts + board.Empty.Starts);
     });
 
     /// <summary>
