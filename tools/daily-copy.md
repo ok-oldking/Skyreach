@@ -27,8 +27,10 @@ nothing and you need to run it again.
 
 ## Shortcuts
 
-The desktop shortcut and the taskbar pin run `tools\launch-daily.ps1`. It refreshes the daily copy if the source changed since
-its build, and starts it as administrator so hotkeys work in elevated games. You do not need to commit first: the build
+**Skyreach** on the desktop and the taskbar runs `tools\launch-daily.ps1` normally from Explorer.
+**Skyreach（管理员）** runs `tools\launch-daily-admin.ps1` for hotkeys in elevated programs. It asks Windows to
+elevate only Skyreach. Canceling the request ends the launch. Exit the running copy from the tray before switching modes.
+Both entries check and build the daily copy with the caller's rights. The build
 includes uncommitted changes and new files. If the refresh fails, for example because unfinished work does not compile, it
 starts the installed copy. If Skyreach is already running, it changes nothing.
 
@@ -45,21 +47,21 @@ new file times do not. A build from before `BUILD.txt` had a tree is replaced on
 with a temporary Git index, so your staged changes stay as they are.
 
 To set up the shortcuts, run this in a normal PowerShell window. Without `-Apply` it only shows the current ones. With it,
-the script backs them up, replaces them and removes **Refresh Skyreach**. An existing pin keeps its name, because
-Windows finds it by that. A script cannot add a pin: right-click the new desktop shortcut and choose **Show more options →
+the script backs up existing links under `%LOCALAPPDATA%\Skyreach-shortcut-backup`, installs both user desktop links,
+and updates the existing **Skyreach** pin if needed. Other links and Windows startup settings are left alone.
+To add a missing pin, right-click the ordinary desktop shortcut and choose **Show more options →
 Pin to taskbar**.
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\install-daily-shortcuts.ps1 -Apply
 ```
 
-If **Start with Windows** is on, turn it off and on again from the daily copy, because Windows keeps the old path.
 Do not use **Install update** in the daily copy. It replaces the build with the public release.
 
 ## Go back
 
 Exit Skyreach, rename `app` to `app-bad`, then rename `previous` to `app`. Back up `%APPDATA%\Skyreach\config.json` first. An
-older version drops settings it does not know. Then start `app\Skyreach.exe` directly as administrator, because the shortcuts
+older version drops settings it does not know. Then start `app\Skyreach.exe` directly, because the shortcuts
 would install the current working tree again.
 
 ## Development copy

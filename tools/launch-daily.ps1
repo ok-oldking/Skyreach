@@ -2,12 +2,13 @@
 # copy was built from another commit or other files. Nothing needs to be committed.
 # Used by the Skyreach desktop shortcut and the taskbar pin, which install-daily-shortcuts.ps1 sets up.
 # A running Skyreach is left alone. When the refresh fails, the installed copy starts instead.
-# Runs without administrator rights; only Skyreach itself asks for them.
+# From Explorer both launchers build normally. Only launch-daily-admin.ps1 requests elevation for the app.
 # -NoStart does everything except starting Skyreach (for checking the script).
 # See tools\daily-copy.md. Keep this file ASCII for Windows PowerShell 5.1.
 param(
     [string]$Root = 'E:\Apps\Skyreach-Daily',
-    [switch]$NoStart
+    [switch]$NoStart,
+    [switch]$Administrator
 )
 
 $ErrorActionPreference = 'Stop'
@@ -94,9 +95,10 @@ try {
 
     if ($NoStart) { Write-Host "Ready to start $exe" }
     else {
-        # As administrator, so hotkeys also work in games that run that way.
         # A child can outlive Skyreach. Its inherited working directory must survive the next swap.
-        try { Start-Process -FilePath $exe -WorkingDirectory $Root -Verb RunAs }
+        $start = @{ FilePath = $exe; WorkingDirectory = $Root }
+        if ($Administrator) { $start.Verb = 'RunAs' }
+        try { Start-Process @start }
         catch {
             Write-Host "Skyreach was not started. $($_.Exception.Message)" -ForegroundColor Red
             Wait-Reader

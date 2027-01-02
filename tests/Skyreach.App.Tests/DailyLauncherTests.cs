@@ -23,7 +23,7 @@ public sealed class DailyLauncherTests : IDisposable
         var source = new DirectoryInfo(AppContext.BaseDirectory);
         while (!File.Exists(Path.Combine(source!.FullName, "tools", "launch-daily.ps1"))) source = source.Parent;
         Directory.CreateDirectory(Path.Combine(Repo, "tools"));
-        foreach (var script in new[] { "launch-daily.ps1", "daily-source.ps1" })
+        foreach (var script in new[] { "launch-daily.ps1", "launch-daily-admin.ps1", "daily-source.ps1" })
             File.Copy(Path.Combine(source.FullName, "tools", script), Path.Combine(Repo, "tools", script));
         Refresh(0);
         File.WriteAllText(Path.Combine(Repo, ".gitignore"), "bin/\n");
@@ -83,8 +83,30 @@ public sealed class DailyLauncherTests : IDisposable
         File.WriteAllLines(Path.Combine(_root, "app", "BUILD.txt"), [$"commit {commit}", $"tree {Git("rev-parse", "HEAD^{tree}").Trim()}", "ref HEAD"]);
     }
 
-    private (int Code, string Output) Launch() => Start("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
-        Path.Combine(Repo, "tools", "launch-daily.ps1"), "-Root", _root, "-NoStart");
+    private (int Code, string Output) Launch(string script = "launch-daily.ps1") => Start("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+        Path.Combine(Repo, "tools", script), "-Root", _root, "-NoStart");
+
+    [Theory]
+    [InlineData("launch-daily.ps1", "")]
+    [InlineData("launch-daily-admin.ps1", "RunAs")]
+    public void OnlyTheAdministratorEntryRequestsElevationForTheApp(string script, string verb)
+    {
+        Install(_head);
+        var probe = Path.Combine(_folder.FullName, "probe.ps1");
+        File.WriteAllText(probe, """
+            param($launcher, $root)
+            function Start-Process($FilePath, $WorkingDirectory, $Verb) {
+                Write-Output "launch|$FilePath|$WorkingDirectory|$Verb|"
+            }
+            & $launcher -Root $root
+            exit $LASTEXITCODE
+            """);
+        var (code, output) = Start("powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+            "-File", probe, Path.Combine(Repo, "tools", script), _root);
+        Assert.True(code == 0, output);
+        Assert.Equal($"launch|{Exe}|{_root}|{verb}|", Assert.Single(output.Split('\n'), line => line.StartsWith("launch|")).Trim());
+        Assert.False(File.Exists(Calls));
+    }
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern SafeFileHandle CreateFile(string path, uint access, FileShare share, IntPtr security,
@@ -300,12 +322,14 @@ public sealed class DailyLauncherTests : IDisposable
         }
     }
 
-    [Fact]
-    public void ARunningCopyIsLeftAlone()
+    [Theory]
+    [InlineData("launch-daily.ps1")]
+    [InlineData("launch-daily-admin.ps1")]
+    public void ARunningCopyIsLeftAlone(string script)
     {
         Install(new string('a', 40));
         using var running = File.Open(Exe, FileMode.Open, FileAccess.Read, FileShare.Read);
-        var (code, output) = Launch();
+        var (code, output) = Launch(script);
         Assert.True(code == 0, output);
         Assert.Contains("already running", output);
         Assert.DoesNotContain("Ready to start", output);
