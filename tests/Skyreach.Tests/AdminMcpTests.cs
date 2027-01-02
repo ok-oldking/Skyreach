@@ -317,23 +317,24 @@ public sealed partial class AgentTasksTests
         var codex = new Codex(_wow) { RunsHere = true, Picked = end != "stop" };
         var guardian = new Guardian();
         using var http = new HttpClient(new HttpClientHandler { UseProxy = false });
-        CodexMcpHost? host = null;
+        var connected = new TaskCompletionSource<CodexMcpHost>(TaskCreationOptions.RunContinuationsAsynchronously);
         await using var tasks = new AgentTasks(_ => Task.FromResult<ICodexAppServer>(codex), _state, clock)
         {
             Desktop = new TestDesktop(), AdminMcp = project.Host(AdminProject.Starts + AdminProject.Says(), _ => true), ApproveSafeCommands = true,
             ConnectPc = (_, tools, _) =>
             {
-                host = tools;
                 var launch = new ProcessStartInfo();
                 tools.ConfigureProcess(launch);
                 http.DefaultRequestHeaders.Authorization = new("Bearer", launch.Environment[CodexMcpHost.TokenVariable]);
                 tools.Listed.TrySetResult();
+                connected.SetResult(tools);
                 return Task.FromResult<ICodexAppServer>(codex);
             }
         };
         var sent = await Call(tasks, AgentTools.Send, new { project = _wow, app = "codex", message = "Test the game" });
         Assert.False(sent.Error, sent.Text);
-        Assert.Contains(AdminMcp.Tool, host!.Instructions(null));
+        var host = await connected.Task.WaitAsync(Timeout);
+        Assert.Contains(AdminMcp.Tool, host.Instructions(null));
         if (end == "deny") tasks.MainReviewer = () => new("session", "main", guardian, () => true);
         await AdminMcpTests.VerifyAsync(end, tasks, project, call => TaskAccessTests.InvokeAsync(http, host.Url,
             JsonSerializer.SerializeToNode(call)!.AsObject().Append(new("_meta", JsonSerializer.SerializeToNode(new { threadId = NewId }))).ToDictionary(p => p.Key, p => p.Value?.DeepClone())), clock, async () =>
@@ -362,18 +363,20 @@ public sealed partial class AgentTasksTests
         var folder = launcher ? _wow : _root.CreateSubdirectory("elsewhere").FullName;
         var project = new AdminProject(folder);
         var codex = new Codex(_wow) { RunsHere = true };
-        CodexMcpHost? host = null;
+        var connected = new TaskCompletionSource<CodexMcpHost>(TaskCreationOptions.RunContinuationsAsynchronously);
         await using var tasks = new AgentTasks(_ => Task.FromResult<ICodexAppServer>(codex), _state)
         {
             Desktop = new TestDesktop(), AdminMcp = project.Host("", _ => true, elevated),
             ConnectPc = (_, tools, _) =>
             {
-                (host = tools).Listed.TrySetResult();
+                tools.Listed.TrySetResult();
+                connected.SetResult(tools);
                 return Task.FromResult<ICodexAppServer>(codex);
             }
         };
         Assert.False((await Call(tasks, AgentTools.Send, new { project = _wow, app = "codex", message = "Go" })).Error);
-        Assert.Equal(["access"], host!.Groups().Select(g => g.Name));
+        var host = await connected.Task.WaitAsync(Timeout);
+        Assert.Equal(["access"], host.Groups().Select(g => g.Name));
         Assert.DoesNotContain(AdminMcp.Tool, host.Instructions(null));
         codex.Status = "completed";
         await ReportAsync(tasks);
