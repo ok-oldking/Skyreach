@@ -13,7 +13,8 @@ public sealed partial class OverlayViewModel
     internal ApprovalSpeech BeginApprovalSpeech(bool phonePlaying = false)
     {
         var focus = _host.Agents.CaptureCommand();
-        if (focus.Only is { } prompt && !ReferenceEquals(PinnedApproval, prompt)) focus = default;
+        // With another request beside it, nobody can tell which one the words are about.
+        if (focus.Only is { } prompt && (_permissions.Count != 1 || !ReferenceEquals(_permissions[0].Report, prompt))) focus = default;
         return new(Session?.Id, focus, _playbackStarts, phonePlaying || IsReading || _host.Voice.IsPlaying);
     }
 

@@ -42,14 +42,38 @@ public sealed partial class OverlayViewModel
         /// <summary>The agent of an account: "claude" for "claude@work".</summary>
         private static string Family(string app) => app.Split('@')[0];
 
+        // A card on this PC leaves the model to the settings. A phone can still choose the one of a draft.
+        private readonly Dictionary<string, ((string App, ModelChoice Overrides, ModelChoice Effective) For, AgentModelPicker Picker)> _pickers = [];
+        internal bool ReadsModels => _pickers.Values.Any(p => p.Picker.Busy);
+
+        private AgentModelPicker Picker(AgentTaskView task)
+        {
+            var wanted = (task.App, task.Overrides, task.Effective);
+            if (_pickers.TryGetValue(task.Id, out var known) && known.For == wanted) return known.Picker;
+            foreach (var gone in _pickers.Keys.Where(id => !_vm.Tasks.Any(t => t.Id == id && t.CanSend)).ToArray()) _pickers.Remove(gone);
+            var current = task.Effective;
+            var picker = new AgentModelPicker(task.App, task.AppName, _host.Agents, () => current, choice =>
+            {
+                if (!_pickers.TryGetValue(task.Id, out var now) || now.For != wanted) return;
+                static string Patch(string before, string after) => before == after ? "" : after.Length == 0 ? "default" : after;
+                var patch = new ModelChoice(Patch(current.Model, choice.Model), Patch(current.Effort, choice.Effort));
+                if (_host.Agents.ChangeDraftModel(task.Id, task.App, patch)) current = choice;
+                else _vm.ShowError("Skyreach could not save this.");
+            }, draft: true) { ShowRefresh = false };
+            _pickers[task.Id] = (wanted, picker);
+            _ = picker.LoadAsync();
+            return picker;
+        }
+
         private JsonObject Assignment(AgentTaskView task, TaskItem item)
         {
+            var picker = Picker(task);
             var family = Family(task.App);
             var apps = item.AgentChoices.Select(c => c.Account).ToList();
-            if (item.DraftPicker is { Busy: false } read) _offered[task.App] = read.Offered;
+            if (!picker.Busy) _offered[task.App] = picker.Offered;
             var models = (_offered.GetValueOrDefault(task.App) ?? []).Select(m => (m.Id, m.Name, Efforts: m.Efforts.Count > 1 ? m.Efforts : [])).ToList();
             // What was chosen stays visible, also when the agent no longer offers it or its list is still being read.
-            if (models.All(m => m.Id != task.Effective.Model)) models.Insert(0, (task.Effective.Model, item.DraftPicker?.Model?.Label ?? task.Effective.Model, []));
+            if (models.All(m => m.Id != task.Effective.Model)) models.Insert(0, (task.Effective.Model, picker.Model?.Label ?? task.Effective.Model, []));
             return new()
             {
                 ["agentId"] = family, ["accountId"] = AccountId(task.App), ["modelId"] = task.Effective.Model, ["effort"] = task.Effective.Effort,
@@ -62,7 +86,7 @@ public sealed partial class OverlayViewModel
                     }).ToArray())
                 }).ToArray()),
                 ["accounts"] = new JsonArray(apps.Where(a => Family(a.Value) == family).Select(a => (JsonNode)new JsonObject { ["id"] = AccountId(a.Value), ["name"] = a.Label }).ToArray()),
-                ["locked"] = !item.CanChooseAgent, ["note"] = item.AgentNotice, ["loading"] = item.DraftPicker?.Busy == true && !_offered.ContainsKey(task.App)
+                ["locked"] = !item.CanChooseAgent, ["note"] = item.AgentNotice, ["loading"] = picker.Busy && !_offered.ContainsKey(task.App)
             };
         }
 
@@ -112,9 +136,9 @@ public sealed partial class OverlayViewModel
                 return Changed(_host.Agents.SelectDraftAgent(id, other.Account.Value) == null);
             }
             if (field == "hold") return value.Length == 0 ? Hold() : "bad_message";
-            if (draft.DraftPicker is not { Busy: false } picker) return "busy";
+            if (_host.Agents.Snapshot().FirstOrDefault(t => t.Id == id) is not { } task || Picker(task) is not { Busy: false } picker) return "busy";
             var model = field == "modelId";
-            var offered = picker.Offered;
+            var offered = _offered[task.App] = picker.Offered;
             var now = Chosen();
             if (model ? offered.All(m => m.Id != value) : offered.FirstOrDefault(m => m.Id == now.Model).Efforts?.Contains(value) != true) return "not_found";
             if (Hold() is { } problem) return problem;

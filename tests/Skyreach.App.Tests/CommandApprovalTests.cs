@@ -150,7 +150,7 @@ public partial class CompanionOverlayTests
             vm.IsExpanded = true;
             var answer = await server.Ask(vm, host.Agents, "shown", command: command);
             await Drawn();
-            var reply = vm.PermissionPanel!.GetVisualDescendants().OfType<ReplyView>().Single();
+            var reply = Assert.IsType<PermissionRow>(Assert.Single(vm.ListRows)).Panel.GetVisualDescendants().OfType<ReplyView>().Single();
             reply.IsCodex = codex;
             void Check(ReplyView view)
             {
@@ -163,15 +163,20 @@ public partial class CompanionOverlayTests
             }
             await Drawn();
             Check(reply);
-            // The next request waits without changing the command being reviewed.
+            // The next request gets its own entry below, without changing the command being reviewed.
             var next = await server.Ask(vm, host.Agents, "next");
             await Drawn();
             Check(reply);
-            Assert.Single(window.GetVisualDescendants().OfType<Button>(), b => b.Content as string == "Approve once");
+            Assert.Equal(2, window.GetVisualDescendants().OfType<Button>().Count(b => b.Content as string == "Approve once"));
             Assert.False(answer.IsCompleted || next.IsCompleted);
-            vm.DecideCommand(vm.PinnedApproval!, false);
+            var requests = vm.ShownRequests.ToArray();
+            Assert.Equal(2, requests.Length);
+            vm.DecideCommand(requests[0], false);
             Assert.Equal("decline", await answer.WaitAsync(TimeSpan.FromSeconds(2)));
-            vm.DecideCommand(vm.PinnedApproval!, false);
+            // What is over answers nothing any more.
+            vm.DecideCommand(requests[0], true);
+            Assert.False(next.IsCompleted);
+            vm.DecideCommand(requests[1], false);
             Assert.Equal("decline", await next.WaitAsync(TimeSpan.FromSeconds(2)));
         }
         finally { window.Close(); }
@@ -212,7 +217,7 @@ public partial class CompanionOverlayTests
         var another = await server.Ask(vm, host.Agents, "free2");
         vm.OnUtteranceAccepted(new Utterance(1, "", [1], Transcript: "通过审批"));
         Assert.False(another.IsCompleted);
-        vm.DecideCommand(vm.PinnedApproval!, false);
+        vm.DecideCommand(vm.ShownRequests.Single(), false);
         Assert.Equal("decline", await another.WaitAsync(TimeSpan.FromSeconds(2)));
     });
 
@@ -233,7 +238,7 @@ public partial class CompanionOverlayTests
         var next = await server.Ask(vm, host.Agents, "next");
         Assert.True(vm.TrySpokenDecision(old, "通过审批"));
         Assert.False(next.IsCompleted);
-        vm.DecideCommand(vm.PinnedApproval!, false);
+        vm.DecideCommand(vm.ShownRequests.Single(), false);
         Assert.Equal("decline", await next.WaitAsync(TimeSpan.FromSeconds(2)));
     });
 }

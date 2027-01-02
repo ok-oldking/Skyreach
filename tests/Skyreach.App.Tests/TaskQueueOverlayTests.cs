@@ -53,7 +53,9 @@ public partial class CompanionOverlayTests
             await Drawn();
             var list = window.FindControl<ItemsControl>("ActiveTaskItems")!;
             var cards = list.GetVisualDescendants().OfType<Border>().Where(b => b.Classes.Contains("task") && b.IsEffectivelyVisible && b.DataContext is TaskItem { CanSend: true }).ToList();
-            Assert.Equal("Confirm A", ((TaskItem)Assert.Single(cards).DataContext!).Summary);
+            // The countdown and both questions are there together, above the running task.
+            Assert.Equal(["Buffered", "Confirm A", "Confirm B"], cards.Select(c => ((TaskItem)c.DataContext!).Summary));
+            Assert.True(vm.VisibleTasks.Last().IsRunning);
             foreach (var card in cards)
             {
                 var actions = card.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible).ToList();
@@ -62,7 +64,8 @@ public partial class CompanionOverlayTests
                 Assert.Contains(actions, b => b.Command == vm.StopTaskCommand);
                 Assert.DoesNotContain(actions, b => b.Content as string == "Edit");
                 Assert.DoesNotContain(actions, b => b.Classes.Contains("editDraft"));
-                Assert.Single(actions, b => b.Classes.Contains("draftAgent") && b.Classes.Contains("assigned"));
+                Assert.Single(actions, b => b.Classes.Contains("assignment"));
+                Assert.DoesNotContain(card.GetVisualDescendants(), c => c is ComboBox);
                 Assert.DoesNotContain(card.GetVisualDescendants().OfType<TextBox>(), b => b.IsEffectivelyVisible);
             }
             Picture(window, "busy-drafts");
@@ -70,13 +73,13 @@ public partial class CompanionOverlayTests
             vm.ShowTaskCommand.Execute(a);
             Assert.Contains("Instructions for Confirm A", vm.TaskRequest);
             vm.CloseTaskCommand.Execute(null);
-            a.DraftPicker!.Model = new Choice("tier:economy", "Economy");
+            Assert.True(agents.ChangeDraftModel(a.Id, a.App, new("tier:economy", "")));
             vm.RefreshTasks();
             Assert.Contains("Economy", a.Caption);
             await vm.SendDraftCommand.ExecuteAsync(a);
             vm.RefreshTasks();
             Assert.Equal(("Running 1", "Needs you 2", "Queue 1", "Completed 0"), (vm.RunningTitle, vm.NeedsTitle, vm.QueueTitle, vm.CompletedTitle));
-            Assert.Single(vm.PresentedTasks, t => t.IsDraft && t.Id != a.Id);
+            Assert.Single(vm.VisibleTasks, t => t.IsDraft && t.Id != a.Id);
             vm.PauseQueue(a.ProjectKey);
             Assert.Contains("Queue paused", a.Caption);
             foreach (var draft in vm.VisibleTasks.Where(t => t.CanSend).ToList()) await vm.StopTaskCommand.ExecuteAsync(draft);
@@ -123,7 +126,7 @@ public partial class CompanionOverlayTests
             window.MouseUp(point, MouseButton.Left);
             await Drawn();
             Assert.Null(vm.OpenTask);
-            Assert.True(vm.EmptyTab && !vm.ShowTasks);
+            Assert.True(!vm.ShowTaskRows && !vm.ShowTasks);
             Assert.Equal(("Needs you 0", "Queue 0", "Running 0"), (vm.NeedsTitle, vm.QueueTitle, vm.RunningTitle));
             Assert.Equal(0, other.Starts);
         }
@@ -440,7 +443,7 @@ public partial class CompanionOverlayTests
             (vm.IsContentVisible, vm.IsExpanded) = (true, true);
             vm.RefreshTasks();
             await Drawn();
-            var button = window.FindControl<ItemsControl>("ActiveTaskItems")!.GetVisualDescendants().OfType<Button>().Last(b => b.Classes.Contains("combineTask") && b.IsEffectivelyVisible);
+            var button = window.FindControl<ItemsControl>("ActiveTaskItems")!.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("combineTask") && b.IsEffectivelyVisible && b.DataContext is TaskItem { Summary: "First" });
             var first = Assert.IsType<TaskItem>(button.DataContext);
             Assert.Equal("#2 · Second", Assert.Single(first.JoinChoices).Label);
             button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));

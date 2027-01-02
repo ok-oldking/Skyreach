@@ -101,8 +101,7 @@ public sealed partial class AgentTasks
         }
     }
 
-    // The overlay may display one request at a time. Return the live objects,
-    // including the one already on screen, without acknowledging the rest.
+    // Return the live objects, also those that are on screen already, without acknowledging any.
     internal AgentReport[] PendingPermissions()
     {
         lock (_gate)

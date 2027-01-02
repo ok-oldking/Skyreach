@@ -9,19 +9,66 @@ namespace Skyreach.App.Views;
 
 public partial class OverlayWindow
 {
+    private bool _reordering;
+
+    /// <summary>What begins to wait for the user is in view from its first frame. A question opens the view and gets the keyboard, a countdown does neither.</summary>
+    private void FollowPending()
+    {
+        var (asks, waits) = (false, false);
+        _vm.PendingChanged += (came, question) =>
+        {
+            // All of them are at the top. Nothing has to be measured for that, so no frame shows the old place. Who writes in the list stays where they are.
+            if (came != null && !_reordering && !(FocusManager?.GetFocusedElement() is TextBox box && ActiveTaskItems.IsVisualAncestorOf(box))) ActiveTaskList.Offset = default;
+            asks |= question;
+            if (waits) return;
+            waits = true;
+            Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+            {
+                var asked = asks;
+                (asks, waits) = (false, false);
+                if (_closed) return;
+                if (asked && _vm.HasPinnedPrompt && !_vm.MinimizedToTaskbar && !IsHeld) SetView(expanded: true, content: true);
+                UpdateLayout();
+                // Wherever the user writes or already works in the list, the next keys belong there. Something that was settled takes the keyboard from nobody.
+                var focused = FocusManager?.GetFocusedElement() as Control;
+                if (focused is not { IsEffectivelyVisible: true }) focused = null;
+                if (!_vm.HasPinnedPrompt || focused is TextBox || focused != null && (!asked || ActiveTaskItems.IsVisualAncestorOf(focused))) return;
+                FocusQuestion(_vm.FirstQuestion);
+            }, Avalonia.Threading.DispatcherPriority.Loaded);
+        };
+    }
+
+    /// <summary>Never on a button that allows or sends something.</summary>
+    private void FocusQuestion(object? question)
+    {
+        if (question == null || ActiveTaskItems.ContainerFromItem(question) is not { } card) return;
+        var buttons = card.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible);
+        string[] harmless = [Core.Localization.Localizer.T("Cancel"), Core.Localization.Localizer.T("Deny"), Core.Localization.Localizer.T("Deny and stop turn")];
+        (question is TaskItem ? buttons.FirstOrDefault(b => b.Classes.Contains("task")) : buttons.FirstOrDefault(b => b.Content is string text && harmless.Contains(text)))?.Focus();
+    }
 
     private void DraftFieldFocused(object? sender, RoutedEventArgs e)
     {
-        if (sender is Control { DataContext: TaskItem row } && row.CanSend &&
-            (e.Source is ComboBox || e.Source is Button button && button.Classes.Contains("draftAgent")))
-            _host.Agents.ReviewDraft(row.Id);
+        if (sender is Control { DataContext: TaskItem { CanSend: true } row } && e.Source is Button) _host.Agents.ReviewDraft(row.Id);
     }
 
-    private void DraftPickerOpened(object? sender, EventArgs e)
+    // Who looks at the accounts wants to decide, so the countdown ends here.
+    private void ToggleAgents(object? sender, RoutedEventArgs e)
     {
-        if (sender is ComboBox box && box.GetVisualAncestors().OfType<ContentControl>()
-            .FirstOrDefault(c => c.Classes.Contains("draftEditor"))?.DataContext is TaskItem row)
-            _host.Agents.ReviewDraft(row.Id);
+        if (sender is not Button { DataContext: TaskItem { CanSend: true } row }) return;
+        if (!row.ChoosingAgent) _host.Agents.ReviewDraft(row.Id);
+        row.ChoosingAgent = !row.ChoosingAgent;
+    }
+
+    // The accounts of a draft close with the choice. The keyboard stays on its card.
+    private void AgentPicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Button button || button.GetVisualAncestors().OfType<Border>().FirstOrDefault(b => b.Classes.Contains("task")) is not { } card) return;
+        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            if (!button.IsEffectivelyVisible)
+                card.GetVisualDescendants().OfType<Button>().FirstOrDefault(b => b.Classes.Contains("assignment") && b.IsEffectivelyVisible)?.Focus();
+        });
     }
 
     private void EditAssignment(object? sender, RoutedEventArgs e)
@@ -37,7 +84,6 @@ public partial class OverlayWindow
         if (row.FinishAssignment(_host.Agents, button.Classes.Contains("saveAssignment")) is { } error)
             _vm.ShowError(error);
         _vm.RefreshTasks();
-        _vm.RevealDraftWhenReady();
     }
 
     // The button that was pressed goes away. The keyboard goes on with the harmless answer, and after it back to Stop.
@@ -84,7 +130,7 @@ public partial class OverlayWindow
         var key = row.ProjectKey;
         if (row.HasQueue && !_vm.PausedProjects.Any(p => p.Key == key))
             Add(Core.Localization.Localizer.T("Pause the queue of {0}", row.Project), () => _vm.PauseQueue(key));
-        var line = _vm.VisibleTasks.Where(t => t.Movable && t.ProjectKey == key).ToList();
+        var line = _vm.VisibleTasks.Where(t => t.Movable && t.ProjectKey == key && t.IsPinned == row.IsPinned).ToList();
         var index = line.IndexOf(row);
         if (index > 0) Add(Core.Localization.Localizer.T("Move up"), () => _vm.MoveTask(row.Id, line[index - 1].Id, false));
         if (index >= 0 && index + 1 < line.Count) Add(Core.Localization.Localizer.T("Move down"), () => _vm.MoveTask(row.Id, line[index + 1].Id, true));
@@ -120,7 +166,7 @@ public partial class OverlayWindow
         void Locate(PointerEventArgs e, TaskItem source, bool scroll)
         {
             var position = e.GetPosition(ActiveTaskList);
-            if (!_vm.IsExpanded || !source.Movable || !_vm.PresentedTasks.Contains(source) ||
+            if (!_vm.IsExpanded || !source.Movable || !_vm.VisibleTasks.Contains(source) ||
                 !new Rect(ActiveTaskList.Bounds.Size).Contains(position))
             {
                 Mark(null);
@@ -131,7 +177,7 @@ public partial class OverlayWindow
             var card = hit?.GetSelfAndVisualAncestors().OfType<Border>().FirstOrDefault(b => b.Classes.Contains("task"));
             // The marker trades two pixels of margin for a border. The content stays still.
             if (card is { Child: { } content, DataContext: TaskItem { Movable: true } item } &&
-                item != source && item.ProjectKey == source.ProjectKey)
+                item != source && item.ProjectKey == source.ProjectKey && item.IsPinned == source.IsPinned)
                 Mark(card, e.GetPosition(content).Y >= content.Bounds.Height / 2);
             else Mark(null);
             if (!scroll) return;
@@ -166,6 +212,7 @@ public partial class OverlayWindow
                 if (delta.Length < 5) return;
                 // Taking capture cancels the button's pending click even when we return to the title.
                 e.Pointer.Capture(ActiveTaskItems);
+                _reordering = true;
             }
             Locate(e, down.Item, scroll: true);
             e.Handled = true;
@@ -196,7 +243,14 @@ public partial class OverlayWindow
         ActiveTaskItems.PointerCaptureLost += (_, e) =>
         {
             if (press?.Pointer == e.Pointer) press = null;
+            _reordering = false;
             Mark(null);
         };
+        // When one request is settled, the next one can move under the mouse. The second half of a double click must not answer that.
+        ActiveTaskItems.AddHandler(PointerPressedEvent, (_, e) =>
+        {
+            if (e.ClickCount > 1 && (e.Source as Visual)?.FindAncestorOfType<Button>(includeSelf: true) is { } button &&
+                (button.Classes.Contains("sendDraft") || button.GetVisualAncestors().OfType<Border>().Any(b => b.Classes.Contains("permission")))) e.Handled = true;
+        }, RoutingStrategies.Tunnel);
     }
 }

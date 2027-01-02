@@ -129,11 +129,6 @@ public sealed partial class OverlayViewModel : ObservableObject
         ModelLabel = T("Model");
         WireChat(host.Chat);
         WireAgentTasks();
-        PropertyChanged += (_, e) =>
-        {
-            if (e.PropertyName is nameof(HasOpenTask) or nameof(BoxIsEmpty) or nameof(HasAttachments)
-                or nameof(IsDictating) or nameof(HasRecording) or nameof(IsTakingSpeech)) RevealDraftWhenReady();
-        };
         ShowMainAgent();
         host.ChatIsBusy = () => ChatIsBusy;
         host.ChatChanging += OnChatChanging;

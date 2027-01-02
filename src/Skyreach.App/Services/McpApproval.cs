@@ -66,7 +66,7 @@ internal static class McpApproval
         var completion = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
         void Finish(bool allow)
         {
-            if (allow && (!ReferenceEquals(vm.PermissionPanel, card) || token.IsCancellationRequested)) return;
+            if (allow && (!vm.Shows(card) || token.IsCancellationRequested)) return;
             if (!completion.TrySetResult(allow ? secret.Text ?? "" : null)) return;
             secret.Text = "";
             vm.RemovePermission(card);

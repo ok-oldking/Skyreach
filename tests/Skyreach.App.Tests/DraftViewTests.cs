@@ -8,7 +8,7 @@ using Skyreach.Core.Chat;
 
 namespace Skyreach.App.Tests;
 
-/// <summary>A new draft takes the place of the queue from its first frame on, and the queue comes back as it is then.</summary>
+/// <summary>What waits for the user is at the top of the one list from its first frame on. The other tasks stay below it.</summary>
 public partial class CompanionOverlayTests
 {
     /// <summary>Everything that the list has held since then, also between two frames.</summary>
@@ -19,12 +19,10 @@ public partial class CompanionOverlayTests
         public ListRecorder(Window window)
         {
             _list = window.FindControl<ItemsControl>("ActiveTaskItems")!;
-            _list.ItemsView.CollectionChanged += Changed;
             _list.LayoutUpdated += Drawn;
         }
-        private void Changed(object? sender, EventArgs e) => Add(string.Join(",", _list.ItemsView.OfType<ViewModels.TaskItem>().Select(t => t.Id)));
-        private void Drawn(object? sender, EventArgs e) => Add(string.Join(",", _list.GetVisualDescendants().OfType<Border>().Where(b => b.Classes.Contains("task") && b.IsEffectivelyVisible)
-            .Select(b => ((ViewModels.TaskItem)b.DataContext!).Id)));
+        private void Drawn(object? sender, EventArgs e) => Add(string.Join(",", _list.GetVisualDescendants().OfType<Border>().Where(b => (b.Classes.Contains("task") || b.Classes.Contains("permission")) && b.IsEffectivelyVisible)
+            .Select(b => b.DataContext is ViewModels.TaskItem task ? task.Id : "permission")));
         private void Add(string state) { if (States.LastOrDefault() != state) States.Add(state); }
         /// <summary>The states since the last call. The one that was there before counts only when it came back.</summary>
         public string[] Take()
@@ -35,10 +33,11 @@ public partial class CompanionOverlayTests
         }
         public void Dispose()
         {
-            _list.ItemsView.CollectionChanged -= Changed;
             _list.LayoutUpdated -= Drawn;
         }
     }
+
+    private static string[] Rows(ViewModels.OverlayViewModel vm) => [.. vm.ListRows.Select(r => r is ViewModels.TaskItem task ? task.Id : "permission")];
 
     [Theory]
     [InlineData(390, "zh", false)]
@@ -46,12 +45,13 @@ public partial class CompanionOverlayTests
     [InlineData(360, "zh", true)]
     [InlineData(360, "en", false)]
     [InlineData(700, "en", true)]
-    public Task ADraftReplacesTheWaitingCardsFromItsFirstFrameAndGivesThemBack(int width, string language, bool countdown) => Run(async (host, vm, _) =>
+    public Task ADraftIsAboveTheWaitingCardsFromItsFirstFrame(int width, string language, bool countdown) => Run(async (host, vm, _) =>
     {
         var window = Overlay(host, vm, width, language);
         try
         {
             window.Show();
+            await Drawn();
             vm.IsExpanded = true;
             (vm.Prompt, vm.ReplyText) = ("Question", "Answer");
             AgentTaskView Card(string id, int position, AgentTaskStage stage = AgentTaskStage.Queued) =>
@@ -67,43 +67,43 @@ public partial class CompanionOverlayTests
 
             vm.ShowTaskList([a, b, draft], Now);
             // Before anything is drawn.
-            Assert.Equal(["d"], Ids(vm.PresentedTasks));
+            Assert.Equal(["d", "a", "b"], Rows(vm));
             await Drawn();
-            Assert.Equal(["d"], seen.Take());
+            Assert.Equal(["d,a,b"], seen.Take());
             Assert.Equal(!countdown, vm.HasPinnedPrompt);
             Look(window, $"draft-view-{(countdown ? "countdown" : "confirm")}-{width}-{language}");
             var container = list.ContainerFromIndex(0);
+            var others = vm.VisibleTasks.Skip(1).Select(t => list.ContainerFromItem(t)).ToArray();
 
             // Later refreshes come in any order, and the countdown begins, stops for the user and becomes a question.
-            foreach (var next in new[] { new[] { draft, b with { Position = 1 }, a with { Position = 2 } }, [a, draft with { CountdownLeft = null, DispatchAt = countdown ? Now.AddSeconds(20) : null }, b], [a, b, confirm], [b, a, confirm] })
+            foreach (var next in new[] { new[] { draft, b, a }, [a, draft with { CountdownLeft = null, DispatchAt = countdown ? Now.AddSeconds(20) : null }, b], [a, b, confirm], [b, a, confirm] })
             {
                 vm.ShowTaskList(next, Now);
                 await Drawn();
-                Assert.Empty(seen.Take().Where(s => s != "d"));
+                Assert.Empty(seen.Take().Where(s => s != "d,a,b"));
                 Assert.Same(container, list.ContainerFromIndex(0));
             }
-            // The scheduler and the phone still have all of them.
-            Assert.Equal(["a", "b", "d"], Ids(vm.ActiveTasks));
+            Assert.Equal(others, vm.VisibleTasks.Skip(1).Select(t => list.ContainerFromItem(t)));
 
             // The queue was changed meanwhile, and the draft was sent.
             vm.ShowTaskList([b with { Position = 1 }, a with { Position = 2 }, Card("d", 3)], Now);
             await Drawn();
-            Assert.Equal(["b,a,d"], seen.Take());
+            Assert.Equal("b,a,d", seen.Take().Last());
             Assert.False(vm.HasPinnedPrompt);
 
             vm.ShowTaskList([b with { Position = 1 }, a with { Position = 2 }, draft with { Id = "e" }], Now);
             await Drawn();
-            Assert.Equal(["e"], seen.Take());
+            Assert.Equal("e,b,a", seen.Take().Last());
             // It was cancelled.
             vm.ShowTaskList([a, b], Now);
             await Drawn();
-            Assert.Equal(["a,b"], seen.Take());
+            Assert.Equal("a,b", seen.Take().Last());
         }
         finally { window.Close(); }
     });
 
     [Fact]
-    public Task CountdownsAreShownTogetherAndAQuestionComesBeforeThem() => Run(async (host, vm, _) =>
+    public Task AllDraftsAreShownTogetherAndOneThatIsSettledLeavesTheOthersAlone() => Run(async (host, vm, _) =>
     {
         var window = Overlay(host, vm, 520, "en");
         try
@@ -118,40 +118,46 @@ public partial class CompanionOverlayTests
             vm.ShowTaskList([.. rows, one], Now);
             await Drawn();
             Assert.False(vm.IsExpanded);
-            Assert.DoesNotContain(vm.PresentedTasks, t => t.Id == "one");
+            Assert.DoesNotContain("one", Rows(vm));
             (vm.Prompt, vm.ReplyText) = ("Question", "Answer");
             vm.IsExpanded = true;
             await Drawn();
-            Assert.Equal(["one"], Ids(vm.PresentedTasks));
+            string[] work = [.. rows.Select(r => r.Id)];
+            Assert.Equal(["one", .. work], Rows(vm));
             vm.ShowTaskList(rows, Now);
             await Drawn();
             var scroll = window.FindControl<TaskRows>("ActiveTaskList")!;
             scroll.Offset = new Vector(0, 120);
             await Drawn();
-            var place = scroll.Offset.Y;
-            Assert.True(place > 50);
+            Assert.True(scroll.Offset.Y > 50);
             using var seen = new ListRecorder(window);
             vm.ShowTaskList([.. rows, one, two], Now);
             await Drawn();
             // Both can be sent at any moment, so the user sees both.
-            Assert.Equal(["one,two"], seen.Take());
+            string All(params string[] first) => string.Join(",", first.Concat(work));
+            Assert.Equal([All("one", "two")], seen.Take());
             Assert.Equal(0, scroll.Offset.Y);
+            var list = window.FindControl<ItemsControl>("ActiveTaskItems")!;
+            Control Card(string id) => list.ContainerFromItem(vm.VisibleTasks.Single(t => t.Id == id))!;
+            var (first, second) = (Card("one"), Card("two"));
             vm.ShowTaskList([.. rows, one, two with { Stage = AgentTaskStage.Draft, CountdownLeft = null }], Now);
             await Drawn();
-            Assert.Equal(["two"], seen.Take());
+            // A question does not move the countdown beside it.
+            Assert.Empty(seen.Take().Where(s => s != All("one", "two")));
+            Assert.Equal((first, second), (Card("one"), Card("two")));
             vm.ShowTaskList([.. rows, one], Now);
             await Drawn();
-            Assert.Equal("one", seen.Take().Last());
+            Assert.Equal(All("one"), Assert.Single(seen.Take()));
+            Assert.Same(first, Card("one"));
             vm.ShowTaskList(rows, Now);
             await Drawn();
-            Assert.Equal(string.Join(",", rows.Select(r => r.Id)), Assert.Single(seen.Take()));
-            Assert.Equal(place, scroll.Offset.Y, 1);
+            Assert.Equal(All(), Assert.Single(seen.Take()));
         }
         finally { window.Close(); }
     });
 
     [Fact]
-    public Task ARefreshThatComesByItselfShowsOnlyTheDraftAndKeepsAnOpenQueueEditor() => Run(async (host, vm, _) =>
+    public Task ARefreshThatComesByItselfPutsTheDraftOnTopAndKeepsAnOpenQueueEditor() => Run(async (host, vm, _) =>
     {
         using var state = new TempState();
         var project = state.Directory.CreateSubdirectory("web").FullName;
@@ -179,7 +185,7 @@ public partial class CompanionOverlayTests
             vm.IsExpanded = true;
             vm.RefreshTasks();
             await Drawn();
-            var queue = Ids(vm.PresentedTasks);
+            var queue = Ids(vm.VisibleTasks);
             Assert.Equal([running, second, third], queue);
             var edited = vm.VisibleTasks.Single(t => t.Id == second);
             edited.BeginAssignment(agents);
@@ -190,7 +196,8 @@ public partial class CompanionOverlayTests
             var draft = await Send("Fourth", "buffered");
             await Until(() => vm.ActiveTasks.Any(t => t.Id == draft));
             await Drawn();
-            Assert.Equal([draft], seen.Take());
+            var all = string.Join(",", queue.Prepend(draft));
+            Assert.Equal(all, Assert.Single(seen.Take().Distinct()));
             Assert.Equal(AgentTaskStage.PendingDispatch, agents.Snapshot().Single(t => t.Id == draft).Stage);
             var container = window.FindControl<ItemsControl>("ActiveTaskItems")!.ContainerFromIndex(0);
 
@@ -198,7 +205,7 @@ public partial class CompanionOverlayTests
             agents.ReviewDraft(draft);
             await Until(() => vm.HasPinnedPrompt);
             await Drawn();
-            Assert.Empty(seen.Take().Where(s => s != draft));
+            Assert.Empty(seen.Take().Where(s => s != all));
             Assert.Same(container, window.FindControl<ItemsControl>("ActiveTaskItems")!.ContainerFromIndex(0));
 
             Assert.True(await agents.StopTaskAsync(draft));

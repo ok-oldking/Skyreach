@@ -5,57 +5,62 @@ using Skyreach.Core.Chat;
 
 namespace Skyreach.App.ViewModels;
 
+/// <summary>One request for a permission, as an entry of the task list. It keeps its own panel and buttons, whatever comes or goes beside it.</summary>
+public sealed class PermissionRow(Control panel, AgentReport? report = null)
+{
+    public Control Panel => panel;
+    /// <summary>The command or the access request of a task, or null for one that Skyreach itself asks.</summary>
+    internal AgentReport? Report => report;
+    internal bool IsTold;
+}
+
 public sealed partial class OverlayViewModel
 {
-    // Keep the board intact for the scheduler and the paired phone. Only the
-    // desktop presenter swaps its contents. A countdown takes the place of the
-    // other cards as well, but it is no confirmation: it opens and focuses nothing.
-    private readonly List<object> _permissions = [];
-    private readonly Dictionary<AgentReport, Control> _commands = new(ReferenceEqualityComparer.Instance);
-    private object? _pin;
-    // One collection for all drafts, so that a card stays as it is when its countdown becomes a question.
-    private readonly ObservableCollection<TaskItem> _drafts = [];
-    /// <summary>What is shown in place of the list, or null.</summary>
-    private IEnumerable<TaskItem>? _inPlace;
-    internal event Action<bool, bool>? PromptChanging;
+    private readonly List<PermissionRow> _permissions = [];
+    /// <summary>What waited for an answer, and with the countdowns, when the list was last arranged.</summary>
+    private List<object> _questions = [], _pending = [];
+    private bool _hadPermission;
+
+    /// <summary>What the list shows from top to bottom: the requests for a permission in the order in which they came, and then <see cref="VisibleTasks"/>.</summary>
+    public ObservableCollection<object> ListRows { get; } = [];
+    public bool ShowTaskRows => ListRows.Count > 0;
+    /// <summary>Something waits for an answer of the user. A countdown goes on by itself, so it is no question.</summary>
+    public bool HasPinnedPrompt => _questions.Count > 0;
+    internal object? FirstQuestion => _questions.FirstOrDefault();
+    public bool HasPermission => _permissions.Count > 0;
+    /// <summary>The requests of tasks that are on screen.</summary>
+    internal IEnumerable<AgentReport> ShownRequests => _permissions.Select(p => p.Report).OfType<AgentReport>();
+
+    /// <summary>The first new entry that waits for the user, or null when one was settled, and whether it is a question.</summary>
+    internal event Action<object?, bool>? PendingChanged;
     internal event Action? PermissionHostClosed;
     internal void ClosePermissionHost() => PermissionHostClosed?.Invoke();
-    public bool HasPinnedPrompt => _pin != null;
-    public bool HasPermission => _pin is Avalonia.Controls.Control or AgentReport;
-    public Control? PermissionPanel => _pin is AgentReport request ? _commands.GetValueOrDefault(request) : _pin as Control;
-    internal AgentReport? PinnedApproval => _pin as AgentReport;
-    public IEnumerable<TaskItem> PresentedTasks => _inPlace ?? VisibleTasks;
-    public bool ShowTaskRows => !HasPermission && (_inPlace != null || !EmptyTab);
-    public bool ShowResumes => _inPlace == null && PausedProjects.Count > 0;
 
     internal void AddPermission(Control panel)
     {
-        _permissions.Add(panel);
-        SelectPrompt();
+        _permissions.Add(new(panel));
+        UpdateRows();
     }
 
     internal void RemovePermission(Control panel)
     {
-        _permissions.Remove(panel);
-        SelectPrompt();
+        _permissions.RemoveAll(p => p.Panel == panel);
+        UpdateRows();
     }
+
+    internal bool Shows(Control panel) => _permissions.Any(p => p.Panel == panel);
 
     private void RefreshPermissions()
     {
         var pending = _host.Agents.PendingPermissions();
-        foreach (var old in _commands.Keys.Where(r => !pending.Any(p => ReferenceEquals(p, r))).ToArray())
-        {
-            _commands.Remove(old);
-            _permissions.Remove(old);
-        }
+        _permissions.RemoveAll(p => p.Report is { } old && !pending.Any(r => ReferenceEquals(r, old)));
         foreach (var report in pending)
         {
-            if (_commands.ContainsKey(report)) continue;
-            _commands.Add(report, Services.McpApproval.CommandPanel(this, report));
-            _permissions.Add(report);
+            if (ShownRequests.Any(r => ReferenceEquals(r, report))) continue;
+            _permissions.Add(new(Services.McpApproval.CommandPanel(this, report), report));
             if (report.ReviewFinished is { } done) _ = WithdrawAsync(done);
         }
-        SelectPrompt();
+        UpdateRows();
 
         async Task WithdrawAsync(Task done)
         {
@@ -65,31 +70,30 @@ public sealed partial class OverlayViewModel
         }
     }
 
-    private void SelectPrompt()
+    private void UpdateRows()
     {
-        // A queued permission never inherits the buttons or focus of its predecessor.
-        object? next = _permissions.FirstOrDefault() ?? ActiveTasks.FirstOrDefault(t => t.IsDraft && t.CanSend);
-        // Each countdown can end at any moment, so the user sees all of them.
-        List<TaskItem> drafts = next is TaskItem draft ? [draft] : next == null && IsExpanded ? [.. ActiveTasks.Where(t => t is { IsPendingDispatch: true, CanSend: true })] : [];
-        var (asks, same) = (!ReferenceEquals(next, _pin), drafts.SequenceEqual(_drafts));
-        if (!asks && same) return;
-        // A card that is there already keeps its focus and its open menus.
-        if (!same || drafts.Count == 0) PromptChanging?.Invoke(_inPlace != null, next != null || drafts.Count > 0);
-        var hadPermission = HasPermission;
-        _pin = next;
-        if (drafts.Count > 0) Arrange(_drafts, drafts);
-        _inPlace = HasPermission ? [] : drafts.Count > 0 ? _drafts : null;
-        if (next is AgentReport report) _host.Agents.Reported(report.Id);
-        OnPropertyChanged(nameof(PermissionPanel));
-        OnPropertyChanged(nameof(HasPermission));
-        OnPropertyChanged(nameof(PresentedTasks));
-        // Nothing shows it any more.
-        if (drafts.Count == 0) _drafts.Clear();
-        OnPropertyChanged(nameof(HasPinnedPrompt));
-        OnPropertyChanged(nameof(ShowTasks));
+        Arrange(ListRows, [.. _permissions, .. VisibleTasks]);
+        List<object> questions = [.. _permissions, .. VisibleTasks.Where(t => t is { IsDraft: true, CanSend: true })];
+        List<object> pending = [.. questions, .. VisibleTasks.Where(t => t is { IsPendingDispatch: true, CanSend: true })];
+        var came = pending.FirstOrDefault(p => !_pending.Contains(p));
+        var (asks, settled) = (questions.Any(q => !_questions.Contains(q)), _questions.Any(q => !questions.Contains(q)));
+        var hadPermission = _hadPermission;
+        (_questions, _pending, _hadPermission) = (questions, pending, HasPermission);
         OnPropertyChanged(nameof(ShowTaskRows));
-        OnPropertyChanged(nameof(ShowResumes));
-        if (asks && next != null) RevealRequested?.Invoke();
+        if (asks || settled || hadPermission != HasPermission)
+        {
+            OnPropertyChanged(nameof(HasPinnedPrompt));
+            OnPropertyChanged(nameof(HasPermission));
+            OnPropertyChanged(nameof(ShowTasks));
+        }
+        // A card that is there already keeps its focus, also when its countdown has become a question.
+        if (came != null || settled) PendingChanged?.Invoke(came, came != null && questions.Contains(came));
+        foreach (var row in _permissions.Where(p => p is { Report: not null, IsTold: false }).ToArray())
+        {
+            row.IsTold = true;
+            _host.Agents.Reported(row.Report!.Id);
+        }
+        if (asks) RevealRequested?.Invoke();
         if (hadPermission && !HasPermission) TryReportLater(ReportRetry);
     }
 }

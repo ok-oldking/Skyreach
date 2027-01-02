@@ -391,6 +391,6 @@ public partial class CompanionOverlayTests
         await Drawn();
         Assert.Null(s.Window.FindControl<Control>("TaskTabs"));
         Assert.Equal(0, Part(s, "TaskArea").Height);
-        Assert.True(vm.EmptyTab);
+        Assert.False(vm.ShowTaskRows);
     });
 }

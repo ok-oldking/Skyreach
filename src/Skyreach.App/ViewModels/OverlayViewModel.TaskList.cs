@@ -8,10 +8,32 @@ using static Skyreach.Core.Localization.Localizer;
 
 namespace Skyreach.App.ViewModels;
 
+public enum QuotaLevel { Unknown, Plenty, Low, Critical, UsedUp }
+
+/// <summary>An account that a task can be given to, with what it has left. It is updated in place, so that its button stays.</summary>
 public sealed partial class AgentOption(Choice account) : ObservableObject
 {
     public Choice Account { get; } = account;
     [ObservableProperty] private bool _selected;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(IsPlenty), nameof(IsLow), nameof(IsCritical))] private QuotaLevel _level;
+    /// <summary>In words, because a color alone tells nothing to everybody.</summary>
+    [ObservableProperty] private string _quota = T("Quota unknown");
+    [ObservableProperty] private string _tip = account.Label;
+    public bool IsPlenty => Level == QuotaLevel.Plenty;
+    public bool IsLow => Level == QuotaLevel.Low;
+    public bool IsCritical => Level is QuotaLevel.Critical or QuotaLevel.UsedUp;
+
+    internal void Show(AgentTasks.AccountQuota quota, DateTime now)
+    {
+        Level = quota.Left is not { } left ? QuotaLevel.Unknown : quota.IsUsedUp ? QuotaLevel.UsedUp
+            : UsageAgent.Critical(100 - left) ? QuotaLevel.Critical : UsageAgent.High(100 - left) ? QuotaLevel.Low : QuotaLevel.Plenty;
+        Quota = Level switch
+        {
+            QuotaLevel.Unknown => T("Quota unknown"), QuotaLevel.UsedUp => T("Quota used up"), _ => T("{0}% left", OverlayViewModel.Percent(quota.Left!.Value))
+        };
+        Tip = Account.Label + "\n" + string.Join(" · ", new[] { quota.Window is { } window ? OverlayViewModel.Window(window.Minutes) : "", Quota,
+            quota.Window?.Resets is { } at ? OverlayViewModel.ResetsIn(at - now) : "" }.Where(t => t.Length > 0));
+    }
 }
 
 /// <summary>One line of the task list. It is updated in place, so a button does not change under the mouse.</summary>
@@ -22,123 +44,118 @@ public sealed partial class TaskItem(string id) : ObservableObject
     public bool IsSearch => Id == "main-search";
     [ObservableProperty] private bool _canChooseAgent;
     [ObservableProperty] private string _agentNotice = "";
-    [ObservableProperty] private IReadOnlyList<AgentOption> _agentChoices = [];
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(InlineMetadata), nameof(InlineFields), nameof(InlineTime), nameof(CardNote))]
-    private Choice? _selectedAgent;
-    [ObservableProperty] private AgentModelPicker? _draftPicker;
+    /// <summary>The best one first, by the order in which Skyreach itself chooses. One that has nothing left is only there while it has the task.</summary>
+    public ObservableCollection<AgentOption> AgentChoices { get; } = [];
+    /// <summary>The one that has the task, or that is chosen in its open editor.</summary>
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(SelectedAgent), nameof(InlineMetadata), nameof(InlineFields), nameof(InlineTime), nameof(CardNote))]
+    private AgentOption? _assigned;
+    public Choice? SelectedAgent => Assigned?.Account;
+    [ObservableProperty] private string _assignmentTip = "";
     [ObservableProperty] private string _modelSummary = "";
-    private (string Id, string App, ModelChoice Overrides, ModelChoice Effective)? _pickerKey;
+    /// <summary>All accounts whose quota the card depends on, also those that it does not show now.</summary>
+    internal string[] QuotaApps = [];
 
     internal AgentTaskView? Editable;
     private AgentTaskView? _original;
     private string _selected = "";
     private bool _picked;
-    private ModelChoice _pending = new();
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowAssignment))]
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowChoices))]
     private bool _editingAssignment;
-    public bool ShowAssignment => CanSend || EditingAssignment;
+    /// <summary>The user has opened the accounts of this draft. Until then, its card only shows the one that it has.</summary>
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowChoices))]
+    private bool _choosingAgent;
+    public bool ShowChoices => EditingAssignment || ChoosingAgent && CanSend;
+    partial void OnCanSendChanged(bool value) { if (!value) ChoosingAgent = false; }
 
-    private void Options(DraftTargets? targets, AgentTaskView? draft = null)
+    /// <param name="own">The accounts that stay, whatever they have left: nobody but the user takes a task from the one it has.</param>
+    private void Options(AgentTasks agents, DraftTargets? targets, string app, Choice[] own, DateTime now)
     {
         var choices = targets?.Choices ?? [];
-        var options = choices.Where(a => a.Reason.Length == 0).Select(a => new Choice(a.App, a.Name)).ToArray();
-        CanChooseAgent = options.Length > 0;
-        // Draft targets are alternatives only. Include the actual account for display,
-        // without making a locked draft switchable or changing the queue's allowed targets.
-        if (draft is { CanSend: true, App.Length: > 0, AppName.Length: > 0 })
-            options = [new(draft.App, draft.AppName), .. options.Where(c => c.Value != draft.App)];
-        AgentNotice = string.Join("\n", choices.Where(a => a.Reason.Length > 0)
-            .Select(a => $"{a.Name} · {a.Reason}").Prepend(targets?.Note ?? "").Where(s => s.Length > 0));
-        // Switching changes which account comes first in the snapshot. Keep the buttons
-        // in place, including keyboard focus, while the set of accounts stays the same.
-        if (AgentChoices.Count != options.Length || AgentChoices.Any(c => !options.Contains(c.Account)))
-            AgentChoices = options.Select(c => new AgentOption(c)).ToArray();
-        MarkAgent(draft?.App);
-    }
-
-    private void MarkAgent(string? app)
-    {
-        foreach (var option in AgentChoices) option.Selected = option.Account.Value == app;
-        SelectedAgent = AgentChoices.FirstOrDefault(c => c.Selected)?.Account;
+        var accounts = choices.Where(a => a.Reason.Length == 0).Select(a => new Choice(a.App, a.Name)).ToList();
+        accounts.AddRange(own.Where(o => o.Value.Length > 0 && o.Label.Length > 0 && accounts.All(a => a.Value != o.Value)));
+        QuotaApps = targets == null ? [] : [.. accounts.Select(a => a.Value)];
+        var ranked = agents.RankAccounts(Id, accounts.Select(a => a.Value));
+        var (shown, hidden) = (new List<AgentOption>(), new List<string>());
+        foreach (var quota in ranked)
+        {
+            var account = accounts.First(a => a.Value == quota.App);
+            if (quota.IsUsedUp && own.All(o => o.Value != quota.App))
+            {
+                hidden.Add(account.Label + (quota.Window?.Resets is { } at ? $" ({OverlayViewModel.ResetsIn(at - now)})" : ""));
+                continue;
+            }
+            var option = AgentChoices.FirstOrDefault(c => c.Account == account) ?? new(account);
+            option.Show(quota, now);
+            option.Selected = quota.App == app;
+            shown.Add(option);
+        }
+        OverlayViewModel.Arrange(AgentChoices, shown);
+        Assigned = AgentChoices.FirstOrDefault(c => c.Selected);
+        CanChooseAgent = choices.Any(c => c.Reason.Length == 0) && shown.Any(c => !c.Selected);
+        AgentNotice = string.Join("\n", choices.Where(a => a.Reason.Length > 0).Select(a => $"{a.Name} · {a.Reason}")
+            .Prepend(hidden.Count > 0 ? T("Quota used up: {0}", string.Join(", ", hidden)) : "").Prepend(targets?.Note ?? "").Where(s => s.Length > 0));
     }
 
     internal void BeginAssignment(AgentTasks agents)
     {
         if (!CanEdit || Editable == null) return;
         _original = Editable;
+        (_selected, _picked) = (_original.App, false);
         EditingAssignment = true;
-        Options(agents.Targets(Id, queued: true));
-        if (_original.Schedule.Length > 0) AgentNotice = T("The schedule sets the agent for this run.");
-        SelectAssignment(agents, _original.App, picked: false);
+        ShowEditor(agents, DateTime.UtcNow);
     }
 
-    internal void SelectAssignment(AgentTasks agents, string app, bool picked = true)
+    private void ShowEditor(AgentTasks agents, DateTime now)
+    {
+        if (_original is not { } original) return;
+        var own = new List<Choice> { new(original.App, agents.AppName(original.App)) };
+        if (_selected != original.App) own.Add(new(_selected, agents.AppName(_selected)));
+        Options(agents, agents.Targets(Id, queued: true), _selected, [.. own], now);
+        if (original.Schedule.Length > 0) AgentNotice = T("The schedule sets the agent for this run.");
+    }
+
+    internal void SelectAssignment(AgentTasks agents, string app)
     {
         if (_original is not { } original || app != original.App && !AgentChoices.Any(c => c.Account.Value == app)) return;
-        _picked = picked;
-        if (picked && _selected == app) return;
-        _selected = app;
-        MarkAgent(app);
-        var initial = app == original.App ? original.Effective : agents.Choice(app);
-        var current = initial;
-        var basis = app == original.App ? original.Overrides : new ModelChoice();
-        _pending = basis;
-        DraftPicker = new(app, agents.AppName(app), agents, () => current, choice =>
-        {
-            if (_original != original || _selected != app) return;
-            static string Field(string value, string initial, string saved) =>
-                value == initial ? saved : value.Length == 0 ? "default" : value;
-            _pending = new(Field(choice.Model, initial.Model, basis.Model), Field(choice.Effort, initial.Effort, basis.Effort));
-            current = choice;
-        }, draft: true);
-        _ = DraftPicker.LoadAsync();
+        (_selected, _picked) = (app, true);
+        ShowEditor(agents, DateTime.UtcNow);
     }
 
     internal string? FinishAssignment(AgentTasks agents, bool save)
     {
-        if (save && _original is { } original && agents.SaveAssignment(original, _selected, _pending, _picked) is { } error)
+        // The model that the task asked for belongs to the account that it had.
+        if (save && _original is { } original && agents.SaveAssignment(original, _selected, _selected == original.App ? original.Overrides : new(), _picked) is { } error)
             return error;
         _original = null;
         EditingAssignment = false;
-        DraftPicker = null;
-        Options(null);
+        AgentChoices.Clear();
+        (Assigned, CanChooseAgent, AgentNotice, QuotaApps) = (null, false, "", []);
         return null;
     }
 
-    internal void UpdatePicker(AgentTasks agents, AgentTaskView task, Action<string> error)
+    internal void UpdateAssignment(AgentTasks agents, AgentTaskView task, DateTime now)
     {
         Editable = task.CanEditQueue ? task : null;
         if (_original != null)
         {
-            if (Editable?.Id == _original.Id && !task.CanSend) return;
+            if (Editable?.Id == _original.Id && !task.CanSend)
+            {
+                ShowEditor(agents, now);
+                return;
+            }
             FinishAssignment(agents, false);
         }
-        Options(task.CanSend ? agents.TargetsForDraft(task.Id) : null, task);
-        if (!task.CanSend)
-        {
-            _pickerKey = null;
-            DraftPicker = null;
-            return;
-        }
-        var key = (task.Id, task.App, task.Overrides, task.Effective);
-        if (_pickerKey == key) return;
-        _pickerKey = key;
-        var current = task.Effective;
-        DraftPicker = new(task.App, task.AppName, agents, () => current, choice =>
-        {
-            if (_pickerKey != key) return;
-            static string Patch(string before, string after) => before == after ? "" : after.Length == 0 ? "default" : after;
-            var patch = new ModelChoice(Patch(current.Model, choice.Model), Patch(current.Effort, choice.Effort));
-            if (agents.ChangeDraftModel(task.Id, task.App, patch)) current = choice;
-            else error("Skyreach could not save this.");
-        }, draft: true) { ShowRefresh = false };
-        _ = DraftPicker.LoadAsync();
+        if (task.CanSend) Options(agents, agents.TargetsForDraft(task.Id), task.App, [new(task.App, task.AppName)], now);
+        else if (AgentChoices.Count > 0) FinishAssignment(agents, false);
+        AssignmentTip = Assigned == null ? "" : string.Join("\n", new[] { Assigned.Tip, task.Selection, CanChooseAgent ? T("Change the agent") : AgentNotice }.Where(t => t.Length > 0));
     }
     internal Action<string>? ChooseAgent;
     [RelayCommand]
     private void PickAgent(string app)
     {
-        if (CanChooseAgent && app != SelectedAgent?.Value && AgentChoices.Any(c => c.Account.Value == app))
+        // To choose the one that it has already is an answer as well.
+        if (app == SelectedAgent?.Value) ChoosingAgent = false;
+        else if (CanChooseAgent && AgentChoices.Any(c => c.Account.Value == app))
             ChooseAgent?.Invoke(app);
     }
     internal string App = "", AppName = "", ChatId = "";
@@ -188,6 +205,8 @@ public sealed partial class TaskItem(string id) : ObservableObject
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(Line), nameof(ShowDetail), nameof(Remark))] private bool _isAttention;
     /// <summary>The small view only has room for what waits for the user now.</summary>
     [ObservableProperty] private bool _isShown = true;
+    /// <summary>It waits for something that only the user can do, so it is above the results and the other work.</summary>
+    internal bool IsPinned { get; set; }
     internal string ProjectKey = "", Project = "";
     internal bool Paused, HasQueue;
     internal DateTime Submitted;
@@ -278,11 +297,11 @@ public sealed partial class TaskItem(string id) : ObservableObject
     /// <summary>The countdown does not run now, because the user speaks or the reply is not over.</summary>
     [ObservableProperty] private bool _isCountdownHeld;
     /// <summary>User can click Send / Send now to dispatch directly in C#.</summary>
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowAssignment))] private bool _canSend;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowChoices))] private bool _canSend;
     [ObservableProperty] private bool _canEdit;
     [ObservableProperty] private TaskItem? _investigation;
     [ObservableProperty] private string _sendLabel = "";
-    /// <summary>Concise user-language summary / key points for a draft or buffered task.</summary>
+    /// <summary>What a draft is about, in the user's language and with its key points first. The card shows the beginning.</summary>
     [ObservableProperty] private string _notes = "";
     [ObservableProperty] private string _stopLabel = "";
 }
@@ -305,7 +324,7 @@ public sealed partial class OverlayViewModel
     // Attention and the pet-to-panel grace period can keep the small view visible
     // after an exit. Task updates alone must never open its list.
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowTasks))] private bool _overSmallView;
-    public bool ShowTasks => HasPinnedPrompt || (IsExpanded ? !HasOpenTask && (HasTasks || _manualPauses.Count > 0) : OverSmallView && ActiveTasks.Any(t => t.ShowInMini));
+    public bool ShowTasks => HasPinnedPrompt || (IsExpanded ? (!HasOpenTask || HasPendingDispatch) && (HasTasks || _manualPauses.Count > 0) : OverSmallView && ActiveTasks.Any(t => t.ShowInMini));
     private int _taskTicks;
 
     partial void OnIsExpandedChanged(bool value)
@@ -397,6 +416,7 @@ public sealed partial class OverlayViewModel
         Arrange();
         if (OpenTask != null && !OpenTask.IsEnded && _reported == null && !Tasks.Contains(OpenTask)) OpenTask = null;
         RefreshOpenTask();
+        ReadQuotas();
         ExpireTaskNotice(now);
         OnPropertyChanged(nameof(HasTasks));
         OnPropertyChanged(nameof(ShowChatNotice));
@@ -406,15 +426,20 @@ public sealed partial class OverlayViewModel
     private void Arrange()
     {
         var active = Tasks.Where(t => t.Unread || !t.IsEnded || t.ContinueAfterTimeout || t.MergeActions.Length > 0 || t == OpenTask && _reported == null && t != _justRead)
-            .OrderBy(t => !t.Unread).ThenByDescending(t => t.Unread ? t.Finished?.Ended : null)
-            .ThenBy(t => t.QueuedOnDesktop).ThenBy(t => t.Submitted).ToList();
-        if (_searchCard != null) active.Insert(active.TakeWhile(t => !t.QueuedOnDesktop).Count(), _searchCard);
-        var lines = active.Where(t => t.QueuedOnDesktop && t.Movable)
-            .GroupBy(t => t.ProjectKey, ProjectComparer)
-            .ToDictionary(g => g.Key, g => new Queue<TaskItem>(g.OrderBy(t => t.Position)), ProjectComparer);
-        for (var i = 0; i < active.Count; ++i)
-            if (active[i] is { QueuedOnDesktop: true, Movable: true } row)
-                active[i] = lines[row.ProjectKey].Dequeue();
+            // What waits for the user comes first, and of that the drafts, because a countdown ends by itself.
+            .OrderBy(t => t.IsPinned ? t.CanSend ? 0 : 1 : t.Unread ? 2 : 3).ThenByDescending(t => t.Unread ? t.Finished?.Ended : null)
+            .ThenBy(t => !t.IsPinned && t.QueuedOnDesktop).ThenBy(t => t.Submitted).ToList();
+        if (_searchCard != null) active.Insert(active.TakeWhile(t => t.IsPinned || !t.QueuedOnDesktop).Count(), _searchCard);
+        // Each part of the list has the order of the queue for itself. Nothing else about the queue changes.
+        foreach (var pinned in new[] { true, false })
+        {
+            var lines = active.Where(t => t.QueuedOnDesktop && t.Movable && t.IsPinned == pinned)
+                .GroupBy(t => t.ProjectKey, ProjectComparer)
+                .ToDictionary(g => g.Key, g => new Queue<TaskItem>(g.OrderBy(t => t.Position)), ProjectComparer);
+            for (var i = 0; i < active.Count; ++i)
+                if (active[i] is { QueuedOnDesktop: true, Movable: true } row && row.IsPinned == pinned)
+                    active[i] = lines[row.ProjectKey].Dequeue();
+        }
         Arrange(ActiveTasks, active);
         Arrange(EndedTasks, Tasks.Where(t => t.Tab == TaskTab.Completed).ToList());
         TaskNeedsUser = Tasks.Any(t => t is { IsAttention: true, IsEnded: false, IsPendingDispatch: false });
@@ -425,16 +450,65 @@ public sealed partial class OverlayViewModel
         OnPropertyChanged(nameof(ShowTasks));
     }
 
-    /// <summary>In place, so that the entries that stay are not built again.</summary>
-    private static void Arrange(ObservableCollection<TaskItem> list, List<TaskItem> wanted)
+    /// <summary>In place and with as few moves as possible. An entry that stays keeps its buttons, its focus and its open menus.</summary>
+    internal static void Arrange<T>(ObservableCollection<T> list, IReadOnlyList<T> wanted) where T : class
     {
+        var places = new Dictionary<T, int>(ReferenceEqualityComparer.Instance);
+        for (var i = 0; i < wanted.Count; i++) places.Add(wanted[i], i);
         for (var i = list.Count - 1; i >= 0; i--)
-            if (!wanted.Contains(list[i])) list.RemoveAt(i);
-        for (var i = 0; i < wanted.Count; i++)
+            if (!places.ContainsKey(list[i])) list.RemoveAt(i);
+        if (list.Zip(list.Skip(1)).Any(p => places[p.First] > places[p.Second]))
         {
-            var at = list.IndexOf(wanted[i]);
-            if (at < 0) list.Insert(i, wanted[i]);
-            else if (at != i) list.Move(at, i);
+            // The longest part that is in order already stays where it is.
+            var (length, before) = (new int[list.Count], new int[list.Count]);
+            var last = 0;
+            for (var i = 0; i < list.Count; i++)
+            {
+                (length[i], before[i]) = (1, -1);
+                for (var j = 0; j < i; j++)
+                    if (places[list[j]] < places[list[i]] && length[j] >= length[i]) (length[i], before[i]) = (length[j] + 1, j);
+                if (length[i] > length[last]) last = i;
+            }
+            var stays = new HashSet<T>(ReferenceEqualityComparer.Instance);
+            for (var i = last; i >= 0; i = before[i]) stays.Add(list[i]);
+            var (here, next) = (list.ToHashSet<T>(ReferenceEqualityComparer.Instance), 0);
+            foreach (var entry in wanted)
+            {
+                if (!here.Contains(entry)) continue;
+                var at = list.IndexOf(entry);
+                if (!stays.Contains(entry))
+                {
+                    var to = at < next ? next - 1 : next;
+                    if (to != at) list.Move(at, to);
+                    at = to;
+                }
+                next = at + 1;
+            }
+        }
+        for (var i = 0; i < wanted.Count; i++)
+            if (i == list.Count || !ReferenceEquals(list[i], wanted[i])) list.Insert(i, wanted[i]);
+    }
+
+    private readonly Dictionary<string, DateTime> _quotaAsked = [];
+
+    /// <summary>Keeps what the cards tell about the accounts recent. Without such a card nothing is asked.</summary>
+    private void ReadQuotas()
+    {
+        if (!IsExpanded || _usageIsMadeUp || _host.Agents.UsageLimits is not { } limits) return;
+        foreach (var app in ActiveTasks.SelectMany(t => t.QuotaApps).Distinct())
+        {
+            // A reading that never gets newer must not be asked for again and again.
+            if (limits.Now() - _quotaAsked.GetValueOrDefault(app) < TimeSpan.FromMinutes(1)) continue;
+            var reading = limits.ReadAsync(app);
+            if (reading.IsCompleted) continue;
+            _quotaAsked[app] = limits.Now();
+            _ = ShowAsync(reading);
+        }
+
+        async Task ShowAsync(Task reading)
+        {
+            await reading;
+            RefreshTasks();
         }
     }
 
@@ -484,7 +558,7 @@ public sealed partial class OverlayViewModel
         if (task.Position > 0) state = $"#{task.Position} · " + state;
         if (task.Schedule.Length > 0) state = T("Scheduled") + " · " + state;
         if (task.Continues.Count > 0) state += " · " + T("continued");
-        item.UpdatePicker(_host.Agents, task, message => ShowError(message));
+        item.UpdateAssignment(_host.Agents, task, now);
         var waits = task.Stage is AgentTaskStage.WaitsForTask or AgentTaskStage.WaitsForReset or AgentTaskStage.Queued;
         // Effective can fall back to the requested settings independently for each field.
         // After dispatch, only show what the agent has confirmed.
@@ -527,6 +601,7 @@ public sealed partial class OverlayViewModel
                 return;
             }
             if (_host.Agents.SelectDraftAgent(item.Id, app) is { } error) ShowError(error);
+            else item.ChoosingAgent = false;
             RefreshTasks();
         };
         var selection = task.Selection;
@@ -534,7 +609,7 @@ public sealed partial class OverlayViewModel
             new[] { $"{r.Id} · {r.Summary}", r.Message, T("Acceptance · {0}", r.Acceptance), r.Reason,
                 r.Evidence.Length > 0 ? $"{(r.Outcome == "pass" ? "✓" : "…")} {r.Revision} · {r.Configuration} · {r.Evidence}" : "" }.Where(s => s.Length > 0))));
         var additions = task.Requirements.Skip(1).Select(r => $"+ {r.Summary} · {r.Reason}");
-        item.Notes = string.Join("\n", additions.Concat([selection, isDraftStage ? task.Notes : ""]).Where(s => s.Length > 0));
+        item.Notes = string.Join("\n", additions.Prepend(isDraftStage ? task.Notes : "").Append(selection).Where(s => s.Length > 0));
         FillStep(item, task.Stage == AgentTaskStage.Working ? task.Step : null, now);
         item.Tokens = task.Tokens is { } use ? TokensAndCost(use, task.Ended != null) : task.Ended == null || task.NeverSent || task.Here ? "" : TaskItem.NoTokens;
         var facts = task.NeverSent ? null : TaskFacts(task.Tokens, task.Here ? T(CountsHere) : task.Ended == null ? T("Nothing is counted yet.") : T("{0} did not tell how many tokens this task used.", task.AppName), task.Ended != null);
@@ -598,6 +673,8 @@ public sealed partial class OverlayViewModel
         item.Tab = isDraftStage || item.IsAttention || item.NeedsUser ? TaskTab.NeedsYou :
             item.Tracked ? null : item.IsEnded ? TaskTab.Completed :
             item.IsWaiting || item.Movable ? TaskTab.Queue : TaskTab.Running;
+        // A usage limit ends by itself, and a task that is only quiet asks for nothing.
+        item.IsPinned = item.Tab == TaskTab.NeedsYou && !quotaBlock && (item.IsAttention || task.CanRetry);
         // What still needs the user keeps its place and its buttons.
         item.Unread = task.Unread && task.Stage == AgentTaskStage.Completed && item.Tab == TaskTab.Completed;
         item.ProjectKey = task.ProjectKey.Length > 0 ? task.ProjectKey :
@@ -639,7 +716,7 @@ public sealed partial class OverlayViewModel
         { Ended = task.Ended, Model = name, Effort = task.ProposedEffort ? "" : task.Effective.Effort };
         // What the user should do needs the room more than the model, which the ring and the details tell.
         var asksUser = item.Tab == TaskTab.NeedsYou && !isDraftStage && !quotaBlock;
-        item.ReasonStands = asksUser;
+        item.ReasonStands = asksUser || isDraftStage;
         string Metadata(string account) => quotaBlock ? state : item.Finished != null ? task.Project : string.Join(" · ", new[]
         {
             task.Project,

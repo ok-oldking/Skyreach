@@ -32,7 +32,7 @@ public partial class CompanionOverlayTests
         return new OverlayWindow(host, vm) { KeepPosition = true, Width = width, RequestedThemeVariant = ThemeVariant.Dark, CursorSource = () => (5, 5), ForegroundSource = () => 0 };
     }
 
-    /// <summary>Only empty room is between the tasks, or the card that is pinned in their place, and the chat.</summary>
+    /// <summary>Only empty room is between the cards and the chat.</summary>
     private static void NoLineAboveTheChat(Window window, Control last)
     {
         var (top, chat) = (On(last, window).Bottom, On(window.FindControl<Panel>("Conversation")!, window));
@@ -59,7 +59,7 @@ public partial class CompanionOverlayTests
     [InlineData(390, "en")]
     [InlineData(360, "zh")]
     [InlineData(360, "en")]
-    public Task PermissionsAndDraftsReplaceTheBoardUntilResolved(int width, string language) => Run(async (host, vm, _) =>
+    public Task PermissionsAndDraftsAreAboveTheBoardUntilResolved(int width, string language) => Run(async (host, vm, _) =>
     {
         var window = Overlay(host, vm, width, language);
         var list = window.FindControl<ItemsControl>("ActiveTaskItems")!;
@@ -77,12 +77,12 @@ public partial class CompanionOverlayTests
             var empty = Ask("First MCP", lifetime.Token);
             await Drawn();
             Assert.True(vm.ShowTasks && vm.HasPermission);
-            Assert.Equal(0, list.ItemCount);
-            var panel = window.FindControl<ContentControl>("PinnedPermission")!;
-            Button Action(string name) => Assert.Single(panel.GetVisualDescendants().OfType<Button>(), b => b.IsEffectivelyVisible && b.Content as string == name);
+            Assert.Equal(1, list.ItemCount);
+            Control Panel(int index = 0) => list.ContainerFromIndex(index)!;
+            Button Action(string name, int index = 0) => Assert.Single(Panel(index).GetVisualDescendants().OfType<Button>(), b => b.IsEffectivelyVisible && b.Content as string == name);
             var cancel = Action(Say(language, "取消", "Cancel"));
             var approve = Action(Say(language, "确认", "Approve"));
-            var secret = Assert.Single(panel.GetVisualDescendants().OfType<TextBox>(), b => b.IsEffectivelyVisible);
+            var secret = Assert.Single(Panel().GetVisualDescendants().OfType<TextBox>(), b => b.IsEffectivelyVisible);
             Assert.Equal('●', secret.PasswordChar);
             Assert.True(cancel.Focus());
             var chat = window.FindControl<ScrollViewer>("ReplyScroller")!;
@@ -96,7 +96,7 @@ public partial class CompanionOverlayTests
             Assert.DoesNotContain("First MCP", vm.ReplyText);
             Assert.Empty(vm.History);
             Look(window, $"pinned-mcp-{width}-{language}");
-            NoLineAboveTheChat(window, panel);
+            NoLineAboveTheChat(window, Panel());
             window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
             window.KeyReleaseQwerty(PhysicalKey.Enter, RawInputModifiers.None);
             await Drawn();
@@ -108,46 +108,55 @@ public partial class CompanionOverlayTests
             await Drawn();
             scroll.ScrollToEnd();
             await Drawn();
-            var offset = scroll.Offset.Y;
-            Assert.True(offset > 0);
+            Assert.True(scroll.Offset.Y > 0);
+            string[] work = [.. rows.Select(r => r.Id)];
             using var withdrawn = new CancellationTokenSource();
             var first = Ask("Pending", withdrawn.Token);
             var second = Ask("Next", lifetime.Token);
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs(Avalonia.Threading.DispatcherPriority.Default);
+            // Both are there at once, and the work stays below them.
+            Assert.Equal(["permission", "permission", .. work], Rows(vm));
+            Assert.Equal(0, scroll.Offset.Y);
             await Drawn();
-            Assert.False(scroll.IsEffectivelyVisible);
-            Assert.Equal(0, list.ItemCount);
-            var stale = Action(Say(language, "确认", "Approve"));
+            Assert.True(scroll.IsEffectivelyVisible);
+            var (stale, mine) = (Action(Say(language, "确认", "Approve")), Action(Say(language, "确认", "Approve"), 1));
+            Assert.NotSame(stale, mine);
+            // The list goes as far as the last of its cards.
+            scroll.ScrollToEnd();
+            await Drawn();
+            var last = list.ContainerFromIndex(list.ItemCount - 1)!;
+            Assert.True(On(last, scroll).Bottom <= scroll.Bounds.Height + 1 && On(last, scroll).Top >= 0);
+            scroll.ScrollToHome();
             withdrawn.Cancel();
             await Drawn();
             Assert.Null(await first);
             stale.RaiseEvent(new(Button.ClickEvent));
             Assert.False(second.IsCompleted);
+            // The other request is the same as before.
+            Assert.Same(mine, Action(Say(language, "确认", "Approve")));
             var a = Task_("d1", AgentTaskStage.Draft, "First draft", canStop: true) with { CanSend = true };
             var b = a with { Id = "d2", Summary = "Second draft" };
             vm.ShowTaskList([.. rows, a, b], Now);
-            Assert.True(vm.HasPermission);
-            Action(Say(language, "确认", "Approve")).RaiseEvent(new(Button.ClickEvent));
+            Assert.Equal(["permission", "d1", "d2", .. work], Rows(vm));
+            await Drawn();
+            Look(window, $"pinned-mixed-{width}-{language}");
+            mine.RaiseEvent(new(Button.ClickEvent));
             await Drawn();
             Assert.Equal("", await second);
-            Assert.False(panel.IsEffectivelyVisible);
-            Assert.Equal("d1", Assert.Single(vm.PresentedTasks).Id);
-            Assert.Equal(1, list.ItemCount);
-            var send = Assert.Single(area.GetVisualDescendants().OfType<Button>(), btn => btn.IsEffectivelyVisible && btn.Classes.Contains("sendDraft"));
+            Assert.False(vm.HasPermission);
+            Assert.Equal(["d1", "d2", .. work], Rows(vm));
+            var send = Assert.Single(list.ContainerFromIndex(0)!.GetVisualDescendants().OfType<Button>(), btn => btn.IsEffectivelyVisible && btn.Classes.Contains("sendDraft"));
             Assert.True(send.Focus());
             Assert.True(On(send, area).Bottom <= area.Bounds.Height + 1);
             Look(window, $"pinned-draft-{width}-{language}");
             NoLineAboveTheChat(window, scroll);
             vm.ShowTaskList([.. rows, b], Now);
             await Drawn();
-            Assert.Equal("d2", Assert.Single(vm.PresentedTasks).Id);
+            Assert.Equal(["d2", .. work], Rows(vm));
             vm.ShowTaskList(rows, Now);
             await Drawn();
             Assert.False(vm.HasPinnedPrompt);
-            Assert.Equal(8, list.ItemCount);
-            Assert.Equal(offset, scroll.Offset.Y, 1);
-            vm.ShowTaskList([a], Now);
-            await Drawn();
-            Assert.Equal("d1", Assert.Single(vm.PresentedTasks).Id);
+            Assert.Equal(work, Rows(vm));
             vm.ShowTaskList([], Now);
             await Drawn();
             Assert.False(vm.ShowTasks);
@@ -165,7 +174,7 @@ public partial class CompanionOverlayTests
             Assert.True(On(allow, area).Bottom <= area.Bounds.Height + 1);
             Assert.Single(window.GetVisualDescendants().OfType<TaskReportCard>(), c => c.IsEffectivelyVisible);
             Look(window, $"pinned-command-{width}-{language}");
-            NoLineAboveTheChat(window, panel);
+            NoLineAboveTheChat(window, Panel());
             vm.RemovePermission(commandPanel);
             var closing = Ask("Closed", lifetime.Token);
             await Drawn();
@@ -208,11 +217,11 @@ public partial class CompanionOverlayTests
                 Task_("next", AgentTaskStage.Queued, S("修改配置", "Change configuration"), canStop: true) with { ProjectKey = "web", Position = 1, Movable = true },
                 Task_("last", AgentTaskStage.WaitsForReset, S("整理文档", "Organize docs"), canStop: true) with { ResumeAt = Now.AddMinutes(35) }
             };
-            Control[] Visible()
+            Control[] Visible(int most = 4)
             {
                 var visible = Enumerable.Range(0, list.ItemCount).Select(i => list.ContainerFromIndex(i)!)
                     .Where(c => On(c, scroll).Bottom > 0.5 && On(c, scroll).Top < scroll.Bounds.Height - 0.5 && On(c, list).Top < (list.Clip?.Bounds.Bottom ?? double.MaxValue) - 0.5).ToArray();
-                Assert.InRange(visible.Length, 1, 4);
+                Assert.InRange(visible.Length, 1, most);
                 Assert.True(scroll.Extent.Width <= scroll.Viewport.Width + 1);
                 foreach (var card in visible)
                 {
@@ -254,18 +263,19 @@ public partial class CompanionOverlayTests
                 if (count == 4 || count == 7) Look(window, $"unified-{width}-{language}-{count}");
                 NoLineAboveTheChat(window, scroll);
             }
-            Assert.Equal(["run","side","ask","next","other","later","last"], Ids(vm.VisibleTasks));
-            Assert.False(vm.VisibleTasks[2].IsWorking);
+            Assert.Equal(["ask","run","side","next","other","later","last"], Ids(vm.VisibleTasks));
+            Assert.False(vm.VisibleTasks[0].IsWorking);
             Assert.True(vm.VisibleTasks[3].QueuedOnDesktop);
             for (var i = 1; i <= 3; i++)
             {
                 scroll.Offset = new Vector(0, (scroll.Extent.Height - scroll.Viewport.Height) * i / 4);
                 await Drawn();
-                Visible();
+                // While something waits for the user, no card is hidden, so a part of a fifth one can be in view between two rows.
+                Visible(most: 5);
             }
             scroll.ScrollToEnd();
             await Drawn();
-            Assert.Equal("last", ((TaskItem)Visible()[^1].DataContext!).Id);
+            Assert.Equal("last", ((TaskItem)Visible(most: 5)[^1].DataContext!).Id);
             Look(window, $"unified-end-{width}-{language}");
             Assert.Null(window.FindControl<Control>("TaskTabs"));
             vm.ShowTaskList(rows.Where(t => t.Id != "side").ToArray(), Now);
@@ -280,7 +290,7 @@ public partial class CompanionOverlayTests
             scroll.Offset = new Vector(0, On(queryCard, list).Top);
             await Drawn();
             Look(window, $"unified-search-{width}-{language}");
-            Assert.Contains(queryCard, Visible());
+            Assert.Contains(queryCard, Visible(most: 5));
             vm.SearchChanged("lookup", false, Now.AddSeconds(11));
             vm.IsReplyPending = false;
             Assert.DoesNotContain(vm.VisibleTasks, row => row.IsSearch);
@@ -409,7 +419,7 @@ public partial class CompanionOverlayTests
                 Assert.False(sent.Error, sent.Text);
             }
             vm.RefreshTasks();
-            await Until(() => vm.VisibleTasks.Count == 3 && vm.VisibleTasks.All(t => t.DraftPicker?.Busy == false));
+            await Until(() => vm.VisibleTasks.Count == 3);
             await Drawn();
             Assert.True(vm.DraftsFillChat && !empty.IsEffectivelyVisible);
             Look(window, $"ui-drafts-{width}-{language}");
@@ -417,10 +427,9 @@ public partial class CompanionOverlayTests
             var view = new Rect(list.Bounds.Size);
             bool Whole(Visual part) => view.Contains(On(part, list).TopLeft) && On(part, list).Bottom <= view.Height + 0.5;
             var shown = list.GetVisualDescendants().OfType<TextBlock>().Where(t => t.Classes.Contains("taskTitle") && Whole(t)).Select(t => t.Text).ToArray();
-            Assert.NotEmpty(shown);
-            Assert.Single(shown);
+            // Compact enough for all three of them, also on a phone.
+            Assert.Equal(titles, shown);
             Assert.True(vm.HasPinnedPrompt);
-            Assert.Equal(titles[1], Assert.Single(vm.PresentedTasks).Summary);
             var first = list.GetVisualDescendants().OfType<Button>().First(b => b.Classes.Contains("sendDraft"));
             Assert.True(Whole(first));
             // The composer keeps its place below them.

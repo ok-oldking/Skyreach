@@ -92,8 +92,12 @@ Keep MirrorChyan and GitHub release checks and downloads disabled during routine
 - Defer merges while a task writes to master. Allow read-only tasks during merges and start the next master write task only after the merge finishes.
 - Use two lines for task cards like finished chat cards. Hide detailed instructions in collapsed cards. Keep usage rings, expansion and action buttons,
   and omit the queue Combine button. Pending drafts show their assignment, countdown and send controls inline. Their request and acceptance
-  criteria are changed through the chat. From its first frame, a draft takes the place of the other cards, also during its countdown. They return in their current order after it.
-- Show a completed task with an unread result at the top of the normal list, above running and queued tasks. Only opening the result marks it read and removes its card. A completion without output gets no card.
+  criteria are changed through the chat. Keep drafts compact: a short summary with the key scope, and the full text on request.
+- Everything that waits for the user is at the top of the one task list from its first frame: approvals, drafts, also during their countdown, and questions. Nothing replaces or hides
+  the other cards. Settling one entry changes only that entry.
+- Task cards offer agents and accounts but no models. Show what each account has left in words and color, in the order of the quota ranking that also chooses accounts. Hide accounts
+  that are used up, except the selected one. Unknown quota is not used up. Never change a selection because of its quota without saying so.
+- Show a completed task with an unread result below what waits for the user and above running and queued tasks. Only opening the result marks it read and removes its card. A completion without output gets no card.
 - The microphone button switches between Free mic and hold-to-talk. It shows the icon of the mode with "Free mic" or "Hold {hotkey} to talk". Clicking the button never records. The audio menu has no Free mic switch.
 - Whenever a queued task is added, and whenever a task ends, review the existing queue for tasks to combine, reorder or run in parallel. After the user chooses parallel work, review the remaining tasks again. Do not limit parallel work to two tasks.
 - For local GPT-SoVITS, use the configured one-click package directory in place of GSV-TTS-Lite. Share reference audio across TTS settings that use it.

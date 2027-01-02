@@ -15,11 +15,25 @@ public sealed class TaskRows : ScrollViewer
         if (change.Property == OffsetProperty || change.Property == ViewportProperty) ClipRows();
     }
 
+    internal const double LargestCard = 340;
+    public static readonly StyledProperty<double> CardRoomProperty = AvaloniaProperty.Register<TaskRows, double>(nameof(CardRoom), LargestCard);
+    /// <summary>How high one card may be that scrolls by itself.</summary>
+    public double CardRoom { get => GetValue(CardRoomProperty); set => SetValue(CardRoomProperty, value); }
+
+    /// <summary>How many cards at the top wait for the user. As many of them as possible are in view, whatever their height.</summary>
+    private static int Pending(ItemsControl items) =>
+        items.ItemsView.TakeWhile(i => i is ViewModels.PermissionRow or ViewModels.TaskItem { IsPinned: true }).Count();
+
     // Only the visible portion of the first card counts. Never expose a sliver of
     // another one during wheel, keyboard, drag or touch scrolling between rows.
     private void ClipRows()
     {
         if (Content is not ItemsControl items) return;
+        if (Pending(items) > 0)
+        {
+            items.Clip = null;
+            return;
+        }
         var bottom = 0d;
         var count = 0;
         for (var i = 0; i < items.ItemCount && count < _limit; i++)
@@ -63,6 +77,19 @@ public sealed class TaskRows : ScrollViewer
         for (var i = 0; i < items.ItemCount; i++)
             if (items.ContainerFromIndex(i) is { } item) heights.Add(item.DesiredSize.Height);
         if (heights.Count == 0) return size;
+        if (Pending(items) is > 0 and var pending)
+        {
+            // All of them with at least one of the other tasks, and no cut card unless they need all the room.
+            var (high, whole) = (0d, 0);
+            foreach (var height in heights.Take(Math.Max(_limit, pending + 1)))
+            {
+                if (high + height > room + 0.01) break;
+                high += height;
+                whole++;
+            }
+            if (whole < Math.Min(pending, heights.Count)) high = room;
+            return high > 0 && high < size.Height ? base.MeasureOverride(availableSize.WithHeight(high)) : size;
+        }
         var span = heights.Take(_limit).Sum();
         var cap = span;
         for (var i = _limit; i < heights.Count; ++i)

@@ -137,7 +137,6 @@ public partial class CompanionOverlayTests
             await SendAsync(Busy, "Slow", "immediate");
             await Until(() => Busy.Starts == 1);
             Vm.RefreshTasks();
-            await Until(() => Vm.Tasks.Single(t => t.CanSend).DraftPicker?.Busy == false);
         }
 
         public async ValueTask DisposeAsync()
@@ -194,10 +193,11 @@ public partial class CompanionOverlayTests
         Assert.Equal(("claude", false), ((string?)Choices()["agentId"], (bool)Choices()["locked"]!));
         Assert.Contains("dsh", Choices()["agents"]!.AsArray().Select(a => (string)a!["id"]!));
         Assert.Equal(2, Choices()["accounts"]!.AsArray().Count);
-        // The card reads its models again after each choice.
-        Task Read() => Until(() => vm.Tasks.Single(t => t.CanSend).DraftPicker?.Busy == false);
+        // The models are read again after each choice.
+        Task Read() => Until(() => !vm.CreateDesk().ReadsModels);
+        await Read();
         Assert.Equal("ack", Choose("modelId", "opus"));
-        Assert.Contains("high", Choices()["agents"]![0]!["models"]!.AsArray().Single(m => (string)m!["id"]! == "opus")!["efforts"]!.ToJsonString());
+        Assert.Contains("high", Choices()["agents"]!.AsArray().Single(a => (string)a!["id"]! == "claude")!["models"]!.AsArray().Single(m => (string)m!["id"]! == "opus")!["efforts"]!.ToJsonString());
         await Read();
         Assert.Equal("ack", Choose("effort", "high"));
         await Read();
@@ -262,11 +262,11 @@ public partial class CompanionOverlayTests
         await Until(() => board.Agents.Read(source)?.Ended == true);
         board.Agents.Reported(source);
         await board.SendAsync(board.Work, "Counting", "buffered");
-        await Until(() => vm.Tasks.Where(t => t.CanSend).All(t => t.DraftPicker?.Busy == false));
         var peer = new BoardPeer();
         board.Session.Attach(peer);
         peer.Hello();
         var phone = new BoardState().Read(peer);
+        await Until(() => !vm.CreateDesk().ReadsModels);
         var locked = phone.Titled("Optimization");
         Assert.True((bool)locked["assignment"]!["locked"]!);
         Assert.NotEqual("", (string)locked["assignment"]!["note"]!);

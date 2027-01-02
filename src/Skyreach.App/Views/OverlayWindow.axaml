@@ -47,41 +47,19 @@
     <DataTemplate x:Key="InterimReply" x:DataType="chat:ChatMessage">
       <c:ReplyView MainName="{l:Tr 'Skyreach'}" Classes="interim" Html="{Binding Html}" Text="{Binding Text}" Opacity="0.8" />
     </DataTemplate>
-    <!-- Shared by the expanded cards and the small overlay. -->
-    <DataTemplate x:Key="AgentAccount" x:DataType="vm:Choice">
-      <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
-        <PathIcon Classes="agentCheck" Data="{StaticResource IconCheck}" Width="14" Height="14" />
-        <TextBlock Grid.Column="1" Text="{Binding Label}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-      </Grid>
-    </DataTemplate>
-    <DataTemplate x:Key="DraftOptions" x:DataType="vm:TaskItem">
-      <StackPanel>
-        <SelectableTextBlock Classes="draftFit" Text="{Binding Fit}" FontSize="12" LineHeight="17" TextWrapping="Wrap" Margin="0,0,8,6"
-                             Foreground="{StaticResource AccentBrush}" IsVisible="{Binding !!Fit.Length}" />
-        <StackPanel IsVisible="{Binding ShowAssignment}" Spacing="4" Margin="0,4,0,0">
-          <ContentControl Content="{Binding DraftPicker}" HorizontalContentAlignment="Stretch">
-            <ContentControl.ContentTemplate>
-              <DataTemplate x:DataType="vm:AgentModelPicker">
-                <StackPanel Spacing="4">
-                  <Grid ColumnDefinitions="3*,2*,Auto">
-                    <ComboBox Classes="draftModel" Margin="0,0,6,0" DropDownOpened="DraftPickerOpened" HorizontalAlignment="Stretch" ItemsSource="{Binding Models}" SelectedItem="{Binding Model}" AutomationProperties.Name="{Binding ModelLabel}" />
-                    <ComboBox Grid.Column="1" Classes="draftEffort" DropDownOpened="DraftPickerOpened" HorizontalAlignment="Stretch" ItemsSource="{Binding Efforts}" SelectedItem="{Binding Effort}" IsEnabled="{Binding HasEfforts}" AutomationProperties.Name="{Binding EffortLabel}" />
-                    <Button Grid.Column="2" Classes="refreshModels" IsVisible="{Binding ShowRefresh}" Margin="6,0,0,0" Content="{l:Tr 'Refresh'}" IsEnabled="{Binding !Busy}" Command="{Binding RefreshCommand}" />
-                  </Grid>
-                  <TextBlock Text="{Binding Status}" IsVisible="{Binding !!Status.Length}" TextWrapping="Wrap" FontSize="12" />
-                </StackPanel>
-              </DataTemplate>
-            </ContentControl.ContentTemplate>
-          </ContentControl>
-        </StackPanel>
-        <Panel IsVisible="{Binding !EditingAssignment}">
-          <ScrollViewer Classes="draftNotesScroll" MaxHeight="160" HorizontalScrollBarVisibility="Disabled"
-                        VerticalScrollBarVisibility="Auto" Focusable="True" IsVisible="{Binding !!Notes.Length}">
-            <SelectableTextBlock Classes="draftNotes" Text="{Binding Notes}" FontSize="12" LineHeight="17" TextWrapping="Wrap"
-                                 Margin="0,4,8,0" Opacity="0.9" />
-          </ScrollViewer>
-        </Panel>
+    <!-- Shared by the expanded cards and the small overlay: what the draft is about, without the whole request. -->
+    <DataTemplate x:Key="DraftSummary" x:DataType="vm:TaskItem">
+      <StackPanel Spacing="3">
+        <c:ClampedText Classes="draftFit" Text="{Binding Fit}" Foreground="{StaticResource AccentBrush}" IsVisible="{Binding !!Fit.Length}" />
+        <c:ClampedText Classes="draftNotes" Text="{Binding Notes}" Foreground="{StaticResource TextBrush}" IsVisible="{Binding !!Notes.Length}" />
       </StackPanel>
+    </DataTemplate>
+    <DataTemplate x:Key="AccountQuota" x:DataType="vm:AgentOption">
+      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+        <TextBlock Classes="account" Text="{Binding Account.Label}" VerticalAlignment="Center" MaxWidth="190" TextTrimming="CharacterEllipsis" />
+        <TextBlock Grid.Column="1" Classes="quota" Classes.plenty="{Binding IsPlenty}" Classes.low="{Binding IsLow}" Classes.critical="{Binding IsCritical}"
+                   Text="{Binding Quota}" FontFeatures="tnum" VerticalAlignment="Center" />
+      </Grid>
     </DataTemplate>
     <DataTemplate x:Key="TaskActions" x:DataType="vm:TaskItem">
       <WrapPanel ItemSpacing="4" LineSpacing="4" VerticalAlignment="Center">
@@ -142,7 +120,7 @@
           <Button Classes="task" Classes.movable="{Binding Movable}" IsHitTestVisible="{Binding !IsSearch}" Focusable="{Binding !IsSearch}" ToolTip.Tip="{Binding Tip}" AutomationProperties.Name="{Binding AccessibleName}"
                   Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).ShowTaskCommand}" CommandParameter="{Binding}">
             <StackPanel Spacing="1" VerticalAlignment="Center">
-              <TextBlock Classes="taskTitle" Text="{Binding Summary}" MaxLines="1" TextWrapping="NoWrap" FontWeight="SemiBold" />
+              <TextBlock Classes="taskTitle" Text="{Binding Summary}" FontWeight="SemiBold" />
               <Grid ColumnDefinitions="Auto,*">
                 <PathIcon Data="{StaticResource IconClock}" Width="11" Height="11" Margin="0,0,4,0" Foreground="{StaticResource MutedTextBrush}" IsVisible="{Binding IsScheduled}" />
                 <c:TaskCardLine Grid.Column="1">
@@ -160,6 +138,14 @@
           </Button>
           <WrapPanel Classes="taskControls" ItemSpacing="4" LineSpacing="4" VerticalAlignment="Center">
             <Button Classes="chip" Content="{l:Tr 'Edit'}" IsVisible="{Binding CanEdit}" Click="EditAssignment" />
+            <!-- Who does the draft and what that account has left. A click opens the other ones. -->
+            <Button Classes="chip assignment" Classes.open="{Binding ChoosingAgent}" IsVisible="{Binding CanSend}" ToolTip.Tip="{Binding AssignmentTip}"
+                    AutomationProperties.Name="{Binding AssignmentTip}" Click="ToggleAgents">
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                <ContentControl Content="{Binding Assigned}" ContentTemplate="{StaticResource AccountQuota}" VerticalAlignment="Center" />
+                <PathIcon Grid.Column="1" Data="{StaticResource IconChevronDown}" Width="9" Height="9" />
+              </Grid>
+            </Button>
             <ContentControl Content="{Binding}" ContentTemplate="{StaticResource TaskActions}" VerticalAlignment="Center" />
           </WrapPanel>
           <ContentControl Content="{Binding}" ContentTemplate="{StaticResource TaskLinks}" VerticalAlignment="Center" />
@@ -186,41 +172,32 @@
           </ItemsControl.ItemTemplate>
         </ItemsControl>
         <TextBlock Classes="caption error" Text="{Binding MergeError}" IsVisible="{Binding !!MergeError.Length}" TextWrapping="Wrap" />
-        <ContentControl HorizontalContentAlignment="Stretch" Classes="draftEditor" IsVisible="{Binding ShowAssignment}" Margin="0,6,4,0">
-          <StackPanel Spacing="4" GotFocus="DraftFieldFocused">
-            <ItemsControl ItemsSource="{Binding AgentChoices}" IsVisible="{Binding CanChooseAgent}">
-              <ItemsControl.ItemsPanel>
-                <ItemsPanelTemplate>
-                  <WrapPanel Orientation="Horizontal" ItemSpacing="4" LineSpacing="4" />
-                </ItemsPanelTemplate>
-              </ItemsControl.ItemsPanel>
-              <ItemsControl.ItemTemplate>
-                <DataTemplate x:DataType="vm:AgentOption">
-                  <Button Classes="chip draftAgent" Classes.assigned="{Binding Selected}" Padding="8,4"
-                          AutomationProperties.Name="{Binding Account.Label}" ToolTip.Tip="{Binding Account.Label}"
-                          Command="{Binding $parent[ItemsControl].((vm:TaskItem)DataContext).PickAgentCommand}" CommandParameter="{Binding Account.Value}">
-                    <Grid ColumnDefinitions="Auto,*">
-                      <PathIcon Classes="agentCheck" IsVisible="{Binding Selected}" Margin="0,0,4,0" Data="{StaticResource IconCheck}" Width="14" Height="14" />
-                      <TextBlock Grid.Column="1" Text="{Binding Account.Label}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                    </Grid>
-                  </Button>
-                </DataTemplate>
-              </ItemsControl.ItemTemplate>
-            </ItemsControl>
-            <Panel IsVisible="{Binding !CanChooseAgent}">
-              <ContentControl Classes="fixedAgent" Content="{Binding SelectedAgent}" ContentTemplate="{StaticResource AgentAccount}"
-                              IsVisible="{Binding SelectedAgent, Converter={x:Static ObjectConverters.IsNotNull}}" />
-            </Panel>
-            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4" IsVisible="{Binding EditingAssignment}">
-              <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right">
-                <Button Classes="chip cancelAssignment" Content="{l:Tr 'Cancel'}" Click="FinishAssignment" />
-                <Button Classes="chip saveAssignment" Content="{l:Tr 'Save'}" Click="FinishAssignment" />
-              </StackPanel>
-            </Grid>
-            <TextBlock Text="{Binding AgentNotice}" IsVisible="{Binding !!AgentNotice.Length}" FontSize="12" TextWrapping="Wrap" />
-            <ContentControl Content="{Binding}" ContentTemplate="{StaticResource DraftOptions}" HorizontalContentAlignment="Stretch" />
+        <StackPanel Classes="draftEditor" Spacing="4" Margin="0,6,4,0" IsVisible="{Binding ShowChoices}" GotFocus="DraftFieldFocused">
+          <ItemsControl ItemsSource="{Binding AgentChoices}">
+            <ItemsControl.ItemsPanel>
+              <ItemsPanelTemplate>
+                <WrapPanel Orientation="Horizontal" ItemSpacing="4" LineSpacing="4" />
+              </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:AgentOption">
+                <Button Classes="chip draftAgent" Classes.assigned="{Binding Selected}" AutomationProperties.Name="{Binding Tip}" ToolTip.Tip="{Binding Tip}" Click="AgentPicked"
+                        Command="{Binding $parent[ItemsControl].((vm:TaskItem)DataContext).PickAgentCommand}" CommandParameter="{Binding Account.Value}">
+                  <Grid ColumnDefinitions="Auto,*">
+                    <PathIcon Classes="agentCheck" IsVisible="{Binding Selected}" Margin="0,0,4,0" Data="{StaticResource IconCheck}" Width="12" Height="12" />
+                    <ContentControl Grid.Column="1" Content="{Binding}" ContentTemplate="{StaticResource AccountQuota}" VerticalAlignment="Center" />
+                  </Grid>
+                </Button>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+          <TextBlock Classes="caption agentNotice" Text="{Binding AgentNotice}" IsVisible="{Binding !!AgentNotice.Length}" TextWrapping="Wrap" />
+          <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right" IsVisible="{Binding EditingAssignment}">
+            <Button Classes="chip cancelAssignment" Content="{l:Tr 'Cancel'}" Click="FinishAssignment" />
+            <Button Classes="chip saveAssignment" Content="{l:Tr 'Save'}" Click="FinishAssignment" />
           </StackPanel>
-        </ContentControl>
+        </StackPanel>
+        <ContentControl Content="{Binding}" ContentTemplate="{StaticResource DraftSummary}" HorizontalContentAlignment="Stretch" Margin="16,4,8,0" IsVisible="{Binding CanSend}" />
         </StackPanel>
       </Border>
     </DataTemplate>
@@ -258,7 +235,7 @@
             </StackPanel>
           </Button>
             <StackPanel Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2">
-              <ContentControl Content="{Binding}" ContentTemplate="{StaticResource DraftOptions}" />
+              <ContentControl Content="{Binding}" ContentTemplate="{StaticResource DraftSummary}" HorizontalContentAlignment="Stretch" />
             </StackPanel>
             <SelectableTextBlock Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2" Classes="taskDetail" Classes.waiting="{Binding WaitsForOutside}" Text="{Binding Detail}" FontSize="12" TextWrapping="Wrap" MaxLines="5" Margin="0,4,8,0"
                                  IsVisible="{Binding ShowDetail}" />
@@ -648,68 +625,59 @@
     <Style Selector="Border.task.draft, Border.task.pendingDispatch">
       <Setter Property="Background" Value="{StaticResource SurfaceHoverBrush}" />
     </Style>
-    <Style Selector="Border.task:not(.compact) ComboBox.draftEffort">
-      <Setter Property="Grid.Column" Value="1" />
-    </Style>
-    <Style Selector="Border.task:not(.compact) SelectableTextBlock.draftNotes">
-      <Setter Property="MaxLines" Value="6" />
-      <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
-    </Style>
-    <Style Selector="Border.task:not(.compact) ComboBox, Border.task:not(.compact) Button.refreshModels">
-      <Setter Property="Background" Value="{StaticResource SurfaceHoverBrush}" />
-      <Setter Property="BorderBrush" Value="{StaticResource PanelBorderBrush}" />
-      <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
-    </Style>
-    <Style Selector="ContentControl.draftEditor">
-      <Style.Resources>
-        <ResourceDictionary>
-          <ResourceDictionary.ThemeDictionaries>
-            <ResourceDictionary x:Key="Dark">
-              <SolidColorBrush x:Key="ComboBoxDropDownBackground" Color="#101A3D" />
-              <SolidColorBrush x:Key="ComboBoxDropDownBorderBrush" Color="#364B83" />
-              <SolidColorBrush x:Key="ComboBoxBackground" Color="#1B2B54" />
-              <SolidColorBrush x:Key="ComboBoxBackgroundPointerOver" Color="#283F70" />
-              <SolidColorBrush x:Key="ComboBoxForeground" Color="#F2F5FF" />
-              <SolidColorBrush x:Key="ComboBoxItemBackgroundPointerOver" Color="#283F70" />
-              <SolidColorBrush x:Key="ComboBoxItemBackgroundSelected" Color="#204968" />
-              <SolidColorBrush x:Key="ComboBoxItemBackgroundSelectedPointerOver" Color="#28597B" />
-              <SolidColorBrush x:Key="ComboBoxItemPillFill" Color="#4CC9F0" />
-            </ResourceDictionary>
-            <ResourceDictionary x:Key="Light">
-              <SolidColorBrush x:Key="ComboBoxItemBackgroundSelected" Color="#DCEBFA" />
-              <SolidColorBrush x:Key="ComboBoxItemBackgroundSelectedPointerOver" Color="#CDE1F7" />
-            </ResourceDictionary>
-          </ResourceDictionary.ThemeDictionaries>
-        </ResourceDictionary>
-      </Style.Resources>
-      <Setter Property="Background" Value="{DynamicResource ComboBoxDropDownBackground}" />
-      <Setter Property="BorderBrush" Value="{DynamicResource ComboBoxDropDownBorderBrush}" />
-      <Setter Property="Foreground" Value="{DynamicResource ComboBoxForeground}" />
-      <Setter Property="Padding" Value="12" />
-      <Setter Property="CornerRadius" Value="12" />
-    </Style>
-    <Style Selector=".draftEditor ContentControl.fixedAgent">
-      <Setter Property="Padding" Value="10,5" />
-      <Setter Property="CornerRadius" Value="4" />
-    </Style>
-    <Style Selector=".draftEditor Button.chip, .draftEditor Button.refreshModels">
-      <Setter Property="Background" Value="{DynamicResource ComboBoxBackground}" />
-      <Setter Property="Foreground" Value="{DynamicResource ComboBoxForeground}" />
-    </Style>
-    <Style Selector=".draftEditor Button.draftAgent.assigned, .draftEditor ContentControl.fixedAgent">
-      <Setter Property="Background" Value="{DynamicResource ComboBoxItemBackgroundSelected}" />
-      <Setter Property="FontWeight" Value="SemiBold" />
-    </Style>
-    <Style Selector=".draftEditor Button:pointerover /template/ ContentPresenter">
-      <Setter Property="Background" Value="{DynamicResource ComboBoxBackgroundPointerOver}" />
-      <Setter Property="Foreground" Value="{DynamicResource ComboBoxForeground}" />
-    </Style>
-    <Style Selector=".draftEditor Button.draftAgent.assigned:pointerover /template/ ContentPresenter">
-      <Setter Property="Background" Value="{DynamicResource ComboBoxItemBackgroundSelectedPointerOver}" />
-    </Style>
     <Style Selector="Border.task.compact">
       <Setter Property="Background" Value="#14FFFFFF" />
       <Setter Property="Padding" Value="10,7,6,7" />
+    </Style>
+    <Style Selector="Border.task.compact TextBlock.taskTitle">
+      <Setter Property="TextWrapping" Value="NoWrap" />
+      <Setter Property="MaxLines" Value="1" />
+    </Style>
+    <!-- What the user decides about has to be readable. -->
+    <Style Selector="Border.task.compact.draft TextBlock.taskTitle, Border.task.compact.pendingDispatch TextBlock.taskTitle">
+      <Setter Property="TextWrapping" Value="Wrap" />
+      <Setter Property="MaxLines" Value="2" />
+    </Style>
+    <Style Selector="Border.permission">
+      <Setter Property="Background" Value="#1FF0A04B" />
+      <Setter Property="CornerRadius" Value="8" />
+      <Setter Property="Padding" Value="10,7,8,7" />
+      <Setter Property="Margin" Value="0,2,8,2" />
+    </Style>
+    <Style Selector="Button.assignment PathIcon">
+      <Setter Property="Foreground" Value="{StaticResource MutedTextBrush}" />
+    </Style>
+    <Style Selector="Button.assignment.open PathIcon">
+      <Setter Property="RenderTransform" Value="rotate(180deg)" />
+    </Style>
+    <Style Selector="Button.draftAgent.assigned">
+      <Setter Property="Background" Value="#1B3F5B" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style Selector="Button.draftAgent.assigned:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="#204968" />
+    </Style>
+    <!-- Light enough to read on a chip. The words beside the color tell the same. -->
+    <Style Selector="TextBlock.quota">
+      <Setter Property="Foreground" Value="#B4C2E4" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style Selector="TextBlock.quota.plenty">
+      <Setter Property="Foreground" Value="#5FE0B5" />
+    </Style>
+    <Style Selector="TextBlock.quota.low">
+      <Setter Property="Foreground" Value="#FFC078" />
+    </Style>
+    <Style Selector="TextBlock.quota.critical">
+      <Setter Property="Foreground" Value="#FF9AA5" />
+    </Style>
+    <Style Selector="c|ClampedText Button">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Padding" Value="4,0" />
+      <Setter Property="MinHeight" Value="0" />
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
     </Style>
     <Style Selector="Border.task.compact Button.task">
       <Setter Property="VerticalContentAlignment" Value="Center" />
@@ -1268,12 +1236,19 @@
         <!-- All tasks: at the top of the full view, and below the words in the small one. -->
         <ScrollViewer x:Name="TaskArea" Classes="part" Classes.pinned="{Binding HasPinnedPrompt}" Classes.full="{Binding IsExpanded}" IsVisible="{Binding ShowTasks}">
         <c:ShrinkStack x:Name="TaskList" Classes.full="{Binding IsExpanded}" Spacing="4" IsVisible="{Binding ShowTasks}">
-          <ContentControl x:Name="PinnedPermission" HorizontalContentAlignment="Stretch" IsVisible="{Binding HasPermission}"
-                          Content="{Binding PermissionPanel}" c:ShrinkStack.Least="100" MaxHeight="420" />
           <c:TaskRows x:Name="ActiveTaskList" c:ShrinkStack.Least="0" IsVisible="{Binding ShowTaskRows}" HorizontalScrollBarVisibility="Disabled">
-            <ItemsControl x:Name="ActiveTaskItems" ItemsSource="{Binding PresentedTasks}" ItemTemplate="{StaticResource TaskEntry}" />
+            <!-- One list: what waits for the user is at its top, and the other tasks are always below it. -->
+            <ItemsControl x:Name="ActiveTaskItems" ItemsSource="{Binding ListRows}" ItemTemplate="{StaticResource TaskEntry}">
+              <ItemsControl.DataTemplates>
+                <DataTemplate x:DataType="vm:PermissionRow">
+                  <Border Classes="permission" MaxHeight="{Binding $parent[c:TaskRows].CardRoom}">
+                    <ContentPresenter Content="{Binding Panel}" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.DataTemplates>
+            </ItemsControl>
           </c:TaskRows>
-          <ItemsControl ItemsSource="{Binding PausedProjects}" IsVisible="{Binding ShowResumes}">
+          <ItemsControl ItemsSource="{Binding PausedProjects}" IsVisible="{Binding !!PausedProjects.Count}">
             <ItemsControl.ItemTemplate>
               <DataTemplate x:DataType="vm:QueueProject">
                 <Button Classes="chip" Margin="0,2" MaxWidth="300" ToolTip.Tip="{Binding Label}"

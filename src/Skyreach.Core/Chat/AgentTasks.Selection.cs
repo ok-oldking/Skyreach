@@ -117,7 +117,10 @@ public sealed partial class AgentTasks
     private static string Describe(IEnumerable<Quota> results, Func<string, string> name) =>
         string.Concat(results.Where(r => r.Problem.Length > 0).Select(r => $" · {name(r.App)}: {r.Problem}"));
 
-    private static Quota? Best(IEnumerable<Quota> results)
+    private static Quota? Best(IEnumerable<Quota> results) => Ranked(results).FirstOrDefault();
+
+    /// <summary>Those with enough quota, the best one first. What Skyreach chooses and what a card offers go by this one order.</summary>
+    private static IEnumerable<Quota> Ranked(IEnumerable<Quota> results)
     {
         var eligible = results.Where(r => r.Enough).ToList();
         // Do not compare the consumption of a large turn to a small one just
@@ -126,8 +129,53 @@ public sealed partial class AgentTasks
         var comparable = samples.Count >= 2 && samples.All(a => samples.All(b => Comparable(a.Tokens, b.Tokens)));
         return eligible.Select(r => comparable && r.Estimate is { } estimate ? r with { Budget = estimate.Budget } : r)
             .OrderByDescending(r => r.Budget.Priority).ThenByDescending(r => r.Budget.PossiblePriority)
-            .ThenByDescending(r => r.Budget.Work).ThenByDescending(r => r.Budget.Left).FirstOrDefault();
+            .ThenByDescending(r => r.Budget.Work).ThenByDescending(r => r.Budget.Left);
     }
+
+    /// <summary>What an account has left, for the choice on a card.</summary>
+    /// <param name="Left">In percent, of the window that has the least. Null when nobody knows, which does not mean that it is used up.</param>
+    public sealed record AccountQuota(string App, double? Left, UsageLimit? Window = null)
+    {
+        public bool IsUsedUp => Left <= LimitReset.ExhaustedThreshold;
+    }
+
+    /// <summary>The accounts that a task could use, by the last readings and without asking anybody: those with enough quota as <see cref="Best"/>
+    /// orders them, then those with less than the task may need, then the unknown ones, and last those that have none left.</summary>
+    internal AccountQuota[] RankAccounts(string id, IEnumerable<string> apps)
+    {
+        var demand = 0;
+        (string App, ModelChoice Choice)[] wanted;
+        lock (_gate)
+        {
+            if (_tasks.FirstOrDefault(t => t.Id == id) is not { } task || UsageLimits == null) return [.. apps.Select(a => new AccountQuota(a, null))];
+            demand = DemandOf(task);
+            wanted = [.. apps.Select(a => (a, a == task.App ? Effective(task) : Choice(a)))];
+        }
+        var reader = UsageLimits;
+        var now = reader.Now();
+        var results = wanted.Select<(string App, ModelChoice Choice), (Quota Quota, AccountQuota Shown)>(w =>
+        {
+            if (reader.Known(w.App) is not { } read) return (new(w.App, default, ""), new(w.App, null));
+            // The numbers stay until the next ones are there, which takes a few seconds. A reset that has passed makes them unknown.
+            if (read.Problem.Length == 0 && now - read.Read is var age && age >= UsageLimits.Fresh && age < UsageLimits.RefreshInterval + UsageLimits.Fresh) read = read with { Read = now };
+            ModelRun? run = null;
+            if (!w.Choice.IsDefault && _models.GetValueOrDefault(w.App)?.Models is { } models)
+                try { run = models.Resolve(w.Choice, w.App); }
+                catch (AgentError) { }
+            var model = run?.Model ?? (AgentModels.Tier(w.Choice.Model) == null ? w.Choice.Model : "");
+            var left = Remaining(read, model, now).Left;
+            // What had nothing left before a failed reading has nothing until its reset.
+            if (left == null && Remaining(Lasting(read, now), model, now).Left is <= LimitReset.ExhaustedThreshold and var none) left = none;
+            return (Judge(reader, read, w.App, model, run, demand), new AccountQuota(w.App, left, read.ForModel(model).Limits.Where(l => l.Left == left).MaxBy(l => l.Resets)));
+        }).ToList();
+        var ranked = Ranked(results.Select(r => r.Quota)).Select(q => q.App).ToList();
+        return [.. results.Select(r => r.Shown).OrderBy(s => s.IsUsedUp ? 3 : s.Left == null ? 2 : ranked.Contains(s.App) ? 0 : 1)
+            .ThenBy(s => ranked.IndexOf(s.App)).ThenByDescending(s => s.Left)];
+    }
+
+    /// <summary>The windows of an old or failed reading that have not started again since.</summary>
+    private static AgentLimits Lasting(AgentLimits read, DateTime now) => read with { Read = now, Problem = "", Limits = read.Limits.Where(l =>
+        l.Resets > now || l.Resets == null && now - read.Read < UsageLimits.Fresh).ToArray() };
 
     private static string Reason(Budget budget)
     {
@@ -169,33 +217,34 @@ public sealed partial class AgentTasks
                 _ => reader.ReadAsync(app, again: true)
             }).WaitAsync(timeout);
             if (read.Problem is UsageLimits.NotInstalled or UsageLimits.SignedOut) return new(app, rejected, Localizer.T("Unavailable"));
-            var now = reader.Now();
-            var id = run?.Model ?? "";
-            var announced = AnnouncedReset?.Invoke(app, now);
-            var budget = Remaining(read, id, now, demand, announced);
-            // A failed refresh cannot give a score. A previously depleted window
-            // whose reset is still in the future can still rule out fallback.
-            if (budget.Left == null && read.Limits.Count > 0)
-            {
-                var pending = read with { Read = now, Problem = "", Limits = read.Limits.Where(l =>
-                    l.Resets > now || l.Resets == null && now - read.Read < UsageLimits.Fresh).ToArray() };
-                if (Remaining(pending, id, now, demand) is { Short: not null } previous)
-                    return new(app, rejected with { Until = previous.Until }, Localizer.T("Last known quota insufficient"));
-            }
-            if (budget.Short is { } window)
-                return new(app, rejected with { Until = budget.Until }, window.Minutes == 300
-                    ? Localizer.T("5h quota {0}% below estimated {1}%", window.Left.ToString("0.#"), demand)
-                    : Localizer.T("Quota {0}% below estimated {1}%", window.Left.ToString("0.#"), demand));
-            if (budget.Left <= LimitReset.ExhaustedThreshold) return new(app, rejected, Localizer.T("Quota exhausted"));
-            var estimate = budget.Left != null && run is { Model.Length: > 0 }
-                ? EstimateWork(reader, read, run, demand, now, announced) : null;
-            return new(app, budget, budget.Left == null ? Localizer.T("Quota unknown") : "", estimate);
+            return Judge(reader, read, app, run?.Model ?? "", run, demand);
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested) { return new(app, default, Localizer.T("Quota unknown")); }
         catch (Exception e) when (e is AgentError or ClaudeError or CodexAppServerException or IOException or System.ComponentModel.Win32Exception)
         {
             return new(app, rejected, Localizer.T("Unavailable"));
         }
+    }
+
+    /// <summary>What a reading says about one account and one task.</summary>
+    private Quota Judge(UsageLimits reader, AgentLimits read, string app, string model, ModelRun? run, int demand)
+    {
+        var rejected = new Budget(0, false);
+        var now = reader.Now();
+        var announced = AnnouncedReset?.Invoke(app, now);
+        var budget = Remaining(read, model, now, demand, announced);
+        // A failed refresh cannot give a score. A previously depleted window
+        // whose reset is still in the future can still rule out fallback.
+        if (budget.Left == null && read.Limits.Count > 0 && Remaining(Lasting(read, now), model, now, demand) is { Short: not null } previous)
+            return new(app, rejected with { Until = previous.Until }, Localizer.T("Last known quota insufficient"));
+        if (budget.Short is { } window)
+            return new(app, rejected with { Until = budget.Until }, window.Minutes == 300
+                ? Localizer.T("5h quota {0}% below estimated {1}%", window.Left.ToString("0.#"), demand)
+                : Localizer.T("Quota {0}% below estimated {1}%", window.Left.ToString("0.#"), demand));
+        if (budget.Left <= LimitReset.ExhaustedThreshold) return new(app, rejected, Localizer.T("Quota exhausted"));
+        var estimate = budget.Left != null && run is { Model.Length: > 0 }
+            ? EstimateWork(reader, read, run, demand, now, announced) : null;
+        return new(app, budget, budget.Left == null ? Localizer.T("Quota unknown") : "", estimate);
     }
 
     private async Task<(string App, string Reason)> SelectAgentAsync(string folder, int demand, ModelChoice? overrides, CancellationToken token)

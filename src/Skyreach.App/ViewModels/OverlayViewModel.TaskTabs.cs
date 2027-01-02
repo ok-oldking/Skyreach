@@ -21,14 +21,10 @@ public sealed partial class OverlayViewModel
     [ObservableProperty] private string _queueTitle = T("Queue") + " 0";
     [ObservableProperty] private string _completedTitle = T("Completed") + " 0";
     [ObservableProperty] private IReadOnlyList<QueueProject> _queueProjects = [];
-    [ObservableProperty] private bool _emptyTab;
-    public event Action? FirstDraftShown;
-    public bool EditingDraft { get; set; }
 
     private static readonly StringComparer ProjectComparer = StringComparer.OrdinalIgnoreCase;
     private IReadOnlyDictionary<string, string> _manualPauses = new Dictionary<string, string>();
     private string? _selectedProject;
-    private bool _hadDraft, _revealDraft;
     private void SetQueuePaused(string key, bool paused)
     {
         if (!_host.Agents.SetQueuePaused(key, paused)) ShowError("Could not change the project queue.");
@@ -70,18 +66,7 @@ public sealed partial class OverlayViewModel
         QueueTitle = $"{T("Queue")} {QueueCount}";
         CompletedTitle = $"{T("Completed")} {CompletedCount}";
 
-        var draft = ActiveTasks.Any(t => t.IsDraft);
-        if (!draft || !_hadDraft) _revealDraft = draft;
-        _hadDraft = draft;
-        RevealDraftWhenReady();
         UpdateVisibleTasks();
-    }
-
-    internal void RevealDraftWhenReady()
-    {
-        if (!_revealDraft || EditingDraft || HasOpenTask || !BoxIsEmpty || HasAttachments || IsDictating || HasRecording || IsTakingSpeech) return;
-        _revealDraft = false;
-        FirstDraftShown?.Invoke();
     }
 
     private void PlaceDrafts() => DraftsFillChat = ShowTasks && IsExpanded && !HasConversation && VisibleTasks.Any(t => t.CanSend);
@@ -92,17 +77,13 @@ public sealed partial class OverlayViewModel
         if (!paused.SequenceEqual(PausedProjects)) PausedProjects = paused;
         foreach (var item in ActiveTasks.Concat(EndedTasks))
         {
-            item.IsShown = IsExpanded || item.ShowInMini;
+            // A draft that waits for an answer is there in every view.
+            item.IsShown = IsExpanded || item.ShowInMini || item is { IsDraft: true, CanSend: true };
             // Nobody confirms a question from the last time by accident.
             if (!item.IsShown) item.AskingStop = false;
         }
-        // A draft takes the place of the list before its card is added there. At its end the list is complete before it is shown again.
-        if (ActiveTasks.Any(t => t.CanSend && (t.IsDraft || IsExpanded))) SelectPrompt();
         Arrange(VisibleTasks, ActiveTasks.Where(t => t.IsShown).ToList());
-        EmptyTab = IsExpanded && VisibleTasks.Count == 0;
-        SelectPrompt();
-        OnPropertyChanged(nameof(ShowTaskRows));
-        OnPropertyChanged(nameof(ShowResumes));
+        UpdateRows();
         PlaceDrafts();
     }
 

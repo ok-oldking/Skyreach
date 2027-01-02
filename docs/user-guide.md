@@ -623,8 +623,8 @@ Claude Code and Codex repeat a request themselves when the API of the provider f
 after 30 seconds, 2 minutes and 4 minutes, at most three times for a task. The task keeps its account and its place in the queue. Skyreach does not go on by itself when it is not certain how far a command or background work got, and then says so.
 
 **The task list.** The full view shows the tabs that have tasks above the conversation. Scroll the cards below the tabs. While no conversation has begun, drafts also use its room.
-A new draft takes the place of the other cards at once, also during its countdown. They come back when it is sent or cancelled.
-A task that is done and has a result to read, such as a review, stays at the top of the list, above running and queued tasks, until you open that result. The newest is first.
+Everything that waits for you is at the top of this list as soon as it comes: requests for a permission, then drafts, also during their countdown, then questions and other decisions. Your other tasks stay below. When you settle one entry, only that one changes.
+A task that is done and has a result to read, such as a review, comes next, above running and queued tasks, until you open that result. The newest is first.
 Opening it takes only this card off the list. The task and its result stay in the conversation. A task that only says that it is done gets no such card.
 
 - **Running** shows the agent and account doing the work, the project and the elapsed time. The timer pauses when the task waits for you. When nothing new has come for a while, it says for how long.
@@ -730,8 +730,8 @@ The agent is asked to check and locally commit each finished change separately u
   different agents, models, branches or prerequisites stay separate, and the agent tells you why. If one of them starts
   at that moment, both stay as they were.
 - **Change a waiting task.** Until a task starts, you can change its request, checks, agent or model by voice or text.
-  On the queued card, **Edit** opens the agent or account, model and thinking level selectors. **Save** applies the selection
-  to this task and **Cancel** discards it. Use chat to change the request. The task keeps its position, its prerequisites and
+  On the queued card, **Edit** opens the agents and accounts with what each one has left. **Save** applies the selection
+  to this task and **Cancel** discards it. Use chat to change the request or the model. The task keeps its position, its prerequisites and
   its files, also when it waits for another task or for a usage limit. A model chosen for one account does not carry over to
   another. A task for an existing chat starts a new session with the other agent and takes along a summary of the last
   Skyreach task there. Switching back before the start returns it to its chat. Scheduled runs, tasks with access to a window
@@ -839,13 +839,17 @@ unless you name another folder.
   only you send what was still waiting. A rule about this in the shared AGENTS.md has no effect, so an update removes such rules there once and keeps the old file beside it as
   `agents-before-dispatch-rules.md`. The countdown starts when the reply has been read aloud. It pauses while you speak and until your message has been handled,
   so you can still change or cancel the task. **Send now** and **Cancel** always work.
-- **Review a draft in Needs you.** Open the task for details. Ask in chat to change the request or acceptance criteria.
-  Choose the agent, model and thinking level on the card. Interacting with these choices stops the countdown
+- **Review a draft in Needs you.** The card shows the title, the countdown or that it waits for you, and the beginning of its notes. **More** shows all of them.
+  Open the task for details. Ask in chat to change the request, acceptance criteria or model.
+  Click the agent on the card to choose another agent or account. This stops the countdown
   for that draft and leaves it waiting for **Send**. **Cancel** removes the whole draft.
-  The checked account is selected. Choose another directly on the card, including for ordinary follow-ups. Switching from an existing chat starts a new session
+  The checked account is selected. You can choose another one for ordinary follow-ups too. Switching from an existing chat starts a new session
   in the same project with the draft and task requirements. Add any context it needs to the request. The previous chat
-  history stays private. Check the new target's model and thinking level before sending. The card explains when the task
+  history stays private. The new agent uses the model and thinking level from its settings. The card explains when the task
   must stay with its original target.
+- **What each account has left.** Beside each account, the card shows how much of its quota is left: green for plenty, orange for little, red for very little. The best
+  choice comes first, by the same rules by which Skyreach chooses an account itself. **Quota unknown** means that nobody could read it, and you can still choose that account.
+  Accounts with nothing left are not offered. The card names them and says when they reset. If the account of the task itself is used up, it stays selected until you choose another.
 - **Merging completed tasks.** If you request parallel edits or a separate preview, Skyreach can give a task its own worktree and branch. **Settings → Tasks → Automatically merge completed tasks** is one switch for
   all projects, and it is on unless you turn it off.
   - Independent worktrees can run focused tests while a task edits the main checkout. Ready merges wait for the writer to finish and take priority over the next writer.

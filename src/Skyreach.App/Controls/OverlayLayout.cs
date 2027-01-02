@@ -85,7 +85,7 @@ public sealed class OverlayContent : Grid
         if (!Fills || double.IsInfinity(availableSize.Height))
         {
             Tasks?.SetLimit(double.PositiveInfinity, this);
-            if (Rows != null) Rows.RowLimit = 4;
+            if (Rows != null) (Rows.RowLimit, Rows.CardRoom) = (4, TaskRows.LargestCard);
             return base.MeasureOverride(availableSize);
         }
         double Take(int row, double height)
@@ -105,6 +105,8 @@ public sealed class OverlayContent : Grid
         rest -= Take(4, Math.Max(0, rest - 154));
         if (Rows != null) Rows.RowLimit = TaskRows.Cap(TotalHeight);
         var room = Math.Max(0, rest - (TasksFirst ? 0 : Math.Clamp(rest - 152, 42, 126)));
+        // A request has its buttons below a text that scrolls, so it must fit as a whole.
+        if (Rows != null) Rows.CardRoom = Math.Clamp(room - 12, 120, TaskRows.LargestCard);
         Tasks?.SetLimit(Math.Max(0, room - Tasks.Margin.Top - Tasks.Margin.Bottom), this);
         rest -= Take(1, room);
         Take(2, _rest = Math.Max(0, rest));

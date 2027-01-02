@@ -41,15 +41,15 @@ public partial class CompanionOverlayTests
             var run = Task_("run", AgentTaskStage.Working, S("检查登录页布局", "Check the login page"), canStop: true);
             var (one, two) = (Result("one", 30, S("审核 PR 12", "Review PR 12")), Result("two", 2, S("审核 PR 15", "Review PR 15")));
             var status = Task_("status", AgentTaskStage.Completed, ended: true);
-            // Something that needs the user keeps its usual place.
+            // Something that needs the user comes before them.
             var asks = Task_("asks", AgentTaskStage.NeedsUser) with { Submitted = Now.AddMinutes(-50) };
             AgentTaskView[] tasks = [run, asks, Waits("q1", 1), Waits("q2", 2), status, one, two];
-            string[] rest = ["run", "asks", "q1", "q2"];
+            string[] rest = ["run", "q1", "q2"];
             vm.ShowTaskList(tasks, Now);
             await Drawn();
-            Assert.Equal(["two", "one", .. rest], Ids(vm.VisibleTasks));
-            Assert.Equal(S("已完成", "Completed"), vm.VisibleTasks[0].AccessibleName.Split(" · ")[0]);
-            Assert.False(vm.VisibleTasks[0].Movable);
+            Assert.Equal(["asks", "two", "one", .. rest], Ids(vm.VisibleTasks));
+            Assert.Equal(S("已完成", "Completed"), vm.VisibleTasks[1].AccessibleName.Split(" · ")[0]);
+            Assert.False(vm.VisibleTasks[1].Movable);
             Look(window, $"unread-{width}-{language}");
 
             // Pointing at a card, a refresh in another order and the small view open nothing.
@@ -60,7 +60,7 @@ public partial class CompanionOverlayTests
             Assert.DoesNotContain(vm.VisibleTasks, t => t.Unread && t.IsShown);
             vm.IsExpanded = true;
             await Drawn();
-            Assert.Equal(["two", "one", .. rest], Ids(vm.VisibleTasks));
+            Assert.Equal(["asks", "two", "one", .. rest], Ids(vm.VisibleTasks));
 
             // A result that cannot be read keeps its card, and nothing opens in its place.
             foreach (var nothing in new AgentTaskContent?[] { null, new("Request", "", true, false) })
@@ -68,20 +68,20 @@ public partial class CompanionOverlayTests
                 vm.ReadTask = _ => nothing;
                 await OpenCard(window, vm, "one");
                 Assert.False(vm.HasOpenTask);
-                Assert.Equal(["two", "one", .. rest], Ids(vm.VisibleTasks));
+                Assert.Equal(["asks", "two", "one", .. rest], Ids(vm.VisibleTasks));
             }
             vm.ReadTask = id => new("Request", "Report " + id, true, true);
             await OpenCard(window, vm, "run");
             vm.CloseTaskCommand.Execute(null);
             await Drawn();
-            Assert.Equal(["two", "one", .. rest], Ids(vm.VisibleTasks));
+            Assert.Equal(["asks", "two", "one", .. rest], Ids(vm.VisibleTasks));
 
             using (var seen = new ListRecorder(window))
             {
                 await OpenCard(window, vm, "one");
                 Assert.Equal(("one", "Report one"), (vm.OpenTask?.Id, vm.TaskMarkdown));
                 Assert.True(window.FindControl<Grid>("TaskDetails")!.IsEffectivelyVisible);
-                Assert.Equal(["two", .. rest], Ids(vm.VisibleTasks));
+                Assert.Equal(["asks", "two", .. rest], Ids(vm.VisibleTasks));
                 tasks[5] = one with { Unread = false };
                 vm.ShowTaskList(tasks, Now);
                 await Drawn();
@@ -92,7 +92,7 @@ public partial class CompanionOverlayTests
                 await Drawn();
                 Assert.DoesNotContain(seen.Take(), s => s.Contains("one"));
             }
-            Assert.Equal(["two", .. rest], Ids(vm.VisibleTasks));
+            Assert.Equal(["asks", "two", .. rest], Ids(vm.VisibleTasks));
             // Only the card is gone.
             var done = vm.EndedTasks.Single(t => t.Id == "one");
             vm.ShowTaskCommand.Execute(done);
@@ -101,7 +101,7 @@ public partial class CompanionOverlayTests
 
             // A card that was read does not come back, and a new one has its own.
             vm.ShowTaskList([.. tasks, Result("three", 1)], Now);
-            Assert.Equal(["three", "two", .. rest], Ids(vm.VisibleTasks));
+            Assert.Equal(["asks", "three", "two", .. rest], Ids(vm.VisibleTasks));
         }
         finally { vm.ShowTaskList([], Now); window.Close(); }
     });
@@ -109,7 +109,7 @@ public partial class CompanionOverlayTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public Task ADraftAlsoTakesThePlaceOfUnreadResults(bool countdown) => Run(async (host, vm, _) =>
+    public Task ADraftIsAboveUnreadResults(bool countdown) => Run(async (host, vm, _) =>
     {
         var window = Overlay(host, vm, 390, "en");
         try
@@ -124,10 +124,11 @@ public partial class CompanionOverlayTests
             using var seen = new ListRecorder(window);
             vm.ShowTaskList([run, draft, Result("one", 9)], Now);
             await Drawn();
-            // A result that comes meanwhile waits for the end of the draft.
+            Assert.Equal(["draft,one,run"], seen.Take());
+            // A result that comes meanwhile has its place below the draft.
             vm.ShowTaskList([run, draft, Result("one", 9), Result("two", 1)], Now);
             await Drawn();
-            Assert.Equal(["draft"], seen.Take());
+            Assert.Equal(["draft,two,one,run"], seen.Take());
             vm.ShowTaskList([run, Result("one", 9), Result("two", 1)], Now);
             await Drawn();
             Assert.Equal(["two,one,run"], seen.Take());
@@ -136,17 +137,17 @@ public partial class CompanionOverlayTests
     });
 
     [Fact]
-    public Task ResultsThatStillNeedTheUserKeepTheirPlaceAndAreNoUnreadCards() => Run((_, vm, _) =>
+    public Task ResultsThatStillNeedTheUserAreOnTopAndNoUnreadCards() => Run((_, vm, _) =>
     {
         vm.IsExpanded = true;
         var merge = Result("merge", 1) with { MergeActions = [new("m", "branch", "Conflict", false, true, false)] };
         var open = Result("open", 1) with { Stage = AgentTaskStage.Unresolved, Attention = "Decide" };
         vm.ShowTaskList([Task_("run", AgentTaskStage.Working) with { Submitted = Now.AddHours(-2) }, merge, open], Now);
-        Assert.Equal(["run", "merge"], Ids(vm.VisibleTasks));
+        Assert.Equal(["merge", "run"], Ids(vm.VisibleTasks));
         vm.ReadTask = _ => new("Request", "Report", true, true);
-        vm.ShowTaskCommand.Execute(vm.VisibleTasks[1]);
+        vm.ShowTaskCommand.Execute(vm.VisibleTasks[0]);
         vm.CloseTaskCommand.Execute(null);
-        Assert.Equal(["run", "merge"], Ids(vm.VisibleTasks));
+        Assert.Equal(["merge", "run"], Ids(vm.VisibleTasks));
         vm.ShowTaskList([], Now);
         return Task.CompletedTask;
     });

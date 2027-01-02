@@ -215,34 +215,7 @@ public partial class OverlayWindow : Window
         };
         AddHandler(Controls.SentMessage.AttachmentClickedEvent, (_, e) => vm.ShowAttachment(e.Attachment));
         EnableTaskReordering();
-        vm.FirstDraftShown += () => Dispatcher.UIThread.Post(() =>
-        {
-            if (vm.VisibleTasks.FirstOrDefault(t => t.CanSend) is { } draft)
-                ActiveTaskItems.ContainerFromItem(draft)?.BringIntoView();
-        }, DispatcherPriority.Loaded);
-        Vector listOffset = default;
-        var promptVersion = 0;
-        vm.PromptChanging += (wasPinned, willPin) =>
-        {
-            if (!wasPinned) listOffset = ActiveTaskList.Offset;
-            var version = ++promptVersion;
-            Dispatcher.UIThread.Post(() =>
-            {
-                if (_closed || version != promptVersion) return;
-                // A countdown takes the place of the list too, but only a question may open the view and take the focus.
-                if (vm.HasPinnedPrompt && !vm.MinimizedToTaskbar && !IsHeld) SetView(expanded: true, content: true);
-                UpdateLayout();
-                ActiveTaskList.Offset = willPin ? default : listOffset;
-                if (!vm.HasPinnedPrompt || Input.IsFocused) return;
-                // Never focus an affirmative action when a request replaces another.
-                var target = vm.PermissionPanel?.GetVisualDescendants().OfType<Button>().FirstOrDefault(b =>
-                    b.IsEffectivelyVisible && b.Content is string text &&
-                    (text == Core.Localization.Localizer.T("Cancel") || text == Core.Localization.Localizer.T("Deny") ||
-                     text == Core.Localization.Localizer.T("Deny and stop turn")))
-                    ?? ActiveTaskItems.GetVisualDescendants().OfType<Button>().FirstOrDefault(b => b.IsEffectivelyVisible && b.Classes.Contains("task"));
-                target?.Focus();
-            }, DispatcherPriority.Loaded);
-        };
+        FollowPending();
         PanelContent.Tasks = TaskList;
         PanelContent.Rows = ActiveTaskList;
         Conversation.SizeChanged += (_, e) => { if (e.HeightChanged) vm.FixedReplyHeight = e.NewSize.Height; };
@@ -615,7 +588,7 @@ public partial class OverlayWindow : Window
 
     /// <summary>Keep the full view while pinned, while a menu or the usage popup is open, or while a message is being written.</summary>
     internal bool KeepFullView() =>
-        _vm.HasPinnedPrompt || _vm.KeepExpanded || _vm.EditingDraft || _vm.VisibleTasks.Any(t => t.EditingAssignment) || ModelMenu.IsOpen || _audioMenu.IsOpen || MicrophonePicker.Flyout?.IsOpen == true
+        _vm.HasPinnedPrompt || _vm.KeepExpanded || _vm.VisibleTasks.Any(t => t.ShowChoices) || ModelMenu.IsOpen || _audioMenu.IsOpen || MicrophonePicker.Flyout?.IsOpen == true
         || Controls.UsageRing.Current != null || ImageViewerWindow.IsOpen
         || _vm.HasRecording || _vm.HasAttachments || _vm.ComposerText.Trim().Length > 0;
 
