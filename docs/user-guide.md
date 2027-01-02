@@ -689,8 +689,10 @@ its first name and marked “continued”. Open it to read **Before the interrup
 restarted, for a week. The agent in Skyreach's chat says that a message continues a task. Skyreach checks that this task was interrupted and belongs to the same chat, and
 never guesses, so another request to the same chat gets its own entry. For this, Skyreach saves the request and the progress of the last 20 interrupted tasks on this PC.
 
-**What comes next.** Ask for a follow-up in advance, such as “review it when the fix is done”. Skyreach sends it once, when the first task completes,
-and drops it if that task fails or is stopped. The list shows it and can cancel it. A result alone never starts new work. At most, the chat goes on with work that failed.
+**What comes next.** Ask for a follow-up in advance, such as “review it when the fix is done”. Skyreach sends it once, when the first task
+has ended. Checks that are still missing, something only you can try, or a result from outside do not hold it: the new task gets what the first one reported, with its evidence and its open points.
+It checks only what matters for its own work and never counts the rest as done. If the first task failed, was stopped or may not have arrived, the follow-up waits, and its card says why, until somebody finishes that work or
+you tell the chat to send it anyway. The list shows it and can cancel it. A result alone never starts new work. At most, the chat goes on with work that failed.
 
 **Work you started yourself.** Ask “How is the website chat doing?” and Skyreach only reads the chat. Say “Check on it and tell
 me when it finishes” and Skyreach follows what is running there now and brings you the result once. It sends nothing to that
@@ -764,7 +766,7 @@ The agent is asked to check and locally commit each finished change separately u
   cancelled before it starts, nothing changes. A task without a link never hides a blocked one.
 - **Recover.** When a failure pauses a project and the agent could not solve it by itself, ask it to continue the failed task. Use **Retry** when the message
   never arrived. **Resume queue** lets independent work continue without resending or accepting the failed task. Work
-  that depends on it still needs its prerequisite. If delivery is uncertain, check the original chat before telling
+  that depends on it waits until it is finished, or until you tell the agent to go on without it. Open points of work that ended hold nothing. If delivery is uncertain, check the original chat before telling
   Skyreach that it is idle and asking to resume. The order and groups survive a restart. Unsent drafts wait for confirmation.
 
 **Changes of mind.** Say what you want changed while a task runs, such as “tell it to keep the old button”.

@@ -117,7 +117,7 @@ public static class AgentTools
                 summary = new { type = "string", minLength = 1, maxLength = TaskSummaryLimit, description = TaskSummary },
                 when = new { type = "string", @enum = new[] { Now, Queue }, description = "\"now\": start at once. Always for a new chat. In a busy chat it sends nothing. " +
                     "\"queue\": wait behind the current work of this chat. It has no effect on that work." },
-                after = new { type = "string", description = "Prerequisite task id, only if the user requested this next step now. Sends once on success. Tell the new chat where to find the previous result." },
+                after = new { type = "string", description = "Prerequisite task id, only if the user requested this next step now. Sends once that has ended, with its result and open points. A failed or stopped one holds it." },
                 continues = new { type = "string", description = "Resume task id within its chat or project." },
                 repairs = new { type = "string", description = "Blocked task or merge id. For a checkout hold, link only a separate diagnosis or repair." },
                 model = new { type = "string", description = "Model ID or tier:flagship, tier:balanced, tier:economy. default clears it." },

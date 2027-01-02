@@ -144,7 +144,6 @@ public sealed partial class AgentTasksTests
         codex.Notify("turn/completed", new { threadId = ChatId, turn = new { id = "own", status = "interrupted" } });
         Assert.Null((await ReportAsync(tasks)).CommandReview);
         Assert.Equal(AgentTaskStage.Stopped, tasks.Snapshot().Single().Stage);
-        Assert.False(tasks.Snapshot().Single().CanContinue);
         Assert.Single(codex.Calls, c => c.Method == "thread/queue/add");
     }
 
@@ -199,13 +198,12 @@ public sealed partial class AgentTasksTests
         var report = await ReportAsync(tasks);
         tasks.Reported(report.Id);
         var stopped = tasks.Snapshot().Single(t => t.Id == first);
-        Assert.True(stopped.ApprovalTimedOut && stopped.CanContinue);
+        Assert.True(stopped.ApprovalTimedOut);
         Assert.False(stopped.CanRetry);
         Assert.Equal(2, tasks.Snapshot().Count(t => t.Stage == AgentTaskStage.WaitsForTask));
-        Assert.True(await tasks.ContinueFailedAsync(first));
+        Id(await Call(tasks, "send_task", new { chat = NewId, message = "Go on", continues = first, when = "now" }));
         var resumed = await Run(2);
         Assert.Equal(NewId, resumed.Called("thread/resume")!.Value.Str("threadId"));
-        Assert.False(await tasks.ContinueFailedAsync(first));
         Assert.Equal(2, tasks.Snapshot().Count(t => t.Stage == AgentTaskStage.WaitsForTask));
         End(resumed);
         var review = await Run(3);
@@ -235,7 +233,7 @@ public sealed partial class AgentTasksTests
         await ReportAsync(tasks);
         var stopped = Assert.Single(tasks.Snapshot());
         Assert.Equal("Stopped", stopped.Problem);
-        Assert.False(stopped.CanContinue);
+        Assert.False(stopped.ApprovalTimedOut);
     }
 
     [Fact]

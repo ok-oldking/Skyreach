@@ -85,7 +85,7 @@ public partial class CompanionOverlayTests
     [InlineData(360, "en")]
     [InlineData(700, "zh")]
     [InlineData(700, "en")]
-    public Task ApprovalTimeoutCardShowsTheReasonAndContinuesTheOriginalTask(int width, string language) => Run(async (host, vm, _) =>
+    public Task ApprovalTimeoutCardShowsTheReason(int width, string language) => Run(async (host, vm, _) =>
     {
         var window = Overlay(host, vm, width, language);
         try
@@ -96,7 +96,7 @@ public partial class CompanionOverlayTests
             // Let the posted language change refresh the empty board before injecting the test rows.
             Dispatcher.UIThread.RunJobs();
             var stopped = Task_("stopped", AgentTaskStage.Stopped, Say(language, "更新任务卡", "Update task cards"),
-                problem: CodexAppServerBackend.ApprovalTimeout, ended: true) with { CanContinue = true };
+                problem: CodexAppServerBackend.ApprovalTimeout, ended: true);
             vm.ShowTaskList([stopped, Task_("manual", AgentTaskStage.Stopped, problem: "Stopped", ended: true)], Now);
             await Drawn();
             var row = Assert.Single(vm.VisibleTasks);
@@ -104,18 +104,12 @@ public partial class CompanionOverlayTests
             Assert.Equal("manual", Assert.Single(vm.EndedTasks).Id);
             Assert.Contains(row.Id, vm.TasksWithNeeds);
             var list = window.FindControl<ItemsControl>("ActiveTaskItems")!;
-            var button = Assert.Single(list.GetVisualDescendants().OfType<Button>(), b => b.IsEffectivelyVisible &&
-                b.Content as string == Say(language, "继续原任务", "Continue task"));
-            Assert.Same(vm.ContinueTaskCommand, button.Command);
-            Assert.Same(row, button.CommandParameter);
-            Assert.True(button.IsEffectivelyEnabled);
+            Assert.DoesNotContain(list.GetVisualDescendants().OfType<Button>(), b => b.IsEffectivelyVisible && b.Classes.Contains("chip"));
             var reason = Assert.Single(list.GetVisualDescendants().OfType<TextBlock>(), t => t.IsEffectivelyVisible &&
                 t.Text?.Contains(Say(language, "五分钟", "five minutes")) == true);
             Assert.Contains(Say(language, "超时", "timed out"), reason.Text);
             Assert.Contains(reason.Text!.Split(" · ")[^1], row.Detail);
             var card = list.ContainerFromIndex(0)!;
-            Assert.InRange(On(button, card).Right, 1, card.Bounds.Width + 0.5);
-            Assert.True(On(button, card).Bottom <= On(reason, card).Top + 0.5);
             Assert.InRange(On(reason, card).Bottom, 1, card.Bounds.Height + 0.5);
             Look(window, $"approval-timeout-{width}-{language}");
         }
@@ -165,7 +159,7 @@ public partial class CompanionOverlayTests
         vm.ShowTaskList(tasks, Now.AddDays(2));
         Assert.Empty(vm.ActiveTasks);
         var item = vm.Tasks[0];
-        Assert.StartsWith("已结束，仍有待处理事项", item.State);
+        Assert.StartsWith("已结束，有未完成项", item.State);
         Assert.Equal("代理报告：测试通过，但推送被拒绝", item.Detail);
         Assert.Equal("", vm.Tasks[1].Detail);
         Assert.Equal((false, true, false, true), (item.IsDone, item.NeedsUser, item.HasFailed, item.CanDismiss));
@@ -213,7 +207,7 @@ public partial class CompanionOverlayTests
             vm.CloseTaskCommand.Execute(null);
         }
         Assert.Equal((false, !waiting, false, waiting), (item.IsDone, item.NeedsUser, item.IsRunning, item.WaitsForOutside));
-        Assert.StartsWith(waiting ? "Waiting outside" : "Ended, something is open", item.State);
+        Assert.StartsWith(waiting ? "Outside result missing" : "Ended with open points", item.State);
         vm.ShowTaskList([], Now);
         window.Close();
 

@@ -109,14 +109,11 @@ public sealed class DevelopmentQueueTests : ParallelWork
             var run = await StartedAsync("Prepare");
             dependent = await Edit(tasks, "Deploy", after: first);
             var independent = await Edit(tasks, "Unrelated");
-            run.Answer = "Prepared.\nSKYREACH-ITEM user | Check on device\nSKYREACH-ITEM optional | Review colors\nSKYREACH: attention | Confirm deployment.";
-            run.Finish();
+            run.Finish("The compiler crashed");
             await ReportAsync(tasks, first);
             var row = tasks.Snapshot().Single(t => t.Id == first);
             Assert.False(row.PausedProject);
             Assert.Contains(dependent, row.Blocked);
-            Assert.Null(row.Work);
-            Assert.Contains("Check on device", tasks.Read(first)!.Text);
             (await StartedAsync("Unrelated")).Finish();
             await ReportAsync(tasks, independent);
         }
@@ -124,8 +121,6 @@ public sealed class DevelopmentQueueTests : ParallelWork
         again.Start();
         Assert.Contains(dependent, again.Snapshot().Single(t => t.Id == first).Blocked);
         Assert.True(await again.StopTaskAsync(dependent));
-        Assert.DoesNotContain(again.Snapshot(), t => t.Id == first && t.Work != null);
-        Assert.Contains("Check on device", again.Read(first)!.Text);
         Assert.Equal(["Prepare", "Unrelated"], _runs.Select(r => r.Message));
     }
 
@@ -426,24 +421,22 @@ public sealed class DevelopmentQueueTests : ParallelWork
     }
 
     [Fact]
-    public async Task AContinuationWithoutEvidenceDoesNotReleaseTheDependency()
+    public async Task AContinuationThatEndsReleasesWhatWaitedForTheFailedAttempt()
     {
         await using var tasks = Tasks();
         var first = await Edit(tasks, "First");
         await Edit(tasks, "Next", after: first);
-        var run = await StartedAsync("First");
-        run.Answer = "Check failed.\nSKYREACH: attention | Tests failed";
-        run.Finish();
+        (await StartedAsync("First")).Finish("Tests failed");
         await ReportAsync(tasks, first);
-        var retry = await SendAsync(tasks, new { project = _project, app = "claude", message = "Repair", continues = first });
-        (await StartedAsync("Repair")).Finish();
-        await ReportAsync(tasks, retry);
-        Assert.Equal(2, _runs.Count);
-        Assert.DoesNotContain(tasks.Snapshot(), t => t.Id == first);
+        Assert.Single(_runs);
         var held = tasks.Snapshot().Single(t => t.Summary == "Next");
         Assert.Equal(AgentTaskStage.WaitsForTask, held.Stage);
-        Assert.True(tasks.ResumeProject(held.Id));
-        (await StartedAsync("Next")).Finish();
+        Assert.Contains("Tests failed", held.Blocked);
+        var repair = await SendAsync(tasks, new { project = _project, app = "claude", message = "Repair", continues = first });
+        (await StartedAsync("Repair")).Finish();
+        var next = await StartedAsync("Next");
+        Assert.Contains($"This task waited for task {repair} (First), which has ended as", next.Whole);
+        next.Finish();
     }
 
     [Fact]

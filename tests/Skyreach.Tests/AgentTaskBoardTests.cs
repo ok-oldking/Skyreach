@@ -377,7 +377,7 @@ public sealed partial class AgentTasksTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task AReleaseWaitOnlyMattersWhenAQueuedTaskActuallyNeedsIt(bool dependent)
+    public async Task AReleaseWaitHoldsNoTaskThatFollows(bool dependent)
     {
         var connections = new ConcurrentQueue<Codex>();
         await using var tasks = Many(connections);
@@ -397,10 +397,7 @@ public sealed partial class AgentTasksTests
             Assert.Contains("Wait for release", tasks.Read(first)!.Text);
             return;
         }
-        Assert.Contains(next!, tasks.Snapshot().Single(t => t.Id == first).Blocked);
-        Assert.Equal(AgentTaskStage.WaitsForTask, tasks.Snapshot().Single(t => t.Id == next).Stage);
-        Assert.DoesNotContain(connections, c => c.Sent == "Review the fix in git");
-        Assert.True(tasks.ResumeProject(next!));
+        // The open result from outside stays with the first task and holds nothing.
         await UntilAsync(() => connections.Any(c => c.Sent == "Review the fix in git"));
         Assert.Single(connections, c => c.Sent == "Review the fix in git");
     }
@@ -501,7 +498,7 @@ public sealed partial class AgentTasksTests
         {
             var lost = after.Snapshot().Single(t => t.Summary == "审查修复");
             Assert.Equal(AgentTaskStage.WaitsForTask, lost.Stage);
-            Assert.True(lost.CanResumeProject);
+            Assert.False(lost.CanResumeProject);
             Assert.Contains(first, lost.Blocked);
             return;
         }

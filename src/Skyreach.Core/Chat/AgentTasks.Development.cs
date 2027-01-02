@@ -28,6 +28,13 @@ public sealed partial class AgentTasks
         && task.Work?.Open is not { Length: > 0 }
         && task.Development?.Requests?.All(r => r.Outcome == "pass") != false;
 
+    /// <summary>
+    /// Its turn is over, and its message certainly arrived. What is still unverified, missing or expected from outside goes along as context,
+    /// and the next task decides what of that matters. Work that failed, was stopped, never arrived or broke off without an answer is no result to go on from.
+    /// </summary>
+    private static bool LetsGo(AgentTask task) => Verified(task) ||
+        task is { Ended: "completed" or Unverified, Delivery: Delivery.Active, Problem: not NoAnswer } && !LeftUnsynced(task);
+
     private static bool NeedsInspection(AgentTask task) => task is
         { Ended: not null, Development: { Released: false, Claimed: true, Parallel: false }, Problem: not BecameBusy }
         && (task.Delivery == Delivery.Unconfirmed || task.Development.Git && !Verified(task)
@@ -39,7 +46,14 @@ public sealed partial class AgentTasks
     // Resuming independent work does not discharge an unsatisfied dependency. Keep even
     // a pre-dispatch failure (no chat id) until its last dependent is cancelled or transferred.
     private bool NeededByQueue(AgentTask task) => Paused(task) || IsNeeded(task) ||
-        task.Ended != null && _tasks.Any(t => t.Ended == null && (t.After == task.Id || t.Shares == task.Id));
+        task.Ended != null && _tasks.Any(t => t.Ended == null && (t.After == task.Id || t.Shares == task.Id)) || IsAwaited(task);
+
+    /// <summary>What it reported goes along with a task that waited for it and was not sent yet.</summary>
+    private bool IsAwaited(AgentTask task) => task is { Ended: not null, JoinedTo.Length: 0 } && _tasks.Any(t => t is { Ended: null, Delivery: Delivery.Sending or Delivery.Queued or Delivery.NotSent, Awaited.Length: > 0 }
+        && (t.Awaited == task.Id || AwaitedBy(t.Awaited) == task));
+
+    /// <summary>The task that answers for an ID somebody waited for, also after it was combined or continued.</summary>
+    private AgentTask? AwaitedBy(string id) => Newest(Holder(id)?.Id ?? id);
 
     private static bool Pending(AgentTask task) => task is { Ended: null, Development: { Claimed: false, Parallel: false } };
 
@@ -74,7 +88,7 @@ public sealed partial class AgentTasks
             if (first == task) return $"waiting for missing prerequisite {Memory.Needs[task.Id]}";
             var shown = Front(first.Id) ?? first;
             return Paused(first) && (shown == first || shown.Ended != null) ? $"paused by task {first.Id}: {PauseReason(first)}"
-                : $"waiting for task {shown.Id} ({shown.Label})";
+                : HoldReason(shown) is { Length: > 0 } reason ? $"task {shown.Id} ({shown.Label}) has to be continued or repaired first: {reason}" : $"waiting for task {shown.Id} ({shown.Label})";
         }
     }
 

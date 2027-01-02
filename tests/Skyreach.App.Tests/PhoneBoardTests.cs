@@ -192,7 +192,7 @@ public partial class CompanionOverlayTests
         var peer = new BoardPeer();
         var paused = Task_("paused", AgentTaskStage.Unconfirmed, ended: true) with { PausedProject = true, Submitted = Now };
         var timeout = Task_("timeout", AgentTaskStage.Stopped, problem: CodexAppServerBackend.ApprovalTimeout, ended: true)
-            with { CanContinue = true, Submitted = Now.AddMinutes(-1) };
+            with { Submitted = Now.AddMinutes(-1) };
         var ask = Task_("ask", AgentTaskStage.NeedsUser) with { Submitted = Now.AddMinutes(-2) };
         var background = Enumerable.Range(0, 200).Select(i => Task_("old" + i, AgentTaskStage.Completed, ended: true)).ToArray();
         var run = Task_("run", AgentTaskStage.Working);
@@ -230,7 +230,7 @@ public partial class CompanionOverlayTests
         var stream = (string)peer.Last("welcome")["stream"]!;
         var seq = (long)peer.Got.Last(g => g["seq"] != null)["seq"]!;
         board.Session.Detach(null);
-        vm.ShowTaskList([paused with { PausedProject = false }, timeout with { CanContinue = false }, run], Now);
+        vm.ShowTaskList([paused with { PausedProject = false }, timeout with { Problem = "Stopped" }, run], Now);
         peer = new BoardPeer();
         board.Session.Attach(peer);
         peer.Hello(stream, seq);

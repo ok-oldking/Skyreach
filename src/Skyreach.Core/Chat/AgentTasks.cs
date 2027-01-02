@@ -447,6 +447,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         var prerequisites = saved.Where(s => s.After != null).Select(s => s.After).ToHashSet();
         prerequisites.UnionWith(Memory.Needs.Values);
         prerequisites.UnionWith(saved.Select(s => s.Shares));
+        prerequisites.UnionWith(saved.Where(s => s.Outcome == null).Select(s => s.Awaited));
         prerequisites.UnionWith(saved.Where(s => (s.IsDraft || s.NewSession && s.Outcome == null) && s.InvestigationId != null).Select(s => s.InvestigationId));
         var history = SavedFile.Read<List<Interrupted>>(_interruptedPath) ?? [];
         var interrupted = history.Where(i => (prerequisites.Contains(i.Id) || i.Development is { Released: false, Claimed: true } && i.Ended is "failed" or Unverified || UtcNow - i.EndedAt <= Forget || i is { Ended: "completed", Attention: not null } || UtcNow - i.SettledAt <= ForgetSettled || i is { SettledAt: null, Dismissed: false } && ArchivedChecks(i.Work).Length > 0 || HasRetired(i.Work) || i.Work?.History.Any(h => h.Kind == Continued) == true || StandsForOpen(i, history)) && saved.All(s => s.Id != i.Id)).OrderBy(i => i.EndedAt).ToList();
@@ -517,7 +518,8 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         // Missing and unverified prerequisites remain attached to their own rows.
         lock (_gate)
             foreach (var pending in tasks.Where(t => t.After != null && t.Ended == null))
-                if (_tasks.FirstOrDefault(t => t.Id == pending.After) is { } prior && Verified(prior))
+                // An older version also held them because something was unverified. That goes along as context now.
+                if (Newest(pending.After!) is { } prior && LetsGo(prior))
                 {
                     pending.After = null;
                     if (!pending.IsDraft) held.Add(pending.Id);
@@ -1699,7 +1701,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         Log.Info($"Task {id} for another chat app={task.App} characters={message.Length} new={chat.Length == 0} busy={busy} when={(now ? AgentTools.Now : AgentTools.Queue)} dispatch={effectiveDispatch}{(mode == TaskConfirmation.Smart && !bypassDraft && scheduled == null ? $" reason={decision.Reason}" : "")}");
         Changed?.Invoke();
         if (after.Length > 0 && !isDraft)
-            return new($"Task {id} waits for verified completion of {after}. Not sent.\n" + Details(task));
+            return new($"Task {id} waits until task {after} has ended. Not sent.\n" + Details(task));
         if (isDraft)
         {
             return DraftAnswer(task, decision.Why, mode);
@@ -2079,7 +2081,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             return task is { Reported: true, EndedAt: not null } && NeededByQueue(task) || task is { Ended: "failed" or "stopped" or "completed" or Unverified, EndedAt: not null, Reported: true, Followed: false, Here: null } && (task.Chat.Length > 0 || CanRetry(task));
         }
         static bool StaysOpen(AgentTask task) => task is { IsOpen: true, Dismissed: false };
-        bool HasTexts(AgentTask task) => recent.Contains(task) || HasContinuation(task) || HasRetired(task.Work) || HasArchive(task) || task.ResolvedBy != null || task.SupersededBy != null || !IsDone(Newest(task.Id)!) || StaysOpen(task);
+        bool HasTexts(AgentTask task) => recent.Contains(task) || IsAwaited(task) || HasContinuation(task) || HasRetired(task.Work) || HasArchive(task) || task.ResolvedBy != null || task.SupersededBy != null || !IsDone(Newest(task.Id)!) || StaysOpen(task);
         static bool IsDone(AgentTask newest) => newest is { Ended: "completed", Reported: true };
     }
 

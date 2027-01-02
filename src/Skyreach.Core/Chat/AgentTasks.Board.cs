@@ -67,7 +67,6 @@ public sealed record AgentTaskView(string Id, string App, string AppName, string
     public bool BlockedByPause { get; init; }
     public bool PausedProject { get; init; }
     public bool LookingUp { get; init; }
-    public bool CanContinue { get; init; }
     public bool ApprovalTimedOut => Stage == AgentTaskStage.Stopped && Problem == CodexAppServerBackend.ApprovalTimeout;
     public string Question { get; init; } = "";
     internal IReadOnlyList<(string Type, string Id)> PendingActions { get; init; } = [];
@@ -75,7 +74,6 @@ public sealed record AgentTaskView(string Id, string App, string AppName, string
     public bool CanResumeProject { get; init; }
     /// <summary>Resuming lets a merge have the folder that a paused task still holds.</summary>
     public bool FreesFolder { get; init; }
-    public bool CanDetach { get; init; }
     /// <summary>Where it works, or "" while nobody knows yet.</summary>
     public string Branch { get; init; } = "";
     /// <summary>That is the branch which Skyreach takes for this project by itself, so it tells nothing new.</summary>
@@ -174,7 +172,6 @@ public sealed partial class AgentTasks
     /// <summary>A task can write for hours, and only the end of that tells how far it is. A result is never cut.</summary>
     internal const int ProgressLimit = 20000;
     internal const string FirstUnknown = "Skyreach no longer knows the task this one waited for, so it was not sent.",
-        FirstNotCompleted = "It was not sent, because the task before it was not completed.",
         NotAllowed = "It was not sent, because giving work to other chats is turned off in Settings.";
 
     /// <summary>Something in <see cref="Snapshot"/> may be different. Can come from any thread.</summary>
@@ -340,16 +337,15 @@ public sealed partial class AgentTasks
         Position = task.Development is { } d ? Line(d).ToList().IndexOf(task) + 1 : 0,
         ProjectKey = task.ProjectKey, ProjectFolder = IsOwn(task.Folder) ? "" : task.Place?.Repo ?? task.Folder,
         BlockedByPause = blocker != null && Paused(blocker) && Front(blocker.Id) is not { Ended: null },
-        CanDetach = Needed(task) != null || CanDetach(task),
         CanSwitchAtLimit = !_closing && !_denied && CanHandOff(task) && LockedTarget(task) == null,
-        Movable = Pending(task), CanEditQueue = EditableInQueue(task), PausedProject = Paused(task), CanResumeProject = Needed(task) != null || CanDetach(task) || (Paused(task) ? task : HiddenPause(task)) is { } pause && pause.Delivery != Delivery.Unconfirmed,
+        Movable = Pending(task), CanEditQueue = EditableInQueue(task), PausedProject = Paused(task), CanResumeProject = (Paused(task) ? task : HiddenPause(task)) is { } pause && pause.Delivery != Delivery.Unconfirmed,
         Branch = BranchOf(task), IsUsualBranch = IsUsual(task), ChoosesBranch = task is { Ended: null, Development.Git: true } && BranchOf(task).Length == 0,
         Joins = JoinsOf(task), Fit = ShownFit(task), Parallel = AdviceOf(task),
         Blocked = task.Checkout?.Reason ?? (blocker == task && Memory.Needs.TryGetValue(task.Id, out var lost) ? Localization.Localizer.T("Waiting for {0}", lost)
-            : task.After is { } id ? Localization.Localizer.T("Waiting for {0}", _tasks.FirstOrDefault(t => t.Id == id)?.Label ?? id) : BlockedTasks(task) is { } names ? Localization.Localizer.T("Blocks queued work: {0}", string.Join(", ", names))
+            : task.After is { } id ? _tasks.FirstOrDefault(t => t.Id == id) is { } before ? WaitReason(before) : Localization.Localizer.T("Waiting for {0}", id) : BlockedTasks(task) is { } names ? Localization.Localizer.T("Blocks queued work: {0}", string.Join(", ", names))
             : blocker is { } first
             ? Paused(first) && Front(first.Id) is not { Ended: null } ? Localization.Localizer.T("Queue paused by {0} · {1}", (Front(first.Id) ?? first).Label, PauseReason(first))
-                : Localization.Localizer.T("Waiting for {0}", (Front(first.Id) ?? first).Label)
+                : WaitReason(Front(first.Id) ?? first)
             : task.Ticket?.Blocker is { } owner ? Localization.Localizer.T("Waiting for {0}", owner.Label)
             : Paused(task) && Memory.Left.GetValueOrDefault(task.Id) is { Length: > 0 } left ? Localization.Localizer.T("Unfinished changes: {0}", BranchMerges.List(left)) : ""),
         Usage = task.Usage, Tokens = Tokens(task), OwnTokens = task.Used, NeverSent = task.Delivery == Delivery.NotSent, Ran = Ran(task), Clock = ClockOf(task), InQueue = InQueue(task),
@@ -365,7 +361,7 @@ public sealed partial class AgentTasks
         ProposedModel = task.Actual?.Model is not { Length: > 0 },
         ProposedEffort = task.Actual?.Effort is not { Length: > 0 },
         Work = WorkOf(task), RequiresAttention = task.IsOpen,
-        CanContinue = CanContinueFailed(task), Question = CanAnswer(task) ? task.Asked! : "",
+        Question = CanAnswer(task) ? task.Asked! : "",
         PendingActions = PendingActionsOf(task),
         Attention = task.PendingCommand?.Report.CommandReview ?? task.AccessRequest?.Report.Say ?? (task.IsOpen ? task.Attention! : AsksNow(task) ? task.Asked! : ""), Waiting = task.IsOpen && task.Waiting,
         Selection = ShownSelection(task), Notes = task.DraftNotes, DispatchAt = task.DispatchAt, CountdownLeft = task.DispatchAt == null ? task.Countdown : null, CountdownPaused = task.CountdownBegun || _countdownHold == CountdownHold.Speech, CanSend = !_denied && task is { Ended: null, IsDraft: true }
@@ -517,37 +513,8 @@ public sealed partial class AgentTasks
         return !result.Error;
     }
 
-    private readonly HashSet<string> _continuing = [];
     private static bool InterruptedForContinuation(AgentTask task) => task.Ended is "failed" or Unverified ||
         task is { Ended: "stopped", Problem: CodexAppServerBackend.ApprovalTimeout };
-
-    private bool CanContinueFailed(AgentTask task) => !_closing && !_denied && InterruptedForContinuation(task) && task is
-        { Delivery: Delivery.Active, Chat.Length: > 0, Followed: false, Scheduled: null, Pc: false }
-        && !_continuing.Contains(task.Id) && Continuation(task) == null && Front(task.Id) == null;
-
-    public async Task<bool> ContinueFailedAsync(string id)
-    {
-        AgentTask? task;
-        lock (_gate)
-        {
-            task = _tasks.FirstOrDefault(t => t.Id == id);
-            if (task == null || !CanContinueFailed(task)) return false;
-            _continuing.Add(id);
-        }
-        try
-        {
-            var result = await SendAsync("", task.Chat, "",
-                "Continue the interrupted task. Check what already happened first. Never repeat completed actions or bypass a refusal.",
-                AgentTools.Now, task.Summary, "", task.Id, _shutdown.Token, bypassDraft: true, overrides: task.Overrides,
-                work: task.Read ? AgentTools.WorkRead : "", holdMerge: task.HoldMerge);
-            return !result.Error;
-        }
-        finally
-        {
-            lock (_gate) _continuing.Remove(id);
-            Changed?.Invoke();
-        }
-    }
 
     private bool CanRetry(AgentTask task) => !_denied && task is { Ended: "failed", Delivery: Delivery.NotSent, Followed: false, Message.Length: > 0 };
 
@@ -646,14 +613,15 @@ public sealed partial class AgentTasks
     /// </summary>
     private List<AgentTask> SettleFollowUps(AgentTask first)
     {
-        var waiting = _tasks.Where(t => t.Ended == null && t.After == first.Id).ToList();
+        // One that went on with what they wait for settles that as well.
+        var waiting = _tasks.Where(t => t is { Ended: null, After: { } after } && (after == first.Id || Newest(after) == first)).ToList();
         if (waiting.Count == 0) return [];
-        if (!Verified(first) && !_denied)
+        if (!LetsGo(first) && !_denied)
         {
-            first.Next = "Following work was not sent and waits for verification: " + Names(waiting);
+            first.Next = "Following work was not sent, because this task did not finish. It waits until this is continued or repaired: " + Names(waiting);
             return [];
         }
-        if (first.Ended == "completed" && !_denied)
+        if (!_denied)
         {
             // What is not sent yet keeps its own countdown or confirmation. It only has nothing to wait for after that.
             var drafts = waiting.Where(t => t.IsDraft).ToList();
@@ -664,9 +632,8 @@ public sealed partial class AgentTasks
                 drafts.Count == 0 ? "" : "What was to follow this task is still a draft and was not sent: " + Names(drafts) + "." }.Where(t => t.Length > 0));
             return waiting;
         }
-        var problem = first.Ended == "completed" ? NotAllowed : FirstNotCompleted;
-        foreach (var task in waiting) DropFollowUp(task, problem, report: false);
-        first.Next = "What was to follow this task was not sent" + (first.Ended == "completed" ? ", because giving work to other chats is turned off in Settings: " : ": ") + Names(waiting);
+        foreach (var task in waiting) DropFollowUp(task, NotAllowed, report: false);
+        first.Next = "What was to follow this task was not sent, because giving work to other chats is turned off in Settings: " + Names(waiting);
         return [];
 
         static string Names(List<AgentTask> tasks) => string.Join("; ", tasks.Select(t => $"{t.Label} (task {t.Id})"));

@@ -36,6 +36,7 @@ public sealed partial class AgentTasks
             (task.OldChat, note) = (before.Chat, await CarryAsync(task, before, token));
         // Also in a chat that was only begun for it: the message was refused there, so its agent knows nothing yet.
         if (!task.ResumeDelivered && task.Handed is { } action) note = await HandedNoteAsync(task, action, token);
+        var awaited = task.ResumeDelivered ? "" : PrerequisiteNote(task, moved ? "" : from);
         var sent = false;
         if (moved)
         {
@@ -56,6 +57,7 @@ public sealed partial class AgentTasks
                     (carried.Length > 0 ? "\n\n" + carried : "");
             }
             if (task.LimitChange != null) note = LimitNote(task) + "\n\n" + note;
+            if (awaited.Length > 0) note += (note.Length > 0 ? "\n\n" : "") + awaited;
             var elevation = OperatingSystem.IsWindows()
                 ? "Run normally. If a target needs elevation, let that program request Windows UAC. Leave the prompt to the user. Never answer it or bypass a denial.\n\n"
                 : "";

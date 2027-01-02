@@ -281,8 +281,6 @@ public sealed partial class TaskItem(string id) : ObservableObject
         { IsUnverified: true } or { IsIncomplete: true } => TaskMark.Attention,
         _ => TaskMark.Info
     };
-    /// <summary>The open points can be checked again in the same chat.</summary>
-    [ObservableProperty] private bool _canVerify;
     internal string ProjectKey = "", Project = "";
     internal bool Paused, HasQueue;
     internal DateTime Submitted;
@@ -352,8 +350,7 @@ public sealed partial class TaskItem(string id) : ObservableObject
     partial void OnCanStopChanged(bool value) { if (!value) AskingStop = false; }
     partial void OnHasBegunChanged(bool value) { if (!value) AskingStop = false; }
     [ObservableProperty] private bool _canRetry;
-    [ObservableProperty] private bool _canContinue;
-    [ObservableProperty] private bool _continueAfterTimeout;
+    internal bool ApprovalTimedOut;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowAnswer))] private string _question = "";
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowAnswer))] private string _answer = "";
     public bool ShowAnswer => Question.Length > 0 || Answer.Length > 0;
@@ -518,7 +515,7 @@ public sealed partial class OverlayViewModel
     // Submission order supplies each project's slots. Scheduler order fills only those slots.
     private void Arrange()
     {
-        var active = Tasks.Where(t => t.Unread || !t.IsEnded || t.IsBlocker || t.ContinueAfterTimeout || t.MergeActions.Length > 0 || t.HoldsOthers || t == OpenTask && _reported == null && t != _justRead)
+        var active = Tasks.Where(t => t.Unread || !t.IsEnded || t.IsBlocker || t.ApprovalTimedOut || t.MergeActions.Length > 0 || t.HoldsOthers || t == OpenTask && _reported == null && t != _justRead)
             // What holds up other work comes first. Then what waits for the user, and of that the drafts, because a countdown ends by itself.
             .OrderBy(t => t.IsBlocker ? -1 : t.IsPinned ? t.CanSend ? 0 : 1 : t.Unread ? 2 : 3).ThenByDescending(t => t.Unread && !t.IsBlocker ? t.Finished?.Ended : null)
             .ThenBy(t => !t.IsPinned && t.QueuedOnDesktop).ThenBy(t => t.Submitted).ToList();
@@ -658,8 +655,8 @@ public sealed partial class OverlayViewModel
             AgentTaskStage.Missed => T("Missed"),
             AgentTaskStage.Unconfirmed => T("Delivery not certain"),
             AgentTaskStage.Completed => T("Done"),
-            AgentTaskStage.Unfinished => T("Ended, something is open"),
-            AgentTaskStage.Unverified => T("Not confirmed"),
+            AgentTaskStage.Unfinished => T("Ended with open points"),
+            AgentTaskStage.Unverified => T("Ended, result not confirmed"),
             AgentTaskStage.Unresolved => WorkLabel(task.Work, task.Waiting),
             AgentTaskStage.Stopped => T("Stopped"),
             AgentTaskStage.NoLongerFollowed => T("No longer followed"),
@@ -669,7 +666,7 @@ public sealed partial class OverlayViewModel
         item.Position = task.Position;
         item.Movable = task.Movable;
         item.CanResumeProject = task.CanResumeProject;
-        item.ResumeLabel = T(task.FreesFolder ? "Free the folder" : task.CanDetach ? "Remove prerequisite" : "Resume queue");
+        item.ResumeLabel = T(task.FreesFolder ? "Free the folder" : "Resume queue");
         item.ResumeTip = task.FreesFolder ? T("The paused task gives up the folder, so that this merge can go on and queued tasks can start. Its unfinished files stay as they are. A merge that changes the same files still waits.") : null;
         item.HoldsOthers = task.PausedProject && task.Ended != null;
         if (task.PausedProject) state = T("Queue paused") + " · " + state;
@@ -744,7 +741,11 @@ public sealed partial class OverlayViewModel
         var quotaBlock = task.Stage == AgentTaskStage.WaitsForReset && task.QuotaBlocks.Length > 0;
         var blocked = quotaBlock ? T("Blocks queued work: {0}", string.Join(", ", task.QuotaBlocks)) : "";
         if (quotaBlock) details.Add(blocked);
-        if (task.Blocker is { } holds) details.Add(Affected(holds));
+        if (task.Blocker is { } holds)
+        {
+            if (!holds.Handled && holds.Reason.Length > 0 && holds.Reason != task.Problem) details.Add(UserErrors.Explain(holds.Reason, task.AppName));
+            details.Add(Affected(holds));
+        }
         // The list above has these names already.
         if (task.Blocked.Length > 0 && (task.Blocker == null || task.Ended == null)) details.Add(task.Blocked);
         if (task.Repairs.Length > 0) details.Add(T("Takes over: {0}", task.Repairs));
@@ -784,13 +785,13 @@ public sealed partial class OverlayViewModel
         var uncertainChange = task.Ended == null && task.Changes.Any(c => c.State is Delivery.NotSent or Delivery.Unconfirmed);
         var asks = item.Tracked && (task.RequiresAttention || !task.Waiting && task.Work?.Owner is null or "user");
         item.NeedsUser = quotaBlock || task.CanRetry || task.Stage is AgentTaskStage.NeedsUser or AgentTaskStage.Missed or AgentTaskStage.Draft or AgentTaskStage.Quiet or AgentTaskStage.Unconfirmed or AgentTaskStage.Unverified || asks || uncertainChange;
-        item.ContinueAfterTimeout = task.ApprovalTimedOut && task.CanContinue;
-        item.NeedsUser |= task.MergeActions.Length > 0 || item.ContinueAfterTimeout;
-        item.IsAttention = item.ContinueAfterTimeout || task.MergeActions.Length > 0 || quotaBlock || task.PausedProject || task.Stage is AgentTaskStage.NeedsUser or AgentTaskStage.Missed or AgentTaskStage.Draft or AgentTaskStage.PendingDispatch or AgentTaskStage.Failed or AgentTaskStage.Unverified
+        item.ApprovalTimedOut = task.ApprovalTimedOut;
+        item.NeedsUser |= task.MergeActions.Length > 0 || item.ApprovalTimedOut;
+        item.IsAttention = item.ApprovalTimedOut || task.MergeActions.Length > 0 || quotaBlock || task.PausedProject || task.Stage is AgentTaskStage.NeedsUser or AgentTaskStage.Missed or AgentTaskStage.Draft or AgentTaskStage.PendingDispatch or AgentTaskStage.Failed or AgentTaskStage.Unverified
             || task is { Stage: AgentTaskStage.Unconfirmed, Ended: not null } || asks || uncertainChange;
         // A long command that is only quiet asks for nothing.
         var needsHelp = item.NeedsUser && task.Stage != AgentTaskStage.Quiet;
-        (item.IsBlocker, item.CanVerify) = (task.Blocker != null, task.Blocker?.CanVerify == true);
+        item.IsBlocker = task.Blocker != null;
         // One that runs and asks for something needs the user again.
         item.BlockerHandled = task.Blocker?.Handled == true && !(task.Ended == null && needsHelp) && task.MergeActions.Length == 0;
         if (item.IsBlocker && task.Ended != null) item.NeedsUser = item.IsAttention = item.ShowBlockerWarning;
@@ -836,8 +837,12 @@ public sealed partial class OverlayViewModel
             item.State = state + " · " + task.Project;
         }
         if (task.Blocker is { } blocking && !quotaBlock)
-            reason = string.Join(" · ", new[] { item.BlockerHandled ? T("Resolving") : task.Ended == null || task.MergeActions.Length > 0 ? reason : WhyItBlocks(task),
-                blocking.Affected.Count == 1 ? T("blocks 1 task") : T("blocks {0} tasks", blocking.Affected.Count) }.Where(r => r.Length > 0));
+        {
+            var number = blocking.Affected.Count == 1 ? T("blocks 1 task") : T("blocks {0} tasks", blocking.Affected.Count);
+            // An error can be long, so the number comes first. The details have all of it.
+            reason = string.Join(" · ", (item.BlockerHandled ? new[] { T("Resolving"), number } : task.Ended == null || task.MergeActions.Length > 0 ? [reason, number]
+                : [number, UserErrors.Explain(blocking.Reason, task.AppName)]).Where(r => r.Length > 0));
+        }
         if ((item.Tab == TaskTab.Queue || quotaBlock) && held && !task.BlockedByPause)
             reason = T("Queue paused") + " · " + reason;
         item.Finished = item.Tab != TaskTab.Completed ? null : new TaskReport(task.Id, task.Stage switch
@@ -894,7 +899,6 @@ public sealed partial class OverlayViewModel
         // Following is Skyreach's own part, so it can always end.
         item.CanStop = task.Ended == null && (task.CanStop || task.Followed);
         item.CanRetry = task.CanRetry;
-        item.CanContinue = task.CanContinue;
         // Sending claims the question until the relay reports delivery. Keep the draft across that gap.
         if (task.Question.Length > 0 && item.AnswerTo != task.Question)
             (item.Answer, item.AnswerTo) = ("", task.Question);
@@ -905,19 +909,6 @@ public sealed partial class OverlayViewModel
         item.HasBegun = !task.Followed && !isDraftStage && !waits;
         item.StopLabel = task.Followed ? T("Stop following") : item.HasBegun ? T("Stop") : T("Cancel");
     }
-
-    /// <summary>In a few words, because the second line also names the number of tasks. The details have the rest.</summary>
-    private static string WhyItBlocks(AgentTaskView task) => task.Stage switch
-    {
-        AgentTaskStage.Failed => T(task.CanRetry ? "Not delivered" : "Failed"),
-        AgentTaskStage.Stopped => T("Stopped"),
-        AgentTaskStage.Unconfirmed => T("Delivery not certain"),
-        _ when task.Work?.Owner == "user" => T("Your action"),
-        _ when task.Requirements.Any(r => r.Outcome != "pass") => T("Unverified"),
-        _ when task.Waiting => T("Waiting outside"),
-        AgentTaskStage.Unresolved or AgentTaskStage.Unfinished => T("Something is still open"),
-        _ => T("Not confirmed")
-    };
 
     private static string Affected(WorkBlocker blocker) => T("Affected tasks: {0}", blocker.Affected.Count) + "\n" + string.Join("\n",
         blocker.Affected.Select(a => "• " + (a.Direct ? $"{a.Summary} ({a.Id})" : T("{0} (indirectly)", $"{a.Summary} ({a.Id})"))));
@@ -1068,24 +1059,6 @@ public sealed partial class OverlayViewModel
     }
 
     [RelayCommand]
-    private async Task ContinueTaskAsync(TaskItem task)
-    {
-        task.CanContinue = false;
-        if (!await _host.Agents.ContinueFailedAsync(task.Id)) ShowError("Check the task status before resuming.");
-        RefreshTasks();
-    }
-
-    /// <summary>Checks what a blocking card left open once more, in the same chat and without changing files.</summary>
-    [RelayCommand(AllowConcurrentExecutions = true)]
-    private async Task VerifyTaskAsync(TaskItem task)
-    {
-        if (!task.CanVerify) return;
-        task.CanVerify = false;
-        if (!await _host.Agents.VerifyBlockerAsync(task.Id)) ShowError("The check could not be started. Look at the task status and try again.");
-        RefreshTasks();
-    }
-
-    [RelayCommand]
     private async Task AnswerTaskAsync(TaskItem task)
     {
         var (id, question, answer) = (task.Id, task.Question, task.Answer);
@@ -1170,13 +1143,13 @@ public sealed partial class OverlayViewModel
     {
         "user" => T("Your action"),
         "handling" => T("Agent assigned"),
-        "external" => T("Waiting outside"),
+        "external" => T("Outside result missing"),
         "optional" => T("Optional check"),
-        _ => T("Needs review")
+        _ => T("Not checked")
     };
 
     private static string WorkLabel(PendingWork? work, bool waiting) => work != null ? OwnerLabel(work.Owner) :
-        waiting ? T("Waiting outside") : T("Ended, something is open");
+        T(waiting ? "Outside result missing" : "Ended with open points");
 
     private static string WorkDetails(PendingWork work) => (work.Handling == null ? "" : T("Assigned to {0}", work.Handling) + "\n")
         + string.Join("\n", work.Criteria.Select((c, index) => $"{index + 1}. {OwnerLabel(c.Owner)} · {c.Text}"));

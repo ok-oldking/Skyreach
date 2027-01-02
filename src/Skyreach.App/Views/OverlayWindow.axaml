@@ -80,8 +80,6 @@
                 Click="OnCombineTask" />
         <Button Classes="chip" Content="{Binding ResumeLabel}" IsVisible="{Binding CanResumeProject}" ToolTip.Tip="{Binding ResumeTip}"
                 Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).ResumeProjectCommand}" CommandParameter="{Binding}" />
-        <Button Classes="chip" Content="{l:Tr 'Continue task'}" IsVisible="{Binding ContinueAfterTimeout}" IsEnabled="{Binding CanContinue}"
-                Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).ContinueTaskCommand}" CommandParameter="{Binding}" />
         <Button Classes="chip" Content="{l:Tr 'Retry'}" IsVisible="{Binding CanRetry}" ToolTip.Tip="{l:Tr 'It never arrived, so it can be sent again'}"
                 Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).RetryTaskCommand}" CommandParameter="{Binding}" />
         <Button Classes="chip stopTask" Content="{Binding StopLabel}" IsVisible="{Binding StopsNow}"
@@ -1093,11 +1091,6 @@
                   <Button Classes="chip" Content="{l:Tr 'Reply to agent'}" Command="{Binding AnswerTaskCommand}" CommandParameter="{Binding OpenTask}"
                           IsEnabled="{Binding OpenTask.Question, Converter={x:Static StringConverters.IsNotNullOrEmpty}, FallbackValue=False}" />
                 </StackPanel>
-                <Button Classes="chip verifyTask" Content="{l:Tr 'Verify again'}" IsVisible="{Binding OpenTask.CanVerify, FallbackValue=False}"
-                        ToolTip.Tip="{l:Tr 'Checks the open points once more in the same chat. It changes no files, and only a verified result releases the waiting tasks.'}"
-                        Command="{Binding VerifyTaskCommand}" CommandParameter="{Binding OpenTask}" />
-                <Button Classes="chip" Content="{l:Tr 'Continue task'}" IsVisible="{Binding OpenTask.CanContinue}"
-                        Command="{Binding ContinueTaskCommand}" CommandParameter="{Binding OpenTask}" />
                 <Button Classes="chip" Content="{Binding OpenTask.ResumeLabel}" IsVisible="{Binding OpenTask.CanResumeProject}" ToolTip.Tip="{Binding OpenTask.ResumeTip}"
                         Command="{Binding ResumeProjectCommand}" CommandParameter="{Binding OpenTask}" />
                 <Button Classes="chip" Content="{l:Tr 'Retry'}" IsVisible="{Binding OpenTask.CanRetry}"

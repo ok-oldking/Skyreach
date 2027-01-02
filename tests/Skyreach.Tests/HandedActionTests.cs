@@ -217,7 +217,7 @@ public sealed class HandedActionTests : ParallelWork
     }
 
     [Fact]
-    public async Task AnUnverifiedPrerequisiteKeepsItWaitingWithItsNewAgent()
+    public async Task AnUnverifiedPrerequisiteReleasesItWithItsNewAgentAndBothRecords()
     {
         await using var tasks = Tasks();
         var action = await ActionAsync(tasks, "Login");
@@ -225,10 +225,13 @@ public sealed class HandedActionTests : ParallelWork
         var id = await SendAsync(tasks, Continuing(action, "claude-Login", "Finish", first));
         Assert.Null(tasks.SaveAssignment(View(tasks, id), "antigravity", new(), picked: true));
         End(await StartedAsync("First"), "Changed.\nSKYREACH: unverified | Not tested.");
-        await ReportAsync(tasks, first);
-        Assert.Equal((AgentTaskStage.WaitsForTask, "antigravity"), (View(tasks, id).Stage, View(tasks, id).App));
-        Assert.DoesNotContain(_runs, r => r.Message == "Finish");
+        var run = await StartedAsync("Finish");
+        Assert.Equal("antigravity", run.App);
+        Assert.Contains($"finishes what task {action}", run.Whole);
+        Assert.Contains($"This task waited for task {first} (First), which has ended as unverified", run.Whole);
+        Assert.Contains("Not tested.", run.Whole);
         Assert.True(await IsOpen(tasks, action));
+        run.Finish();
     }
 
     [Fact]

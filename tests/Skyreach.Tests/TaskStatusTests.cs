@@ -135,7 +135,7 @@ public sealed class TaskStatusTests : QueuedAgents
         Assert.Equal("free", run.Message);
         Assert.Contains("missing", View(tasks, blocked).Blocked);
         Assert.False(View(tasks, blocked).Parallel?.Possible);
-        Assert.True(View(tasks, blocked).CanDetach);
+        Assert.False(View(tasks, blocked).CanResumeProject);
         run.Finish(Done);
         Assert.True(tasks.ResumeProject(blocked));
         var released = await RunAsync(2);
@@ -152,13 +152,13 @@ public sealed class TaskStatusTests : QueuedAgents
         first.Fail("The compiler crashed.", Broken);
         await UntilAsync(() => tasks.NextReport() != null);
         tasks.Reported(id);
-        Assert.True(View(tasks, id).CanContinue);
         Assert.False(View(tasks, id).CanRetry);
-        Assert.True(await tasks.ContinueFailedAsync(id));
+        var again = await SendAsync(tasks, new { chat = first.Chat, message = "Go on", continues = id });
         var resumed = await RunAsync(2);
         Assert.Equal(first.Chat, resumed.Chat);
-        Assert.NotEqual("Fails", resumed.Message);
-        Assert.False(await tasks.ContinueFailedAsync(id));
+        Assert.Equal("Go on", resumed.Message);
+        Assert.DoesNotContain(tasks.Snapshot(), t => t.Id == id);
+        Assert.Equal(AgentTaskStage.Working, View(tasks, again).Stage);
         resumed.Finish(Done);
     }
 

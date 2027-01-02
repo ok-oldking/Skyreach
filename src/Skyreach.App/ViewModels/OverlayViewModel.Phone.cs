@@ -579,7 +579,6 @@ public sealed partial class OverlayViewModel
                 "retry" => (task.CanRetry, _vm.RetryTaskCommand),
                 "stop" => (task.CanStop, _vm.StopTaskCommand),
                 "dismiss" => (task.CanDismiss, _vm.DismissTaskCommand),
-                "verify" => (task.CanVerify, _vm.VerifyTaskCommand),
                 _ => (false, _vm.DismissTaskCommand)
             };
             if (!allowed) return "conflict";

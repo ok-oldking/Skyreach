@@ -32,7 +32,7 @@ public sealed partial class OverlayViewModel
             json["topReport"] = item.Unread;
             if (task.LookingUp) json["lookup"] = true;
             if (item.HoldsOthers) json["pausesProject"] = true;
-            if (item.ContinueAfterTimeout) json["approvalTimedOut"] = true;
+            if (item.ApprovalTimedOut) json["approvalTimedOut"] = true;
             var pending = new JsonArray();
             void Add(string type, string key) => pending.Add(new JsonObject
             {
@@ -48,7 +48,7 @@ public sealed partial class OverlayViewModel
             if (item.Movable) json["movable"] = true;
             if (task.Blocker is { } blocker) json["blocker"] = new JsonObject
             {
-                ["state"] = item.BlockerHandled ? "recovering" : "needsAttention", ["reason"] = item.CardReason, ["count"] = blocker.Affected.Count, ["canVerify"] = item.CanVerify,
+                ["state"] = item.BlockerHandled ? "recovering" : "needsAttention", ["reason"] = item.CardReason, ["count"] = blocker.Affected.Count,
                 ["tasks"] = new JsonArray(blocker.Affected.Take(MostAffected).Select(a => (JsonNode)new JsonObject { ["id"] = a.Id, ["title"] = a.Summary, ["direct"] = a.Direct }).ToArray())
             };
             // The state of a draft counts seconds, which the phone does itself.

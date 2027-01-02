@@ -573,7 +573,7 @@ public partial class CompanionOverlayTests
                     {
                         CanSend = true, CountdownLeft = stage == AgentTaskStage.PendingDispatch ? TimeSpan.FromSeconds(12) : null
                     };
-                    vm.ShowTaskList([Unaccepted(), draft, .. Around().Where(t => t.Id is "asks" or "waits")], Now);
+                    vm.ShowTaskList([Broken_(), draft, .. Around().Where(t => t.Id is "asks" or "waits")], Now);
                     await Drawn();
                     string[] icons = ["IconAlert", "IconPencil", "IconInfo", "IconClock"];
                     for (int i = 0; i < icons.Length; ++i)

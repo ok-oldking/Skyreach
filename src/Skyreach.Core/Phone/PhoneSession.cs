@@ -360,7 +360,7 @@ internal sealed class PhoneSession : IDisposable
         // What has happened since becomes events, so the phone only gets what it missed.
         Compare();
         var capabilities = new JsonArray("wifiHandoff");
-        if (_board) foreach (var name in new[] { "queuePause", "queueMove", "draftAssignment", "taskMarkRead", "taskVerify", "taskTopOrder", "taskHandoff" }) capabilities.Add(name);
+        if (_board) foreach (var name in new[] { "queuePause", "queueMove", "draftAssignment", "taskMarkRead", "taskTopOrder", "taskHandoff" }) capabilities.Add(name);
         if (_speech.Scenes != null) { capabilities.Add("scenes"); capabilities.Add("audioPick"); }
         if (_speech.AudioChoices != null) capabilities.Add("audioChoices");
         if (virtualMic) capabilities.Add("virtualMic2");
@@ -411,8 +411,6 @@ internal sealed class PhoneSession : IDisposable
                         return Error("conflict");
                     return Result(_desk.TaskAction(resultId, "markRead"));
                 }
-                if (data.Text("action") == "verify")
-                    return !_board ? Error("unavailable") : data.Text("taskId") is { Length: > 0 } blocker ? Result(_desk.TaskAction(blocker, "verify")) : Error("bad_message");
                 return (data.Text("taskId"), data.Text("action")) is ({ } task, "send" or "run" or "skip" or "retry" or "stop" or "dismiss")
                     ? Result(_desk.TaskAction(task, data.Text("action")!)) : Error("bad_message");
             case "queue.pause" or "queue.move" or "draft.select" or "task.handoff" when !_board: return Error("unavailable");

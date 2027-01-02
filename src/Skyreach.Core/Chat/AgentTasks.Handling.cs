@@ -43,8 +43,27 @@ public sealed partial class AgentTasks
         else Memory.Left[task.Id] = [.. left];
     }
 
-    /// <summary>Why the queue waits, for the user.</summary>
-    private string PauseReason(AgentTask task) => (task.Attention ?? task.Problem ?? "") + (Memory.Left.GetValueOrDefault(task.Id) is { Length: > 0 } left ? " " + Localizer.T("Unfinished changes: {0}", BranchMerges.List(left)) : "");
+    /// <summary>Why the queue waits, for the user. Open points of work that ended hold nothing, so only the files it left are named then.</summary>
+    private string PauseReason(AgentTask task)
+    {
+        var files = !Memory.Left.TryGetValue(task.Id, out var left) ? LetsGo(task) ? Localizer.T("It is not known which changes it left uncommitted.") : ""
+            : left.Length == 0 ? "" : Localizer.T("Unfinished changes: {0}", BranchMerges.List(left));
+        return string.Join(" ", new[] { HoldReason(task), files }.Where(t => t.Length > 0));
+    }
+
+    /// <summary>What went wrong with an ended task, so that nothing can go on from it, or "".</summary>
+    private static string HoldReason(AgentTask task) => task.Ended == null || LetsGo(task) ? "" : task switch
+    {
+        { Delivery: Delivery.Unconfirmed } => Localizer.T("Delivery not certain"),
+        { Problem: { Length: > 0 } problem } when problem != "Stopped" => Localizer.T(problem),
+        { Ended: "stopped" } => Localizer.T("Stopped"),
+        { Delivery: Delivery.NotSent } => Localizer.T("Not delivered"),
+        _ => Localizer.T("Failed")
+    };
+
+    /// <summary>Why a task does not start yet because of another one, for the user.</summary>
+    private static string WaitReason(AgentTask first) => HoldReason(first) is { Length: > 0 } reason
+        ? Localizer.T("“{0}” did not finish: {1}", first.Label, reason) : Localizer.T("Waiting for {0}", first.Label);
 
     /// <summary>
     /// The files with changes of this work that are not committed. Null with the reason when nobody can tell them from others.
@@ -150,7 +169,7 @@ public sealed partial class AgentTasks
         if (!Pending(task) || !Memory.Needs.TryGetValue(task.Id, out var id)) return null;
         // Unknown ownership is a hold on this row alone. Never silently drop a lost link.
         var needed = Newest(id);
-        return needed == null ? task : Verified(needed) ? null : needed;
+        return needed == null ? task : LetsGo(needed) ? null : needed;
     }
 
     /// <summary>The user no longer wants the waiting tasks to wait for this one, or this one to wait. The agent decided that they do.</summary>

@@ -162,17 +162,17 @@ in the opposite direction as well. The optional Flutter loopback test
 ## Work that holds up other tasks
 
 `snapshot.data.tasks[]` and `task.changed.data.task` can have an optional
-`blocker` object. It is only there while work that ended without being settled,
-or the task that settles it now, keeps queued tasks from starting. When the
+`blocker` object. It is only there while work that failed, was stopped, may not
+have arrived or left files, or the task that finishes it now, keeps queued tasks
+from starting. Work that ended with open points holds nothing. When the
 field is missing, the task is an ordinary one again. Replace the whole object
 with each update and never keep an earlier one.
 
 ```json
 "blocker": {
   "state": "needsAttention",
-  "reason": "Unverified · blocks 2 tasks",
+  "reason": "blocks 2 tasks · The compiler crashed",
   "count": 2,
-  "canVerify": true,
   "tasks": [{"id": "…", "title": "…", "direct": true}]
 }
 ```
@@ -190,18 +190,12 @@ with each update and never keep an earlier one.
 * While somebody settles the work, the card can change its `id`: `task.removed`
   for the old one and `task.changed` for the task that took it over. There is one
   card for both.
-* If `canVerify` is true and `welcome.data.capabilities` contains `taskVerify`,
-  the details can offer to verify again. Send `task.action` with
-  `{"taskId":"…","action":"verify"}` and a fresh request ID, only after the user
-  pressed the button. `ack` means that the desktop accepted it, and the next
-  updates show what came of it. `conflict` means that it no longer applies,
-  `not_found` that the task is gone, and `unavailable` that the board was not
-  negotiated. `verify` is never in `actions`, which older apps show as buttons.
+* There is no action to verify again. The desktop no longer sends `canVerify` or
+  the capability `taskVerify`, and answers the action `verify` with `bad_message`.
 * `needsUser`, `tab`, `pendingActions`, `reason` and `detail` have their usual
   meaning. `detail` also lists the affected tasks, so older apps show them too.
-  While an ended card only waits for its check, `tab` is `none`.
+  While an ended card only waits for its repair, `tab` is `none`.
 * `tasks.clear` leaves blockers in the list. `dismiss` still removes one.
 
-`APhoneSeesTheBlockerAndStartsTheCheckThroughTheSameTaskFlow` covers the fields,
-the action and a phone that did not negotiate the board. `BlockingTaskTests`
+`APhoneSeesTheBlockerAndWhoFinishesIt` covers the fields. `BlockingTaskTests`
 covers what counts as a blocker.
