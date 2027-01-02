@@ -132,8 +132,13 @@ public sealed partial class AgentTasks
         }
         if (pull.Length > 0) return Is("number", pull) && found.Prop("merged").ValueKind == JsonValueKind.True ? PublicResult.Success : PublicResult.Pending;
         // A draft has no public page yet, and a file is listed before it is uploaded.
-        var files = found.Items("assets").ToList();
-        return found.Str("tag_name") == tag && found.Prop("draft").ValueKind == JsonValueKind.False && found.Str("published_at").Length > 0
-            && files.All(f => f.Str("state") == "uploaded") && files.Count >= (Part("files") is { Length: > 0 } least ? int.Parse(least) : 0) ? PublicResult.Success : PublicResult.Pending;
+        if (found.Str("tag_name") != tag || found.Prop("draft").ValueKind != JsonValueKind.False || found.Str("published_at").Length == 0)
+            return PublicResult.Pending;
+        var files = found.Items("assets");
+        static bool Uploaded(JsonElement file) => file.Str("state") == "uploaded";
+        var ready = Part("files") is { Length: > 0 } least
+            ? files.Count(Uploaded) >= int.Parse(least)
+            : files.All(Uploaded);
+        return ready ? PublicResult.Success : PublicResult.Pending;
     }
 }

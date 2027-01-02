@@ -204,6 +204,58 @@ public sealed class TaskStatusTests : QueuedAgents
         Assert.Equal(1, check.Calls);
     }
 
+    private sealed class PublicPages(Dictionary<string, object> pages) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Assert.Null(request.Headers.Authorization);
+            return Task.FromResult(pages.TryGetValue(request.RequestUri!.AbsoluteUri, out var page)
+                ? new HttpResponseMessage { Content = new StringContent(JsonSerializer.Serialize(page)) } : new HttpResponseMessage(System.Net.HttpStatusCode.NotFound));
+        }
+    }
+
+    /// <summary>A release counts once as many files as asked for are uploaded, or all of them when no number was given.</summary>
+    [Theory]
+    [InlineData("release", true)]
+    [InlineData("no release", false)]
+    [InlineData("draft", false)]
+    [InlineData("file missing", false, 4, 3)]
+    [InlineData("file uploading", false, 4, 3, 1)]
+    [InlineData("extra unfinished file", true, 4, 4, 1)]
+    [InlineData("extra uploaded files", true, 1, 2, 1)]
+    [InlineData("none uploaded", false, 1, 0, 1)]
+    [InlineData("largest minimum", true, 99, 99, 1)]
+    [InlineData("no minimum, still uploading", false, null, 4, 1)]
+    [InlineData("no minimum, all uploaded", true, null, 4)]
+    [InlineData("no minimum, no assets", true, null, 0)]
+    [InlineData("merged", true)]
+    [InlineData("not merged", false)]
+    [InlineData("run succeeded", true)]
+    [InlineData("run cancelled", false)]
+    public async Task APublicCheckReportsOnlyAResultThatIsThere(string state, bool settled, int? minimum = 4, int uploaded = 4, int unfinished = 0)
+    {
+        const string repo = "https://github.com/owner/repo", api = "https://api.github.com/repos/owner/repo", later = repo + "/actions/runs/99";
+        object Run(int id, string conclusion) => new { id, status = "completed", conclusion, html_url = $"{repo}/actions/runs/{id}" };
+        var files = Enumerable.Range(0, uploaded + unfinished).Select(i => new { name = "f" + i, state = i < unfinished ? "starter" : "uploaded" });
+        var pages = new Dictionary<string, object>
+        {
+            [api + "/actions/runs/42"] = Run(42, state == "run cancelled" ? "cancelled" : "success"),
+            [api + "/actions/runs/99"] = Run(99, "success"),
+            [api + "/pulls/7"] = new { number = 7, state = "closed", merged = state != "not merged", html_url = repo + "/pull/7" },
+            [api + "/releases/tags/v0.6.1"] = new { tag_name = "v0.6.1", draft = state == "draft", published_at = "2026-12-28T03:55:47Z", html_url = repo + "/releases/tag/v0.6.1", assets = files }
+        };
+        if (state == "no release") pages.Remove(api + "/releases/tags/v0.6.1");
+        var target = state.Contains("merged") ? repo + "/pull/7" : state.StartsWith("run") ? Target : repo + "/releases/tag/v0.6.1" + (minimum == null ? "" : $" | {minimum}");
+        using var client = new HttpClient(new PublicPages(pages));
+        await using var tasks = new AgentTasks(_ => Task.FromResult<ICodexAppServer>(new NoCodex()), _state, _clock) { RunClient = client };
+        Assert.True((await Call(tasks, AgentTools.Order, new { action = "track", id = "https://example.com/mirror" })).Error);
+        // Checked in this order, so a report about the second one shows that the first one was looked at and is still open.
+        foreach (var id in new[] { target, later }) Assert.False((await Call(tasks, AgentTools.Order, new { action = "track", id })).Error);
+        tasks.CheckPublicEvents();
+        await UntilAsync(() => tasks.NextReport() != null);
+        Assert.Contains(settled ? target : later, tasks.NextReport()!.Body);
+    }
+
     [Fact]
     public async Task TheLookAtUnfinishedChangesEndsWithSkyreach()
     {
