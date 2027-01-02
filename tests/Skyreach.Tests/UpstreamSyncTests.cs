@@ -114,11 +114,54 @@ public sealed class UpstreamSyncTests : ParallelWork
 
     /// <summary>As in a project that was 1 behind with 12 changed files. The update itself changes one of them.</summary>
     [Fact]
+    public async Task FastForwardBeforeDispatchKeepsBothLayersOfTheSharedFile()
+    {
+        Follow();
+        var original = ReadFile(_project, "shared.txt");
+        var upstream = Push("shared.txt", original.Replace("nine", "upstream"));
+        Change(_project, "two", "staged");
+        Git(_project, "add", "shared.txt");
+        Change(_project, "five", "working");
+        await using var tasks = Tasks();
+        var id = await Edit(tasks, "Work");
+        var run = await StartedAsync("Work");
+        Assert.Equal(upstream, Main);
+        var expected = original.Replace("nine", "upstream").Replace("two", "staged");
+        Assert.Equal(expected.Trim(), Git(_project, "show", ":shared.txt"));
+        Assert.Equal(expected.Replace("five", "working"), ReadFile(_project, "shared.txt"));
+        Assert.DoesNotContain("Before the task itself", run.Whole);
+        End(run);
+        await ReportAsync(tasks, id);
+    }
+
+    [Fact]
+    public async Task AConflictingFastForwardLeavesTheLocalLayersAndDoesNotDispatch()
+    {
+        Follow();
+        var before = Main;
+        var original = ReadFile(_project, "shared.txt");
+        Push("shared.txt", original.Replace("nine", "upstream"));
+        Change(_project, "two", "staged");
+        Git(_project, "add", "shared.txt");
+        Change(_project, "nine", "working");
+        var work = ReadFile(_project, "shared.txt");
+        await using var tasks = Tasks();
+        var id = await Edit(tasks, "Work");
+        Assert.Contains("shared.txt", await HeldAsync(tasks, id, "Work"));
+        Assert.Equal(before, Main);
+        Assert.Equal(original.Replace("two", "staged").Trim(), Git(_project, "show", ":shared.txt"));
+        Assert.Equal(work, ReadFile(_project, "shared.txt"));
+        Assert.Empty(_runs);
+    }
+
+    [Fact]
     public async Task UncommittedWorkInTheWayIsSolvedByTheTasksOwnAgentWhichGoesOnInTheSameTurn()
     {
         Follow();
         var before = Main;
         Write(_colleague, "shared.txt", ReadFile(_colleague, "shared.txt").Replace("nine", "nine upstream"));
+        // A removal is outside the automatic text-only path.
+        Git(_colleague, "rm", "old.txt");
         var upstream = Commit(_colleague, "Upstream", "shared.txt");
         Git(_colleague, "push", "-q", "origin", "main");
         Change(_project, "two", "two in work");

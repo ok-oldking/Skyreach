@@ -32,7 +32,7 @@ public sealed partial class AgentTasks
         var branch = await RepoWorktrees.BranchAsync(top, token);
         if (branch.Length == 0 || !await RepoWorktrees.IsMainAsync(top, branch, token)) return new();
         RepoWorktrees.BaseSync sync;
-        try { sync = await RepoWorktrees.SyncAsync(common, top, branch, holds ? () => UserOfAsync(task, top, token) : null, token); }
+        try { sync = await RepoWorktrees.SyncAsync(common, top, branch, holds ? () => UserOfAsync(task, top, token) : null, LandingFiles, token); }
         catch (AgentError error) { sync = new(Problem: $"{branch} in {top} could not be compared with its upstream. {CheckOutput.Hide(error.Message)}"); }
         if (sync.Problem.Length == 0) return sync;
 

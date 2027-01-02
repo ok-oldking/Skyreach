@@ -20,6 +20,7 @@ public sealed partial class AgentTasks
     internal TimeSpan MergeRetry { get; init; } = TimeSpan.FromMinutes(1);
     /// <summary>For tests: what happens right before a step of a merge.</summary>
     internal Func<string, Task>? MergeStep { get; init; }
+    internal Func<ILandingFiles>? LandingFiles { get; init; }
     // One worker per repository. Keep the same checkout reservation across eligible tasks and any requested regression, including the handoff from an active writer.
     private sealed class MergePump
     {
@@ -59,10 +60,11 @@ public sealed partial class AgentTasks
             return null;
         }
         var missing = await BranchMerges.DirtyAsync(repo.Top, token);
+        var edits = LandingFiles == null ? [] : await BranchMerges.LocalEditsAsync(repo.Top, missing, token);
         return (await _worktrees.CreateAsync(repo, task.Id, task.Folder, null, token, (work, start) => _merges.Add(new()
         {
             Id = work.Id, Repo = work.Repo, Project = work.Project, ProjectTop = work.ProjectTop, Top = work.Top, Branch = work.Branch, Target = target, Start = start,
-            Missing = missing.Take(20).ToList(), Label = task.Label, State = MergeState.Working, Hold = task.HoldMerge ? AskedToHold : null
+            Missing = missing.Take(20).ToList(), LocalEdits = edits, Label = task.Label, State = MergeState.Working, Hold = task.HoldMerge ? AskedToHold : null
         }), upstream)).Place;
     }
     private const string AskedToHold = "It was sent with the wish not to merge it yet.";
@@ -407,8 +409,8 @@ public sealed partial class AgentTasks
                     return Over();
                 }
                 foreach (var merge in group) BeginLanding(merge);
-                string? problem;
-                try { problem = await BranchMerges.LandAsync(whole); }
+                BranchMerge? problem;
+                try { problem = await BranchMerges.LandAsync(whole, LandingFiles); }
                 finally { foreach (var merge in group) ProgressOf(merge)?.End(); }
                 foreach (var merge in group) Landed(merge, problem);
                 return Over();
@@ -524,7 +526,7 @@ public sealed partial class AgentTasks
 
     private static AgentTask Stand(BranchMerge merge) => new("", MergePrefix + merge.Id, "", "", DateTime.UtcNow) { Integrates = merge.Id, Folder = merge.Project, Summary = merge.Label };
 
-    private void Landed(BranchMerge merge, string? problem)
+    private void Landed(BranchMerge merge, BranchMerge? problem)
     {
         if (problem == null)
         {
@@ -532,7 +534,7 @@ public sealed partial class AgentTasks
             _worktrees.Integrated(merge.Top, merge.Commit);
             RetryRepaired(merge);
         }
-        else _merges.Update(merge.Id, m => m.At(MergeState.Waiting, MergeNeed.Folder, "{0}", problem));
+        else _merges.Update(merge.Id, m => m.At(problem.State, problem.Need, problem.Reason, problem.Parts));
         Log.Info($"Merge {merge.Id} landed={problem == null}");
         Changed?.Invoke();
     }

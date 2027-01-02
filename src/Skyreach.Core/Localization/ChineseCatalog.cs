@@ -45,6 +45,7 @@ public static class ChineseCatalog
         ["The project's folder is on {0} and not on {1}. Switch back when you are done there."] = "项目目录当前在 {0}，不在 {1}。处理完后请切换回来。",
         ["A Git operation is not finished in the project's folder ({0}). Finish or cancel it there."] = "项目目录中有未完成的 Git 操作（{0}），请先完成或取消。",
         ["The project's folder has uncommitted changes in files that this merge changes too: {0}. Commit or move them."] = "项目目录中有未提交的改动，与这次合并涉及相同文件：{0}。请先提交或移走。",
+        ["Skyreach could not safely keep both staged and unstaged edits in {0}. Check the local changes before merging."] = "无法安全保留 {0} 中的暂存和未暂存改动。请先检查本地改动再合并。",
         ["The project's folder already has files that this merge would create: {0}. Move them away."] = "项目目录中已有这次合并要新建的文件：{0}。请先移走。",
         ["Skyreach no longer knows how this task ended. Look at its commits first."] = "Skyreach 已不清楚这个任务的结果，请先查看它的提交。",
         ["The task did not complete its work: {0}."] = "任务没有完成：{0}。",

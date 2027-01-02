@@ -50,7 +50,7 @@ internal sealed partial class RepoWorktrees
     /// </summary>
     /// <param name="top">The checkout that is on this branch.</param>
     /// <param name="use">Null while the caller does not hold the checkout. Otherwise it tells who else still uses that, or null.</param>
-    internal static async Task<BaseSync> SyncAsync(string common, string top, string branch, Func<Task<string?>>? use, CancellationToken token)
+    internal static async Task<BaseSync> SyncAsync(string common, string top, string branch, Func<Task<string?>>? use, Func<ILandingFiles>? files, CancellationToken token)
     {
         if (await UpstreamAsync(top, branch, token) is not { } upstream) return new();
         var head = "refs/heads/" + branch;
@@ -80,8 +80,14 @@ internal sealed partial class RepoWorktrees
         {
             ProjectTop = top, Repo = (await MustAsync(top, token, "rev-parse", "--absolute-git-dir")).Trim(), Target = branch, On = ours, Candidate = theirs, Commit = theirs
         };
+        if (files != null && ahead == 0 && changed.Count > 0)
+        {
+            var incoming = await BranchMerges.ChangesAsync(top, ours, theirs, token);
+            var shared = changed.Where(f => incoming.Any(c => c.File == f)).ToList();
+            move = move with { LocalEdits = await BranchMerges.LocalEditsAsync(top, shared, token) };
+        }
         var not = await BranchMerges.NotReadyAsync(move, token);
-        if (ahead > 0 || changed.Count > 0 || not != null)
+        if (ahead > 0 || changed.Count > 0 && move.LocalEdits.Count == 0 || not != null)
         {
             // An unfinished Git operation is somebody's, and no copy is made of a file that Git ignores. Nobody replaces those.
             if (await BranchMerges.NotReadyAsync(move, token, despiteChanges: true) is { } unsafely) return Held($"{state} {unsafely.Text}");
@@ -90,11 +96,11 @@ internal sealed partial class RepoWorktrees
         using (var only = BranchMerges.LockFile(common, "skyreach-integrate.lock"))
         {
             if (only == null) return Held($"{state} Another Skyreach is integrating into this repository.");
-            if (await BranchMerges.LandAsync(move) is { } problem) return Held($"{state} {CheckOutput.Hide(problem)}");
+            if (await BranchMerges.LandAsync(move, files) is { } problem) return Held($"{state} {CheckOutput.Hide(problem.Text)}");
         }
         if ((await MustAsync(top, token, "rev-parse", "HEAD")).Trim() != theirs || await BranchAsync(top, token) != branch)
             return Held($"{state} The checkout changed during the update. Look at it first.");
-        if ((await MustAsync(top, token, "-c", "core.fsmonitor=false", "status", "--porcelain", "--untracked-files=no")).Trim() is { Length: > 0 } left)
+        if (changed.Count == 0 && (await MustAsync(top, token, "-c", "core.fsmonitor=false", "status", "--porcelain", "--untracked-files=no")).Trim() is { Length: > 0 } left)
             return Held($"{branch} in {top} was updated to {theirs[..10]}, but its files differ from that commit: {Short(left)} A submodule or a filter may need an update.");
         Log.Info($"Updated {branch} by {behind} commits before a task");
         return new(theirs);

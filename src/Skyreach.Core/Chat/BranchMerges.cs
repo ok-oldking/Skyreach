@@ -65,6 +65,7 @@ internal sealed record BranchMerge
     public string Upstream { get; init; } = "";
     /// <summary>What was not committed in the project then, so the worktree does not have it.</summary>
     public List<string> Missing { get; init; } = [];
+    public List<LocalEdit> LocalEdits { get; init; } = [];
     public string Label { get; init; } = "";
     public MergeState State { get; init; }
     public MergeNeed Need { get; init; }
@@ -120,7 +121,7 @@ internal sealed record MergeProject(string Repo, string Top)
 /// Brings the commits of finished tasks into the local main branch: a merge commit is made without touching any checkout, then the
 /// project's folder is fast-forwarded to exactly that commit. It never takes what is not committed, never rewrites or deletes a branch, and never pushes.
 /// </summary>
-internal sealed class BranchMerges
+internal sealed partial class BranchMerges
 {
     /// <param name="Auto">The switch for all projects. Null in files from before there was one.</param>
     private sealed record Saved(List<MergeProject> Projects, List<BranchMerge> Merges, bool? Auto = null);
@@ -373,7 +374,7 @@ internal sealed class BranchMerges
         return (await MustAsync(top, token, [.. arguments]), []);
     }
 
-    internal sealed record FileChange(string File, string Before, string After)
+    internal sealed record FileChange(string File, string Before, string After, string OldMode, string NewMode)
     {
         public bool IsNew => Before.All(c => c == '0');
         public bool IsGone => After.All(c => c == '0');
@@ -382,7 +383,7 @@ internal sealed class BranchMerges
     internal static async Task<List<FileChange>> ChangesAsync(string top, string from, string to, CancellationToken token)
     {
         var parts = (await RepoWorktrees.MustAsync(top, token, "diff-tree", "-r", "--raw", "-z", "--no-renames", "--no-abbrev", from, to)).Split('\0', StringSplitOptions.RemoveEmptyEntries);
-        return parts.Chunk(2).Where(c => c.Length == 2).Select(c => (Raw: c[0].Split(' '), File: c[1])).Select(c => new FileChange(c.File, c.Raw[2], c.Raw[3])).ToList();
+        return parts.Chunk(2).Where(c => c.Length == 2).Select(c => (Raw: c[0].Split(' '), File: c[1])).Select(c => new FileChange(c.File, c.Raw[2], c.Raw[3], c.Raw[0][1..], c.Raw[1])).ToList();
     }
 
     /// <summary>The files of the change that the check names, such as a script. A task must not choose what that runs.</summary>
@@ -484,7 +485,7 @@ internal sealed class BranchMerges
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return null; }
     }
 
-    private static readonly string[] Unfinished = ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "BISECT_LOG", "index.lock"];
+    private static readonly string[] Unfinished = ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "BISECT_LOG", "index.lock", LocalBackup];
 
     /// <summary>The sign of a Git operation that somebody has begun and not finished, or null.</summary>
     /// <param name="directory">The Git directory of this one checkout.</param>
@@ -500,7 +501,11 @@ internal sealed class BranchMerges
         var changes = await ChangesAsync(top, merge.On, merge.Candidate, token);
         var dirty = (await DirtyAsync(top, token)).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var overlap = changes.Where(c => dirty.Contains(c.File)).Select(c => c.File).ToList();
-        if (overlap.Count > 0 && !despiteChanges) return Wait("The project's folder has uncommitted changes in files that this merge changes too: {0}. Commit or move them.", List(overlap));
+        if (overlap.Count > 0 && !despiteChanges)
+        {
+            if (!CanTry(merge, changes, overlap)) return Wait(OverlapReason, List(overlap));
+            if (merge.Reason == LayerProblem) return Wait(LayerProblem, List(overlap));
+        }
         // Also what Git ignores. It would be replaced without a word.
         var gone = changes.Where(c => c.IsGone).Select(c => c.File).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var hidden = changes.Where(c => c.IsNew && File.Exists(Path.Combine(top, c.File)) && !gone.Contains(c.File) && !dirty.Contains(c.File)).Select(c => c.File).ToList();
@@ -513,18 +518,28 @@ internal sealed class BranchMerges
     /// Moves the project's folder and its branch to the checked merge commit. Git itself refuses when the branch has moved or a file would be lost. Call it with the saved state
     /// <see cref="MergeState.Landing"/> and nobody else in that folder. Null when it is there, and otherwise what went wrong.
     /// </summary>
-    public static async Task<string?> LandAsync(BranchMerge merge)
+    public static async Task<BranchMerge?> LandAsync(BranchMerge merge, Func<ILandingFiles>? files)
     {
         var top = merge.ProjectTop;
         // Git would move whatever branch is there.
         if (await BranchOf(top, default) != merge.Target || await CommitOf(top, "HEAD", default) != merge.On)
-            return await LandedAsync(merge) ? null : $"The project's folder is no longer on {merge.Target} as it was checked.";
+            return await LandedAsync(merge) ? null : Wait("{0}", $"The project's folder is no longer on {merge.Target} as it was checked.");
+        if (UnfinishedIn(merge.Repo) is { } open)
+            return Wait("A Git operation is not finished in the project's folder ({0}). Finish or cancel it there.", open);
+        var changes = await ChangesAsync(top, merge.On, merge.Candidate, default);
+        var dirty = (await DirtyAsync(top, default)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var overlap = changes.Where(c => dirty.Contains(c.File)).Select(c => c.File).ToList();
+        if (overlap.Count > 0)
+            return files != null && CanTry(merge, changes, overlap) && await TryLayeredAsync(merge, changes, overlap, files)
+                ? null : Wait(LayerProblem, List(overlap));
         // Closing Skyreach does not cut it short, because that could leave half of a change.
         var result = await TryAsync(top, default, "-c", "core.longpaths=true", "-c", "gc.auto=0", "merge", "--ff-only", "--no-overwrite-ignore", "--no-autostash", "--no-verify-signatures", "--no-stat", "-q", merge.Candidate);
         if (await LandedAsync(merge)) return null;
         var left = await TakeBackAsync(merge);
         var why = result.Error.Trim() is var text && text.Length > 400 ? text[..400] : text;
-        return $"Git did not move {merge.Target} to the checked commit. {why}" + (left.Count > 0 ? $" These files need a look, because they are neither as before nor as in the merge: {List(left)}." : "");
+        return Wait("{0}", $"Git did not move {merge.Target} to the checked commit. {why}" + (left.Count > 0 ? $" These files need a look, because they are neither as before nor as in the merge: {List(left)}." : ""));
+
+        BranchMerge Wait(string reason, string part) => merge.At(MergeState.Waiting, MergeNeed.Folder, reason, part);
     }
 
     /// <summary>Both the task's commit and the merge commit are in the main branch.</summary>

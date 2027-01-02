@@ -39,6 +39,7 @@ public sealed class AppHost : IAsyncDisposable
         {
             PendingProjectRules = () => Guide.ProjectRules,
             CleanBuildOutputs = platform.CleanBuildOutputs,
+            LandingFiles = platform.LandingFiles,
             InspectBuild = platform.InspectBuild
         };
         Limits = new UsageLimits((app, token) => Agents.CodexLimitsAsync(app, token), (app, token) => Agents.CodexResetsAsync(app, token));

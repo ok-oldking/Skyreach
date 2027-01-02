@@ -82,6 +82,7 @@ public abstract class ParallelWork : IDisposable
     {
         var tasks = new AgentTasks((account, _) => Task.FromResult<ICodexAppServer>(account.IsDefault ? _codex : _second), _state, TimeProvider.System, _claude, _antigravity)
         {
+            LandingFiles = () => new Platform.Windows.BuildOutputHandles(),
             ConnectPc = (account, tools, _) =>
             {
                 tools.Listed.TrySetResult();
@@ -351,7 +352,11 @@ public abstract class ParallelWork : IDisposable
 
     private protected AgentTasks Merging(Func<string, Task>? step = null, TimeSpan? retry = null, Func<string, CancellationToken, Task<(bool, string?)>>? regression = null)
     {
-        var tasks = new AgentTasks((account, _) => Task.FromResult<ICodexAppServer>(account.IsDefault ? _codex : _second), _state, TimeProvider.System, _claude, _antigravity) { MergeStep = step, MergeRetry = retry ?? Soon, RegressionRunner = regression };
+        var tasks = new AgentTasks((account, _) => Task.FromResult<ICodexAppServer>(account.IsDefault ? _codex : _second), _state, TimeProvider.System, _claude, _antigravity)
+        {
+            LandingFiles = () => new Platform.Windows.BuildOutputHandles(),
+            MergeStep = step, MergeRetry = retry ?? Soon, RegressionRunner = regression
+        };
         return tasks;
     }
 
