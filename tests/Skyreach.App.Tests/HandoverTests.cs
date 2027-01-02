@@ -1,10 +1,13 @@
 using System.Text.Json;
+using Skyreach.App.Controls;
 using Skyreach.App.Services;
 using Skyreach.App.ViewModels;
 using Skyreach.Core;
 using Skyreach.Core.Chat;
 using Skyreach.Core.Chat.Antigravity;
+using Skyreach.Core.Localization;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 
@@ -483,6 +486,60 @@ public partial class CompanionOverlayTests
         }, provider: Fake(chat));
     }
 
+    private static async Task DeliverLocalResults(AppHost host, OverlayViewModel vm, IEnumerable<string> ids)
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(AppPaths.ConfigDirectory, "agents"));
+        File.WriteAllText(Path.Combine(folder.FullName, "agent-tasks.json"), JsonSerializer.Serialize(ids.Select(id =>
+            new AgentTasks.Saved(id, "chat-" + id, "client-" + id, DateTime.UtcNow, false, Summary: "Fix " + id,
+                Outcome: new("completed", DateTime.UtcNow, Delivery.Active, null, "proof " + id, null, false, true, null, null)))));
+        host.Agents = new AgentTasks(_ => throw new InvalidOperationException(), folder.FullName);
+        host.Agents.Start();
+        vm.DeliverReport();
+        await Until(() => host.Agents.NextReport() == null);
+    }
+
+    [Fact]
+    public async Task TwoChineseTaskUpdatesChangeOnlyTheSpeechRequest()
+    {
+        var chat = new LongChat { IsConnecting = false };
+        var speakers = new Speakers();
+        using var server = new FakeVoice.Server((_, _, stream) =>
+            FakeVoice.SendAsync(stream, "200 OK", "audio/pcm;rate=16000", new byte[20]));
+        try
+        {
+            await Run(async (host, vm, _) =>
+            {
+                await Opened(vm, chat, Talk);
+                host.Settings.PlayingBackend = "remote";
+                host.Settings.RemoteTtsUrl = server.Address;
+                host.Settings.RemoteTtsModel = "test";
+                host.ApplyVoiceSettings();
+                try
+                {
+                    Localizer.Instance.SetLanguage("zh");
+                    await DeliverLocalResults(host, vm, ["r1", "r2"]);
+                    await Until(() => !host.Voice.IsPlaying);
+                }
+                finally { Localizer.Instance.SetLanguage(host.Settings.Language); }
+
+                Assert.Empty(chat.Sent);
+                const string shown = "2 项任务更新：Fix r1, Fix r2";
+                Assert.Equal(shown, vm.ReplyText);
+                var reply = new ReplyView { Text = vm.ReplyText };
+                var block = Assert.Single(reply.Children.OfType<SelectableTextBlock>());
+                block.SelectionEnd = shown.Length;
+                using var copy = ChatClipboard.Create([block], plainOnly: true);
+                Assert.Equal(shown, copy?.TryGetText());
+
+                var request = Assert.Single(server.Requests);
+                Assert.Equal("/v1/audio/speech", request.Path);
+                using var payload = JsonDocument.Parse(request.Body);
+                Assert.Equal("两项任务更新：Fix r1, Fix r2。", payload.RootElement.GetProperty("input").GetString());
+            }, services => services with { Audio = speakers }, provider: Fake(chat));
+        }
+        finally { speakers.TurnOff(); }
+    }
+
     [Fact]
     public Task FiveLocalResultsUseOneNotificationAndNoChatTurn()
     {
@@ -490,15 +547,8 @@ public partial class CompanionOverlayTests
         return Run(async (host, vm, _) =>
         {
             await Opened(vm, chat, Talk);
-            var folder = Directory.CreateDirectory(Path.Combine(AppPaths.ConfigDirectory, "agents"));
             var ids = Enumerable.Range(1, 5).Select(i => $"r{i}").ToList();
-            File.WriteAllText(Path.Combine(folder.FullName, "agent-tasks.json"), JsonSerializer.Serialize(ids.Select(id =>
-                new AgentTasks.Saved(id, "chat-" + id, "client-" + id, DateTime.UtcNow, false, Summary: "Fix " + id,
-                    Outcome: new("completed", DateTime.UtcNow, Delivery.Active, null, "proof " + id, null, false, true, null, null)))));
-            host.Agents = new AgentTasks(_ => throw new InvalidOperationException(), folder.FullName);
-            host.Agents.Start();
-            vm.DeliverReport();
-            await Until(() => host.Agents.NextReport() == null);
+            await DeliverLocalResults(host, vm, ids);
             Assert.Empty(chat.Sent);
             Assert.StartsWith("5 task updates", vm.ReplyText);
             Assert.Equal(ids, vm.History.Select(m => m.Task).Append(vm.PromptTask).OfType<TaskReport>().Select(t => t.Id));

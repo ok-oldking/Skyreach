@@ -35,12 +35,22 @@ public static partial class SpeechText
           | (?<count>[0-9]+/[0-9]+) (?=[ ]*(?:通过|passed\b))
           | (?<measure>[0-9]+(?:\.[0-9]+)?) [ ]* (?<unit>FPS|ms) (?![A-Za-z0-9_])
           | (?<arrow>[0-9]+(?:[ ]*→[ ]*[0-9]+)+) (?![0-9]|\.[0-9])
+          | (?<quantity>2) [\t\p{Zs}]*
+            (?= 项(?!式) | 个 | 条 | 次(?!方|幂|元|函数|项|根式|曲线) | 行 | 帧
+              | 天 | 小时 | 分钟 | 毫秒 | 秒 | 分(?=[ ]*[0-9]+[ ]*秒) )
         )
       | (?<foreign>[぀-ヿ가-힯])
       | (?<chinese>[一-鿿㐀-䶿，、；：]+)
       | (?<english>[A-Z]?[a-z]{2,}[A-Za-z]*)
       """, RegexOptions.IgnorePatternWhitespace)]
     private static partial Regex SpeechTokens();
+
+    // Keep ordinals, labels and the end of a numeric range intact, even across spaces.
+    [GeneratedRegex("""
+        (?: 第 | [#＃] | (?:编号|序号|版本号?|(?i:(?<![a-z])ID)) (?:[\t\p{Zs}]* [：:])?
+          | [0-9] [\t\p{Zs}]* [~～–—－/×÷-] ) [\t\p{Zs}]* \z
+        """, RegexOptions.IgnorePatternWhitespace | RegexOptions.RightToLeft)]
+    private static partial Regex NonCardinalPrefix();
 
     internal static bool HasSpokenLabel(string label) => SpeechTokens().Matches(label).Any(m =>
         m.Groups["issue"].Success || m.Groups["version"].Success || m.Groups["project"].Success);
@@ -137,18 +147,24 @@ public static partial class SpeechText
         if (groups["count"].Success)
         {
             var parts = value.Split('/');
-            return zh ? $"{parts[1]}项中{parts[0]}项" : $"{parts[0]} out of {parts[1]}";
+            return zh ? $"{ChineseQuantity(parts[1])}项中{ChineseQuantity(parts[0])}项" : $"{parts[0]} out of {parts[1]}";
         }
         if (groups["unit"].Success)
         {
             var fps = groups["unit"].Value == "FPS";
             var measure = groups["measure"].Value;
-            if (zh) return measure + (fps ? "帧每秒" : "毫秒");
+            if (zh) return ChineseQuantity(measure) + (fps ? "帧每秒" : "毫秒");
             var unit = fps ? " frame" : " millisecond";
             return measure + unit + (measure == "1" ? "" : "s") + (fps ? " per second" : "");
         }
+        // The classifier stays in the sentence for language detection.
+        if (zh && groups["quantity"].Success) return ChineseQuantity(value);
         if (groups["arrow"].Success) return Regex.Replace(value, " *→ *", zh ? "到" : " to ");
         return value;
+
+        // Counts and units can also introduce a classifier here, after tokenization.
+        string ChineseQuantity(string number) =>
+            number.AsSpan().TrimEnd() is "2" && !NonCardinalPrefix().IsMatch(text.AsSpan(0, token.Index)) ? "两" : number;
     }
 
     private static string ChineseDigits(string digits) => string.Concat(digits.Select(c => "零一二三四五六七八九"[c - '0']));

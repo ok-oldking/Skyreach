@@ -136,6 +136,47 @@ public class SpeechTextTests
         Assert.Equal(expected, SpeechText.PrepareForTts(input, language));
 
     [Theory]
+    [InlineData("2 项任务更新", "两项任务更新")]
+    [InlineData("2项任务更新", "两项任务更新")]
+    [InlineData("2\u3000项待处理，2\t个进行中", "两项待处理，两个进行中")]
+    [InlineData("2 个定时任务已错过时间", "两个定时任务已错过时间")]
+    [InlineData("还有2个任务、2 条消息，已重试2次", "还有两个任务、两条消息，已重试两次")]
+    [InlineData("有2 次手动重置可用，2 分钟后重置", "有两次手动重置可用，两分钟后重置")]
+    [InlineData("每2天，2 小时2分钟，2 分 2 秒", "每两天，两小时两分钟，两分 两秒")]
+    [InlineData("2行日志，2/2 通过", "两行日志，两项中两项 通过")]
+    [InlineData("耗时2 ms，2.2 ms，2毫秒", "耗时两毫秒，2.2毫秒，两毫秒")]
+    [InlineData("仅2 FPS，丢了2 帧", "仅两帧每秒，丢了两帧")]
+    public void SpeaksChineseQuantitiesInBothReaders(string input, string spoken)
+    {
+        Assert.Equal(spoken, SpeechText.Pronounce(input, "en"));
+        Assert.Equal(spoken.Replace(" ", "") + "。", SpeechText.PrepareForTts(input, "en"));
+    }
+
+    [Theory]
+    [InlineData("第2项、第 2 项、第2个、第 2 次、第 1/2 次")]
+    [InlineData("12项、22项、02项、2月、2号、2.5个、1.2项、2点、2分")]
+    [InlineData("任务A2项、task-2项、v2个、编号 2 项、版本：2项、ID 2 条")]
+    [InlineData("任务ID: 2 项、版本号 2 个、序号2行、2.5")]
+    [InlineData("1～2项、1 – 2 个、1 / 2 次、1×2行")]
+    [InlineData("二项式、2项式、二次方、2次方、2次函数、第二项、十二个")]
+    [InlineData("2 task updates, 2 minutes, 2 retries.")]
+    [InlineData("日本語の2行です。한국어 2초")]
+    public void PreservesNonQuantitiesAndOtherLanguages(string text) =>
+        Assert.Equal(text, SpeechText.Pronounce(text, "zh"));
+
+    [Fact]
+    public void QuantitiesDoNotRewriteProtectedOrGeneratedNumbers() =>
+        Assert.Equal("第2项，二号，版本一点二点二，百分之二，2项，两项。",
+            SpeechText.PrepareForTts("第 2 项，#2，版本 v1.2.2，2%，`2项`，2 项"));
+
+    [Theory]
+    [InlineData("第 2 ms，2 ms，1～2 项", "第2毫秒，两毫秒，1到2项。")]
+    [InlineData("2 个任务，2月2号，第 2 个版本，12项，22 项", "两个任务，2月2号，第2个版本，12项，22项。")]
+    [InlineData("2 task updates in 2 ms.", "2 task updates in 2 milliseconds.")]
+    public void KeepsNumberContextThroughCleanup(string text, string expected) =>
+        Assert.Equal(expected, SpeechText.PrepareForTts(text, "zh"));
+
+    [Theory]
     [InlineData("C# C#123 #topic #12abc #2027年 ##1996")]
     [InlineData("IP 192.168.1.1, 127.0.0.1:8080, 10.0.0.0/8")]
     [InlineData("color: #123456, #fff, #1a2b3c")]

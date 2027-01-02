@@ -110,13 +110,15 @@ public class CodexReadAloudTests
             }).WaitAsync(Limit);
     }
 
-    [Fact]
-    public async Task SpeechScriptUsesEachSentencesLanguage()
+    [Theory]
+    [InlineData("修复 OK-WW #1996 和 #2008，OK-Script 3.0.39 占 12.5%。 " +
+        "Fix OK-WW #1996 and #2008 in OK-Script v3.0.39 at 12.5%.",
+        "修复 OK WW 一九九六号 和 二零零八号，OK Script 三点零点三九 占 百分之十二点五。 " +
+        "Fix OK WW number 1996 and number 2008 in OK Script three point zero point thirty-nine at twelve point five percent.")]
+    [InlineData("2 项任务更新：修复登录, 更新文档", "两项任务更新：修复登录, 更新文档")]
+    [InlineData("2项任务更新：第 2 项, v1.2.2", "两项任务更新：第 2 项, 一点二点二")]
+    public async Task SpeechScriptUsesEachSentencesLanguage(string text, string spoken)
     {
-        const string text = "修复 OK-WW #1996 和 #2008，OK-Script 3.0.39 占 12.5%。 " +
-            "Fix OK-WW #1996 and #2008 in OK-Script v3.0.39 at 12.5%.";
-        const string spoken = "修复 OK WW 一九九六号 和 二零零八号，OK Script 三点零点三九 占 百分之十二点五。 " +
-            "Fix OK WW number 1996 and number 2008 in OK Script three point zero point thirty-nine at twelve point five percent.";
         var setup = new Setup((server, call, _) =>
         {
             call.Play(0.5f);
