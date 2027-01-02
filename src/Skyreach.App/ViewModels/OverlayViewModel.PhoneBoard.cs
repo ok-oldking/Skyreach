@@ -30,6 +30,9 @@ public sealed partial class OverlayViewModel
             json["projectKey"] = ProjectId(item.ProjectKey);
             json["hasBegun"] = item.HasBegun;
             json["topReport"] = item.Unread;
+            if (task.LookingUp) json["lookup"] = true;
+            if (item.HoldsOthers) json["pausesProject"] = true;
+            if (item.ContinueAfterTimeout) json["approvalTimedOut"] = true;
             var pending = new JsonArray();
             void Add(string type, string key) => pending.Add(new JsonObject
             {
@@ -56,6 +59,32 @@ public sealed partial class OverlayViewModel
             if (task is { Ended: null, Stage: AgentTaskStage.Working, Step: { } step } && step.Stalled(DateTime.UtcNow) != null) json["stalledSince"] = PhoneTime.Text(step.Progress);
             if (task.CountdownLeft is { } left) (json["countdownLeft"], json["countdownPaused"]) = (Math.Max(1, (int)Math.Ceiling(left.TotalSeconds)), task.CountdownPaused);
             if (item.CanSend) json["assignment"] = Assignment(task, item);
+            if (task.CanSwitchAtLimit)
+            {
+                var choices = new JsonArray();
+                foreach (var option in TaskItem.HandoffChoices(_host.Agents, task))
+                    choices.Add(new JsonObject
+                    {
+                        ["id"] = HandoffId(task, option), ["agentId"] = Family(option.Account.Value),
+                        ["name"] = option.Account.Label, ["quota"] = option.Quota,
+                        ["level"] = option.Level.ToString().ToLowerInvariant()
+                    });
+                if (choices.Count > 0) json["handoffChoices"] = choices;
+            }
+        }
+
+        // Account IDs from drafts, other tasks and earlier waits are not valid handoff choices.
+        private string HandoffId(AgentTaskView task, AgentOption option) =>
+            Opaque("handoff", $"{task.Id}\n{task.App}\n{task.ChatId}\n{task.ResumeAt?.Ticks}\n{option.Account.Value}");
+
+        public string? HandOffTask(string id, string choice)
+        {
+            if (Current(id) is not { } item) return "not_found";
+            if (item.Editable is not { CanSwitchAtLimit: true } task) return "conflict";
+            var target = TaskItem.HandoffChoices(_host.Agents, task).FirstOrDefault(o => HandoffId(task, o) == choice);
+            if (target == null) return "conflict";
+            // SaveAssignment claims the same single continuation as Edit, under the scheduler lock.
+            return Changed(_host.Agents.SaveAssignment(task, target.Account.Value, new(), picked: true) == null);
         }
 
         // A card reads its models again after each choice. The phone keeps showing the list of that account for this moment.

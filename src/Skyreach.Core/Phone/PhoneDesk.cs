@@ -23,6 +23,8 @@ internal sealed record PhoneView(IReadOnlyList<PhoneMessage> Messages, bool HasM
 {
     /// <summary>The projects with a queue, also a paused one without any task. Their keys mean nothing outside this connection.</summary>
     public JsonArray Projects { get; init; } = [];
+    /// <summary>Membership and order of the expanded desktop task list, independent of queue order.</summary>
+    public string[] TopOrder { get; init; } = [];
 }
 
 /// <summary>A message from a phone. It goes with the message through the app, so that the phone recognizes it, and a failure is told there and not in the draft on this PC.</summary>
@@ -44,6 +46,7 @@ internal interface IPhoneDesk
     string? Continue(string noticeId);
     string? DismissNotice(string noticeId);
     string? TaskAction(string id, string action);
+    string? HandOffTask(string id, string choice);
     void ClearTasks(IReadOnlyList<string> ids);
     /// <param name="project">The key that the phone was given, and never a folder.</param>
     string? PauseQueue(string project, bool paused);

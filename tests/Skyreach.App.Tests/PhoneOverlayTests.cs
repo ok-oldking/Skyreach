@@ -293,6 +293,9 @@ public partial class CompanionOverlayTests
         Assert.False(vm.IsDictating || vm.FreeMicOn);
         Assert.Null(speech.SetFreeMic(true));
         Assert.True(speech.FreeMicOn);
+        Assert.Equal("starting", (string?)speech.Scenes!["free"]);
+        Assert.False((bool)speech.Voice["takingSpeech"]!);
+        Assert.Null(speech.Voice["level"]);
         vm.SelectAudio(null);
         Assert.Equal("releasing", speech.AudioOwner);
         Assert.False(vm.PcAudio || peer.AcceptsAudio || speech.FreeMicOn);

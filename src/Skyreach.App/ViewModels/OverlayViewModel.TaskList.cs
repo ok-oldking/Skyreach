@@ -137,17 +137,25 @@ public sealed partial class TaskItem(string id) : ObservableObject
             .Prepend(hidden.Count > 0 ? T("Quota used up: {0}", string.Join(", ", hidden)) : "").Prepend(targets?.Note ?? "").Where(s => s.Length > 0));
     }
 
+    // A phone reads the same ranked choices without opening or changing the PC editor.
+    internal static IEnumerable<AgentOption> HandoffChoices(AgentTasks agents, AgentTaskView task)
+    {
+        if (task is not { Stage: AgentTaskStage.WaitsForReset, CanSwitchAtLimit: true, ResumeAt: not null }) return [];
+        var picker = new TaskItem(task.Id);
+        picker.ShowEditor(agents, task, DateTime.UtcNow);
+        return picker.AgentChoices.Where(c => !c.Selected);
+    }
+
     internal void BeginAssignment(AgentTasks agents)
     {
         if (!CanEdit || Editable == null) return;
         _original = Editable;
         EditingAssignment = true;
-        ShowEditor(agents, DateTime.UtcNow);
+        ShowEditor(agents, _original, DateTime.UtcNow);
     }
 
-    private void ShowEditor(AgentTasks agents, DateTime now)
+    private void ShowEditor(AgentTasks agents, AgentTaskView original, DateTime now)
     {
-        if (_original is not { } original) return;
         Options(agents, agents.Targets(Id, queued: true), original.App, [new(original.App, agents.AppName(original.App))], now);
         if (original.Schedule.Length > 0) AgentNotice = T("The schedule sets the agent for this run.");
     }
@@ -182,7 +190,7 @@ public sealed partial class TaskItem(string id) : ObservableObject
         {
             if (Editable?.Id == _original.Id && !task.CanSend)
             {
-                ShowEditor(agents, now);
+                ShowEditor(agents, _original, now);
                 return;
             }
             CloseAssignment();
@@ -458,8 +466,13 @@ public sealed partial class OverlayViewModel
     private string _workVersion = "";
     public Func<TaskReport, TaskReport> ReviewReport => report => _host.Agents.ReviewedReport(report);
 
+    // Keep the inputs to the current cards together. A second agent snapshot can already
+    // belong to another continuation or a different set of pending actions.
+    private IReadOnlyList<AgentTaskView> _taskSnapshot = [];
+
     internal void ShowTaskList(IReadOnlyList<AgentTaskView> tasks, DateTime now)
     {
+        _taskSnapshot = tasks;
         CardNow = now;
         var version = string.Join(' ', tasks.Where(t => t.Work != null).Select(t => $"{t.Id}:{t.Work!.Revision}:{t.Work.Handling}"));
         if (version != _workVersion)
@@ -521,6 +534,7 @@ public sealed partial class OverlayViewModel
                     active[i] = lines[row.ProjectKey].Dequeue();
         }
         Arrange(ActiveTasks, active);
+        Desk?.TasksChanged();
         Arrange(EndedTasks, Tasks.Where(t => t.Tab == TaskTab.Completed).ToList());
         TaskNeedsUser = Tasks.Any(t => t is { IsAttention: true, IsEnded: false, IsPendingDispatch: false });
         HasPendingDispatch = Tasks.Any(t => t.IsPendingDispatch);

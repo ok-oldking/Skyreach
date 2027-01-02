@@ -478,7 +478,11 @@ public sealed partial class OverlayViewModel
             var start = Math.Max(0, _vm.History.Count - Shown);
             var all = Messages(start, int.MaxValue);
             var messages = Fitting(all);
-            return new(messages, start > 0 || messages.Count < all.Count, Tasks(), Agents(), Turn(), Notice()) { Projects = Projects() };
+            return new(messages, start > 0 || messages.Count < all.Count, Tasks(), Agents(), Turn(), Notice())
+            {
+                Projects = Projects(),
+                TopOrder = [.. _vm.ActiveTasks.Select(t => t.Id)]
+            };
         }
 
         public (IReadOnlyList<PhoneMessage> Messages, bool HasMore)? History(string beforeId, int limit)
@@ -498,8 +502,27 @@ public sealed partial class OverlayViewModel
             // What a task writes raises no event.
             if (!_tasksChanged && DateTime.UtcNow - _tasksRead < TimeSpan.FromSeconds(1)) return _tasks;
             (_tasksChanged, _tasksRead) = (false, DateTime.UtcNow);
+            var top = _vm.ActiveTasks.Select(t => t.Id).ToHashSet();
             var items = _vm.Tasks.ToDictionary(t => t.Id);
-            return _tasks = _host.Agents.Snapshot().Where(t => items.ContainsKey(t.Id)).Take(200).Select(t => (t.Id, TaskOf(t, items[t.Id]))).ToList();
+            List<(string, JsonObject)> rows = [];
+            foreach (var task in _vm._taskSnapshot)
+            {
+                if (rows.Count >= 200 && !top.Contains(task.Id)) continue;
+                if (!items.TryGetValue(task.Id, out var item)) continue;
+                // Progress can change between board refreshes.
+                var current = task.Stage == AgentTaskStage.Working ? task with { Step = _host.Agents.StepOf(task.Id) } : task;
+                rows.Add((task.Id, TaskOf(current, item)));
+            }
+            // The main chat lookup is a temporary card outside the agent scheduler.
+            if (_vm._searchCard is { } search && _vm._searchStarted is { } started)
+                rows.Add((search.Id, new JsonObject
+                {
+                    ["id"] = search.Id, ["title"] = search.Summary, ["stage"] = "working", ["tab"] = "running",
+                    ["agent"] = "", ["project"] = "", ["step"] = search.State, ["detail"] = "", ["needsUser"] = false,
+                    ["startedAt"] = PhoneTime.Text(started), ["actions"] = new JsonArray(), ["pendingActions"] = new JsonArray(),
+                    ["hasBegun"] = true, ["topReport"] = false, ["lookup"] = true
+                }));
+            return _tasks = rows;
         }
 
         private JsonObject TaskOf(AgentTaskView task, TaskItem item)

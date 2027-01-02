@@ -154,7 +154,13 @@ public sealed class BlockingTaskTests : ParallelWork
         await ShowsAsync(tasks, $"{failed} open {one},{two}");
         // It failed, so there is nothing to check yet.
         Assert.False(View(tasks, failed).Blocker!.CanVerify);
+        // Keep the queue paused independently so releasing the blocker cannot race
+        // a new Git checkout against disposal of the test project.
+        Assert.True(tasks.SetQueuePaused(View(tasks, one).ProjectKey, true));
+        await ShowsAsync(tasks, $"{failed} open {one},{two}");
         Assert.True(tasks.ResumeProject(failed));
         await ShowsAsync(tasks, "");
+        Assert.False(View(tasks, failed).PausedProject);
+        Assert.Single(_runs);
     }
 }

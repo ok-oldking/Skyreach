@@ -369,7 +369,10 @@ internal sealed partial class PhoneSpeech : IPhoneSpeech
     {
         get
         {
-            var json = new JsonObject { ["state"] = _state };
+            // scenes.free already describes startup, listening and waiting. Only the
+            // recording button knows when to replace those with the live wave.
+            var json = new JsonObject { ["state"] = _state, ["takingSpeech"] = _vm.IsTakingSpeech };
+            if (_vm.IsTakingSpeech) json["level"] = Math.Round(_vm.RecordingLevels[^1], 3);
             if (_turn != null) json["turnId"] = _turn;
             if (_error.Length > 0) json["error"] = _error;
             return json;

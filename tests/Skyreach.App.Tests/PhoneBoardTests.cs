@@ -70,6 +70,7 @@ public partial class CompanionOverlayTests
     {
         public readonly Dictionary<string, JsonObject> Tasks = [];
         public List<string> Order = [];
+        public List<string> Top = [];
         public JsonArray Projects = [];
         public string Name = "";
         private int _read;
@@ -79,6 +80,7 @@ public partial class CompanionOverlayTests
             for (; _read < peer.Got.Count; _read++)
             {
                 var data = (JsonObject)(peer.Got[_read]["data"] ?? new JsonObject());
+                if (data["topOrder"] is JsonArray top) Top = [.. top.Select(t => (string)t!)];
                 switch ((string)peer.Got[_read]["type"]!)
                 {
                     case "snapshot":
@@ -91,7 +93,7 @@ public partial class CompanionOverlayTests
                         var id = (string)data["task"]!["id"]!;
                         if (Tasks.TryAdd(id, (JsonObject)data["task"]!)) Order.Add(id); else Tasks[id] = (JsonObject)data["task"]!;
                         break;
-                    case "task.removed": Tasks.Remove((string)data["taskId"]!); Order.Remove((string)data["taskId"]!); break;
+                    case "task.removed": Top.Remove((string)data["taskId"]!); Tasks.Remove((string)data["taskId"]!); Order.Remove((string)data["taskId"]!); break;
                     case "board.changed": (Projects, Order) = (data["projects"]!.AsArray(), [.. data["order"]!.AsArray().Select(o => (string)o!)]); break;
                     case "agents.changed": Name = (string)data["assistantName"]!; break;
                 }
@@ -158,6 +160,190 @@ public partial class CompanionOverlayTests
     }
 
     [Fact]
+    public Task PhoneVoiceFramesReplaceTheMeterAndClearItWhenSpeechEnds() => Run(async (host, vm, _) =>
+    {
+        await using var board = new BoardFixture(host, vm, a => a());
+        var peer = new BoardPeer();
+        board.Session.Attach(peer);
+        peer.Hello();
+        var idle = peer.Last("snapshot")["voice"]!;
+        Assert.False((bool)idle["takingSpeech"]!);
+        Assert.Null(idle["level"]);
+        vm.IsTakingSpeech = true;
+        vm.RecordingLevels = [0.8, 0.3126];
+        board.Session.Tick();
+        var frame = peer.Last("voice.changed");
+        Assert.True((bool)frame["takingSpeech"]!);
+        Assert.Equal(0.313, (double)frame["level"]!);
+        vm.RecordingLevels = [0.8, 0];
+        board.Session.Tick();
+        Assert.Equal(0, (double)peer.Last("voice.changed")["level"]!);
+        Assert.True((bool)peer.Last("voice.changed")["takingSpeech"]!);
+        vm.IsTakingSpeech = false;
+        board.Session.Tick();
+        Assert.Null(peer.Last("voice.changed")["level"]);
+        Assert.False((bool)peer.Last("voice.changed")["takingSpeech"]!);
+    });
+
+    [Fact]
+    public Task PhoneTopOrderFollowsDesktopAcrossPausesReorderingAndReconnect() => Run(async (host, vm, _) =>
+    {
+        await using var board = new BoardFixture(host, vm, action => action());
+        var peer = new BoardPeer();
+        var paused = Task_("paused", AgentTaskStage.Unconfirmed, ended: true) with { PausedProject = true, Submitted = Now };
+        var timeout = Task_("timeout", AgentTaskStage.Stopped, problem: CodexAppServerBackend.ApprovalTimeout, ended: true)
+            with { CanContinue = true, Submitted = Now.AddMinutes(-1) };
+        var ask = Task_("ask", AgentTaskStage.NeedsUser) with { Submitted = Now.AddMinutes(-2) };
+        var background = Enumerable.Range(0, 200).Select(i => Task_("old" + i, AgentTaskStage.Completed, ended: true)).ToArray();
+        var run = Task_("run", AgentTaskStage.Working);
+        var waiting = Task_("queue", AgentTaskStage.Queued);
+        vm.IsExpanded = false;
+        vm.ShowTaskList([.. background, paused, timeout, waiting, ask, run], Now);
+        board.Session.Attach(peer);
+        peer.Hello();
+        Assert.Contains("taskTopOrder", peer.Last("welcome").ToJsonString());
+        var state = new BoardState().Read(peer);
+        void Matches()
+        {
+            board.Session.Tick();
+            Assert.Equal(Ids(vm.ActiveTasks), state.Read(peer).Top);
+            Assert.All(state.Top, id => Assert.True(state.Tasks.ContainsKey(id)));
+        }
+        Matches();
+        Assert.Equal(["ask", "timeout", "paused", "run", "queue"], state.Top);
+        Assert.True((bool)state.Tasks["paused"]["pausesProject"]!);
+        Assert.True((bool)state.Tasks["timeout"]["approvalTimedOut"]!);
+        Assert.Equal("unverified", (string?)state.Tasks["paused"]["stage"]);
+        // Only the order changes. No task payload or project changed.
+        vm.ShowTaskList([.. background, paused, timeout, waiting, ask with { Submitted = Now.AddHours(1) }, run], Now);
+        Matches();
+        Assert.Equal(["timeout", "paused", "ask", "run", "queue"], state.Top);
+        Assert.DoesNotContain(peer.Got, g => (string?)g["type"] == "task.changed");
+        vm.IsReplyPending = true;
+        vm.SearchChanged("lookup", true, Now);
+        vm.UpdateSearch(Now.AddSeconds(11));
+        Matches();
+        Assert.Contains("main-search", state.Top);
+        vm.SearchChanged("lookup", false, Now.AddSeconds(12));
+        Matches();
+        Assert.DoesNotContain("main-search", state.Tasks.Keys);
+        var stream = (string)peer.Last("welcome")["stream"]!;
+        var seq = (long)peer.Got.Last(g => g["seq"] != null)["seq"]!;
+        board.Session.Detach(null);
+        vm.ShowTaskList([paused with { PausedProject = false }, timeout with { CanContinue = false }, run], Now);
+        peer = new BoardPeer();
+        board.Session.Attach(peer);
+        peer.Hello(stream, seq);
+        Assert.True((bool)peer.Last("welcome")["resumed"]!);
+        var resumed = new BoardState { Top = state.Top, Order = state.Order };
+        foreach (var pair in state.Tasks) resumed.Tasks.Add(pair.Key, pair.Value);
+        state = resumed;
+        Matches();
+        Assert.Equal(["run"], state.Top);
+        Assert.DoesNotContain("ask", state.Tasks.Keys);
+        Assert.Null(state.Tasks["paused"]["pausesProject"]);
+        Assert.Null(state.Tasks["timeout"]["approvalTimedOut"]);
+        vm.ShowTaskList([], Now);
+        Matches();
+        Assert.Empty(state.Top);
+        Assert.Empty(state.Tasks);
+        Assert.Empty(peer.Last("board.changed")["topOrder"]!.AsArray());
+    });
+
+    [Fact]
+    public Task PhoneHandoffNeedsAnExplicitCurrentChoiceAndStartsOneContinuation() => Run(async (host, vm, _) =>
+    {
+        using var state = new TempState();
+        var profile = state.Directory.CreateSubdirectory("profile").FullName;
+        using var accounts = CodexAccounts.UseForTest(profile, Path.Combine(profile, ".codex"));
+        var project = state.Directory.CreateSubdirectory("export").FullName;
+        UiFakeOther FakeAgent(string app) => new(project, app) { Active = new(TaskCreationOptions.RunContinuationsAsynchronously) };
+        var (source, target, other) = (FakeAgent("claude"), FakeAgent("claude@work"), FakeAgent("dsh"));
+        var left = new Dictionary<string, double> { [source.App] = 90, [target.App] = 62, ["codex"] = 0 };
+        await using var agents = new AgentTasks(_ => Task.FromResult<ICodexAppServer>(new UiDummyCodex()), state.Directory.CreateSubdirectory("state").FullName, source, target, other)
+        {
+            PreferQuota = false,
+            UsageLimits = new(left.Keys.ToDictionary(app => app, app => (Func<CancellationToken, Task<IReadOnlyList<UsageLimit>>>)(_ =>
+                Task.FromResult<IReadOnlyList<UsageLimit>>([new("", 300, left[app], DateTime.UtcNow.AddHours(1))]))))
+        };
+        host.Agents = agents;
+        var sent = await agents.AskAsync(AgentTools.Send, JsonSerializer.SerializeToElement(new { project, app = source.App, message = "Finish the export", summary = "Export", acceptance = "Verify output", dispatch = "immediate" }), true, default);
+        Assert.False(sent.Error, sent.Text);
+        await Until(() => source.Starts == 1);
+        vm.RefreshTasks();
+        var id = agents.Snapshot().Single().Id;
+        var peer = new BoardPeer();
+        using var session = new PhoneSession("phone", "PC", vm.CreateDesk(), a => a());
+        session.Attach(peer);
+        peer.Hello();
+        Assert.Contains("taskHandoff", peer.Last("welcome").ToJsonString());
+        var stateOnPhone = new BoardState().Read(peer);
+        JsonObject Card() => stateOnPhone.Read(peer).Tasks[id];
+        string Choose(string task, string choice) => peer.Ask("task.handoff", new() { ["taskId"] = task, ["choiceId"] = choice });
+        Assert.Null(Card()["handoffChoices"]);
+        Assert.Equal("conflict", Choose(id, target.App));
+        left[source.App] = 0;
+        source.Active!.SetResult(new(true, "You've hit your 5-hour limit. Resets in 1h.", "Prior progress"));
+        await Until(() => agents.Snapshot().Single().CanSwitchAtLimit);
+        foreach (var app in left.Keys) await agents.UsageLimits.ReadAsync(app, again: true);
+        vm.RefreshTasks();
+        session.Tick();
+        var held = agents.Snapshot().Single();
+        var choices = Card()["handoffChoices"]!.AsArray();
+        Assert.Equal(["Claude Code (work)", "DeepSeek Harness"], choices.Select(c => (string)c!["name"]!));
+        Assert.Equal("62%", (string?)choices[0]!["quota"]);
+        Assert.Equal("unknown", (string?)choices[1]!["level"]);
+        Assert.DoesNotContain("handoff", Card()["actions"]!.ToJsonString());
+        Assert.False(vm.Tasks.Single().EditingAssignment);
+        var choice = (string)choices[0]!["id"]!;
+        foreach (var secret in new[] { target.App, held.ChatId, "Prior progress", Path.GetFileName(state.Directory.FullName) })
+            Assert.DoesNotContain(secret, Card().ToJsonString());
+        Assert.Equal("bad_message", peer.Ask("task.handoff", new() { ["taskId"] = id }));
+        Assert.Equal("not_found", Choose("missing", choice));
+        Assert.Equal("conflict", Choose(id, target.App));
+        Assert.Equal("conflict", Choose(id, "unlisted"));
+        var old = new BoardPeer();
+        using (var legacy = new PhoneSession("old", "PC", vm.CreateDesk(), a => a()))
+        {
+            legacy.Attach(old);
+            old.Receive("""{"v":1,"id":"hello","type":"hello","data":{"deviceId":"old","app":"skyreach-client/1"}}""");
+            Assert.DoesNotContain("taskHandoff", old.Last("welcome").ToJsonString());
+            Assert.Null(old.Last("snapshot")["topOrder"]);
+            Assert.DoesNotContain("handoffChoices", old.Last("snapshot").ToJsonString());
+            Assert.Equal("unavailable", old.Ask("task.handoff", new() { ["taskId"] = id, ["choiceId"] = choice }));
+        }
+        agents.Allow(false);
+        Assert.Equal("conflict", Choose(id, choice));
+        Assert.Null(Card()["handoffChoices"]);
+        agents.Allow(true);
+        left[target.App] = 0;
+        await agents.UsageLimits.ReadAsync(target.App, again: true);
+        Assert.Equal("conflict", Choose(id, choice));
+        Assert.Equal(held.ResumeAt, agents.Snapshot().Single().ResumeAt);
+        Assert.Equal((1, 0, 0), (source.Starts, target.Starts, other.Starts));
+        left[target.App] = 62;
+        await agents.UsageLimits.ReadAsync(target.App, again: true);
+        vm.RefreshTasks();
+        session.Tick();
+        choice = (string)Card()["handoffChoices"]![0]!["id"]!;
+        var request = new JsonObject { ["v"] = 1, ["id"] = "single", ["type"] = "task.handoff",
+            ["data"] = new JsonObject { ["taskId"] = id, ["choiceId"] = choice } }.ToJsonString();
+        peer.Receive(request);
+        peer.Receive(request);
+        Assert.Equal(["ack", "ack"], peer.Got.Where(g => (string?)g["replyTo"] == "single").Select(g => (string?)g["type"]));
+        Assert.Null(Card()["handoffChoices"]);
+        Assert.Equal("conflict", Choose(id, choice));
+        agents.CheckResumes();
+        agents.CheckResumes();
+        await Until(() => target.Starts == 1);
+        Assert.Equal((1, 1, 0), (source.Starts, target.Starts, other.Starts));
+        Assert.Contains("Finish the export", target.Sent);
+        Assert.Contains("Prior progress", target.Sent);
+        Assert.Equal(project, target.Folder);
+        target.Active!.SetResult(new(true, null, "SKYREACH: done | Verified."));
+    });
+
+    [Fact]
     public Task PhoneTopReportsFollowTheDesktopOnlyAfterDisplay() => Run(async (host, vm, _) =>
     {
         await using var board = new BoardFixture(host, vm, action => action());
@@ -191,6 +377,7 @@ public partial class CompanionOverlayTests
         string Mark(string id) => peer.Ask("task.action", new() { ["taskId"] = id, ["action"] = "markRead" });
         JsonObject Detail(string id) => peer.Fetch("task.get", new() { ["taskId"] = id }, "task.detail");
         Assert.True(Top(first) && Top(second));
+        Assert.Equal(Ids(vm.ActiveTasks), state.Top);
         Assert.False(Top(routine));
         Assert.False((bool)Detail(running)["isResult"]!);
         Assert.Equal("conflict", Mark(running));
@@ -200,6 +387,8 @@ public partial class CompanionOverlayTests
         Assert.True(Top(first));
         Assert.Equal("ack", Mark(first));
         Assert.False(Top(first));
+        Assert.DoesNotContain(first, state.Top);
+        Assert.Equal(Ids(vm.ActiveTasks), state.Top);
         Assert.True(Top(second));
         Assert.DoesNotContain(vm.VisibleTasks, t => t.Id == first);
         Assert.Contains(vm.CreateDesk().Look().Messages, m => (string?)m.Fixed["report"]?["id"] == first);

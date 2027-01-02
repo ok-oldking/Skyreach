@@ -429,6 +429,7 @@ public class PhoneTests : IDisposable
         public string? Continue(string noticeId) => null;
         public string? DismissNotice(string noticeId) => null;
         public string? TaskAction(string id, string action) => null;
+        public string? HandOffTask(string id, string choice) => "not_found";
         public void ClearTasks(IReadOnlyList<string> ids) { }
         public string? Select(string agent, string model, string? effort) => null;
         public IPhoneSpeech CreateSpeech(string device) => this;

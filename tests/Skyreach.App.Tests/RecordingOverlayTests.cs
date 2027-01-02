@@ -115,6 +115,7 @@ public partial class CompanionOverlayTests
         var clock = new HandClock();
         vm.RecordingClock = clock;
         var microphone = await ListenFreelyAsync(host, vm);
+        using var phone = vm.CreateDesk().CreateSpeech("meter");
         var opened = 0;
         for (var round = 0; round < 2; round++)
         {
@@ -130,6 +131,8 @@ public partial class CompanionOverlayTests
             Assert.Equal("00:00", vm.RecordingTime);
             clock.Advance(0.1);
             await Until(() => vm.RecordingLevels[^1] > 0.7);
+            Assert.True((bool)phone.Voice["takingSpeech"]!);
+            Assert.Equal(Math.Round(vm.RecordingLevels[^1], 3), (double)phone.Voice["level"]!);
             clock.Advance(7);
             await Until(() => vm.RecordingTime == "00:07");
             microphone.Pause(0.3);
@@ -150,6 +153,8 @@ public partial class CompanionOverlayTests
             microphone.Pause();
             await Until(() => !vm.FreeMicHearing);
             Assert.False(vm.IsTakingSpeech);
+            Assert.False((bool)phone.Voice["takingSpeech"]!);
+            Assert.Null(phone.Voice["level"]);
         }
         // Turning it off in the middle of a sentence ends the recording too.
         await Until(() => vm.SpeakFreely);

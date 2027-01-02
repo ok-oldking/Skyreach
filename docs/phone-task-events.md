@@ -1,8 +1,92 @@
-# Desktop phone protocol for 287b889d and 31924863
+# Desktop phone task events
 
 These additions use the existing paired v1 session. Send `hello.data.board=true`.
 Keep handling missing fields on older desktops. Ignore unknown fields and pending
 types. No new pairing, approval, answer or access controls are involved.
+
+## Expanded task list and handoff for mobile re-verification 464fba88
+
+For interoperability with client 13376e7 and desktop b59e188, keep protocol
+version 1. Discover features independently in `welcome.data.capabilities`.
+They require an authenticated phone and `hello.data.board=true`.
+
+### Expanded list
+
+With `taskTopOrder`, read `snapshot.data.topOrder` and
+`board.changed.data.topOrder`. Each is a replacement array of task IDs,
+first card first. For example, `["blocked","draft","ask","result","run","queue"]`
+selects exactly those six cards. An empty array clears the list. Use
+the expanded desktop list even while the PC is compact or showing details.
+Local permission dialogs stay local. Task requests keep their existing
+`pendingActions` identities.
+
+* Index `snapshot.data.tasks` by ID. Replace an entry on `task.changed`.
+  Drop its row and ID on `task.removed`. Apply frames in sequence. The host
+  sends new rows before the list that references them. It can send
+  `board.changed` just for a reorder, or remove an ID from `topOrder` while
+  retaining the row for history. All top cards survive the 200-row history
+  cutoff. Keep `board.changed.data.order` for the complete board and queues.
+* On resume, retain the previous index and list and replay missed events.
+  On a snapshot replace both. A change in board negotiation forces a snapshot.
+  Request `sync.request` if the local baseline is lost. Without the capability
+  or field, fall back to the older stage, tab, blocker and unread rules below.
+  With the field, never re-sort or filter by those rules.
+* Optional true flags on task rows describe `pausesProject` (ended work still
+  holding the project), `approvalTimedOut` (a resumable approval timeout), and
+  `lookup` (checking information). Missing means false on each replacement.
+  A finished uncertain delivery still has stage `unverified`. A timeout can be
+  `stopped`. Neither implies removal. These flags grant no actions. The temporary
+  `main-search` lookup is a display-only main chat row with no task detail.
+* Preserve `topReport` and the read acknowledgement below. An ordered ID alone
+  never marks a result read. Blocker transitions may replace the task ID.
+
+### Interrupted work at a usage limit
+
+With `taskHandoff`, offer a choice only when the current task includes
+`handoffChoices` in a snapshot or `task.changed.data.task`. Discard a previous
+offer on replacement. A sample choice is
+`{"id":"opaque","agentId":"claude","name":"Claude Code (work)","quota":"62%","level":"plenty"}`.
+Keep desktop ranking. Display the account label and remaining quota.
+Levels are `plenty`, `low`, `critical`, or `unknown` (empty quota). The current
+account, exhausted accounts and ineligible targets are excluded. The opaque
+choice ID binds this task, wait and destination. Never send account names,
+credentials, chat IDs, raw provider keys, models or draft selection IDs.
+
+Show that a new session will receive the request and progress in this
+project and that access grants stay behind. Only after an explicit user
+choice, send `task.handoff` with a new envelope ID and data
+`{"taskId":"…","choiceId":"…"}`. There is no default, timer or generic
+`actions` entry. Without capability or choices, leave the task waiting and
+hide the control. Ordinary queued edits and never-started quota offers are
+outside this operation.
+
+The host rechecks permissions, the current hold, project, target and quota
+through the desktop assignment path. `ack` means the scheduler accepted one
+continuation. Wait for the authoritative updates, including a possible new
+task ID. Retry a lost reply with the same request ID. Never send a second
+choice automatically. `unavailable` means no negotiated board, `bad_message`
+means missing or invalid fields, `not_found` means the task disappeared, and
+`conflict` covers stale choices, denied access, changed eligibility and
+failure to save. Refresh the board on conflict. A definite failure before
+delivery can restore the original wait. Uncertain delivery must never be
+retried automatically. Dependencies follow the existing desktop continuation.
+
+### Free mic and recording
+
+Use existing `snapshot.data.options.scenes.free` and
+`options.changed.data.scenes.free` for the desktop state. `off` disables free
+mic, `starting` is preparation, `waiting` means input is unavailable or
+switching, `listening` is ready, `hearing` indicates speech and `transcribing`
+is processing. Keep per-turn `voice.state` and the selected route separate.
+
+`snapshot.data.voice` and `voice.changed.data` add optional boolean
+`takingSpeech` for the desktop recording button (also hold-to-talk). While
+true, `level` is the newest smoothed desktop wave sample in [0,1], rounded to
+three decimals. Sample changes are observed on session updates (normally
+120 ms ticks). Clear the meter on false or missing level. Zero can be a quiet
+recording. The meter proves neither device capture nor packet arrival.
+Older hosts lack the meter. Use the existing scenes and voice indicators
+and omit the wave. Older clients can ignore both fields.
 
 ## Reports
 
@@ -55,6 +139,12 @@ freshly loaded transcript can allocate new identities.
 
 ## Interoperability checks
 
+For 464fba88, compare `PhoneTopOrderFollowsDesktopAcrossPausesReorderingAndReconnect`,
+`PhoneHandoffNeedsAnExplicitCurrentChoiceAndStartsOneContinuation` and
+`PhoneVoiceFramesReplaceTheMeterAndClearItWhenSpeechEnds` with the client.
+Use simulated accounts and audio. Include a pre-board peer, empty list,
+replayed request, disabled agent tools and quota exhausted after selection.
+
 Desktop headless tests in `PhoneBoardTests` use a simulated paired peer with
 real session framing, task dispatch and view models. They cover routine and
 detailed completions, progress, acknowledgement and desktop reads, chat access,
@@ -88,7 +178,7 @@ with each update and never keep an earlier one.
 ```
 
 * `state` is `needsAttention` or `recovering`. Show a yellow exclamation mark for
-  the first and a progress ring for the second. Treat an unknown value like
+  the first and a recheck glyph for the second. Treat an unknown value like
   `needsAttention`.
 * `reason` is one short line in the language of the desktop, with the number.
 * `count` has each affected queued task once, also those that wait indirectly.

@@ -194,6 +194,8 @@ public partial class CompanionOverlayTests
 
         Finish("All of it is in.");
         await Until(() => { vm.RefreshTasks(); board.Session.Tick(); return phone.Read(peer).Tasks[first].ContainsKey("blocker"); });
+        Assert.Equal(Ids(vm.ActiveTasks), phone.Top);
+        Assert.Equal(first, phone.Top[0]);
         var card = phone.Tasks[first];
         var blocker = card["blocker"]!.AsObject();
         Assert.Equal(("needsAttention", 2, true, "needsUser", true), ((string?)blocker["state"], (int)blocker["count"]!, (bool)blocker["canVerify"]!, (string?)card["tab"], (bool)card["needsUser"]!));
@@ -220,6 +222,8 @@ public partial class CompanionOverlayTests
         await Until(() => board.Claude.Starts == 2);
         Assert.Contains("Check First", board.Claude.Sent);
         await Until(() => { vm.RefreshTasks(); board.Session.Tick(); return !phone.Read(peer).Tasks.ContainsKey(first); });
+        Assert.Equal(Ids(vm.ActiveTasks), phone.Top);
+        Assert.DoesNotContain(first, phone.Top);
         var check = phone.Tasks.Values.Single(t => t.ContainsKey("blocker"));
         Assert.Equal(("recovering", 2, false), ((string?)check["blocker"]!["state"], (int)check["blocker"]!["count"]!, (bool)check["blocker"]!["canVerify"]!));
         Assert.Equal("conflict", Verify((string)check["id"]!));

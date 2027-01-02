@@ -152,10 +152,13 @@ internal sealed class PhoneSession : IDisposable
         if (!JsonNode.DeepEquals(before.Turn, view.Turn)) Event("turn.changed", view.Turn);
         foreach (var (id, _) in before.Tasks.Where(t => view.Tasks.All(n => n.Id != t.Id))) Event("task.removed", new() { ["taskId"] = id });
         foreach (var (id, task) in view.Tasks)
-            if (!JsonNode.DeepEquals(before.Tasks.FirstOrDefault(t => t.Id == id).Task, task)) Event("task.changed", new() { ["task"] = task.DeepClone() });
+            if (!JsonNode.DeepEquals(before.Tasks.FirstOrDefault(t => t.Id == id).Task, task)) Event("task.changed", new() { ["task"] = TaskForPeer(task) });
         // A phone adds a new task at the end. Tell the order whenever that is not where it belongs.
-        if (_board && (!JsonNode.DeepEquals(before.Projects, view.Projects) || !KeepsOrder(before, view)))
-            Event("board.changed", new() { ["projects"] = view.Projects.DeepClone(), ["order"] = new JsonArray(view.Tasks.Select(t => (JsonNode)JsonValue.Create(t.Id)).ToArray()) });
+        if (_board && (!JsonNode.DeepEquals(before.Projects, view.Projects) || !KeepsOrder(before, view) || !before.TopOrder.SequenceEqual(view.TopOrder)))
+            Event("board.changed", new()
+            {
+                ["projects"] = view.Projects.DeepClone(), ["order"] = Ids(view.Tasks.Select(t => t.Id)), ["topOrder"] = Ids(view.TopOrder)
+            });
         if (!JsonNode.DeepEquals(before.Agents, view.Agents)) Event("agents.changed", view.Agents);
         if (!JsonNode.DeepEquals(before.Notice, view.Notice)) Event("notice.changed", view.Notice);
         if (_options != Options.ToJsonString()) Event("options.changed", Options);
@@ -163,6 +166,8 @@ internal sealed class PhoneSession : IDisposable
         if (_spoken != _speech.Speech.ToJsonString()) Event("speech.changed", _speech.Speech);
         Remember();
     }
+
+    private static JsonArray Ids(IEnumerable<string> ids) => new(ids.Select(id => (JsonNode)JsonValue.Create(id)).ToArray());
 
     private static bool KeepsOrder(PhoneView before, PhoneView view)
     {
@@ -202,15 +207,23 @@ internal sealed class PhoneSession : IDisposable
         return true;
     }
 
+    private JsonNode TaskForPeer(JsonObject task)
+    {
+        var copy = task.DeepClone().AsObject();
+        if (!_board) copy.Remove("handoffChoices");
+        return copy;
+    }
+
     private JsonObject Snapshot()
     {
         var view = _shown!;
         var json = new JsonObject
         {
             ["messages"] = new JsonArray(view.Messages.Select(m => (JsonNode)m.ToJson()).ToArray()), ["hasMore"] = view.HasMore,
-            ["tasks"] = new JsonArray(view.Tasks.Select(t => t.Task.DeepClone()).ToArray()), ["projects"] = view.Projects.DeepClone(),
+            ["tasks"] = new JsonArray(view.Tasks.Select(t => TaskForPeer(t.Task)).ToArray()), ["projects"] = view.Projects.DeepClone(),
             ["options"] = Options, ["turn"] = view.Turn.DeepClone(), ["voice"] = _speech.Voice, ["speech"] = _speech.Speech
         };
+        if (_board) json["topOrder"] = Ids(view.TopOrder);
         foreach (var part in new[] { view.Agents, view.Notice })
             foreach (var (name, value) in part) json[name] = value?.DeepClone();
         return json;
@@ -294,7 +307,7 @@ internal sealed class PhoneSession : IDisposable
             answer = Error("internal");
         }
         // The answer to a change of the board comes after the change, or after what made it impossible.
-        if (type is "queue.pause" or "queue.move" or "draft.select") Update();
+        if (type is "queue.pause" or "queue.move" or "draft.select" or "task.handoff") Update();
         _done[id] = (_now(), answer.Type, (JsonObject?)answer.Data?.DeepClone());
         Send(answer.Type, answer.Data, id);
         Update();
@@ -329,7 +342,14 @@ internal sealed class PhoneSession : IDisposable
         if (data.Text("deviceId") != Device) { Send("error", new() { ["code"] = "unauthorized" }, id); Detach(null); return; }
         var last = data.Number("lastSeq");
         var knows = data.Text("stream") == _stream && last is { } seq && seq <= _seq && (seq == _seq || _events.Count > 0 && _events.Peek().Seq <= seq + 1);
-        _board = data.Flag("board") == true;
+        var board = data.Flag("board") == true;
+        // The replay for a pre-board connection lacks ordered lists.
+        if (_board != board)
+        {
+            knows = false;
+            _events.Clear();
+            _board = board;
+        }
         _speech.SupportsRelease = data.Text("app") == "skyreach-client/2";
         var virtualMic = data.Text("app") == "skyreach-client/2" &&
             data.Text("platform") == "iOS" && data.Flag("virtualMic2") == true;
@@ -340,7 +360,7 @@ internal sealed class PhoneSession : IDisposable
         // What has happened since becomes events, so the phone only gets what it missed.
         Compare();
         var capabilities = new JsonArray("wifiHandoff");
-        if (_board) foreach (var name in new[] { "queuePause", "queueMove", "draftAssignment", "taskMarkRead", "taskVerify" }) capabilities.Add(name);
+        if (_board) foreach (var name in new[] { "queuePause", "queueMove", "draftAssignment", "taskMarkRead", "taskVerify", "taskTopOrder", "taskHandoff" }) capabilities.Add(name);
         if (_speech.Scenes != null) { capabilities.Add("scenes"); capabilities.Add("audioPick"); }
         if (_speech.AudioChoices != null) capabilities.Add("audioChoices");
         if (virtualMic) capabilities.Add("virtualMic2");
@@ -395,7 +415,10 @@ internal sealed class PhoneSession : IDisposable
                     return !_board ? Error("unavailable") : data.Text("taskId") is { Length: > 0 } blocker ? Result(_desk.TaskAction(blocker, "verify")) : Error("bad_message");
                 return (data.Text("taskId"), data.Text("action")) is ({ } task, "send" or "run" or "skip" or "retry" or "stop" or "dismiss")
                     ? Result(_desk.TaskAction(task, data.Text("action")!)) : Error("bad_message");
-            case "queue.pause" or "queue.move" or "draft.select" when !_board: return Error("unavailable");
+            case "queue.pause" or "queue.move" or "draft.select" or "task.handoff" when !_board: return Error("unavailable");
+            case "task.handoff":
+                return (data.Text("taskId"), data.Text("choiceId")) is ({ Length: > 0 } held, { Length: > 0 } choice)
+                    ? Result(_desk.HandOffTask(held, choice)) : Error("bad_message");
             case "queue.pause":
                 return (data.Text("projectKey"), data.Flag("paused")) is ({ } queue, { } paused) ? Result(_desk.PauseQueue(queue, paused)) : Error("bad_message");
             case "queue.move":
