@@ -205,7 +205,7 @@ public partial class CompanionOverlayTests
                 Task_("ask", AgentTaskStage.NeedsUser, S("更新依赖", "Update dependencies"), canStop: true) with { Attention = S("允许访问包管理源吗？", "Allow access to the package feed?") },
                 Task_("later", AgentTaskStage.Queued, S("检查设置", "Check settings"), canStop: true) with { ProjectKey = "web", Position = 2, Movable = true },
                 Task_("other", AgentTaskStage.Queued, S("检查通知", "Check notifications"), canStop: true) with { ProjectKey = "desktop", Project = "Desktop", Position = 1, Movable = true },
-                Task_("draft", AgentTaskStage.PendingDispatch, S("修改配置", "Change configuration"), canStop: true) with { ProjectKey = "web", Position = 1, CanSend = true, Movable = true },
+                Task_("next", AgentTaskStage.Queued, S("修改配置", "Change configuration"), canStop: true) with { ProjectKey = "web", Position = 1, Movable = true },
                 Task_("last", AgentTaskStage.WaitsForReset, S("整理文档", "Organize docs"), canStop: true) with { ResumeAt = Now.AddMinutes(35) }
             };
             Control[] Visible()
@@ -254,9 +254,9 @@ public partial class CompanionOverlayTests
                 if (count == 4 || count == 7) Look(window, $"unified-{width}-{language}-{count}");
                 NoLineAboveTheChat(window, scroll);
             }
-            Assert.Equal(["run","side","ask","draft","other","later","last"], Ids(vm.VisibleTasks));
+            Assert.Equal(["run","side","ask","next","other","later","last"], Ids(vm.VisibleTasks));
             Assert.False(vm.VisibleTasks[2].IsWorking);
-            Assert.True(vm.VisibleTasks[3].CanSend);
+            Assert.True(vm.VisibleTasks[3].QueuedOnDesktop);
             for (var i = 1; i <= 3; i++)
             {
                 scroll.Offset = new Vector(0, (scroll.Extent.Height - scroll.Viewport.Height) * i / 4);

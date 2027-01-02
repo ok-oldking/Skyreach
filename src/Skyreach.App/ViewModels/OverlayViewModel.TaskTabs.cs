@@ -96,6 +96,8 @@ public sealed partial class OverlayViewModel
             // Nobody confirms a question from the last time by accident.
             if (!item.IsShown) item.AskingStop = false;
         }
+        // A draft takes the place of the list before its card is added there. At its end the list is complete before it is shown again.
+        if (ActiveTasks.Any(t => t.CanSend && (t.IsDraft || IsExpanded))) SelectPrompt();
         Arrange(VisibleTasks, ActiveTasks.Where(t => t.IsShown).ToList());
         EmptyTab = IsExpanded && VisibleTasks.Count == 0;
         SelectPrompt();

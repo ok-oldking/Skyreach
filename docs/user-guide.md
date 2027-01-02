@@ -622,6 +622,7 @@ Claude Code and Codex repeat a request themselves when the API of the provider f
 after 30 seconds, 2 minutes and 4 minutes, at most three times for a task. The task keeps its account and its place in the queue. Skyreach does not go on by itself when it is not certain how far a command or background work got, and then says so.
 
 **The task list.** The full view shows the tabs that have tasks above the conversation. Scroll the cards below the tabs. While no conversation has begun, drafts also use its room.
+A new draft takes the place of the other cards at once, also during its countdown. They come back when it is sent or cancelled.
 
 - **Running** shows the agent and account doing the work, the project and the elapsed time. The timer pauses when the task waits for you. When nothing new has come for a while, it says for how long.
 - **Needs you** shows questions, approvals, drafts, missed schedules and work that needs attention. Each card says what is needed, such as the question or the next open point. Removing an ended entry leaves any queue pause in place.

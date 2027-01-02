@@ -229,10 +229,11 @@ public partial class OverlayWindow : Window
             Dispatcher.UIThread.Post(() =>
             {
                 if (_closed || version != promptVersion) return;
-                if (willPin && !vm.MinimizedToTaskbar && !IsHeld) SetView(expanded: true, content: true);
+                // A countdown takes the place of the list too, but only a question may open the view and take the focus.
+                if (vm.HasPinnedPrompt && !vm.MinimizedToTaskbar && !IsHeld) SetView(expanded: true, content: true);
                 UpdateLayout();
                 ActiveTaskList.Offset = willPin ? default : listOffset;
-                if (!willPin || Input.IsFocused) return;
+                if (!vm.HasPinnedPrompt || Input.IsFocused) return;
                 // Never focus an affirmative action when a request replaces another.
                 var target = vm.PermissionPanel?.GetVisualDescendants().OfType<Button>().FirstOrDefault(b =>
                     b.IsEffectivelyVisible && b.Content is string text &&
