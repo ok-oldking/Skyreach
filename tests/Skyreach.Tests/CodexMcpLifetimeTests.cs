@@ -198,6 +198,45 @@ public partial class CodexAppServerTests
         Assert.False(await CanSpeak());
     }
 
+    private sealed class SlowToClose(Server inner) : ICodexAppServer
+    {
+        public readonly TaskCompletionSource Closing = new(TaskCreationOptions.RunContinuationsAsynchronously), Close = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public int Closed;
+        public event Action<string, JsonElement>? Notified { add => inner.Notified += value; remove => inner.Notified -= value; }
+        public Task<JsonElement> CallAsync(string method, object parameters, CancellationToken token) => inner.CallAsync(method, parameters, token);
+        public async ValueTask DisposeAsync()
+        {
+            Interlocked.Increment(ref Closed);
+            Closing.TrySetResult();
+            await Close.Task;
+        }
+    }
+
+    /// <summary>A task that ends while Skyreach closes is disposed by its own end and by the task list.</summary>
+    [Fact]
+    public async Task ASecondDisposalWaitsForTheFirstAndClosesNothingTwice()
+    {
+        var server = new SlowToClose(new Server((method, _) => method switch
+        {
+            "thread/read" => new { thread = Thread([]) },
+            "thread/turns/list" => new { data = Array.Empty<object>() },
+            _ => null
+        }));
+        var chat = new CodexAppServerBackend(_ => Task.FromResult<ICodexAppServer>(server)) { RestoreChat = "t1" };
+        var opened = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        chat.SessionChanged += s => { if (s != null) opened.TrySetResult(); };
+        chat.Start();
+        await opened.Task.WaitAsync(Timeout);
+        var first = chat.DisposeAsync().AsTask();
+        await server.Closing.Task.WaitAsync(Timeout);
+        var second = chat.DisposeAsync().AsTask();
+        Assert.False(first.IsCompleted || second.IsCompleted);
+        server.Close.SetResult();
+        await Task.WhenAll(first, second).WaitAsync(Timeout);
+        await chat.DisposeAsync();
+        Assert.Equal(1, server.Closed);
+    }
+
     [Fact]
     public async Task ExpiryRejectsNewTurnsAndDisposalCancelsEvenAnActiveTurn()
     {

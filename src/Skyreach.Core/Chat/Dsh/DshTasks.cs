@@ -159,11 +159,24 @@ internal sealed class DshTasks(DshStore store, DshCli.Connect connect, Func<stri
                 : new(false, entry?.Error ?? DshCli.Ended, Written, Unsure: true));
         }
 
+        private TaskCompletionSource? _disposed;
+
         public async ValueTask DisposeAsync()
         {
-            _stop.Cancel();
-            if (_running != null) await _running;
-            _stop.Dispose();
+            // The end of the task and the end of Skyreach can both come here. The second one waits for the first.
+            var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (Interlocked.CompareExchange(ref _disposed, done, null) is { } first)
+            {
+                await first.Task;
+                return;
+            }
+            try
+            {
+                _stop.Cancel();
+                if (_running != null) await _running;
+                _stop.Dispose();
+            }
+            finally { done.SetResult(); }
         }
     }
 

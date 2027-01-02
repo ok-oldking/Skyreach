@@ -2285,20 +2285,33 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IVoiceCorrections
         finally { _ownTurn = null; }
     }
 
+    private TaskCompletionSource? _disposed;
+
     public async ValueTask DisposeAsync()
     {
-        // A task that is cut off, because Skyreach closes. Its background commands would go on alone.
-        if (_current == null && _ownTurn != null) _server?.EndAll();
-        _shutdown.Cancel();
-        _queue.Writer.TryComplete();
-        if (_worker != null)
+        // A task that ends while Skyreach closes is disposed from both sides. The second one waits, so nothing is left when it returns.
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (Interlocked.CompareExchange(ref _disposed, done, null) is { } first)
         {
-            try { await _worker; }
-            catch (OperationCanceledException) { }
+            await first.Task;
+            return;
         }
-        await DropServerAsync();
-        if (OutputHost != null) await OutputHost.DisposeAsync();
-        _shutdown.Dispose();
+        try
+        {
+            // A task that is cut off, because Skyreach closes. Its background commands would go on alone.
+            if (_current == null && _ownTurn != null) _server?.EndAll();
+            _shutdown.Cancel();
+            _queue.Writer.TryComplete();
+            if (_worker != null)
+            {
+                try { await _worker; }
+                catch (OperationCanceledException) { }
+            }
+            await DropServerAsync();
+            if (OutputHost != null) await OutputHost.DisposeAsync();
+            _shutdown.Dispose();
+        }
+        finally { done.SetResult(); }
     }
 }
 

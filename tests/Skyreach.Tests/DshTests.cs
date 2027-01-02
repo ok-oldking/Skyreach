@@ -479,6 +479,15 @@ public sealed class DshTests : IDisposable
     }
 
     [Fact]
+    public async Task ATaskCanBeDisposedByItsEndAndByTheEndOfSkyreach()
+    {
+        var relay = new DshTasks(Store, new Server().Connect, () => "dsh").NewRelay();
+        Assert.Null((await relay.StartAsync(Folder, "Test", "1", "test", default)).Error);
+        await relay.DisposeAsync();
+        await relay.DisposeAsync();
+    }
+
+    [Fact]
     public async Task StepsAreToldWhileItWorksAndAreNoPartOfTheAnswer()
     {
         IReadOnlyList<AgentTaskStep> during = [];
