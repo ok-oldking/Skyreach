@@ -23,6 +23,8 @@
       <SolidColorBrush x:Key="SuccessBrush" Color="#2BC28F" />
       <SolidColorBrush x:Key="DangerBrush" Color="#EF4458" />
       <SolidColorBrush x:Key="WarningBrush" Color="#F0A04B" />
+      <SolidColorBrush x:Key="BlockerBrush" Color="#FFD84D" />
+      <SolidColorBrush x:Key="AttentionBrush" Color="#77AFFF" />
       <LinearGradientBrush x:Key="MenuFlyoutPresenterBackground" StartPoint="0%,0%" EndPoint="0%,100%">
         <GradientStop Offset="0" Color="#111C42" />
         <GradientStop Offset="1" Color="#0B122D" />

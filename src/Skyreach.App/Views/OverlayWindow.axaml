@@ -115,17 +115,7 @@
               Classes.routine="{Binding !IsAttention}" Classes.failed="{Binding HasFailed}">
         <StackPanel>
         <c:TaskCardPanel>
-          <Panel VerticalAlignment="Center">
-            <Ellipse Classes="task" Margin="0" VerticalAlignment="Center" Classes.queued="{Binding QueuedOnDesktop}" Classes.running="{Binding IsRunning}"
-                     Classes.working="{Binding IsWorking}" Classes.needsUser="{Binding NeedsUser}" Classes.failed="{Binding HasFailed}" IsVisible="{Binding ShowDot}" />
-            <Border Classes="blocker" IsVisible="{Binding ShowBlockerWarning}">
-              <PathIcon Data="{StaticResource IconAlert}" Width="12" Height="12" />
-            </Border>
-            <Arc Classes="blocker" IsVisible="{Binding ShowBlockerProgress}" />
-            <Border Classes="state completedReport" IsVisible="{Binding Unread}">
-              <PathIcon Data="{StaticResource IconCheck}" Width="12" Height="12" />
-            </Border>
-          </Panel>
+          <c:TaskBadge Mark="{Binding Mark}" ReducedMotion="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).ReducedMotion}" />
           <Button Classes="task" Classes.movable="{Binding Movable}" IsHitTestVisible="{Binding !IsSearch}" Focusable="{Binding !IsSearch}" ToolTip.Tip="{Binding Tip}" AutomationProperties.Name="{Binding AccessibleName}"
                   Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).ShowTaskCommand}" CommandParameter="{Binding}">
             <StackPanel Spacing="1" VerticalAlignment="Center">
@@ -247,18 +237,13 @@
       <StackPanel IsVisible="{Binding IsShown}">
       <Border Classes="task" Classes.draft="{Binding IsDraft}" Classes.running="{Binding IsRunning}" Classes.ended="{Binding IsEnded}" Classes.needsUser="{Binding NeedsUser}" Classes.pendingDispatch="{Binding IsPendingDispatch}"
               Classes.routine="{Binding !IsAttention}" Classes.failed="{Binding HasFailed}">
-        <Grid ColumnSpacing="8" RowDefinitions="Auto,Auto,Auto">
+        <Grid ColumnSpacing="10" RowDefinitions="Auto,Auto,Auto">
           <Grid.ColumnDefinitions>
             <ColumnDefinition Width="Auto" />
             <ColumnDefinition Width="*" />
             <ColumnDefinition Width="Auto" />
           </Grid.ColumnDefinitions>
-          <!-- As high as the first line of the title, so the dot is beside the middle of that line, however long the title is. -->
-          <Panel VerticalAlignment="Top">
-            <TextBlock Classes="taskTitle" Text=" " AutomationProperties.AccessibilityView="Raw" />
-            <Ellipse Classes="task" Margin="0" VerticalAlignment="Center" Classes.queued="{Binding QueuedOnDesktop}" Classes.running="{Binding IsRunning}" Classes.working="{Binding IsWorking}" Classes.needsUser="{Binding NeedsUser}"
-                     Classes.pendingDispatch="{Binding IsPendingDispatch}" Classes.waiting="{Binding WaitsForOutside}" Classes.done="{Binding IsDone}" Classes.failed="{Binding HasFailed}" />
-          </Panel>
+          <c:TaskBadge Mark="{Binding Mark}" ReducedMotion="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).ReducedMotion}" VerticalAlignment="Top" />
           <Button Grid.Column="1" Classes="task" VerticalAlignment="Top" ToolTip.Tip="{Binding Tip}" AutomationProperties.Name="{Binding AccessibleName}"
                   Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).ShowTaskCommand}" CommandParameter="{Binding}">
             <StackPanel Spacing="1">
@@ -416,38 +401,14 @@
     <Style Selector="Border.report.needsUser SelectableTextBlock.open">
       <Setter Property="Foreground" Value="{StaticResource WarningBrush}" />
     </Style>
-    <Style Selector="Border.report Border.state, Border.completedReport">
-      <Setter Property="Width" Value="24" />
-      <Setter Property="Height" Value="24" />
-      <Setter Property="CornerRadius" Value="12" />
-      <Setter Property="Background" Value="#264CC9F0" />
-    </Style>
-    <Style Selector="Border.report Border.state PathIcon">
-      <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
-    </Style>
-    <Style Selector="Border.report.done Border.state, Border.completedReport">
-      <Setter Property="Background" Value="#2E2BC28F" />
-    </Style>
-    <Style Selector="Border.report.done Border.state PathIcon, Border.completedReport PathIcon">
-      <Setter Property="Foreground" Value="{StaticResource SuccessBrush}" />
-    </Style>
-    <Style Selector="Border.report.failed Border.state">
-      <Setter Property="Background" Value="#2EEF4458" />
-    </Style>
-    <Style Selector="Border.report.failed Border.state PathIcon">
-      <Setter Property="Foreground" Value="{StaticResource DangerBrush}" />
-    </Style>
-    <Style Selector="Border.report.needsUser Border.state">
-      <Setter Property="Background" Value="#2EF0A04B" />
-    </Style>
-    <Style Selector="Border.report.needsUser Border.state PathIcon">
-      <Setter Property="Foreground" Value="{StaticResource WarningBrush}" />
-    </Style>
-    <Style Selector="Border.report.stopped Border.state">
-      <Setter Property="Background" Value="#1FFFFFFF" />
-    </Style>
-    <Style Selector="Border.report.stopped Border.state PathIcon">
-      <Setter Property="Foreground" Value="{StaticResource MutedTextBrush}" />
+    <Style Selector="c|TaskBadge.moving">
+      <Style.Animations>
+        <Animation Duration="0:0:4" IterationCount="INFINITE" Easing="SineEaseInOut">
+          <KeyFrame Cue="0%"><Setter Property="Opacity" Value="1" /></KeyFrame>
+          <KeyFrame Cue="50%"><Setter Property="Opacity" Value="0.76" /></KeyFrame>
+          <KeyFrame Cue="100%"><Setter Property="Opacity" Value="1" /></KeyFrame>
+        </Animation>
+      </Style.Animations>
     </Style>
     <Style Selector="Border#Panel.fit">
       <Setter Property="HorizontalAlignment" Value="Left" />
@@ -794,9 +755,6 @@
     <Style Selector="Ellipse.task.running, Ellipse.task.pendingDispatch, Ellipse.task.waiting">
       <Setter Property="Fill" Value="{StaticResource AccentBrush}" />
     </Style>
-    <Style Selector="Ellipse.task.queued">
-      <Setter Property="Fill" Value="#A0A0A0" />
-    </Style>
     <!-- Only while the agent works. Without the class the dot is at once as it was. -->
     <Style Selector="Ellipse.task.working">
       <Style.Animations>
@@ -810,40 +768,6 @@
     <Style Selector="Button.icon.openTask">
       <Setter Property="Width" Value="22" />
       <Setter Property="CornerRadius" Value="11" />
-    </Style>
-    <Style Selector="Ellipse.task.done">
-      <Setter Property="Fill" Value="{StaticResource SuccessBrush}" />
-    </Style>
-    <Style Selector="Ellipse.task.failed">
-      <Setter Property="Fill" Value="{StaticResource DangerBrush}" />
-    </Style>
-    <Style Selector="Ellipse.task.needsUser">
-      <Setter Property="Fill" Value="{StaticResource WarningBrush}" />
-    </Style>
-    <Style Selector="Border.blocker">
-      <Setter Property="Width" Value="18" />
-      <Setter Property="Height" Value="18" />
-      <Setter Property="CornerRadius" Value="9" />
-      <Setter Property="Background" Value="#FFD84D" />
-    </Style>
-    <Style Selector="Border.blocker PathIcon">
-      <Setter Property="Foreground" Value="#111C42" />
-    </Style>
-    <Style Selector="Arc.blocker">
-      <Setter Property="Width" Value="18" />
-      <Setter Property="Height" Value="18" />
-      <Setter Property="StartAngle" Value="0" />
-      <Setter Property="SweepAngle" Value="270" />
-      <Setter Property="Stroke" Value="{StaticResource AccentBrush}" />
-      <Setter Property="StrokeThickness" Value="2" />
-    </Style>
-    <Style Selector="Arc.blocker[IsVisible=True]">
-      <Style.Animations>
-        <Animation Duration="0:0:1.2" IterationCount="INFINITE">
-          <KeyFrame Cue="0%"><Setter Property="RotateTransform.Angle" Value="0" /></KeyFrame>
-          <KeyFrame Cue="100%"><Setter Property="RotateTransform.Angle" Value="360" /></KeyFrame>
-        </Animation>
-      </Style.Animations>
     </Style>
     <Style Selector="TextBlock.status">
       <Setter Property="FontSize" Value="12" />

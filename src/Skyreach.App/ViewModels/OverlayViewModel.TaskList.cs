@@ -8,6 +8,11 @@ using static Skyreach.Core.Localization.Localizer;
 
 namespace Skyreach.App.ViewModels;
 
+public enum TaskMark
+{
+    Info, Completed, Stopped, Settled, Failed, Attention, Draft, Queued, Running, Checking, Blocked, Recovering
+}
+
 public enum QuotaLevel { Unknown, Plenty, Low, Critical, UsedUp }
 
 /// <summary>An account that a task can be given to, with what it has left. It is updated in place, so that its button stays.</summary>
@@ -250,12 +255,24 @@ public sealed partial class TaskItem(string id) : ObservableObject
     internal bool IsPinned { get; set; }
     internal bool HasLocalReview { get; set; }
     /// <summary>Its work is over but not settled, and queued tasks wait for that. The card stays at the very top until it is settled.</summary>
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowBlockerWarning), nameof(ShowBlockerProgress), nameof(ShowDot))] private bool _isBlocker;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowBlockerWarning), nameof(ShowBlockerProgress))] private bool _isBlocker;
     /// <summary>Somebody settles it now, and nobody else is needed for that.</summary>
     [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowBlockerWarning), nameof(ShowBlockerProgress))] private bool _blockerHandled;
     public bool ShowBlockerWarning => IsBlocker && !BlockerHandled;
     public bool ShowBlockerProgress => IsBlocker && BlockerHandled;
-    public bool ShowDot => !IsBlocker && !Unread;
+    [ObservableProperty] private TaskMark _mark;
+
+    internal static TaskMark ReportMark(TaskReport? report) => report switch
+    {
+        null or { Disposition: "dismissed" or "transferred" or "archived" } => TaskMark.Info,
+        { IsDone: true } => TaskMark.Completed,
+        { HasFailed: true } => TaskMark.Failed,
+        { IsStopped: true } => TaskMark.Stopped,
+        { IsHere: true } => TaskMark.Queued,
+        { IsUnresolved: true, IsWaiting: false } when report.Work?.Owner is null or "user" => TaskMark.Attention,
+        { IsUnverified: true } or { IsIncomplete: true } => TaskMark.Attention,
+        _ => TaskMark.Info
+    };
     /// <summary>The open points can be checked again in the same chat.</summary>
     [ObservableProperty] private bool _canVerify;
     internal string ProjectKey = "", Project = "";
@@ -269,7 +286,7 @@ public sealed partial class TaskItem(string id) : ObservableObject
     [ObservableProperty] private string _mergeError = "";
     [ObservableProperty] private TaskReport? _finished;
     /// <summary>It is done, and the user has not opened its result yet.</summary>
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowDot))] private bool _unread;
+    [ObservableProperty] private bool _unread;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(InlineMetadata), nameof(InlineFields), nameof(InlineTime), nameof(CardNote))]
     private string _metadata = "";
     [ObservableProperty, NotifyPropertyChangedFor(nameof(InlineMetadata), nameof(InlineFields), nameof(InlineTime), nameof(CardNote))]
@@ -846,6 +863,20 @@ public sealed partial class OverlayViewModel
         item.AccessibleName = string.Join(" · ", new[] { item.IsBlocker && item.IsEnded ? "" : T(item.Unread ? "Completed" : item.QueuedOnDesktop ? "Queued" : "Running"), item.Project, item.Summary, reason }.Where(s => s.Length > 0));
         item.IsRunning = !item.IsEnded && !item.QueuedOnDesktop;
         item.IsWorking = item.IsRunning && task.Stage == AgentTaskStage.Working;
+        item.Mark = item switch
+        {
+            { ShowBlockerWarning: true } => TaskMark.Blocked,
+            { ShowBlockerProgress: true } => TaskMark.Recovering,
+            _ when isDraftStage => TaskMark.Draft,
+            { HasFailed: true } => TaskMark.Failed,
+            { IsAttention: true } or { OffersSwitch: true } => TaskMark.Attention,
+            { IsDone: true } => TaskMark.Completed,
+            { QueuedOnDesktop: true } => TaskMark.Queued,
+            { IsRunning: true } when task.LookingUp => TaskMark.Checking,
+            { IsRunning: true } => TaskMark.Running,
+            _ when task.Stage == AgentTaskStage.Stopped => TaskMark.Stopped,
+            _ => TaskMark.Info
+        };
         // Following is Skyreach's own part, so it can always end.
         item.CanStop = task.Ended == null && (task.CanStop || task.Followed);
         item.CanRetry = task.CanRetry;

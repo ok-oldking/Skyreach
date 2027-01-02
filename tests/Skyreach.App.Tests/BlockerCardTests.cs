@@ -1,7 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Avalonia.Controls;
-using Avalonia.Controls.Shapes;
 using Avalonia.VisualTree;
 using Skyreach.App.Controls;
 using Skyreach.App.ViewModels;
@@ -44,7 +43,7 @@ public partial class CompanionOverlayTests
         vm.ShowTaskList([.. Around(), Unaccepted()], Now);
         Assert.Equal(["a8bc151b", .. usual], Ids(vm.VisibleTasks));
         var card = vm.VisibleTasks[0];
-        Assert.True(card is { ShowBlockerWarning: true, ShowBlockerProgress: false, ShowDot: false, NeedsUser: true, CanVerify: true, CanDismiss: true });
+        Assert.True(card is { ShowBlockerWarning: true, ShowBlockerProgress: false, Mark: TaskMark.Blocked, NeedsUser: true, CanVerify: true, CanDismiss: true });
         Assert.Equal("Unverified · blocks 2 tasks", card.CardReason);
         Assert.Contains("Phone cards (4fc95207)", card.Detail);
         Assert.Contains("Phone notices (31924863) (indirectly)", card.Detail);
@@ -122,9 +121,9 @@ public partial class CompanionOverlayTests
             await Drawn();
             var list = window.FindControl<ItemsControl>("ActiveTaskItems")!;
             var card = list.ContainerFromIndex(0)!;
-            var mark = card.GetVisualDescendants().OfType<Border>().Single(b => b.Classes.Contains("blocker"));
-            var ring = card.GetVisualDescendants().OfType<Arc>().Single();
-            Assert.True(mark.IsEffectivelyVisible && !ring.IsEffectivelyVisible);
+            var mark = Assert.Single(card.GetVisualDescendants().OfType<TaskBadge>());
+            Assert.Equal(TaskMark.Blocked, mark.Mark);
+            Assert.DoesNotContain("moving", mark.Classes);
             void Fits(string name)
             {
                 var line = card.GetVisualDescendants().OfType<TaskCardLine>().Single();
@@ -141,7 +140,8 @@ public partial class CompanionOverlayTests
             Fits("long");
             vm.ShowTaskList([Unaccepted() with { Blocker = Holds(handled: true) }, .. usual], Now);
             await Drawn();
-            Assert.True(!mark.IsEffectivelyVisible && ring.IsEffectivelyVisible);
+            Assert.Equal(TaskMark.Recovering, mark.Mark);
+            Assert.Equal(!vm.ReducedMotion, mark.Classes.Contains("moving"));
             Fits("progress");
             vm.ShowTaskList([Unaccepted(), .. usual], Now);
             vm.ReadTask = _ => new("Request", "All of it is in.", true, true);

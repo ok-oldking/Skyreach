@@ -702,8 +702,8 @@ public partial class CompanionOverlayTests
         await Drawn();
         var other = window.FindControl<ScrollViewer>("ActiveTaskList")!.GetVisualDescendants().OfType<Border>().Single(b => b.Classes.Contains("task"));
         Assert.Equal(surface, Assert.IsAssignableFrom<ISolidColorBrush>(other.Background).Color);
-        Assert.Contains(other.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Ellipse>(),
-            dot => dot.IsEffectivelyVisible && dot.Classes.Contains("running") && !dot.Classes.Contains("working"));
+        Assert.Contains(other.GetVisualDescendants().OfType<TaskBadge>(),
+            badge => badge.IsEffectivelyVisible && badge.Mark == ViewModels.TaskMark.Attention && !badge.Classes.Contains("moving"));
         vm.ShowTaskList([], now);
     });
 

@@ -39,7 +39,7 @@ public sealed partial class OverlayViewModel
         _searchCard = show ? new TaskItem("main-search")
         {
             Summary = title, Metadata = state, MetadataWithoutAgent = state, State = state,
-            IsRunning = true, IsWorking = true, CanStop = true, HasBegun = true,
+            IsRunning = true, IsWorking = true, Mark = TaskMark.Checking, CanStop = true, HasBegun = true,
             StopLabel = T("Stop this reply"), AccessibleName = T("Running") + " · " + title + " · " + state
         } : null;
         OnPropertyChanged(nameof(Activity));

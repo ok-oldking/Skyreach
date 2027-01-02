@@ -104,7 +104,7 @@ public sealed class TaskCardLine : Panel
 /// <summary>Marker, two lines of text, actions, ring and arrow. Wrap controls only when they leave too little room for text.</summary>
 public sealed class TaskCardPanel : Panel
 {
-    private const double Gap = 8, Phone = 345;
+    private const double Gap = 8, TitleGap = 10, Phone = 345;
     private bool _narrow;
     private bool _wrap;
     private double _line;
@@ -114,7 +114,7 @@ public sealed class TaskCardPanel : Panel
         var space = availableSize.WithHeight(double.PositiveInfinity);
         foreach (var i in new[] { 0, 2, 3 }) Children[i].Measure(space);
         _narrow = availableSize.Width < Phone;
-        var room = availableSize.Width - Children[0].DesiredSize.Width - Gap - LinksWidth;
+        var room = availableSize.Width - Children[0].DesiredSize.Width - TitleGap - LinksWidth;
         // Leave the selected account and the timer readable before dispatch.
         var minText = DataContext is ViewModels.TaskItem { CanSend: true } ? 280 : DataContext is ViewModels.TaskItem { IsRunning: true } ? 156 : 78;
         _wrap = ActionsWidth > 0 && room - ActionsWidth < minText;
@@ -133,7 +133,7 @@ public sealed class TaskCardPanel : Panel
         var links = finalSize.Width - LinksWidth;
         var actions = links - (_wrap ? 0 : ActionsWidth);
         Children[0].Arrange(new Rect(0, 0, left, _line));
-        Children[1].Arrange(new Rect(left + Gap, 0, Math.Max(0, actions - left - Gap), _line));
+        Children[1].Arrange(new Rect(left + TitleGap, 0, Math.Max(0, actions - left - Gap), _line));
         Children[2].Arrange(_wrap ? new Rect(0, _line + 4, finalSize.Width, Children[2].DesiredSize.Height)
             : new Rect(actions + Gap, 0, Children[2].DesiredSize.Width, _line));
         Children[3].Arrange(new Rect(finalSize.Width - Children[3].DesiredSize.Width, 0, Children[3].DesiredSize.Width, _line));

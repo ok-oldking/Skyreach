@@ -227,23 +227,15 @@ public partial class CompanionOverlayTests
                 {
                     foreach (var button in card.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible))
                         Assert.InRange(On(button, card).Right, 0, card.Bounds.Width + 0.5);
-                    var dot = Assert.Single(card.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Ellipse>(), d => d.Classes.Contains("task"));
+                    var badge = Assert.Single(card.GetVisualDescendants().OfType<TaskBadge>());
                     var item = (TaskItem)card.DataContext!;
-                    Assert.Equal(item.QueuedOnDesktop, dot.Classes.Contains("queued"));
-                    Assert.Null(dot.Stroke);
-                    Assert.Equal(new Size(8, 8), dot.Bounds.Size);
-                    var fill = Assert.IsAssignableFrom<ISolidColorBrush>(dot.Fill).Color;
-                    if (item.NeedsUser) Assert.Same(Application.Current!.FindResource("WarningBrush"), dot.Fill);
-                    else if (item.QueuedOnDesktop)
-                    {
-                        Assert.Equal(Color.FromRgb(fill.R, fill.R, fill.R), fill);
-                        Assert.InRange((int)fill.R, 100, 210);
-                        Assert.Equal(1, dot.Opacity);
-                        Assert.DoesNotContain("working", dot.Classes);
-                    }
-                    else Assert.Same(Application.Current!.FindResource("AccentBrush"), dot.Fill);
+                    Assert.Equal(new Size(24, 24), badge.Bounds.Size);
+                    var icon = Assert.IsType<PathIcon>(badge.Child);
+                    Assert.Equal(new Size(12, 12), icon.Bounds.Size);
+                    Assert.Same(Application.Current!.FindResource(item.NeedsUser ? "AttentionBrush" : item.QueuedOnDesktop ? "MutedTextBrush" : "AccentBrush"), icon.Foreground);
+                    Assert.Equal(item.IsRunning && !item.NeedsUser && !vm.ReducedMotion, badge.Classes.Contains("moving"));
                     var details = card.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("task"));
-                    Assert.Equal(8, On(details, card).Left - On(dot, card).Right, 1);
+                    Assert.Equal(10, On(details, card).Left - On(badge, card).Right, 1);
                     Assert.Equal(item.AccessibleName, AutomationProperties.GetName(details));
                     if (item.Movable) Assert.Equal(Localizer.T("Drag to reorder within this project"), AutomationProperties.GetHelpText(details));
                     Assert.Contains(item.Project, item.AccessibleName);
@@ -367,7 +359,7 @@ public partial class CompanionOverlayTests
             Assert.Equal(offset, scroll.Offset);
             Assert.Equal("t1", vm.VisibleTasks[0].Id);
             Assert.DoesNotContain(vm.VisibleTasks, t => t.Id == "t2");
-            Assert.Contains(Row(0).GetVisualDescendants().OfType<Border>(), b => b.IsEffectivelyVisible && b.Classes.Contains("completedReport"));
+            Assert.Contains(Row(0).GetVisualDescendants().OfType<TaskBadge>(), b => b.IsEffectivelyVisible && b.Mark == TaskMark.Completed);
             window.MouseWheel(point, new Vector(0, 0.25));
             await Drawn();
             Assert.InRange(scroll.Offset.Y, 1, offset.Y - 1);
@@ -552,6 +544,57 @@ public partial class CompanionOverlayTests
             Look(window, $"ui-drafts-chat-{width}-{language}");
         }
         finally { window.Close(); }
+    });
+
+    [Theory]
+    [InlineData(700, "zh")]
+    [InlineData(700, "en")]
+    [InlineData(520, "zh")]
+    [InlineData(520, "en")]
+    [InlineData(390, "zh")]
+    [InlineData(390, "en")]
+    [InlineData(360, "zh")]
+    [InlineData(360, "en")]
+    public Task AdjacentTaskBadgesKeepTheirColumn(int width, string language) => Run(async (host, vm, _) =>
+    {
+        var window = Overlay(host, vm, width, language);
+        try
+        {
+            window.Show();
+            vm.IsExpanded = true;
+            await Drawn();
+            var list = window.FindControl<ItemsControl>("ActiveTaskItems")!;
+            foreach (var theme in new[] { ThemeVariant.Dark, ThemeVariant.Light })
+            {
+                window.RequestedThemeVariant = theme;
+                foreach (var stage in new[] { AgentTaskStage.Draft, AgentTaskStage.PendingDispatch })
+                {
+                    var draft = Task_("draft", stage, Say(language, "检查设置", "Check settings")) with
+                    {
+                        CanSend = true, CountdownLeft = stage == AgentTaskStage.PendingDispatch ? TimeSpan.FromSeconds(12) : null
+                    };
+                    vm.ShowTaskList([Unaccepted(), draft, .. Around().Where(t => t.Id is "asks" or "waits")], Now);
+                    await Drawn();
+                    string[] icons = ["IconAlert", "IconPencil", "IconInfo", "IconClock"];
+                    for (int i = 0; i < icons.Length; ++i)
+                    {
+                        var row = list.ContainerFromIndex(i)!;
+                        var badge = Assert.Single(row.GetVisualDescendants().OfType<TaskBadge>());
+                        var glyph = Assert.IsType<PathIcon>(badge.Child);
+                        Assert.Same(Application.Current!.FindResource(icons[i]), glyph.Data);
+                        Assert.Equal(new Size(24, 24), badge.Bounds.Size);
+                        Assert.Equal(new Point(12, 12), On(glyph, badge).Center);
+                        Assert.Equal(10, On(badge, row).Left);
+                        Assert.Equal(44, On(row.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("task")), row).Left);
+                        var tint = Assert.IsAssignableFrom<ISolidColorBrush>(badge.Background);
+                        Assert.Equal(0x2E, tint.Color.A);
+                        Assert.DoesNotContain("moving", badge.Classes);
+                    }
+                    Look(window, $"marks-{stage}-{width}-{language}-{theme.Key}");
+                }
+            }
+        }
+        finally { vm.ShowTaskList([], Now); window.Close(); }
     });
 
     [Theory]

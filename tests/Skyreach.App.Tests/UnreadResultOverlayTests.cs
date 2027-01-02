@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Avalonia;
 using Avalonia.Controls;
+using Skyreach.App.Controls;
 using Avalonia.Headless;
 using Avalonia.Media;
 using Avalonia.VisualTree;
@@ -56,7 +57,7 @@ public partial class CompanionOverlayTests
             // Pointing at a card, a refresh in another order and the small view open nothing.
             var list = window.FindControl<ItemsControl>("ActiveTaskItems")!;
             var report = list.ContainerFromIndex(1)!;
-            var badge = Assert.Single(report.GetVisualDescendants().OfType<Border>(), b => b.Classes.Contains("completedReport"));
+            var badge = Assert.Single(report.GetVisualDescendants().OfType<TaskBadge>());
             Assert.True(badge.IsEffectivelyVisible);
             Assert.Equal(new Size(24, 24), badge.Bounds.Size);
             Assert.Equal(new CornerRadius(12), badge.CornerRadius);

@@ -9,6 +9,7 @@ using Avalonia.Themes.Fluent2;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Skyreach.App.Controls;
 using Skyreach.App.ViewModels;
 using Skyreach.App.Views;
 using Skyreach.Core.Chat;
@@ -191,7 +192,7 @@ public partial class CompanionOverlayTests
         var colour = Colour(Application.Current!.FindResource(brush));
         Assert.Equal(["Release it", open == null ? "web" : "web · Something is still open"],
             card.GetVisualDescendants().OfType<SelectableTextBlock>().Select(b => b.Text));
-        Assert.Equal(colour, Colour(card.GetVisualDescendants().OfType<Border>().Single(b => b.Classes.Contains("state")).GetVisualDescendants().OfType<PathIcon>().Single().Foreground));
+        Assert.Equal(brush == "WarningBrush" ? Colour(Application.Current!.FindResource("AttentionBrush")) : colour, Colour(card.GetVisualDescendants().OfType<TaskBadge>().Single().GetVisualDescendants().OfType<PathIcon>().Single().Foreground));
         window.Content = content;
         if (open == null) { window.Close(); return; }
 
@@ -425,7 +426,7 @@ public partial class CompanionOverlayTests
     });
 
     [Fact]
-    public Task TheDotIsCentredAndPulsesOnlyWhileTheAgentWorks() => Run(async (host, vm, _) =>
+    public Task TheBadgeStaysCentredAndMovesOnlyWhileActive() => Run(async (host, vm, _) =>
     {
         var window = new OverlayWindow(host, vm) { KeepPosition = true, Width = 520 };
         try
@@ -439,44 +440,37 @@ public partial class CompanionOverlayTests
                 vm.ShowTaskList([Task_("a", AgentTaskStage.Working, title, canStop: true)], Now);
                 await Drawn();
                 var card = window.FindControl<ScrollViewer>("ActiveTaskList")!.GetVisualDescendants().OfType<Border>().Single(b => b.Classes.Contains("task"));
-                var dot = card.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Ellipse>().Single(e => e.Classes.Contains("task"));
+                TaskBadge Badge() => Assert.Single(window.FindControl<ScrollViewer>("ActiveTaskList")!.GetVisualDescendants().OfType<TaskBadge>());
+                var badge = Badge();
                 var text = card.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Classes.Contains("taskTitle") && t.Text == title);
                 Assert.Equal(lines, text.TextLayout.TextLines.Count);
-                Assert.Equal(card.Bounds.Height / 2, dot.TranslatePoint(new Point(0, dot.Bounds.Height / 2), card)!.Value.Y, 1.0);
-
-                async Task<double> LowestAsync()
-                {
-                    var lowest = 1.0;
-                    // A little more than half of the two seconds that it takes.
-                    for (var i = 0; i < 60; i++, await Task.Delay(20))
-                    {
-                        AvaloniaHeadlessPlatform.ForceRenderTimerTick();
-                        Dispatcher.UIThread.RunJobs();
-                        lowest = Math.Min(lowest, dot.Opacity);
-                    }
-                    return lowest;
-                }
-                Assert.InRange(await LowestAsync(), 0.3, 0.7);
-                // The same task moves between tabs and stands still in each.
-                foreach (var stage in new[] { AgentTaskStage.Queued, AgentTaskStage.Sending, AgentTaskStage.Reconnecting, AgentTaskStage.NeedsUser, AgentTaskStage.WaitsForReset, AgentTaskStage.PendingDispatch })
-                {
-                    vm.ShowTaskList([Task_("a", stage, title, canStop: true)], Now);
-                    await Drawn();
-                    dot = window.FindControl<ScrollViewer>("ActiveTaskList")!.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Ellipse>().Single(e => e.Classes.Contains("task"));
-                    Assert.False(vm.Tasks[0].IsWorking);
-                    Assert.DoesNotContain("working", dot.Classes);
-                    AvaloniaHeadlessPlatform.ForceRenderTimerTick();
-                    Dispatcher.UIThread.RunJobs();
-                    Assert.Equal(1, dot.Opacity);
-                }
-                Assert.Equal(1, await LowestAsync());
-                vm.ShowTaskList([Task_("a", AgentTaskStage.Working, title, canStop: true)], Now);
+                Assert.Equal(card.Bounds.Height / 2, On(badge, card).Center.Y, 1.0);
+                var left = On(text, window).Left;
+                Assert.Equal(TaskMark.Running, badge.Mark);
+                Assert.Equal(!vm.ReducedMotion, badge.Classes.Contains("moving"));
+                vm.ReducedMotion = true;
                 await Drawn();
-                dot = window.FindControl<ScrollViewer>("ActiveTaskList")!.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Ellipse>().Single(e => e.Classes.Contains("task"));
-                Assert.InRange(await LowestAsync(), 0.3, 0.7);
+                Assert.DoesNotContain("moving", badge.Classes);
+                vm.ReducedMotion = false;
+                foreach (var (stage, mark) in new[]
+                {
+                    (AgentTaskStage.Queued, TaskMark.Queued), (AgentTaskStage.Sending, TaskMark.Running),
+                    (AgentTaskStage.Reconnecting, TaskMark.Running), (AgentTaskStage.NeedsUser, TaskMark.Attention),
+                    (AgentTaskStage.WaitsForReset, TaskMark.Queued), (AgentTaskStage.PendingDispatch, TaskMark.Draft),
+                    (AgentTaskStage.Draft, TaskMark.Draft), (AgentTaskStage.Working, TaskMark.Checking)
+                })
+                {
+                    vm.ShowTaskList([Task_("a", stage, title, canStop: true) with { LookingUp = mark == TaskMark.Checking }], Now);
+                    await Drawn();
+                    badge = Badge();
+                    Assert.Equal(mark, badge.Mark);
+                    Assert.Equal(mark is TaskMark.Running or TaskMark.Checking, badge.Classes.Contains("moving"));
+                    if (!badge.Classes.Contains("moving")) Assert.Equal(1, badge.Opacity);
+                    Assert.Equal(left, On(text, window).Left);
+                }
                 vm.ShowTaskList([Task_("a", AgentTaskStage.Completed, title, ended: true)], Now);
                 await Drawn();
-                Assert.All(window.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Ellipse>().Where(e => e.Classes.Contains("task")), e => Assert.Equal(1, e.Opacity));
+                Assert.Empty(window.FindControl<ScrollViewer>("ActiveTaskList")!.GetVisualDescendants().OfType<TaskBadge>());
             }
 
             // The arrow opens the details, as the text does.

@@ -278,7 +278,6 @@ public sealed class TaskReportCard : Border
         var settled = _isSettled = IsSettled;
         Classes.Set("stopped", settled || task is { IsStopped: true });
         Classes.Set("needsUser", !settled && task is { IsUnresolved: true, IsWaiting: false } && task.Work?.Owner is null or "user");
-        var icon = task switch { null => "IconInfo", _ when settled => "IconCheck", { Disposition: "dismissed" or "transferred" or "archived" } => "IconInfo", { IsDone: true } => "IconCheck", { IsStopped: true } => "IconStop", { IsHere: true } => "IconClock", { IsWaiting: true } => "IconInfo", _ => "IconAlert" };
         var title = task is { Title.Length: > 0 } ? task.Title : Core.Localization.ProductName.Assistant(Heading ?? "");
         var state = T(task switch { null => "Skyreach task notification", { IsPrompt: true } => settled ? "No longer waiting for you" : "Needs you", { IsHere: true } => "Scheduled task", { IsScheduled: true, IsDone: true } => "Scheduled task finished",
             { IsScheduled: true, IsStopped: true } => "Scheduled task stopped", { IsScheduled: true, IsUnverified: true } => "Scheduled task ended without a final answer", { IsUnverified: true } => "Task ended without a final answer",
@@ -305,11 +304,7 @@ public sealed class TaskReportCard : Border
         if (!finished && task is { ModelNote.Length: > 0 }) Add("where", task.ModelNote, 3);
         if (!finished && task is { Problem.Length: > 0 }) Add("problem", Skyreach.Core.Localization.UserErrors.Explain(task.Problem, task.App), 3);
         var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto"), ColumnSpacing = 10, Margin = new Thickness(10, 8) };
-        row.Children.Add(new Border
-        {
-            Classes = { "state" }, VerticalAlignment = VerticalAlignment.Center,
-            Child = new PathIcon { Data = Application.Current?.FindResource(icon) as Geometry, Width = 12, Height = 12 },
-        });
+        row.Children.Add(new TaskBadge { Mark = settled ? ViewModels.TaskMark.Settled : ViewModels.TaskItem.ReportMark(task) });
         Grid.SetColumn(words, 1);
         row.Children.Add(words);
         // An old report does not name its agent.

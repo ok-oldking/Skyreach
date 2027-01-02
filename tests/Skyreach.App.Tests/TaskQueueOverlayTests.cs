@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Avalonia;
 using Avalonia.Controls;
+using Skyreach.App.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -171,7 +172,7 @@ public partial class CompanionOverlayTests
             var scroller = window.FindControl<ScrollViewer>("ActiveTaskList")!;
             // One expanded draft can fill the viewport. Keep dragging until the lower half of the next one is in reach.
             Point End() => On(cards[1], window).Center + new Vector(0, 8);
-            var dot = cards[0].GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Ellipse>().Single(d => d.Classes.Contains("task"));
+            var dot = cards[0].GetVisualDescendants().OfType<TaskBadge>().Single();
             var from = On(dot, window).Center;
             var edge = scroller.TranslatePoint(new Point(20, scroller.Bounds.Height - 5), window)!.Value;
             Assert.Same(dot, window.InputHitTest(from));
