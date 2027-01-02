@@ -121,6 +121,8 @@ public sealed record AgentTaskView(string Id, string App, string AppName, string
     public string[] QuotaBlocks { get; init; } = [];
     /// <summary>Number of post-reset retries when waiting again after a limit hit.</summary>
     public int ResumeRetry { get; init; }
+    /// <summary>The agents and accounts that had enough quota when it hit its limit, the best one first. Empty once the user has decided to wait.</summary>
+    public IReadOnlyList<DraftTarget> SwitchOffers { get; init; } = [];
     /// <summary>What it does while it works. Null when nothing tells.</summary>
     public AgentStep? Step { get; init; }
     /// <summary>Concise user-language summary / key points for a draft or countdown task.</summary>
@@ -340,7 +342,7 @@ public sealed partial class AgentTasks
             && MergeOwner(m) == task).Select(ActionFor).ToArray(),
         QuotaBlocks = task.ResumeAt == null ? [] : _tasks.Where(t => t != task && t is { Ended: null, IsDraft: false, JoinedTo.Length: 0 }
             && (t.After == task.Id || Blocker(t) == task)).Select(t => t.Label).ToArray(),
-        ResumeAt = task.ResumeAt, ResumeRetry = task.IsPostResetRetry ? task.ImmediateLimitRetries : 0,
+        SwitchOffers = [.. OffersOf(task).Select(app => new DraftTarget(app, AppName(app), ""))], ResumeAt = task.ResumeAt, ResumeRetry = task.IsPostResetRetry ? task.ImmediateLimitRetries : 0,
         Overrides = task.Overrides, Effective = DisplayChoice(task), ModelNote = task.ModelNote,
         ProposedModel = task.Actual?.Model is not { Length: > 0 },
         ProposedEffort = task.Actual?.Effort is not { Length: > 0 },

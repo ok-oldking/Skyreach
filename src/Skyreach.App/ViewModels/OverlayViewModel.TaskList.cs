@@ -76,6 +76,24 @@ public sealed partial class TaskItem(string id) : ObservableObject
 
     internal AgentTaskView? Editable;
     private AgentTaskView? _original;
+    /// <summary>Who can take over a task that waits for its usage limit. Nothing happens without a click.</summary>
+    public ObservableCollection<AgentOption> SwitchChoices { get; } = [];
+    [ObservableProperty] private bool _offersSwitch;
+
+    internal void ShowSwitchOffers(AgentTasks agents, IReadOnlyList<DraftTarget> offers, DateTime now)
+    {
+        List<AgentOption> shown = [];
+        if (offers.Count > 0)
+            foreach (var quota in agents.RankAccounts(Id, offers.Select(o => o.App)).Where(q => !q.IsUsedUp))
+            {
+                var account = new Choice(quota.App, offers.First(o => o.App == quota.App).Name);
+                var option = SwitchChoices.FirstOrDefault(c => c.Account == account) ?? new(account);
+                option.Show(quota, agents.UsageLimits?.Now() ?? now);
+                shown.Add(option);
+            }
+        OverlayViewModel.Arrange(SwitchChoices, shown);
+        OffersSwitch = shown.Count > 0;
+    }
     [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowChoices))]
     private bool _editingAssignment;
     /// <summary>The user has opened the accounts of this draft. Until then, its card only shows the one that it has.</summary>
@@ -619,6 +637,7 @@ public sealed partial class OverlayViewModel
         if (task.Schedule.Length > 0) state = T("Scheduled") + " · " + state;
         if (task.Continues.Count > 0) state += " · " + T("continued");
         item.UpdateAssignment(_host.Agents, task, now);
+        item.ShowSwitchOffers(_host.Agents, task.SwitchOffers, now);
         var waits = task.Stage is AgentTaskStage.WaitsForTask or AgentTaskStage.WaitsForReset or AgentTaskStage.Queued;
         // Effective can fall back to the requested settings independently for each field.
         // After dispatch, only show what the agent has confirmed.
@@ -735,7 +754,7 @@ public sealed partial class OverlayViewModel
             item.Tracked ? null : item.IsEnded ? TaskTab.Completed :
             item.IsWaiting || item.Movable ? TaskTab.Queue : TaskTab.Running;
         // A usage limit ends by itself, and a task that is only quiet asks for nothing.
-        item.IsPinned = item.Tab == TaskTab.NeedsYou && !quotaBlock && (item.IsAttention || task.CanRetry);
+        item.IsPinned = item.Tab == TaskTab.NeedsYou && !quotaBlock && (item.IsAttention || task.CanRetry) || item.OffersSwitch;
         // What still needs the user keeps its place and its buttons.
         item.Unread = task.Unread && task.HasDetailedResult && task.Stage == AgentTaskStage.Completed && item.Tab == TaskTab.Completed;
         item.ProjectKey = task.ProjectKey.Length > 0 ? task.ProjectKey :
@@ -937,6 +956,23 @@ public sealed partial class OverlayViewModel
         task.CanStop = false;
         if (!await _host.Agents.StopTaskAsync(task.Id)) ShowError("Could not stop this task. Stop it in its app.");
         else ClearTaskNotice(task.Id);
+        RefreshTasks();
+    }
+
+    /// <summary>The user chose who goes on with a task that waits for its usage limit.</summary>
+    internal async Task SwitchAtLimitAsync(TaskItem task, string app)
+    {
+        var id = task.Id;
+        if (await _host.Agents.SwitchAtLimitAsync(id, app) is { } error) ShowError(error);
+        else ClearTaskNotice(id);
+        RefreshTasks();
+    }
+
+    [RelayCommand]
+    private void KeepWaiting(TaskItem task)
+    {
+        _host.Agents.KeepWaiting(task.Id);
+        ClearTaskNotice(task.Id);
         RefreshTasks();
     }
 

@@ -177,6 +177,27 @@
           </ItemsControl.ItemTemplate>
         </ItemsControl>
         <TextBlock Classes="caption error" Text="{Binding MergeError}" IsVisible="{Binding !!MergeError.Length}" TextWrapping="Wrap" />
+        <StackPanel Classes="limitOffer" Spacing="4" Margin="16,6,8,0" IsVisible="{Binding OffersSwitch}">
+          <TextBlock Classes="caption" Text="{l:Tr 'Usage limit reached. Switch to another agent or account? Without an answer, the task waits and resumes by itself.'}" TextWrapping="Wrap" />
+          <WrapPanel ItemSpacing="4" LineSpacing="4">
+            <ItemsControl ItemsSource="{Binding SwitchChoices}">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                  <WrapPanel Orientation="Horizontal" ItemSpacing="4" LineSpacing="4" />
+                </ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:AgentOption">
+                  <Button Classes="chip switchAtLimit" AutomationProperties.Name="{Binding Tip}" ToolTip.Tip="{Binding Tip}" Click="SwitchAtLimit">
+                    <ContentControl Content="{Binding}" ContentTemplate="{StaticResource AccountQuota}" VerticalAlignment="Center" />
+                  </Button>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <Button Classes="chip keepWaiting" Content="{l:Tr 'Keep waiting'}"
+                    Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).KeepWaitingCommand}" CommandParameter="{Binding}" />
+          </WrapPanel>
+        </StackPanel>
         <StackPanel Classes="draftEditor" Spacing="4" Margin="0,6,4,0" IsVisible="{Binding ShowChoices}" GotFocus="DraftFieldFocused">
           <ItemsControl ItemsSource="{Binding AgentChoices}">
             <ItemsControl.ItemsPanel>

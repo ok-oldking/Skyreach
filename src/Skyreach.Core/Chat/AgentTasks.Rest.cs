@@ -34,6 +34,8 @@ public sealed partial class AgentTasks
         if (!task.NewSession && from.Length == 0 && task.Earlier is { Chat.Length: > 0, Delivery: not Delivery.NotSent } before
             && task.Folder.Equals(before.Folder, StringComparison.OrdinalIgnoreCase))
             (task.OldChat, note) = (before.Chat, await CarryAsync(task, before, token));
+        // Also in a chat that was only begun for it: the message was refused there, so its agent knows nothing yet.
+        if (!task.ResumeDelivered && task.Handed is { } action) note = await HandedNoteAsync(task, action, token);
         var sent = false;
         if (moved)
         {
@@ -46,7 +48,7 @@ public sealed partial class AgentTasks
                 ? "Skyreach handles eligible command approvals directly with the user. If a tool reports 'blocked by policy', that action was refused. Do not retry it or ask for approval in chat. Report the restriction and suggest checking the Codex policy with its administrator. Only attribute a refusal to a reviewer if the tool confirms it.\n\n"
                 : "";
             // Carry the task itself and what Skyreach knows of its own last work there. Never read or replay the source account's chat.
-            if (task.NewSession && from.Length == 0)
+            if (task.NewSession && task.Handed == null && from.Length == 0)
             {
                 var carried = await NewSessionContextAsync(task, token);
                 note = $"This is a follow-up in a new session for the same project. Task: {task.Label.ReplaceLineEndings(" ")}. " +

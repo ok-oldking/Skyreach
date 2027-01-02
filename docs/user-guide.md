@@ -737,8 +737,14 @@ The agent is asked to check and locally commit each finished change separately u
   its files, also when it waits for another task or for a usage limit. A model chosen for one account does not carry over to
   another. A task for an existing chat starts a new session with the other agent and takes along a summary of the last
   Skyreach task there. Switching back before the start returns it to its chat. Scheduled runs, tasks with access to a window
-  and work that an agent has already begun stay with their agent. A countdown comes before a task is sent, also when its project is busy. After that it waits in the
+  and work that an agent has already begun stay with their agent. A task that finishes what an earlier one left open can change
+  its agent too. The new session gets the earlier request, its open points, evidence and limits, and only a verified result
+  settles the earlier task. A countdown comes before a task is sent, also when its project is busy. After that it waits in the
   queue without one.
+- **Switch at a usage limit.** When an account has no quota left before a task has reached it, Skyreach names the agents and accounts
+  that have enough, once for each limit. Choose one on the card or say so, or choose **Keep waiting**. Without an answer the
+  task waits and resumes by itself. Skyreach reads the quota again before it switches, and never switches by itself. Work
+  that an agent has already received waits for its own account.
 - **Read a waiting row.** It shows the position, the account, a model or thinking level that was chosen, and a branch only
   when it is not the usual one of the project. The details name the branch, or say that it is selected at the start.
 - **Run in parallel.** Work in a project is serial by default. Each queued card says whether it could run beside the

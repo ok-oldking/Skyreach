@@ -339,7 +339,7 @@ public sealed partial class AgentTasks
         if (!validProject || task.Scheduled != null || !(task.IsDraft ? EditableDraft(task) : EditableInQueue(task)))
             return "This task needs its original project or account.";
         if (side && !AllowSideChats) return SideDisabled;
-        if (task.ResumesAction != null || task.Pc || task.Prepared != null ||
+        if (task.Pc || task.Prepared != null || task.AccessRequest != null ||
             task.ResumeDelivered || task.RanHere || task.OldChat != null)
             return "This task depends on its original chat or access grant.";
         return task.Chat.Length > 0 && _tasks.Any(t => t != task && t is { Ended: null, IsDraft: false, Followed: false } &&
@@ -383,6 +383,9 @@ public sealed partial class AgentTasks
     {
         if (task.InvestigationId != null)
             return Localizer.T("A new session in this project receives the proposal and an excerpt from the investigation, without the chat history.");
+        if ((task.Handed ?? ActionOf(task)) is { } action)
+            return Localizer.T("The open work of “{0}” with its request, evidence and limits goes to a new session in the same project. Only a verified result settles it.", action.Label)
+                + (task.Left is { } own ? " " + Localizer.T("Switching back to {0} returns to that chat.", AppName(own.App)) : "");
         if (task.Left is { } left)
             return Localizer.T(LastWork(task, left.App, left.Chat) != null
                 ? "New session in the same project. A summary of the last Skyreach task in the earlier chat goes with it. Switching back to {0} returns to that chat."
@@ -457,12 +460,12 @@ public sealed partial class AgentTasks
 
     /// <summary>Who does a task and in which chat, to take a change back that could not be saved.</summary>
     private sealed record Assignment(string App, string Chat, string ClientId, string Title, ModelChoice Overrides, string Selection, bool Picked, int Turn, bool NewSession, LeftSession? Left,
-        ModelUse? Actual, ModelRun? Run, DateTime? ResumeAt, bool Retry, int Retries)
+        ModelUse? Actual, ModelRun? Run, DateTime? ResumeAt, bool Retry, int Retries, AgentTask? Handed, LimitOffer? Offer, bool Switched)
     {
         public static Assignment Of(AgentTask task) => new(task.App, task.Chat, task.ClientId, task.Title, task.Overrides, task.Selection, task.PickedAgent, task.PickedTurn, task.NewSession, task.Left,
-            task.Actual, task.Run, task.ResumeAt, task.IsPostResetRetry, task.ImmediateLimitRetries);
+            task.Actual, task.Run, task.ResumeAt, task.IsPostResetRetry, task.ImmediateLimitRetries, task.Handed, task.Offer, task.Switched);
         public void Restore(AgentTask task) => (task.App, task.Chat, task.ClientId, task.Title, task.Overrides, task.Selection, task.PickedAgent, task.PickedTurn, task.NewSession, task.Left,
-            task.Actual, task.Run, task.ResumeAt, task.IsPostResetRetry, task.ImmediateLimitRetries) = (App, Chat, ClientId, Title, Overrides, Selection, Picked, Turn, NewSession, Left, Actual, Run, ResumeAt, Retry, Retries);
+            task.Actual, task.Run, task.ResumeAt, task.IsPostResetRetry, task.ImmediateLimitRetries, task.Handed, task.Offer, task.Switched) = (App, Chat, ClientId, Title, Overrides, Selection, Picked, Turn, NewSession, Left, Actual, Run, ResumeAt, Retry, Retries, Handed, Offer, Switched);
     }
 
     /// <summary>The user's choice of the agent. From here on no quota changes it. Everything else about the task stays. Call it inside the lock.</summary>
@@ -470,20 +473,29 @@ public sealed partial class AgentTasks
     {
         if (app != task.App)
         {
+            // Its chat tells this until now.
+            var action = task.Handed ?? task.ResumesAction ?? ActionOf(task);
             if (task.Left is { } left && left.App == app)
                 (task.Chat, task.Title, task.NewSession, task.Left) = (left.Chat, left.Title, false, null);
             else if (task.Chat.Length > 0)
             {
                 // Another agent cannot open this chat. A continuation takes its note from the work before it.
-                if (!task.IsDraft) task.Left = new(task.App, task.Chat, task.Title);
-                task.NewSession = task.Earlier is not { Delivery: not Delivery.NotSent } before || before.Chat != task.Chat;
+                // A chat that another agent only began for it, without getting the message, is not the one to return to.
+                if (task.Left == null)
+                {
+                    if (!task.IsDraft || action != null) task.Left = new(task.App, task.Chat, task.Title);
+                    task.NewSession = task.Earlier is not { Delivery: not Delivery.NotSent } before || before.Chat != task.Chat;
+                }
                 task.Chat = "";
                 task.Title = ClaudeSessions.Preview(task.Message);
             }
             SetAgent(task, app);
             (task.Run, task.Actual) = (null, null);
             // The limit that it waits for is the one of the other account.
-            if (task.ResumeAt != null) (task.ResumeAt, task.IsPostResetRetry, task.ImmediateLimitRetries) = (UtcNow, false, 0);
+            if (task.ResumeAt != null) (task.ResumeAt, task.IsPostResetRetry, task.ImmediateLimitRetries, task.Offer, task.Switched) = (UtcNow, false, 0, null, true);
+            // Back in its own chat it needs no link.
+            task.Handed = null;
+            if (ActionOf(task) != action) task.Handed = action;
         }
         (task.PickedAgent, task.Selection) = (true, YourChoice);
     }
@@ -514,6 +526,9 @@ public sealed partial class AgentTasks
             // What the user clicked only gives way to what they say after that.
             if (task.PickedAgent && _userTurn <= task.PickedTurn) return new("The user selected this account on the card and has said nothing since. Nothing was changed.", true);
             if (LockedTarget(task) is { } locked) return new(locked + " Nothing was changed.", true);
+            // To offer another account is no answer to the offer.
+            if (task is { ResumeAt: not null, Offer: not null } && _userTurn <= task.OfferTurn)
+                return new("The user has not said yet whether to switch or to wait for the limit. Ask them. Nothing was changed.", true);
         }
         if (Unavailable(task, app) is { } reason) return new(reason, true);
         Assign(task, app);
@@ -557,7 +572,7 @@ public sealed partial class AgentTasks
                 : new($"Task {task.Id} for \"{task.Title}\" ({AppName(task.App)}) failed. {failed}\n" + Details(task), true);
 
         if (task.ResumeAt is { } resumeAt)
-            return new($"Task {task.Id} hit {AppName(task.App)}'s usage limit. Skyreach will resume it automatically at {Time(new DateTimeOffset(resumeAt, TimeSpan.Zero))} unless the user cancels it with stop_task. " +
+            return new($"Task {task.Id} hit {AppName(task.App)}'s usage limit. Skyreach will resume it automatically at {Time(new DateTimeOffset(resumeAt, TimeSpan.Zero))} unless the user cancels it with stop_task. " + OfferNote(task) +
                 "Do not send it again. Tell the user in one sentence, then end your turn.\n" + Details(task));
 
         var where = side ? "" : $" \"{task.Title}\" ({AppName(task.App)}) in {task.Folder}";

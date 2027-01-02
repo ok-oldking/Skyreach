@@ -4,11 +4,13 @@ using Skyreach.Core.Localization;
 namespace Skyreach.Core.Chat;
 
 /// <summary>What Skyreach tells the user locally about a task waiting for or resuming after a usage limit reset.</summary>
-public enum TaskNoticeKind { WaitingForReset, Resumed, Dispatched, CleanupApproved }
+public enum TaskNoticeKind { WaitingForReset, Resumed, Dispatched, CleanupApproved, LimitReached }
 
 /// <summary>A local notification for the overlay, shown without invoking the main chat model.</summary>
 public sealed record TaskNotice(string TaskId, string App, string AppName, string Label, TaskNoticeKind Kind, DateTime? ResumeAt = null, int Retry = 0, string Selection = "")
 {
+    /// <summary>The names of the agents and accounts that can take it over, when the user has not been asked about this limit yet.</summary>
+    public IReadOnlyList<string> Alternatives { get; init; } = [];
     /// <summary>For an approved cleanup: the name of the project, what was made and may go now, and which approval it was.</summary>
     public (string Project, string Item, string Key) Cleanup { get; init; } = ("", "", "");
 }
@@ -84,17 +86,23 @@ public sealed partial class AgentTasks
         }
 
         var plan = LimitReset.Plan(result.Error, limits, task.Run?.Label ?? task.Run?.Model, task.ResumeCount, task.ImmediateLimitRetries, NowOffset, _clock.LocalTimeZone);
+        // Read before the task is held, so that the one notice about this limit has everything.
+        var others = await AlternativesAsync(task, result);
         if (!plan.ShouldWait)
         {
             if (plan.SkipReason == "retry_limit" && task.ResumeCount > 0)
                 task.Problem = ResumeGaveUp + " " + (task.Problem ?? result.Error);
             Log.Info($"Task {task.Id} hit usage limit; not auto-resuming reason={plan.SkipReason}");
+            // After the tries that follow a reset, the user has been asked already.
+            if (others.Length > 0 && task.Offer == null && !_closing && !task.Stop.IsCancellationRequested)
+                TaskNotice?.Invoke(new(task.Id, task.App, AppName(task.App), task.Label, TaskNoticeKind.LimitReached) { Alternatives = [.. others.Select(AppName)] });
             return false;
         }
 
         IAgentRelay? relay;
         bool answering;
         int retry;
+        string[] offered = [];
         lock (_gate)
         {
             if (_closing || task.Stop.IsCancellationRequested || _denied) return false;
@@ -104,6 +112,8 @@ public sealed partial class AgentTasks
             task.IsPostResetRetry = plan.IsPostResetRetry;
             task.ImmediateLimitRetries = plan.IsPostResetRetry ? task.ImmediateLimitRetries + 1 : 0;
             task.Rejoined = false;
+            task.Switched = false;
+            if (OfferSwitch(task, others)) offered = OffersOf(task);
             (task.Worked, task.Began, task.Waited) = (UtcNow - task.Began - task.Waited, null, TimeSpan.Zero);
             answering = task.Answering;
             retry = task.IsPostResetRetry ? task.ImmediateLimitRetries : 0;
@@ -116,7 +126,7 @@ public sealed partial class AgentTasks
         Changed?.Invoke();
         if (relay != null) await relay.DisposeAsync();
         if (!answering)
-            TaskNotice?.Invoke(new(task.Id, task.App, AppName(task.App), task.Label, TaskNoticeKind.WaitingForReset, plan.ResumeAtUtc, retry));
+            TaskNotice?.Invoke(new(task.Id, task.App, AppName(task.App), task.Label, TaskNoticeKind.WaitingForReset, plan.ResumeAtUtc, retry) { Alternatives = [.. offered.Select(AppName)] });
         ReportReady?.Invoke();
         return true;
     }
@@ -188,7 +198,8 @@ public sealed partial class AgentTasks
             Save();
             Changed?.Invoke();
             Log.Info($"Task {next.Id} auto-resumes {next.Earlier!.Id} in {next.App} attempt={next.ResumeCount}");
-            TaskNotice?.Invoke(new(next.Id, next.App, AppName(next.App), next.Label, TaskNoticeKind.Resumed, null, next.ResumeCount));
+            TaskNotice?.Invoke(next.Switched ? new(next.Id, next.App, AppName(next.App), next.Label, TaskNoticeKind.Dispatched, Selection: ShownSelection(next))
+                : new(next.Id, next.App, AppName(next.App), next.Label, TaskNoticeKind.Resumed, null, next.ResumeCount));
             _ = RunAsync(next, stop => DeliverAsync(next, stop));
         }
     }
@@ -223,6 +234,8 @@ public sealed partial class AgentTasks
             Run = task.Run, Overrides = task.Overrides,
             Earlier = task,
             Selection = task.Selection, Recoveries = task.Recoveries, PickedAgent = task.PickedAgent, PickedTurn = task.PickedTurn, NewSession = task.NewSession, Left = task.Left,
+            // An attempt that never arrived carries nothing on, so what it was for belongs to the next one.
+            ResumesAction = task.ResumeDelivered ? null : task.ResumesAction, Handed = task.Handed, Offer = task.Offer, Switched = task.Switched,
             ResumeCount = task.ResumeCount + 1,
             ImmediateLimitRetries = task.ImmediateLimitRetries,
             ResumeDelivered = task.ResumeDelivered,
