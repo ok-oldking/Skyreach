@@ -59,6 +59,8 @@ a tool outside it, such as ok-use, and only while Skyreach is stopped.
   `DesktopLayoutTests` where it fits. Tests that support `SKYREACH_LOOK` save pictures to the existing folder that it names.
 - Before committing a shared or high-risk change, run `dotnet build Skyreach.slnx` and then `dotnet test Skyreach.slnx --no-build` once.
   The result holds until a file, the configuration or the merged result changes. Do not repeat it for a commit, a review or a report.
+- Give a full run no `--filter` and do not split it by hand. Either one turns off the split of `Skyreach.App.Tests` into seven processes, and the overlay
+  tests then run one after another for many minutes. To see how long each test takes, add the `trx` logger with a prefix, as in [Tests](docs/development.md#tests).
 - Use focused checks in an independent worktree. If a full regression is needed for the integrated result, request it once
   after the merge. Keep explicit test requests and independent project checks.
 - Run one full suite at a time on this computer. Look for a running `testhost.exe` first: it can be Skyreach's integrated regression, which must not be stopped.
