@@ -6,6 +6,30 @@ namespace Skyreach.App.Tests;
 
 public partial class CompanionOverlayTests
 {
+    [Fact]
+    public Task SingleAgentLimitKeepsDraftWithoutProbingOtherAccounts()
+    {
+        var first = new LongChat();
+        return Run(async (host, vm, _) =>
+        {
+            host.ApplyAccounts(AgentRoster.From([("codex", AgentReadiness.Ready)]));
+            host.Limits = Quotas(("codex", 0), ("claude", 90));
+            vm.MainQuota = new(host) { Providers = [host.Provider, QuotaProvider(new(), "claude")] };
+            await host.Limits.ReadAsync("codex");
+            await Opened(vm, first, Talk);
+            Say(vm, "Question");
+            await Until(() => !vm.IsReplyPending);
+            Assert.Empty(first.Sent);
+            Assert.Equal("Question", vm.ComposerText);
+            Assert.True(vm.StatusIsError);
+            Assert.Contains("Wait until it resets", vm.Status);
+            Assert.DoesNotContain("another", vm.Status);
+            Assert.Null(host.Limits.Known("claude"));
+            host.ApplyAccounts(AgentRoster.From([("codex", AgentReadiness.Ready), ("claude", AgentReadiness.Ready)]));
+            Assert.Equal("claude", (await vm.MainQuota.NextAsync(false, default))?.App);
+        }, provider: Fake(first));
+    }
+
     private const string QuotaError = "You've hit your usage limit. Try again later.";
 
     private static ChatProvider QuotaProvider(LongChat chat, string app) =>

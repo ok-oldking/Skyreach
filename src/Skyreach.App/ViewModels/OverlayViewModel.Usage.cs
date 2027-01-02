@@ -27,6 +27,7 @@ public sealed partial class UsageAgent(string app, string name) : ObservableObje
 
     public string App => app;
     public string Name => name;
+    [ObservableProperty] private bool _showName = true;
     /// <summary>It runs the main chat.</summary>
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(Title), nameof(CanTakeOver))] private bool _isMain;
     public string Title => IsMain ? T("{0} (main chat)", name) : name;
@@ -73,9 +74,22 @@ public sealed partial class OverlayViewModel
     public bool ShowChatUsage => ChatUsage != null;
     private UsageAgent? UsageOf(string app) => UsageAgents.FirstOrDefault(a => a.App == app);
 
+    public bool SingleAgent => _host.Agents.Roster.Only == _host.Provider.App;
+    public string? OnlyAccountName => _host.Agents.Roster.Only is { } app ? UsageOf(app)?.Name : null;
+    public IReadOnlyList<UsageAgent>? HeaderAccounts => SingleAgent ? null :
+        UsageAgents.Where(a => a == ChatUsage || _host.Agents.Roster.Empty || _host.Agents.Roster.Includes(a.App)).ToArray();
+    public string ModelMenuLabel => SingleAgent ? T("Model") : T("Agent and model");
+    public string ModelMenuTip => SingleAgent ? T("Model") : T("Change the agent or the model");
+
     private void ShowMainAgent()
     {
-        foreach (var agent in UsageAgents) agent.IsMain = agent == ChatUsage;
+        foreach (var agent in UsageAgents)
+        {
+            agent.IsMain = agent == ChatUsage;
+            agent.ShowName = _host.Agents.Roster.Only != agent.App;
+        }
+        foreach (var name in new[] { nameof(SingleAgent), nameof(OnlyAccountName), nameof(HeaderAccounts),
+            nameof(AgentModelLabel), nameof(ModelMenuLabel), nameof(ModelMenuTip) }) OnPropertyChanged(name);
         RefreshModelQuota();
     }
 

@@ -339,7 +339,7 @@ public sealed partial class AgentTasks
         Position = task.Development is { } d ? Line(d).ToList().IndexOf(task) + 1 : 0,
         ProjectKey = task.ProjectKey, ProjectFolder = IsOwn(task.Folder) ? "" : task.Place?.Repo ?? task.Folder,
         BlockedByPause = blocker != null && Paused(blocker) && Front(blocker.Id) is not { Ended: null },
-        CanSwitchAtLimit = !_closing && !_denied && CanHandOff(task) && LockedTarget(task) == null,
+        CanSwitchAtLimit = Roster.Multiple && !_closing && !_denied && CanHandOff(task) && LockedTarget(task) == null,
         Movable = Pending(task), CanEditQueue = EditableInQueue(task), PausedProject = Paused(task), CanResumeProject = (Paused(task) ? task : HiddenPause(task)) is { } pause && pause.Delivery != Delivery.Unconfirmed,
         CopyOf = task.Place is { Snapshot: true, Base: { } commit } ? commit : "",
         Branch = BranchOf(task), IsUsualBranch = IsUsual(task), ChoosesBranch = task is { Ended: null, Development.Git: true } && BranchOf(task).Length == 0,

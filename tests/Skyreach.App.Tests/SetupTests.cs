@@ -347,6 +347,31 @@ public partial class CompanionOverlayTests
         }, provider: Fake(chat));
     }
 
+    [Theory]
+    [InlineData(AgentReadiness.Missing, AgentReadiness.SignedOut, SetupStep.Agent)]
+    [InlineData(AgentReadiness.Ready, AgentReadiness.SignedOut, SetupStep.Permissions)]
+    [InlineData(AgentReadiness.SignedOut, AgentReadiness.Ready, SetupStep.Permissions)]
+    [InlineData(AgentReadiness.Ready, AgentReadiness.Ready, SetupStep.Agent)]
+    public Task SingleAgentSetupSkipsOnlyTheChoice(AgentReadiness first, AgentReadiness second, SetupStep expected)
+    {
+        var one = Fake(new PlainChat()) with { Setup = Found(first) };
+        var two = Fake(new PlainChat()) with { Id = "another", App = "codex@work", Setup = Found(second) };
+        return Run(async (host, vm, _) =>
+        {
+            var setup = new SetupViewModel(host, vm, [one, two]);
+            await setup.BeginSetupAsync();
+            Assert.Equal(expected, setup.Step);
+            Assert.False(setup.HasAgreed);
+            if (expected == SetupStep.Permissions)
+            {
+                Assert.Equal(first == AgentReadiness.Ready ? one : two, host.Provider);
+                setup.BackCommand.Execute(null);
+                Assert.True(setup.OnAgent);
+            }
+            setup.Detach();
+        }, provider: one);
+    }
+
     [Fact]
     public Task TheFirstReadyAgentIsSuggestedUntilTheUserChooses()
     {

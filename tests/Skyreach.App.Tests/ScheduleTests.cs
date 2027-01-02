@@ -100,6 +100,31 @@ public partial class CompanionOverlayTests
     });
 
     [Fact]
+    public Task SingleAgentScheduleHidesAssignmentWithoutChangingTheSavedTarget() => Run((host, _, _) =>
+    {
+        host.ApplyAccounts(AgentRoster.From([("codex", AgentReadiness.Ready)]));
+        var id = AddSchedule(host, project: Skyreach.Core.AppPaths.ConfigDirectory);
+        var settings = new SettingsViewModel(host);
+        try
+        {
+            var row = settings.Schedules.Single(s => s.Id == id);
+            settings.EditScheduleCommand.Execute(row);
+            var editor = Assert.IsType<ScheduleEditor>(row.Editor);
+            Assert.False(editor.CanChooseAgent);
+            Assert.DoesNotContain("Codex", row.Target);
+            Assert.Equal("codex", editor.Read()?.App);
+            host.ApplyAccounts(AgentRoster.From([("codex", AgentReadiness.Ready), ("codex@work", AgentReadiness.Ready)]));
+            Assert.True(editor.CanChooseAgent);
+            Assert.Contains("Codex", row.Target);
+            host.ApplyAccounts(AgentRoster.From([("codex", AgentReadiness.Ready)]));
+            Assert.False(editor.CanChooseAgent);
+            Assert.Equal("codex", editor.Read()?.App);
+        }
+        finally { settings.Detach(); }
+        return Task.CompletedTask;
+    });
+
+    [Fact]
     public Task TheSettingsShowEditPauseRunAndDeleteASchedule() => Run(async (host, _, _) =>
     {
         await UseClockAsync(host);

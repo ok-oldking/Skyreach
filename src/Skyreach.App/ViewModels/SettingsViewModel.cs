@@ -66,6 +66,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         CodexVoices = new(new CodexAccountVoices().LoadAsync,
             host.PlayPreviewAsync);
         host.ChatChanged += OnChatChanged;
+        host.Agents.AccountsChanged += OnAccountsChanged;
         Agents = ChatProviders.All.Select(p => new AgentCard(p,
             new(p.App, p.Name, host.Agents, () => p.SavedModel!(S) ?? new(), c => host.ChooseModel(p, c)),
             new(p.App, p.Name, host.Agents, () => S.SideChatChoice(p.App), c =>
@@ -362,6 +363,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         CodexVoices.SetActive(false);
         SetChatPageOpen(false);
         _host.ChatChanged -= OnChatChanged;
+        _host.Agents.AccountsChanged -= OnAccountsChanged;
         SetRecordingPageOpen(false);
         _meter.Dispose();
         _host.SpeechDownload.Changed -= OnSpeechDownloadChanged;
@@ -786,7 +788,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(ConnectionText));
     });
 
-    [RelayCommand] private void Reconnect() { _host.ApplySettings(); _host.Chat.RequestReconnect(); }
+    [RelayCommand] private void Reconnect() { _host.ApplySettings(); _ = _host.RefreshAccountsAsync(); _host.Chat.RequestReconnect(); }
     /// <summary>The user wants to go through the setup wizard again.</summary>
     public event Action? SetupRequested;
     [RelayCommand] private void OpenSetup() => SetupRequested?.Invoke();

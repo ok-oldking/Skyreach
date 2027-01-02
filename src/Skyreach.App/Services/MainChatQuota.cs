@@ -46,7 +46,7 @@ internal sealed partial class MainChatQuota(AppHost host)
     internal static double? Remaining(AgentLimits? read, string model, DateTime now)
     {
         if (read == null || read.Limits.Any(l => !(l.Left is >= 0 and <= 100))) return null;
-        var budget = AgentTasks.Remaining(read, model, now);
+        var budget = AgentTasks.Remaining(read, model, now, rank: false);
         // An unrelated model's empty window is not proof that the active model is blocked.
         if (budget.Estimated && budget.Left == 0 && !read.Limits.Any(l => l.Group.Length == 0 && l.Left == 0))
             return null;
@@ -56,10 +56,18 @@ internal sealed partial class MainChatQuota(AppHost host)
     internal static bool Billed(ChatProvider provider) =>
         CodexAccounts.Of(provider.App) is { Id: "zhongzhuan", ReportsUsage: false };
 
+    private bool Configured(ChatProvider provider) =>
+        host.Agents.Roster.Includes(provider.App) && !host.Agents.Roster.CannotRun(provider.App);
+
+    internal bool HasAlternative => Providers.Any(p => p.App != host.Provider.App && Configured(p));
+
     internal async Task<ChatProvider?> NextAsync(bool audio, CancellationToken stop)
     {
+        try { await host.Agents.InitialDiscovery.WaitAsync(stop); }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { return null; }
+        if (!HasAlternative) return null;
         _tried.Add(host.Provider.App);
-        var candidates = Providers.Where(p => !_tried.Contains(p.App) && !RecentlyRefused(p.App)
+        var candidates = Providers.Where(p => Configured(p) && !_tried.Contains(p.App) && !RecentlyRefused(p.App)
             && !ClaudeAccounts.IsSecondary(p.App)
             && !(audio && ClaudeAccounts.IsClaude(p.App)) && (CodexAccounts.Of(p.App) is not { } account || CodexAccounts.CanConfigure(account))).ToList();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop);
@@ -103,7 +111,7 @@ internal sealed partial class MainChatQuota(AppHost host)
         {
             var (provider, left) = await check;
             if (stop.IsCancellationRequested) return null;
-            if (left > 0)
+            if (left > 0 && Configured(provider))
             {
                 timeout.Cancel();
                 return provider;
@@ -111,6 +119,6 @@ internal sealed partial class MainChatQuota(AppHost host)
             unknown |= left == null;
         }
         if (unknown || candidates.FirstOrDefault(Billed) is not { } relay) return null;
-        return await Model(relay) != null ? relay : null;
+        return await Model(relay) != null && Configured(relay) ? relay : null;
     }
 }

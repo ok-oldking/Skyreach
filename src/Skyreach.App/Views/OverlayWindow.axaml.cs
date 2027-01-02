@@ -160,7 +160,7 @@ public partial class OverlayWindow : Window
         vm.RestoreFocusRequested += () => { if (!_vm.MinimizedToTaskbar && IsActive) _host.Platform.Desktop.RestoreForegroundWindow(); };
         vm.PropertyChanged += (_, e) =>
         {
-            if (e.PropertyName is nameof(OverlayViewModel.ModelState) or nameof(OverlayViewModel.ModelLoadError)) BuildModelMenu();
+            if (e.PropertyName is nameof(OverlayViewModel.ModelState) or nameof(OverlayViewModel.ModelLoadError) or nameof(OverlayViewModel.HeaderAccounts)) BuildModelMenu();
             else if (e.PropertyName == nameof(OverlayViewModel.ComposerHint)) UpdateKeycaps();
             else if (e.PropertyName == nameof(OverlayViewModel.KeepExpanded)) FollowPin();
             else if (e.PropertyName is nameof(OverlayViewModel.IsExpanded))
@@ -1177,14 +1177,17 @@ public partial class OverlayWindow : Window
     {
         if (ModelMenu is null) return;
         _modelItems.Clear();
-        _modelItems.Add(new MenuItem { Header = T("Agent"), IsEnabled = false });
-        foreach (var provider in ChatProviders.All)
+        if (!_vm.SingleAgent)
         {
-            var agent = new MenuItem { Header = provider.Name, ToggleType = MenuItemToggleType.Radio, GroupName = "agent", IsChecked = provider.Id == _host.Provider.Id };
-            agent.Click += (_, _) => _vm.SelectAgent(provider);
-            _modelItems.Add(agent);
+            _modelItems.Add(new MenuItem { Header = T("Agent"), IsEnabled = false });
+            foreach (var provider in ChatProviders.All.Where(p => _host.Agents.Roster.Empty || _host.Agents.Roster.Includes(p.App) || p == _host.Provider))
+            {
+                var agent = new MenuItem { Header = provider.Name, ToggleType = MenuItemToggleType.Radio, GroupName = "agent", IsChecked = provider.Id == _host.Provider.Id };
+                agent.Click += (_, _) => _vm.SelectAgent(provider);
+                _modelItems.Add(agent);
+            }
+            _modelItems.Add(new Separator());
         }
-        _modelItems.Add(new Separator());
         _modelItems.Add(new MenuItem { Header = T("Model"), IsEnabled = false });
         var state = _vm.ModelState;
         if (state.Models.Count == 0 || _vm.ModelLoadError.Length > 0)

@@ -37,7 +37,7 @@ public sealed partial class AgentTasks
     // A default model may be chosen by the CLI. When its group is ambiguous, use
     // the lowest reported value conservatively and disclose that approximation.
     internal static Budget Remaining(AgentLimits read, string model, DateTime now, int demand = 0,
-        GlobalReset? announced = null, IReadOnlyDictionary<UsageLimit, double>? costs = null)
+        GlobalReset? announced = null, IReadOnlyDictionary<UsageLimit, double>? costs = null, bool rank = true)
     {
         var scoped = read.ForModel(model);
         if (scoped != read)
@@ -60,6 +60,7 @@ public sealed partial class AgentTasks
         var missing = applicable.Where(l => !Covers(read, l, demand, now)).ToList();
         if (missing.Count > 0)
             return budget with { Short = missing.MinBy(l => l.Left), Until = missing.All(l => l.Resets != null) ? missing.Max(l => l.Resets) : null };
+        if (!rank) return budget;
         // Costs are percentage points per comparable task on THIS account.
         // They already reflect its capacity. Keep the admission budget above,
         // including the short bridge to an actual reset, independent of ranking.
@@ -199,7 +200,7 @@ public sealed partial class AgentTasks
     private async Task<Quota> QuotaAsync(UsageLimits reader, string app, string folder, int demand, ModelChoice choice, QuotaRead when, CancellationToken timeout, CancellationToken token)
     {
         var rejected = new Budget(0, false);
-        if (CodexAccounts.Of(app) is { } codexAccount && !CodexAccounts.CanConfigure(codexAccount))
+        if (Roster.CannotRun(app) || CodexAccounts.Of(app) is { } codexAccount && !CodexAccounts.CanConfigure(codexAccount))
             return new(app, rejected, Localizer.T("Unavailable"));
         if (_others.FirstOrDefault(o => o.App == app)?.CannotStart(folder) != null)
             return new(app, rejected, Localizer.T("Unavailable"));
@@ -249,17 +250,49 @@ public sealed partial class AgentTasks
         return new(app, budget, budget.Left == null ? Localizer.T("Quota unknown") : "", estimate);
     }
 
+    private const string SetupNeeded = "Set up an agent and sign in before sending a task.";
+
+    // Admission uses evidence we already have. A real refusal still goes through normal reset handling.
+    private string? DirectProblem(string app, ModelChoice choice, bool queued = false)
+    {
+        if (WrongApp(app) is { } wrong) return wrong.Text;
+        if (Roster.CannotRun(app) || CodexAccounts.Of(app) is { } account && !CodexAccounts.CanConfigure(account))
+            return Localizer.T("Unavailable");
+        if (UsageLimits is not { } reader || reader.Known(app) is not { } read) return null;
+        var now = reader.Now();
+        if (read.Problem is UsageLimits.NotInstalled or UsageLimits.SignedOut && now - read.Read < UsageLimits.Fresh)
+            return Localizer.T(read.Problem);
+        var model = choice.Model;
+        if (AgentModels.Tier(model) != null)
+        {
+            try { model = _models.GetValueOrDefault(app)?.Models?.Resolve(choice, app).Model ?? ""; }
+            catch (AgentError error) { return error.Message; }
+        }
+        var budget = Remaining(Lasting(read, now), model, now, rank: false);
+        if (budget.Left is not <= LimitReset.ExhaustedThreshold) return null;
+        // A queued task must enter the normal reset handler in every display language.
+        return queued ? "Usage limit reached." : Localizer.T("Quota exhausted");
+    }
+
     private async Task<(string App, string Reason)> SelectAgentAsync(string folder, int demand, ModelChoice? overrides, CancellationToken token)
     {
+        await InitialDiscovery.WaitAsync(token);
+        var roster = Roster;
+        if (roster.Empty) return ("", Localizer.T(SetupNeeded));
+        if (roster.Only is { } only)
+        {
+            if (only == Dsh.DshBackend.Id && ChatApp != only) return ("", Localizer.T("No eligible agent. Nothing was sent."));
+            var problem = DirectProblem(only, Merge(Choice(only), overrides ?? new()));
+            return problem == null ? (only, "") : ("", problem);
+        }
         if (!PreferQuota || UsageLimits is not { } reader) return (await LastAppAsync(folder, token), "");
-        // Every configured subscription account counts with its own quota. DSH has no subscription meter and can route to paid models.
-        var candidates = CodexAccounts.All.Select(a => a.App)
-            .Concat(_others.Select(o => o.App).Where(UsageLimits.ReportsUsage));
+        var candidates = AutomaticApps();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(LimitsLookupTimeout);
 
         var results = await Task.WhenAll(candidates.Select(app => QuotaAsync(reader, app, folder, demand, Merge(Choice(app), overrides ?? new()), QuotaRead.Proposal, timeout.Token, token)));
         token.ThrowIfCancellationRequested();
+        if (Roster != roster) return await SelectAgentAsync(folder, demand, overrides, token);
         var details = Describe(results, AppName);
         if (Best(results) is { } best) return (best.App, Reason(best.Budget) + details);
         if (results.All(r => !r.Unknown)) return ("", Localizer.T("No eligible agent. Nothing was sent.") + details);

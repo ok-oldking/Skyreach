@@ -782,9 +782,6 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
     private Task<JsonElement> QueryAsync(string app, string method, object parameters, CancellationToken token) =>
         UseAsync(app, server => server.CallAsync(method, parameters, token), token);
 
-    private Task<T> UseAsync<T>(Func<ICodexAppServer, Task<T>> ask, CancellationToken token) =>
-        UseAsync(Codex, ask, token);
-
     private async Task<T> UseAsync<T>(string app, Func<ICodexAppServer, Task<T>> ask, CancellationToken token)
     {
         var account = RequireCodex(app);
@@ -867,7 +864,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         foreach (var account in CodexAccounts.All)
         {
             try { all.AddRange(await ProjectsAsync(account.App, token)); }
-            catch (Exception error) when ((!account.IsDefault || ChatApp == Dsh.DshBackend.Id) && error is CodexAppServerException or AgentError or IOException)
+            catch (Exception error) when ((!account.IsDefault || !Roster.Includes(account.App) || ChatApp == Dsh.DshBackend.Id) && error is CodexAppServerException or AgentError or IOException)
             {
                 Log.Warning($"Could not list projects of {account.App} ({error.GetType().Name}).");
             }
@@ -919,7 +916,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                     chats = [.. chats, .. (await ThreadsAsync(account.App, project, search, limit, token))
                         .Select(t => new OtherChat(account.App, t.Str("id"), CodexThreads.Title(t), _worktrees.ProjectOf(Clean(t.Str("cwd"))), Updated(t)))];
                 }
-                catch (Exception error) when ((!account.IsDefault || ChatApp == Dsh.DshBackend.Id) && error is CodexAppServerException or AgentError or IOException)
+                catch (Exception error) when ((!account.IsDefault || !Roster.Includes(account.App) || ChatApp == Dsh.DshBackend.Id) && error is CodexAppServerException or AgentError or IOException)
                 {
                     Log.Warning($"Could not list chats of {account.App} ({error.GetType().Name}).");
                 }
@@ -1206,6 +1203,9 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         if (name.Length is 0 or > 64 || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || name.StartsWith('.') || name.EndsWith('.')
             || Reserved.Contains(name.Split('.')[0], StringComparer.OrdinalIgnoreCase))
             return new("This is not a valid folder name.", true);
+        await InitialDiscovery.WaitAsync(token);
+        var roster = Roster;
+        if (roster.Empty) return new(Skyreach.Core.Localization.Localizer.T(SetupNeeded), true);
         parent = Clean(parent);
         if (parent.Length == 0)
             parent = (await ProjectsAsync(token)).Select(p => p.Folder).Concat((await ChatsAsync("", "", "", 100, token)).Select(c => c.Folder))
@@ -1219,7 +1219,8 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             return new($"{folder} already exists and is not empty. The user can add it in Codex, or choose another name.", true);
         try { Directory.CreateDirectory(folder); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return new($"Windows could not create {folder}.", true); }
-        await UseAsync(server => CodexProjects.EnsureAsync(server, new ChatProject(folder, name, "Codex"), token), token);
+        if (roster.Only is not { } only || IsCodex(only))
+            await UseAsync(roster.Only ?? Codex, server => CodexProjects.EnsureAsync(server, new ChatProject(folder, name, "Codex"), token), token);
         lock (_gate) _created.Add(folder);
         Log.Info("Created a project folder for the user.");
         return new($"Created {folder}. It is empty. Use send_task with this project to start its first chat.");
@@ -1301,7 +1302,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         if (arrived)
         {
             Save();
-            if (!task.Answering && !IsNamed(task))
+            if (!task.Answering && Roster.Only == null && !IsNamed(task))
                 TaskNotice?.Invoke(new(task.Id, task.App, AppName(task.App), task.Label, TaskNoticeKind.Dispatched, Selection: ShownSelection(task)));
         }
         Changed?.Invoke();
@@ -1538,8 +1539,14 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             !pc && !side && chat.Length == 0 && app.Length == 0 && continues.Length == 0 && work != AgentTools.WorkRead;
         if (chat.Length == 0 && !side)
         {
+            var automatic = app.Length == 0 && continues.Length == 0 && !tryGroupFirst;
+            if (automatic)
+            {
+                await InitialDiscovery.WaitAsync(token);
+                if (Roster.Empty) return new(Skyreach.Core.Localization.Localizer.T(SetupNeeded), true);
+            }
             if (!await KnownAsync(folder, token)) return new(UnknownProject, true);
-            if (app.Length == 0 && continues.Length == 0 && !tryGroupFirst)
+            if (automatic)
             {
                 (app, selection) = await SelectAgentAsync(folder, demand, overrides, token);
                 if (app.Length == 0) return new(selection, true);
@@ -1728,9 +1735,14 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
     }
 
     /// <summary>The automatic-eligible app that the project used last and that can start a chat there.</summary>
-    private async Task<string> LastAppAsync(string folder, CancellationToken token) =>
-        (await ChatsAsync("", folder, "", 10, token)).Select(c => c.App)
-            .FirstOrDefault(a => _others.FirstOrDefault(o => o.App == a)?.CannotStart(folder) == null) ?? Codex;
+    private async Task<string> LastAppAsync(string folder, CancellationToken token)
+    {
+        await InitialDiscovery.WaitAsync(token);
+        if (Roster.Only is { } only) return only;
+        return (await ChatsAsync("", folder, "", 10, token)).Select(c => c.App)
+            .FirstOrDefault(a => Roster.Includes(a) && _others.FirstOrDefault(o => o.App == a)?.CannotStart(folder) == null)
+            ?? AutomaticApps().FirstOrDefault() ?? Codex;
+    }
 
     /// <summary>What the agent needs to decide about this task and the ones beside it.</summary>
     private string Details(AgentTask task)
@@ -1739,7 +1751,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         {
             return JsonSerializer.Serialize(new
             {
-                id = task.Id, pc = task.Pc ? true : (bool?)null, app = ShownApp(task), selection_reason = Optional(ShownSelection(task)), chat_id = task.PendingApp == null ? Optional(task.Chat) : null, state = task.State, delivery = Name(task.Delivery), is_draft = task.IsDraft ? true : (bool?)null,
+                id = task.Id, pc = task.Pc ? true : (bool?)null, app = Roster.Only == task.App ? null : ShownApp(task), selection_reason = Optional(ShownSelection(task)), chat_id = task.PendingApp == null ? Optional(task.Chat) : null, state = task.State, delivery = Name(task.Delivery), is_draft = task.IsDraft ? true : (bool?)null,
                 dispatch_at = task.DispatchAt is { } sendAt ? Time(new DateTimeOffset(sendAt, TimeSpan.Zero)) : null, notes = Optional(task.DraftNotes),
                 can_steer = task.CanSteer, can_stop = task.CanStop,
                 limits = Limits(task), waits = WaitsFor(task), read_only = task.Read ? true : (bool?)null, worktree = task.Place is { IsOwn: true } place ? new { folder = place.Top, branch = place.Branch } : null, copy = CopyInfo(task), moved = Moved(task), resume_at = task.ResumeAt is { } at ? Time(new DateTimeOffset(at, TimeSpan.Zero)) : null,

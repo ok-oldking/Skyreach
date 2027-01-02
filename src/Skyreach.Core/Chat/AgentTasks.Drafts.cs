@@ -372,7 +372,8 @@ public sealed partial class AgentTasks
         {
             if (_tasks.FirstOrDefault(t => t.Id == id && t.IsDraft != queued) is not { } task) return null;
             if (LockedTarget(task) is { } why) return new([], Localizer.T(why));
-            var choices = CodexAccounts.All.Select(a => a.App).Concat(_others.Select(o => o.App))
+            if (!Roster.Multiple) return new([], Roster.Empty ? Localizer.T(SetupNeeded) : "");
+            var choices = ConfiguredApps()
                 .Where(app => queued || app != task.App).Distinct().Select(app => new DraftTarget(app, AppName(app),
                     Unavailable(task, app) is { } problem ? Localizer.T(problem) : "")).ToArray();
             return new(choices, choices.Length == 0 ? Localizer.T("No other agent is configured.") : SessionNote(task));
@@ -538,7 +539,8 @@ public sealed partial class AgentTasks
             if (LockedTarget(task) is { } locked) return new(locked + " Nothing was changed.", true);
             // To offer another account is no answer to the offer.
             if (task is { ResumeAt: not null, Offer: not null } && _userTurn <= task.OfferTurn)
-                return new("The user has not said yet whether to switch or to wait for the limit. Ask them. Nothing was changed.", true);
+                return new(Roster.Multiple ? "The user has not said yet whether to switch or to wait for the limit. Ask them. Nothing was changed."
+                    : "The task is waiting for the limit to reset. Nothing was changed.", true);
         }
         if (Unavailable(task, app) is { } reason) return new(reason, true);
         Assign(task, app);
@@ -558,7 +560,8 @@ public sealed partial class AgentTasks
             if (CanHandOff(task))
             {
                 if (_userTurn <= task.OfferTurn || task.PickedAgent && _userTurn <= task.PickedTurn)
-                    return new("Wait for the user to choose another account. Nothing was changed.", true);
+                    return new(Roster.Multiple ? "Wait for the user to choose another account. Nothing was changed."
+                        : "The task is waiting for the limit to reset. Nothing was changed.", true);
                 if ((LockedTarget(task) ?? Unavailable(task, app) ?? ChooseAtLimit(task, app, overrides)) is { } reason) return new(reason, true);
             }
             else
@@ -597,7 +600,8 @@ public sealed partial class AgentTasks
             return new($"Task {task.Id} hit {AppName(task.App)}'s usage limit. Skyreach will resume it automatically at {Time(new DateTimeOffset(resumeAt, TimeSpan.Zero))} unless the user cancels it with stop_task. " + OfferNote(task) +
                 "Do not send it again. Tell the user in one sentence, then end your turn.\n" + Details(task));
 
-        var where = side ? "" : $" \"{task.Title}\" ({AppName(task.App)}) in {task.Folder}";
+        var account = Roster.Only == task.App ? "" : $" ({AppName(task.App)})";
+        var where = side ? "" : $" \"{task.Title}\"{account} in {task.Folder}";
         var delivery = task.Delivery;
         var text = $"Task {task.Id} " + (side ? "runs in a side chat. " : "") + (WaitsFor(task) is { } waits ? $"for{where} is {waits}. It has not started. Skyreach starts it by itself, also after a restart." : delivery switch
         {
@@ -614,7 +618,7 @@ public sealed partial class AgentTasks
             text += " " + moved + " Tell the user that in a few words. For what follows on this work, use the new chat.";
         }
         if (AccountIsOpen(task)) text += $" Tell the user: {ShownSelection(task)}.";
-        else if (!IsNamed(task)) text += $" Tell the user why {AppName(task.App)} was selected ({ShownSelection(task)}).";
+        else if (Roster.Only == null && !IsNamed(task)) text += $" Tell the user why {AppName(task.App)} was selected ({ShownSelection(task)}).";
         return new(text.TrimEnd() + "\n" + Details(task));
     }
 }

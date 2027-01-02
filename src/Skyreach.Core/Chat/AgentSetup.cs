@@ -17,7 +17,9 @@ public sealed record AgentSetup(string Program, string SignIn, string Guide, Fun
 {
     private static readonly TimeSpan Limit = TimeSpan.FromSeconds(20);
 
-    public static AgentSetup Codex { get; } = new("Codex CLI", "codex login", "https://developers.openai.com/codex/cli", token => Try(async () =>
+    public static AgentSetup Codex { get; } = CodexOf(null);
+
+    internal static AgentSetup CodexOf(CodexAccount? account) => new("Codex CLI", "codex login", "https://developers.openai.com/codex/cli", token => Try(async () =>
     {
         string exe;
         try { exe = await CodexCli.FindAsync(token); }
@@ -31,7 +33,12 @@ public sealed record AgentSetup(string Program, string SignIn, string Guide, Fun
                 _ => AgentReadiness.Unknown
             };
         }
-        return ByExitCode(await Ask(exe, token, "login", "status"));
+        if (account == null) return ByExitCode(await Ask(exe, token, "login", "status"));
+        // A secondary home has its own login. A custom provider uses its configured key instead.
+        if (!account.ReportsUsage) return CodexAccounts.CanConfigure(account) ? AgentReadiness.Ready : AgentReadiness.SignedOut;
+        var command = CliProcess.Command(exe, Path.GetTempPath(), "login", "status");
+        command.Environment["CODEX_HOME"] = account.Home;
+        return ByExitCode(await CliProcess.RunAsync(command, Limit, token));
     }, token));
 
     public static AgentSetup ClaudeCode { get; } = ClaudeOf(null);

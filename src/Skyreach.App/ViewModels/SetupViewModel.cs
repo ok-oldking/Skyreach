@@ -126,12 +126,22 @@ public sealed partial class SetupViewModel : ObservableObject
     }
 
     /// <summary>Look which agents are ready. On the first run the first ready one is suggested, until the user chooses.</summary>
+    internal async Task BeginSetupAsync()
+    {
+        await CheckAgentsAsync();
+        // Back still opens the full setup page, including installation and sign-in help.
+        if (!_detached && !HasAgreed && !_userChose && OnAgent && Selected.IsReady &&
+            _host.Agents.Roster.Only == Selected.Provider.App) ChooseAgent();
+    }
+
     [RelayCommand]
     internal async Task CheckAgentsAsync()
     {
         try { await Task.WhenAll(Agents.Select(a => a.CheckAsync(_closed.Token))); }
         catch (OperationCanceledException) when (_closed.IsCancellationRequested) { return; }
-        if (_detached || HasAgreed || _userChose || Step != SetupStep.Agent || Selected.IsReady || Agents.FirstOrDefault(a => a.IsReady) is not { } ready) return;
+        if (_detached) return;
+        _host.ApplyAccounts(AgentRoster.From(Agents.Select(a => (a.Provider.App, a.Readiness ?? AgentReadiness.Unknown))));
+        if (HasAgreed || _userChose || Step != SetupStep.Agent || Selected.IsReady || Agents.FirstOrDefault(a => a.IsReady) is not { } ready) return;
         _choosing = true;
         ready.IsSelected = true;
         _choosing = false;

@@ -249,7 +249,9 @@
             <Border Classes="card">
               <StackPanel Spacing="8">
                 <TextBlock Classes="cardTitle" Text="{l:Tr 'Agents and their models'}" />
-                <TextBlock Classes="caption" TextWrapping="Wrap"
+                <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding SingleAgent}"
+                           Text="{l:Tr 'Model and thinking level changes apply from the next message or task.'}" />
+                <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding !SingleAgent}"
                            Text="{l:Tr 'One of them runs the main chat and answers you in Skyreach. You can ask it to give work to any of the three. The model and thinking level of an agent count for both, from the next message or task on. The conversation goes on when you change the agent.'}" />
                 <TextBlock x:Name="AgentError" Classes="caption error" TextWrapping="Wrap" IsVisible="{Binding !!ChatAgentStatus.Length}" Text="{Binding ChatAgentStatus}" />
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
@@ -506,7 +508,9 @@
             <Border Classes="card">
               <StackPanel Spacing="4">
                 <TextBlock Classes="cardTitle" Text="{l:Tr 'Work in your other chats'}" />
-                <TextBlock Classes="caption" TextWrapping="Wrap"
+                <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding SingleAgent}"
+                           Text="{l:Tr 'Ask Skyreach to create a project or work in another chat. It reads chat titles and recent messages to find the project and brings the result back here. To turn this off, ask in the chat.'}" />
+                <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding !SingleAgent}"
                            Text="{l:Agent 'Ask for work in another project in your own words, such as “let the website project fix its login page”. Skyreach finds the chat, writes the task in its language and brings back the result. It can also create projects. {0} reads the titles and recent messages of your Codex, Claude Code, Antigravity and DeepSeek Harness chats for this. The command line versions of these agents do the work. To turn this off, tell {0} in the chat.'}" />
                 <StackPanel x:Name="AgentTasksOff" Spacing="8" Margin="0,8,0,0" IsVisible="{Binding !AgentTasks}">
                   <TextBlock TextWrapping="Wrap" Foreground="{StaticResource WarningBrush}"
@@ -535,7 +539,7 @@
                 </Grid>
               </StackPanel>
             </Border>
-            <Border x:Name="QuotaCard" Classes="card">
+            <Border x:Name="QuotaCard" IsVisible="{Binding MultipleAgents}" Classes="card">
               <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                 <StackPanel Spacing="4">
                   <TextBlock Classes="cardTitle" TextWrapping="Wrap" Text="{l:Tr 'Prefer quota likely to go unused before reset'}" />
@@ -574,7 +578,9 @@
                 <Grid ColumnDefinitions="*,Auto">
                   <StackPanel Spacing="4">
                     <TextBlock Classes="cardTitle" Text="{l:Tr 'Scheduled tasks'}" />
-                    <TextBlock Classes="caption" TextWrapping="Wrap"
+                    <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding SingleAgent}"
+                               Text="{l:Tr 'Skyreach runs scheduled tasks while it is open. Try asking “Review the open pull requests every workday at 9”.'}" />
+                    <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding !SingleAgent}"
                                Text="{l:Tr 'Tasks that Skyreach starts by itself while it is open. Ask for one in the chat, such as “every workday at 9, have Claude Code review the open pull requests”. The chat chooses what you do not name and tells you.'}" />
                   </StackPanel>
                   <Button Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Top" IsVisible="{Binding HasSchedules}" Command="{Binding OpenScheduleFolderCommand}" Content="{l:Tr 'Open the folder'}" />

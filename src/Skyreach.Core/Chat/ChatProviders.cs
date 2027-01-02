@@ -114,7 +114,7 @@ public static class ChatProviders
         Name = account.Name,
         App = account.App,
         AccountId = account.Id,
-        Setup = AgentSetup.Codex,
+        Setup = AgentSetup.CodexOf(account),
         CreateChat = store => new CodexAppServerBackend
         {
             Account = account,

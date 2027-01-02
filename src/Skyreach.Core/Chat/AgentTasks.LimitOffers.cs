@@ -104,12 +104,12 @@ public sealed partial class AgentTasks
     private async Task<string[]> AlternativesAsync(AgentTask task, RelayResult result)
     {
         // Suggestions are only for refusals before delivery. A handoff of interrupted work requires an explicit choice.
-        if (UsageLimits is not { } reader || result.Sent || task.ResumeDelivered || task.RanHere || task.Pc || result.Failure is { Settled: false } || task.Scheduled != null || task.OldChat != null) return [];
+        if (!Roster.Multiple || UsageLimits is not { } reader || result.Sent || task.ResumeDelivered || task.RanHere || task.Pc || result.Failure is { Settled: false } || task.Scheduled != null || task.OldChat != null) return [];
         string[] apps;
         int demand;
         lock (_gate)
         {
-            apps = [.. CodexAccounts.All.Select(a => a.App).Concat(_others.Select(o => o.App).Where(UsageLimits.ReportsUsage)).Distinct()
+            apps = [.. AutomaticApps()
                 .Where(app => app != task.App && Unavailable(task, app) == null)];
             demand = DemandOf(task);
         }
@@ -120,7 +120,7 @@ public sealed partial class AgentTasks
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
             timeout.CancelAfter(LimitsLookupTimeout);
             var results = await Task.WhenAll(apps.Select(app => QuotaAsync(reader, app, task.Folder, demand, Choice(app), QuotaRead.Start, timeout.Token, stop.Token)));
-            return [.. Ranked(results).Select(r => r.App)];
+            return Roster.Only != null ? [] : [.. Ranked(results).Select(r => r.App).Where(Roster.Includes)];
         }
         catch (OperationCanceledException) { return []; }
     }
@@ -138,8 +138,8 @@ public sealed partial class AgentTasks
 
     /// <summary>What can be chosen now instead of waiting. Call it inside the lock.</summary>
     private string[] OffersOf(AgentTask task) =>
-        !_denied && task is { Ended: null, ResumeAt: not null, Offer: { Declined: false, Apps: { Length: > 0 } apps } } && LockedTarget(task) == null
-            ? [.. apps.Where(app => app != task.App && Unavailable(task, app) == null)] : [];
+        Roster.Multiple && !_denied && task is { Ended: null, ResumeAt: not null, Offer: { Declined: false, Apps: { Length: > 0 } apps } } && LockedTarget(task) == null
+            ? [.. apps.Where(Roster.Includes).Where(app => app != task.App && Unavailable(task, app) == null)] : [];
 
     private string OfferNote(AgentTask task)
     {

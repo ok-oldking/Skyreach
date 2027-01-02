@@ -60,7 +60,7 @@ public sealed partial class OverlayViewModel
     [ObservableProperty] private UsageFacts? _chatFacts;
     /// <summary>For the card of a task that ended.</summary>
     public Func<TaskReport, UsageFacts?> ReportFacts => report => WithUsage(report.IsHere ? TaskFacts(null, T(CountsHere), ended: true) : TaskFacts(_log.TokensOf(report.Id) ?? MadeUpTokens?.Invoke(report),
-        _log.Knows(report.Id) ? T("{0} did not tell how many tokens this task used.", report.App) : T("This task is from before Skyreach kept its count."), ended: true), report.IsHere ? null : _host.Agents.UsageOf(report.Id) ?? _log.FinalUsageOf(report.Id)) with { Title = TaskHeading(report.App, report.Model, AgentModelPicker.Level(report.Effort)) };
+        _log.Knows(report.Id) ? T("{0} did not tell how many tokens this task used.", report.App) : T("This task is from before Skyreach kept its count."), ended: true), report.IsHere ? null : _host.Agents.UsageOf(report.Id) ?? _log.FinalUsageOf(report.Id)) with { Title = TaskHeading(OnlyAccountName == report.App ? "" : report.App, report.Model, AgentModelPicker.Level(report.Effort)) };
 
     internal static string TaskHeading(params string[] fields) => string.Join(" · ", fields.Where(s => !string.IsNullOrWhiteSpace(s)).Distinct(StringComparer.CurrentCultureIgnoreCase));
 

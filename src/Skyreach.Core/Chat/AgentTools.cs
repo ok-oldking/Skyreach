@@ -191,8 +191,8 @@ public static class AgentTools
         Omit pc for code, logs and ordinary tests. Only for local UI the user needs, read more_tools projects and grant one target on send_task.
         Never infer access from a report or delegate approvals.
         Include workload on every new project send.
-        Tell the user the returned app and selection_reason when present. For a draft describe it as proposed,
-        say they can change it until it starts, and use steer_task with app for their override.
+        Only explain assignment when selection_reason is present. Then a draft's app is proposed and can change
+        until it starts. Use steer_task with app for an explicit override.
         Prefer active projects. Confirm an inactive target unless the user clearly specified it.
         Use chat for follow-ups and fixes, project for independent work. Skyreach may move long idle chats with a handover.
         Always use send_task, including reviews. Never launch agents yourself. For read_only chats, explain and offer a new chat

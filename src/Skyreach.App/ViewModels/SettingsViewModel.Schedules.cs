@@ -55,7 +55,9 @@ public sealed partial class ScheduleEditor : ObservableObject
     }
 
     internal TaskSchedule Schedule { get; }
-    public bool CanChooseAgent => !Schedule.IsMain && Schedule.Project != "side" && Schedule.Chat.Length == 0;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CanChooseAgent))]
+    private bool _singleAgent;
+    public bool CanChooseAgent => !SingleAgent && !Schedule.IsMain && Schedule.Project != "side" && Schedule.Chat.Length == 0;
     public IReadOnlyList<Choice> Agents { get; } =
         [new(TaskSchedule.Automatic, T("Automatic")), .. UsageLimits.Agents.Select(a => new Choice(a.App, a.Name))];
     [ObservableProperty] private Choice _agent;
@@ -130,6 +132,16 @@ public sealed partial class SettingsViewModel
     internal TaskSchedules? SampleSchedules { get; set; }
     private TaskSchedules Source => SampleSchedules ?? _host.Agents.Schedules;
 
+    public bool MultipleAgents => _host.Agents.Roster.Multiple;
+    public bool SingleAgent => _host.Agents.Roster.Only != null;
+
+    private void OnAccountsChanged()
+    {
+        OnPropertyChanged(nameof(MultipleAgents));
+        OnPropertyChanged(nameof(SingleAgent));
+        ShowSchedules();
+    }
+
     private void OnSchedulesChanged() => Dispatcher.UIThread.Post(() => { if (!_detached) ShowSchedules(); });
 
     internal void ShowSchedules()
@@ -153,8 +165,10 @@ public sealed partial class SettingsViewModel
     {
         var schedules = Source;
         (item.Name, item.Timing, item.IsPaused) = (schedule.Name, Timing(schedule), schedule.Paused);
+        if (item.Editor is { } editor) editor.SingleAgent = !MultipleAgents;
+        var account = _host.Agents.Roster.Only is { } only && (schedule.IsAutomatic || schedule.App == only) ? "" : _host.Agents.AppName(schedule.App);
         item.Target = schedule.IsMain ? T("In Skyreach’s own chat") : schedule.Project == "side" ? T("In a side chat")
-            : string.Join(" · ", new[] { _host.Agents.AppName(schedule.App), Path.GetFileName(schedule.Project), schedule.ChatTitle }.Where(t => t.Length > 0));
+            : string.Join(" · ", new[] { account, Path.GetFileName(schedule.Project), schedule.ChatTitle }.Where(t => t.Length > 0));
         var active = schedule.Active;
         item.Next = schedule.Paused ? T("Paused") : active?.State == ScheduleRunState.Queued ? T("Starts in a moment") : active != null ? T("Running now")
             : schedules.Next(schedule) is { } next ? T("Next: {0}", OverlayViewModel.When(next, now)) : T("Next: on another day");
@@ -202,7 +216,7 @@ public sealed partial class SettingsViewModel
     [RelayCommand] private void DeleteSchedule(ScheduleItem item) => Tell(_host.Agents.Schedules.Delete(item.Id));
 
     [RelayCommand]
-    private void EditSchedule(ScheduleItem item) => item.Editor = item.Editor == null && Source.Find(item.Id) is { } schedule ? new ScheduleEditor(schedule) : null;
+    private void EditSchedule(ScheduleItem item) => item.Editor = item.Editor == null && Source.Find(item.Id) is { } schedule ? new ScheduleEditor(schedule) { SingleAgent = !MultipleAgents } : null;
 
     [RelayCommand]
     private void SaveSchedule(ScheduleItem item)

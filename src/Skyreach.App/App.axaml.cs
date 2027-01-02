@@ -99,7 +99,7 @@ public partial class App : Application
                 if (demo) _overlayViewModel.LoadDemo();
                 else
                 {
-                    _host.Limits.StartRefreshing();
+                    _host.StartAccountChecks();
                     _overlayViewModel.Start();
                 }
             }
@@ -215,13 +215,13 @@ public partial class App : Application
                 return;
             }
             _host.Store.Update(s => s.SetupCompleted = true);
-            _host.Limits.StartRefreshing();
+            _host.StartAccountChecks();
             _overlay.IsHeld = false;
             _overlay.Reveal();
         };
         _setup.Show();
         _setup.Activate();
-        _ = vm.CheckAgentsAsync();
+        _ = vm.BeginSetupAsync();
     }
 
     private void OpenSettings(bool offscreen = false)

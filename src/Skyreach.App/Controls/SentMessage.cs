@@ -168,6 +168,8 @@ public sealed class TaskReportCard : Border
     public static readonly StyledProperty<ViewModels.UsageFacts?> ListedFactsProperty = AvaloniaProperty.Register<TaskReportCard, ViewModels.UsageFacts?>(nameof(ListedFacts));
     public ViewModels.UsageFacts? ListedFacts { get => GetValue(ListedFactsProperty); set => SetValue(ListedFactsProperty, value); }
     public static readonly StyledProperty<string?> HeadingProperty = AvaloniaProperty.Register<TaskReportCard, string?>(nameof(Heading));
+    public static readonly StyledProperty<string?> OnlyAccountProperty = AvaloniaProperty.Register<TaskReportCard, string?>(nameof(OnlyAccount));
+    public string? OnlyAccount { get => GetValue(OnlyAccountProperty); set => SetValue(OnlyAccountProperty, value); }
     public static readonly StyledProperty<TaskReport?> TaskProperty = AvaloniaProperty.Register<TaskReportCard, TaskReport?>(nameof(Task));
     public static readonly StyledProperty<System.Windows.Input.ICommand?> CommandProperty = AvaloniaProperty.Register<TaskReportCard, System.Windows.Input.ICommand?>(nameof(Command));
     public static readonly StyledProperty<IReadOnlyList<ViewModels.UsageAgent>?> AgentsProperty = AvaloniaProperty.Register<TaskReportCard, IReadOnlyList<ViewModels.UsageAgent>?>(nameof(Agents));
@@ -225,7 +227,7 @@ public sealed class TaskReportCard : Border
         }
         if (change.Property == NowProperty && Task?.Ended != null && _time != FinishTime(Task)) Build();
         if (change.Property == DismissCommandProperty || change.Property == ListedProperty || change.Property == ListedFactsProperty || change.Property == ReviewProperty || change.Property == HeadingProperty || change.Property == TaskProperty || change.Property == CommandProperty
-            || change.Property == AgentsProperty || change.Property == UsageCommandProperty || change.Property == FactsProperty || change.Property == DecideProperty
+            || change.Property == OnlyAccountProperty || change.Property == AgentsProperty || change.Property == UsageCommandProperty || change.Property == FactsProperty || change.Property == DecideProperty
             || change.Property == NeedsProperty && IsSettled != _isSettled) Build();
     }
 
@@ -284,7 +286,7 @@ public sealed class TaskReportCard : Border
             { IsScheduled: true, IsUnresolved: true } => "Scheduled task ended with something open", { IsUnresolved: true } or { IsIncomplete: true } => "Task ended with something open", { IsScheduled: true } => "Scheduled task failed", { IsDone: true } => "Task finished", { IsStopped: true } => "Task stopped", _ => "Task failed" });
         if (task?.Disposition != null) state = ViewModels.OverlayViewModel.ReviewedLabel(task);
         if (task?.Work != null) state = ViewModels.OverlayViewModel.OwnerLabel(task.Work.Owner);
-        var caption = string.Join(" · ", new[] { state, task?.Project ?? "", task?.App ?? "", task?.Model ?? "", ViewModels.AgentModelPicker.Level(task?.Effort ?? "") }.Where(p => !string.IsNullOrWhiteSpace(p)).Distinct(StringComparer.CurrentCultureIgnoreCase));
+        var caption = string.Join(" · ", new[] { state, task?.Project ?? "", task?.App == OnlyAccount ? "" : task?.App ?? "", task?.Model ?? "", ViewModels.AgentModelPicker.Level(task?.Effort ?? "") }.Where(p => !string.IsNullOrWhiteSpace(p)).Distinct(StringComparer.CurrentCultureIgnoreCase));
         var finished = task is { IsPrompt: false, IsHere: false };
         if (finished)
         {
@@ -302,7 +304,7 @@ public sealed class TaskReportCard : Border
         Add("title", title, finished ? 1 : 3);
         Add("where", caption, finished ? 1 : 2);
         if (!finished && task is { ModelNote.Length: > 0 }) Add("where", task.ModelNote, 3);
-        if (!finished && task is { Problem.Length: > 0 }) Add("problem", Skyreach.Core.Localization.UserErrors.Explain(task.Problem, task.App), 3);
+        if (!finished && task is { Problem.Length: > 0 }) Add("problem", Skyreach.Core.Localization.UserErrors.Explain(task.Problem, task.App, OnlyAccount != null), 3);
         var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto"), ColumnSpacing = 10, Margin = new Thickness(10, 8) };
         row.Children.Add(new TaskBadge { Mark = settled ? ViewModels.TaskMark.Settled : ViewModels.TaskItem.ReportMark(task) });
         Grid.SetColumn(words, 1);

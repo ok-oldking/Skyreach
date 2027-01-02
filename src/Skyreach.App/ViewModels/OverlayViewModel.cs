@@ -298,7 +298,8 @@ public sealed partial class OverlayViewModel : ObservableObject
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(AgentModelLabel))] private string _modelLabel = "";
     /// <summary>Who answers, for the button that changes it.</summary>
     public string ChatHeading => ProductName.Current == ProductName.Default ? AgentModelLabel : $"{ProductName.Current} · {AgentModelLabel}";
-    public string AgentModelLabel => ModelLabel.Length == 0 || ModelLabel == T("Model") ? AgentName : $"{AgentName} · {ModelLabel}";
+    public string AgentModelLabel => SingleAgent ? (ModelLabel.Length > 0 ? ModelLabel : T("Model"))
+        : ModelLabel.Length == 0 || ModelLabel == T("Model") ? AgentName : $"{AgentName} · {ModelLabel}";
     [ObservableProperty] private string _conversationTitle = "";
     [ObservableProperty] private ModelPickerState _modelState = ModelPickerState.Empty;
     [ObservableProperty] private string _modelLoadError = "";
@@ -390,7 +391,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     {
         if (Session?.Title == null && !HasConversation) ConversationTitle = Retranslate(ConversationTitle);
         ModelLabel = Retranslate(ModelLabel);
-        Status = _shownError is { } error && UserErrors.IsLimit(error.Message) ? UserErrors.Explain(error.Message, error.Agent) : Retranslate(Status);
+        Status = _shownError is { } error && UserErrors.IsLimit(error.Message) ? Explain(error.Message, error.Agent) : Retranslate(Status);
         ConnectionStatus = Retranslate(ConnectionStatus);
         ReplyActivity = Retranslate(ReplyActivity);
         ChatNotice = Retranslate(ChatNotice);
@@ -405,6 +406,8 @@ public sealed partial class OverlayViewModel : ObservableObject
         OnPropertyChanged(nameof(ComposerHint));
         OnPropertyChanged(nameof(ConnectionLabel));
         OnPropertyChanged(nameof(AgentModelLabel));
+        OnPropertyChanged(nameof(ModelMenuLabel));
+        OnPropertyChanged(nameof(ModelMenuTip));
         OnPropertyChanged(nameof(Caption));
         RefreshGuideCard();
         OnPropertyChanged(nameof(FreeMicTip));
@@ -430,7 +433,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     internal void ShowError(string message, int hideAfterMs = 5_000, string agent = "", bool explain = true)
     {
         RevealRequested?.Invoke();
-        SetStatus(explain ? UserErrors.Explain(message, agent) : message, error: true);
+        SetStatus(explain ? Explain(message, agent) : message, error: true);
         if (explain) _shownError = (message, agent);
         // The original words, for looking it up.
         StatusDetails = Status == message || T(message) != message ? null : message;
@@ -1427,7 +1430,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         IsReplyPending = false;
         ReplyActivity = "";
         _readLocalReply = _readCodexReply = false;
-        if (_host.UsesLocalVoice && _phoneQuestion == null) _host.Voice.Announce(UserErrors.Explain(message, AgentName));
+        if (_host.UsesLocalVoice && _phoneQuestion == null) _host.Voice.Announce(Explain(message, AgentName));
         ShowError(message, 8_000, AgentName);
     }
 
@@ -1467,7 +1470,7 @@ public sealed partial class OverlayViewModel : ObservableObject
             if (HasAnswer)
             {
                 SetStatus("");
-                ChatNotice = T("The answer above may be incomplete. {0}", UserErrors.Explain(message, AgentName));
+                ChatNotice = T("The answer above may be incomplete. {0}", Explain(message, AgentName));
                 AutoHideRequested?.Invoke(8_000);
             }
             else ShowError(message, 8_000, AgentName);

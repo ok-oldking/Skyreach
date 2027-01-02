@@ -376,6 +376,11 @@ public sealed partial class AgentTasks
         }
         var folder = Clean(project);
         if (folder.Length == 0) return (null, "app only applies to a project. Give the project too.");
+        if (app.Length == 0 || app == TaskSchedule.Automatic)
+        {
+            await InitialDiscovery.WaitAsync(token);
+            if (Roster.Empty) return (null, Localization.Localizer.T(SetupNeeded));
+        }
         if (!await KnownAsync(folder, token)) return (null, UnknownProject);
         if (app.Length == 0) app = PreferQuota ? TaskSchedule.Automatic : await LastAppAsync(folder, token);
         return _others.FirstOrDefault(o => o.App == app)?.CannotStart(folder) is { } reason ? (null, reason) : (new(app, "", "", folder), null);

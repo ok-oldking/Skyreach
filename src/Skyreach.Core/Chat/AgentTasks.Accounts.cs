@@ -27,7 +27,7 @@ public sealed partial class AgentTasks
 
     // Call these inside _gate.
 
-    private List<string> ClaudeApps() => _others.Select(o => o.App).Where(IsClaude).ToList();
+    private List<string> ClaudeApps() => _others.Select(o => o.App).Where(IsClaude).Where(Roster.Includes).ToList();
 
     /// <summary>Somebody named this account, and not Skyreach by its quota.</summary>
     private static bool IsNamed(AgentTask task) => task.Selection.Length == 0 || task.Selection == YourChoice || task.Selection == Localizer.T(YourChoice);
@@ -35,7 +35,7 @@ public sealed partial class AgentTasks
     private static bool WasQueued(AgentTask task) => task.Development is { Queued: true } || task.Awaited.Length > 0;
 
     /// <summary>A new Claude task that has not started. An account that was named for a task that starts at once stays.</summary>
-    private bool ChoosesAccount(AgentTask task) => !task.PickedAgent && PreferQuota && UsageLimits != null && IsClaude(task.App)
+    private bool ChoosesAccount(AgentTask task) => Roster.Multiple && Roster.Includes(task.App) && !task.PickedAgent && PreferQuota && UsageLimits != null && IsClaude(task.App)
         && task is { Ended: null, Chat.Length: 0, Followed: false, Integrates.Length: 0, Here: null, Pc: false, ResumeDelivered: false, ResumesAction: null } && !IsOwn(task.Folder)
         && (WasQueued(task) || !IsNamed(task) && ClaudeApps().Count > 1)
         && Before(task).All(t => t.Delivery == Delivery.NotSent);
@@ -47,6 +47,7 @@ public sealed partial class AgentTasks
         IsCodex(task.App) || IsClaude(task.App) || _others.Any(o => o.App == task.App) ? AppName(task.App) : "";
     private string ShownSelection(AgentTask task)
     {
+        if (Roster.Only != null) return "";
         var reason = task.PendingApp != null ? Localizer.T(YourChoice) : AccountIsOpen(task) ? Localizer.T("The Claude account is chosen when the task starts, by the quota left then")
             : task.Selection == YourChoice ? Localizer.T(YourChoice) : task.Selection;
         if (task.Development?.Requests is not { Length: > 1 }) return reason;
@@ -77,6 +78,7 @@ public sealed partial class AgentTasks
     /// <summary>The turn of the task has come. From the end of this on, nothing about its request can change any more.</summary>
     private async Task<AccountChoice> ChooseAccountAsync(AgentTask task, CancellationToken token)
     {
+        await InitialDiscovery.WaitAsync(token);
         while (true)
         {
             string app;
@@ -88,6 +90,11 @@ public sealed partial class AgentTasks
                 if (!ChoosesAccount(task))
                 {
                     task.Composed = true;
+                    // A wait can outlive the reading at submission. Honor known exhaustion without
+                    // polling other accounts or replacing the destination of an existing chat.
+                    if (Roster.Only == task.App && WasQueued(task) && task.Chat.Length == 0 && task.ResumeCount == 0 &&
+                        DirectProblem(task.App, Effective(task), queued: true) is { } problem)
+                        return new(false, new(false, problem, ""));
                     return new(false);
                 }
                 (app, choice, demand, apps) = (task.App, Effective(task), DemandOf(task), ClaudeApps());
@@ -98,7 +105,7 @@ public sealed partial class AgentTasks
             lock (_gate)
             {
                 // The user may have changed it meanwhile.
-                if (!ChoosesAccount(task) || task.App != app || Effective(task) != choice || DemandOf(task) != demand) continue;
+                if (!ChoosesAccount(task) || !apps.SequenceEqual(ClaudeApps()) || task.App != app || Effective(task) != choice || DemandOf(task) != demand) continue;
                 task.Composed = true;
                 var details = Describe(results, AppName);
                 if (IsNamed(task) && results.FirstOrDefault(r => r.App == app) is { Enough: true } named)
@@ -145,7 +152,7 @@ public sealed partial class AgentTasks
             List<string> apps;
             lock (_gate)
             {
-                if (_closing || _denied || task.Added.Count > 0 || !PreferQuota || UsageLimits == null) return result;
+                if (_closing || _denied || task.Added.Count > 0 || !Roster.Multiple || !PreferQuota || UsageLimits == null) return result;
                 app = task.App;
                 var until = LimitReset.TryParseResetTime(error, NowOffset, _clock.LocalTimeZone);
                 tried[app] = new(app, new Budget(0, false, Until: until), Localizer.T("Quota exhausted"));
@@ -160,7 +167,7 @@ public sealed partial class AgentTasks
             RelayResult? wait = null;
             lock (_gate)
             {
-                if (_closing || _denied || token.IsCancellationRequested || task.Added.Count > 0 || !PreferQuota) return result;
+                if (_closing || _denied || token.IsCancellationRequested || task.Added.Count > 0 || !Roster.Multiple || !PreferQuota) return result;
                 old = task.Relay;
                 if (best == null) wait = WaitForAccount(task, first!, choice, Describe(remaining, AppName));
                 else UseAccount(task, best.App, choice, Localizer.T("{0} hit its limit before any work was done. {1}", AppName(app), Reason(best.Budget)) + Describe(results, AppName));

@@ -432,11 +432,51 @@ public sealed class AppHost : IAsyncDisposable
         [HotkeyAction.ToggleFreeMic] = Settings.HotkeyFreeMic,
     };
 
+    private Avalonia.Threading.DispatcherTimer? _accountTimer;
+    private int _discovery;
+
+    internal void StartAccountChecks()
+    {
+        if (_accountTimer != null) return;
+        _accountTimer = new(UsageLimits.RefreshInterval, Avalonia.Threading.DispatcherPriority.Background,
+            (_, _) => _ = RefreshAccountsAsync());
+        Limits.Monitored = app => Agents.Roster.Includes(app) || app == Provider.App;
+        if (Agents.Roster == AgentRoster.Undiscovered) Agents.InitialDiscovery = DiscoverAsync();
+        else Limits.StartRefreshing();
+
+        async Task DiscoverAsync()
+        {
+            await RefreshAccountsAsync();
+            if (!_closing) Limits.StartRefreshing();
+        }
+    }
+
+    // Ignore an older poll that finishes after setup or reconnect.
+    internal void ApplyAccounts(AgentRoster roster)
+    {
+        _discovery++;
+        Agents.UpdateAccounts(roster);
+    }
+
+    internal async Task RefreshAccountsAsync()
+    {
+        var version = ++_discovery;
+        try
+        {
+            var checks = await Task.WhenAll(ChatProviders.All.Select(async p =>
+                (p.App, p.Setup == null ? AgentReadiness.Ready : await p.Setup.CheckAsync(Shutdown))));
+            if (!_closing && version == _discovery) ApplyAccounts(AgentRoster.From(checks));
+        }
+        catch (OperationCanceledException) when (Shutdown.IsCancellationRequested) { }
+        catch (Exception error) { Log.Warning($"Could not check agent setup ({error.GetType().Name})."); }
+    }
+
     private readonly CancellationTokenSource _shutdown = new();
     internal CancellationToken Shutdown => _shutdown.Token;
 
     public async ValueTask DisposeAsync()
     {
+        _accountTimer?.Stop();
         _shutdown.Cancel();
         _closing = true;
         MicPanel.Stop();

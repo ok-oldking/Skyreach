@@ -6,6 +6,9 @@ namespace Skyreach.App.ViewModels;
 
 public sealed partial class OverlayViewModel
 {
+    private string Explain(string message, string agent) =>
+        Core.Localization.UserErrors.Explain(message, agent, _host.Agents.Roster.Only != null);
+
     internal MainChatQuota MainQuota { get; set; }
     private CancellationTokenSource? _checkingQuota;
     private ChatRequest? _quotaResend;
@@ -28,7 +31,7 @@ public sealed partial class OverlayViewModel
         var chat = _host.Chat;
         using var stop = new CancellationTokenSource();
         _checkingQuota = stop;
-        ReplyActivity = T("Checking other accounts…");
+        if (MainQuota.HasAlternative) ReplyActivity = T("Checking other accounts…");
         ChatProvider? next;
         try { next = await MainQuota.NextAsync(request.OggOpus != null, stop.Token); }
         finally { _checkingQuota = null; }

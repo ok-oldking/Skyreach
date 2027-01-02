@@ -136,7 +136,7 @@
           <WrapPanel Classes="taskControls" ItemSpacing="4" LineSpacing="4" VerticalAlignment="Center">
             <Button Classes="chip editAssignment" Content="{l:Tr 'Edit'}" IsVisible="{Binding CanEdit}" Click="EditAssignment" />
             <!-- Who does the draft and what that account has left. A click opens the other ones. -->
-            <Button Classes="chip assignment" Classes.open="{Binding ChoosingAgent}" IsVisible="{Binding CanSend}" ToolTip.Tip="{Binding AssignmentTip}"
+            <Button Classes="chip assignment" Classes.open="{Binding ChoosingAgent}" IsVisible="{Binding ShowAssignment}" ToolTip.Tip="{Binding AssignmentTip}"
                     AutomationProperties.Name="{Binding AssignmentTip}" Click="ToggleAgents">
               <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
                 <ContentControl Content="{Binding Assigned}" ContentTemplate="{StaticResource AccountQuota}" VerticalAlignment="Center" />
@@ -929,16 +929,16 @@
             <!-- The conversation goes on when the agent changes, so there is nothing else to choose here. -->
             <Button Grid.Column="1" x:Name="AgentButton" Classes="chip" IsEnabled="{Binding CanNavigate}"
                     HorizontalAlignment="Left" HorizontalContentAlignment="Stretch"
-                    ToolTip.Tip="{l:Tr 'Change the agent or the model'}" AutomationProperties.Name="{l:Tr 'Agent and model'}">
+                    ToolTip.Tip="{Binding ModelMenuTip}" AutomationProperties.Name="{Binding ModelMenuLabel}">
               <Grid ColumnDefinitions="Auto,*,Auto">
-                <PathIcon x:Name="AgentMark" Data="{StaticResource IconSparkle}" Width="13" Height="13" Margin="0,0,8,0" Foreground="{StaticResource AccentBrush}" />
+                <PathIcon x:Name="AgentMark" IsVisible="{Binding !SingleAgent}" Data="{StaticResource IconSparkle}" Width="13" Height="13" Margin="0,0,8,0" Foreground="{StaticResource AccentBrush}" />
                 <TextBlock x:Name="AgentName" Grid.Column="1" Text="{Binding ChatHeading}" TextTrimming="CharacterEllipsis" MaxLines="1" FontWeight="SemiBold" VerticalAlignment="Center" />
                 <PathIcon Grid.Column="2" Data="{StaticResource IconChevronDown}" Width="10" Height="10" Margin="6,0,0,0" Foreground="{StaticResource MutedTextBrush}" />
               </Grid>
             </Button>
             <StackPanel x:Name="HeaderButtons" Grid.Column="2" Margin="6,0,0,0" Orientation="Horizontal" VerticalAlignment="Center">
               <!-- The ring is about the agent of the chat, and its tip about the conversation and all agents. -->
-              <c:UsageRing x:Name="ChatUsageRing" Agent="{Binding ChatUsage}" All="{Binding UsageAgents}" Facts="{Binding ChatFacts}" Looking="{Binding LookAtUsageCommand}"
+              <c:UsageRing x:Name="ChatUsageRing" Agent="{Binding ChatUsage}" All="{Binding HeaderAccounts}" Facts="{Binding ChatFacts}" Looking="{Binding LookAtUsageCommand}"
                             TakeOver="{Binding TakeOverCommand}" Problem="{Binding TakeOverError}" IsVisible="{Binding ShowChatUsage}" />
               <ToggleButton x:Name="PinButton" Classes="icon" IsChecked="{Binding KeepExpanded, Mode=TwoWay}"
                             ToolTip.Tip="{l:Tr 'Keep expanded'}">
@@ -1140,7 +1140,7 @@
                       <DataTemplate x:DataType="chat:ChatMessage">
                         <Panel Margin="0,0,0,10">
                           <c:SentMessage IsVisible="{Binding IsUser}" Text="{Binding Text}" OriginalText="{Binding OriginalText}" IsVoice="{Binding IsVoice}" Attachments="{Binding Attachments}" />
-                          <c:TaskReportCard Now="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).CardNow}" IsVisible="{Binding IsReport}" Heading="{Binding Text}" Task="{Binding Task}"
+                          <c:TaskReportCard OnlyAccount="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).OnlyAccountName}" Now="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).CardNow}" IsVisible="{Binding IsReport}" Heading="{Binding Text}" Task="{Binding Task}"
                                             Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).ShowReportCommand}"
                                             Agents="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).UsageAgents}"
                                             Facts="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).ReportFacts}"
@@ -1164,7 +1164,7 @@
                     </ItemsControl.ItemsPanel>
                   </ItemsControl>
                   <c:SentMessage IsVisible="{Binding ShowPromptBubble}" Text="{Binding DisplayPrompt}" OriginalText="{Binding OriginalPrompt}" IsVoice="{Binding PromptIsVoice}" Attachments="{Binding PromptAttachments}" Margin="0,0,0,2" />
-                  <c:TaskReportCard Now="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).CardNow}" IsVisible="{Binding ShowPromptReport}" Heading="{Binding Prompt}" Task="{Binding PromptTask}" Margin="0,0,6,2"
+                  <c:TaskReportCard OnlyAccount="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).OnlyAccountName}" Now="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).CardNow}" IsVisible="{Binding ShowPromptReport}" Heading="{Binding Prompt}" Task="{Binding PromptTask}" Margin="0,0,6,2"
                                     Command="{Binding ShowReportCommand}" Agents="{Binding UsageAgents}" Facts="{Binding ReportFacts}" Review="{Binding ReviewReport}" Needs="{Binding TasksWithNeeds}" UsageCommand="{Binding LookAtUsageCommand}" />
                   <ItemsControl ItemsSource="{Binding InterimReplies}" IsVisible="{Binding !!InterimReplies.Count}" ItemTemplate="{StaticResource InterimReply}">
                     <ItemsControl.ItemsPanel>

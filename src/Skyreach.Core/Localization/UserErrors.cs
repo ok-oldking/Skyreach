@@ -61,7 +61,8 @@ public static partial class UserErrors
 
     /// <summary>The text for the user. What nobody has translated keeps its own words, so that it can still be looked up.</summary>
     /// <param name="agent">The name of the agent that the error comes from, or "" when it is not from one or not known.</param>
-    public static string Explain(string message, string agent = "")
+    /// <param name="single">There is no other account to switch to.</param>
+    public static string Explain(string message, string agent = "", bool single = false)
     {
         message = message.Trim();
         if (message.Length == 0) return message;
@@ -79,12 +80,13 @@ public static partial class UserErrors
             if (message.StartsWith(opening, StringComparison.Ordinal)) return Localizer.T(opening) + message[opening.Length..];
         foreach (var opening in Openings)
             if (message.StartsWith(opening, StringComparison.Ordinal))
-                return (Localizer.T(opening) + " " + Explain(message[opening.Length..], agent)).Trim();
+                return (Localizer.T(opening) + " " + Explain(message[opening.Length..], agent, single)).Trim();
         if (message.EndsWith(WaitedThere, StringComparison.Ordinal))
-            return Explain(message[..^WaitedThere.Length], agent) + " " + Localizer.T(WaitedThere);
+            return Explain(message[..^WaitedThere.Length], agent, single) + " " + Localizer.T(WaitedThere);
         foreach (var (pattern, text) in Known)
             if (pattern.IsMatch(message))
-                return text == LimitReached ? Localizer.T(text, agent.Length > 0 ? agent : Named(message) ?? Localizer.T("The agent")) : Localizer.T(text);
+                return text == LimitReached && single ? Localizer.T("Usage limit reached. Wait until it resets.")
+                    : text == LimitReached ? Localizer.T(text, agent.Length > 0 ? agent : Named(message) ?? Localizer.T("The agent")) : Localizer.T(text);
         return Localizer.Instance.Language == "en" || IsOwn(message) ? message : Localizer.T("Something went wrong. Try again. The error was: {0}", message);
     }
 

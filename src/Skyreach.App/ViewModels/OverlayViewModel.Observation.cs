@@ -371,7 +371,7 @@ public sealed partial class OverlayViewModel
         catch (Exception error)
         {
             Log.Warning($"Observation stopped ({error.GetType().Name}).");
-            ending = UserErrors.IsLimit(error.Message) ? T("Watching stopped. {0}", UserErrors.Explain(error.Message, AgentName)) : T("Watching stopped. Check the window and the {0} connection.", _host.ChatName);
+            ending = UserErrors.IsLimit(error.Message) ? T("Watching stopped. {0}", Explain(error.Message, AgentName)) : T("Watching stopped. Check the window and the {0} connection.", _host.ChatName);
         }
         finally
         {

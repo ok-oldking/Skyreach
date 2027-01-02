@@ -42,7 +42,7 @@
     <DataTemplate x:Key="OneAccount" x:DataType="vm:UsageAgent">
       <StackPanel Spacing="4">
         <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
-          <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="14" />
+          <TextBlock Text="{Binding Name}" IsVisible="{Binding ShowName}" FontWeight="SemiBold" FontSize="14" />
           <TextBlock Grid.Column="1" Classes="caption" Text="{Binding Note}" TextWrapping="Wrap" TextAlignment="Right" VerticalAlignment="Center" />
         </Grid>
         <TextBlock Classes="caption" Text="{l:Tr 'Limits of the account, not of a single task'}" TextWrapping="Wrap" />

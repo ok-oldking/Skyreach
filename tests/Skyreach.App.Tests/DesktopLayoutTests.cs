@@ -19,6 +19,110 @@ namespace Skyreach.App.Tests;
 /// <summary>Where the full view and the settings put things, in both languages and at both usual widths. Set SKYREACH_LOOK to a folder for the pictures.</summary>
 public partial class CompanionOverlayTests
 {
+    [Fact]
+    public Task SingleAgentTransitionClosesOpenEditorsAndWithdrawsOffers() => Run(async (host, vm, _) =>
+    {
+        var agents = host.Agents;
+        var draft = Task_("draft", AgentTaskStage.Draft) with { CanSend = true };
+        var queue = Task_("queue", AgentTaskStage.Queued) with { CanEditQueue = true };
+        var wait = Task_("wait", AgentTaskStage.WaitsForReset) with
+        {
+            CanSwitchAtLimit = true, ResumeAt = Now.AddHours(1), QuotaBlocks = ["queue"],
+            SwitchOffers = [new("claude", "Claude Code", "")]
+        };
+        vm.ShowTaskList([draft, queue, wait], Now);
+        var editor = vm.Tasks.Single(t => t.Id == "queue");
+        editor.BeginAssignment(agents);
+        vm.Tasks.Single(t => t.Id == "draft").ChoosingAgent = true;
+        Assert.True(editor.ShowChoices);
+        Assert.True(vm.Tasks.Single(t => t.Id == "wait").OffersSwitch);
+        host.ApplyAccounts(AgentRoster.From([("codex", AgentReadiness.Ready)]));
+        vm.ShowTaskList([draft, queue, wait], Now);
+        Assert.Same(editor, vm.Tasks.Single(t => t.Id == "queue"));
+        Assert.All(vm.Tasks, item =>
+        {
+            Assert.False(item.CanEdit || item.OffersSwitch || item.ShowChoices);
+            Assert.Empty(item.AgentChoices);
+            Assert.Empty(item.SwitchChoices);
+            Assert.DoesNotContain("codex", item.State, StringComparison.OrdinalIgnoreCase);
+        });
+        Assert.True(vm.Tasks.Single(t => t.Id == "draft").CanSend);
+        var notice = new TaskNotice("wait", "codex", "Codex", "Review", TaskNoticeKind.WaitingForReset, wait.ResumeAt)
+            { Alternatives = ["Claude Code"] };
+        var spoken = OverlayViewModel.FormatTaskNotice(notice, Now, single: true);
+        Assert.Contains("resume automatically", spoken);
+        Assert.DoesNotContain("Codex", spoken);
+        Assert.DoesNotContain("switch", spoken);
+        host.ApplyAccounts(AgentRoster.From([("codex", AgentReadiness.Ready), ("claude", AgentReadiness.Ready)]));
+        vm.ShowTaskList([draft, queue, wait], Now);
+        Assert.True(editor.CanEdit);
+        Assert.True(vm.Tasks.Single(t => t.Id == "wait").OffersSwitch);
+        await Drawn();
+    });
+
+    [Theory]
+    [InlineData(390, "zh")]
+    [InlineData(390, "en")]
+    [InlineData(360, "zh")]
+    [InlineData(360, "en")]
+    [InlineData(900, "zh")]
+    [InlineData(900, "en")]
+    public Task SingleAgentLayoutKeepsActionsAndModel(int width, string language) => Run(async (host, vm, _) =>
+    {
+        host.ApplyAccounts(AgentRoster.From([("codex", AgentReadiness.Ready)]));
+        var window = Overlay(host, vm, width, language);
+        var settings = new SettingsViewModel(host);
+        var panel = new SettingsWindow(settings) { RequestedThemeVariant = ThemeVariant.Dark };
+        try
+        {
+            window.Show();
+            vm.IsExpanded = true;
+            vm.ShowMadeUpUsage([new("codex", [new("", 300, 80, DateTime.UtcNow.AddHours(1))], DateTime.UtcNow)]);
+            await Drawn();
+            var draft = Task_("draft", AgentTaskStage.PendingDispatch, Say(language, "检查设置", "Check settings")) with
+            {
+                CanSend = true, CountdownLeft = TimeSpan.FromSeconds(12), Selection = "Old recommendation"
+            };
+            var queue = Task_("queue", AgentTaskStage.Queued, Say(language, "修改登录页", "Update login")) with { CanEditQueue = true };
+            vm.ShowTaskList([draft, queue], Now);
+            await Drawn();
+            Assert.DoesNotContain("Codex", vm.ChatHeading);
+            Assert.False(window.FindControl<PathIcon>("AgentMark")!.IsVisible);
+            Assert.Null(window.FindControl<UsageRing>("ChatUsageRing")!.All);
+            var menu = (MenuFlyout)window.FindControl<Button>("AgentButton")!.Flyout!;
+            Assert.DoesNotContain(menu.ItemsSource!.OfType<MenuItem>(), m => m.GroupName == "agent");
+            Assert.Contains(menu.ItemsSource!.OfType<MenuItem>(), m => Equals(m.Header, Localizer.T("Model")));
+            Assert.All(vm.Tasks, item =>
+            {
+                Assert.False(item.CanEdit || item.ShowAssignment || item.ShowChoices);
+                Assert.Empty(item.QuotaApps);
+                Assert.Empty(item.Notes);
+                Assert.DoesNotContain("Codex", item.Caption);
+                Assert.DoesNotContain("Codex", item.State);
+            });
+            var list = window.FindControl<ItemsControl>("ActiveTaskItems")!;
+            var buttons = list.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible).ToArray();
+            Assert.DoesNotContain(buttons, b => b.Classes.Contains("assignment") || b.Classes.Contains("editAssignment"));
+            var send = Assert.Single(buttons, b => b.Classes.Contains("sendDraft"));
+            Assert.True(On(send, window).Right <= width && On(send, window).Bottom <= window.Bounds.Height);
+            Look(window, $"single-overlay-{width}-{language}");
+
+            panel.Show();
+            (panel.Width, panel.Height) = (width, 844);
+            panel.ShowPage("tasks");
+            await Drawn();
+            Assert.False(panel.FindControl<Border>("QuotaCard")!.IsVisible);
+            Assert.True(panel.FindControl<ComboBox>("TaskConfirmationBox")!.IsEffectivelyVisible);
+            Look(panel, $"single-settings-{width}-{language}");
+            host.ApplyAccounts(AgentRoster.From([("codex", AgentReadiness.Ready), ("claude", AgentReadiness.Unknown)]));
+            await Drawn();
+            Assert.True(panel.FindControl<Border>("QuotaCard")!.IsVisible);
+            Assert.True(window.FindControl<PathIcon>("AgentMark")!.IsVisible);
+            Assert.Contains(menu.ItemsSource!.OfType<MenuItem>(), m => m.GroupName == "agent");
+        }
+        finally { panel.Close(); window.Close(); }
+    });
+
     private static string Say(string language, string zh, string en) => language == "zh" ? zh : en;
 
     private static Rect On(Visual control, Visual over) => new(control.TranslatePoint(default, over)!.Value, control.Bounds.Size);

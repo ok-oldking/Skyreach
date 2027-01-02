@@ -150,9 +150,13 @@ public sealed class UsageLimits : IAsyncDisposable
         Refresh();
     }
 
+    // Explicit readings for a task or a reset are independent of background monitoring.
+    internal Func<string, bool>? Monitored { get; set; }
+
     private void Refresh()
     {
-        foreach (var app in _readers.Keys) _ = RefreshAsync(app);
+        foreach (var app in _readers.Keys)
+            if (Monitored?.Invoke(app) != false) _ = RefreshAsync(app);
     }
 
     // Hover and scheduled reads bypass the five-minute task cache, but share a

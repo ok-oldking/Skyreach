@@ -368,6 +368,12 @@ public sealed partial class OverlayViewModel
                 }
             };
             host.Agents.Changed += () => _tasksChanged = true;
+            host.Agents.AccountsChanged += () =>
+            {
+                if (_usageRead == default) return;
+                _usageRead = default;
+                Refresh();
+            };
             // A decision can leave the overlay before the command's continuation raises Changed.
             vm.PendingChanged += (_, _) => _tasksChanged = true;
         }
@@ -392,7 +398,7 @@ public sealed partial class OverlayViewModel
         public void Refresh()
         {
             _tasksChanged = true;
-            foreach (var provider in ChatProviders.All) _ = ReadModelsAsync(provider.App);
+            foreach (var provider in ChatProviders.All.Where(p => !_vm.SingleAgent || p.App == _host.Provider.App)) _ = ReadModelsAsync(provider.App);
             ReadUsage();
         }
 
@@ -400,7 +406,7 @@ public sealed partial class OverlayViewModel
         {
             if (DateTime.UtcNow - _usageRead < UsageLasts) return;
             _usageRead = DateTime.UtcNow;
-            _vm.LookAtUsageCommand.Execute(_vm.UsageAgents);
+            _vm.LookAtUsageCommand.Execute(_vm.SingleAgent && _vm.ChatUsage is { } main ? new[] { main } : _vm.UsageAgents);
         }
 
         private async Task ReadModelsAsync(string app)
@@ -440,12 +446,12 @@ public sealed partial class OverlayViewModel
             return new(Id(index), text.Length > MostCharacters ? text[..MostCharacters] + "…" : text, status, json);
         }
 
-        private static JsonObject Report(TaskReport report) => new()
+        private JsonObject Report(TaskReport report) => new()
         {
             ["id"] = report.Id, ["title"] = report.Title,
             ["stage"] = report.IsHere ? "working" : report.IsPrompt ? "needsUser" : report.IsUnresolved ? "unresolved" : report.IsDone ? "completed" : report.IsStopped ? "stopped" : report.IsIncomplete || report.IsUnverified ? "unverified" : "failed",
-            ["agent"] = report.App, ["project"] = report.Project, ["owner"] = report.Work?.Owner, ["disposition"] = report.Disposition, ["reviewedBy"] = report.ReviewedBy,
-            ["detail"] = report.Problem.Length > 0 ? UserErrors.Explain(report.Problem, report.App) : report.Disposition == "archived" ? ReviewedLabel(report) : report.VisibleAttention ?? ""
+            ["agent"] = report.App == _vm.OnlyAccountName ? "" : report.App, ["project"] = report.Project, ["owner"] = report.Work?.Owner, ["disposition"] = report.Disposition, ["reviewedBy"] = report.ReviewedBy,
+            ["detail"] = report.Problem.Length > 0 ? _vm.Explain(report.Problem, report.App) : report.Disposition == "archived" ? ReviewedLabel(report) : report.VisibleAttention ?? ""
         };
 
         /// <summary>The conversation from an index on, with the question and the reply that are not part of the history yet.</summary>
@@ -535,7 +541,7 @@ public sealed partial class OverlayViewModel
             if (item.CanDismiss) actions.Add("dismiss");
             var json = new JsonObject
             {
-                ["id"] = task.Id, ["title"] = task.Summary.Length > 0 ? task.Summary : task.Title, ["stage"] = StageOf(task), ["agent"] = task.AppName, ["project"] = task.Project,
+                ["id"] = task.Id, ["title"] = task.Summary.Length > 0 ? task.Summary : task.Title, ["stage"] = StageOf(task), ["agent"] = task.App == _host.Agents.Roster.Only ? "" : task.AppName, ["project"] = task.Project,
                 ["owner"] = task.Work?.Owner, ["handling"] = task.Work?.Handling, ["needsUser"] = item.NeedsUser,
                 ["step"] = task.Step?.Text ?? "", ["detail"] = item.Detail, ["startedAt"] = PhoneTime.Text(task.Since), ["actions"] = actions
             };
@@ -599,7 +605,7 @@ public sealed partial class OverlayViewModel
         private JsonObject Agents()
         {
             var agents = new JsonArray();
-            foreach (var provider in ChatProviders.All)
+            foreach (var provider in ChatProviders.All.Where(p => !_vm.SingleAgent || p.App == _host.Provider.App))
             {
                 var choice = provider.SavedModel?.Invoke(_host.Settings) ?? new();
                 var list = _models.GetValueOrDefault(provider.App);

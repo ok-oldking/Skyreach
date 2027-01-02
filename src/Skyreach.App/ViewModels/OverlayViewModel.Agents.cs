@@ -21,6 +21,13 @@ public sealed partial class OverlayViewModel
         // With a chat, DeliverReport reveals the prompt once it can speak without interrupting.
         _host.Agents.NeedsUser += (_, _) => Post(() => { if (Session == null) OnTaskNeedsUser(); });
         _host.Agents.TaskNotice += notice => Post(() => OnTaskNotice(notice));
+        _host.Agents.AccountsChanged += () => Post(() =>
+        {
+            ShowMainAgent();
+            if (_taskNoticeId is { } id && _taskNoticeKind is TaskNoticeKind.Dispatched or TaskNoticeKind.LimitReached or TaskNoticeKind.WaitingForReset)
+                ClearTaskNotice(id);
+            if (_shownError is { } error && UserErrors.IsLimit(error.Message)) Status = Explain(error.Message, error.Agent);
+        });
         _host.Agents.Changed += () => Post(RefreshTasks);
         _host.Agents.ReportReady += () => Post(DeliverReport);
     }
@@ -37,7 +44,9 @@ public sealed partial class OverlayViewModel
     {
         if (notice.Kind == TaskNoticeKind.CleanupApproved) { OnCleanupApproved(notice, DateTime.UtcNow); return; }
         var now = DateTime.UtcNow;
-        var message = FormatTaskNotice(notice, now);
+        var single = _host.Agents.Roster.Only != null;
+        if (single && notice.Kind is TaskNoticeKind.Dispatched or TaskNoticeKind.LimitReached) return;
+        var message = FormatTaskNotice(notice, now, single);
         if ((_taskNoticeId, _taskNoticeKind, _taskNoticeText) == (notice.TaskId, notice.Kind, message)) return;
         RefreshTasks();
         ShowTaskNotice(notice.TaskId, message, notice.Kind, now);
@@ -75,18 +84,21 @@ public sealed partial class OverlayViewModel
         _taskNoticeId = _taskNoticeText = null;
     }
 
-    internal static string FormatTaskNotice(TaskNotice notice, DateTime now)
+    internal static string FormatTaskNotice(TaskNotice notice, DateTime now, bool single = false)
     {
         var label = Shorten(notice.Label);
         if (notice.Kind == TaskNoticeKind.Dispatched)
             return T("Sent “{0}” to {1}. {2}", label, notice.AppName, notice.Selection);
         if (notice.Kind == TaskNoticeKind.Resumed)
-            return T("Resumed “{0}” in {1} after the usage limit reset.", label, notice.AppName);
+            return single ? T("Resumed “{0}” after the usage limit reset.", label) : T("Resumed “{0}” in {1} after the usage limit reset.", label, notice.AppName);
         var others = string.Join(", ", notice.Alternatives);
         if (notice.Kind == TaskNoticeKind.LimitReached)
             return T("{0} hit its usage limit on “{1}”, and the task does not go on by itself. {2} can take it over. Tell Skyreach who should do it.", notice.AppName, label, others);
         var at = notice.ResumeAt is { } resumeAt ? When(new DateTimeOffset(resumeAt, TimeSpan.Zero), now) : T("soon");
         var left = notice.ResumeAt is { } target && target > now ? Countdown(target - now) : T("< 1m");
+        if (single) return T(notice.Retry > 0
+            ? "Usage limit still in effect on “{0}”. Will retry automatically at {1} (in {2}) unless you cancel."
+            : "Usage limit reached on “{0}”. Will resume automatically at {1} (in {2}) unless you cancel.", label, at, left);
         return T(notice.Retry > 0
             ? "{0} is still at its usage limit on “{1}”. Will retry automatically at {2} (in {3}) unless you cancel."
             : "{0} hit its usage limit on “{1}”. Will resume automatically at {2} (in {3}) unless you cancel.",
@@ -155,7 +167,7 @@ public sealed partial class OverlayViewModel
         if (reports.Count == 0) return;
         var message = reports.Count > 1 ? Updates(reports, "{0} task updates in other conversations: {1}", "{0} task updates in other conversations, {1} failed: {2}")
             : AgentReport.Task(reports[0].Text) is not { } task ? T("There is a task result in another conversation.")
-            : task.HasFailed ? T("“{0}” failed in another conversation. {1}", Shorten(task.Title), UserErrors.Explain(task.Problem, task.App)).TrimEnd()
+            : task.HasFailed ? T("“{0}” failed in another conversation. {1}", Shorten(task.Title), Explain(task.Problem, task.App)).TrimEnd()
             : T(task.IsDone ? "“{0}” is done in another conversation." : "“{0}” ended in another conversation. Look at its result there.", Shorten(task.Title));
         // The list has no entry that says the same, so this has an ID of its own.
         ShowTaskNotice("result:" + reports[^1].Id, message, null, DateTime.UtcNow);
