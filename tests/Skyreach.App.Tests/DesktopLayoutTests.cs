@@ -576,6 +576,10 @@ public partial class CompanionOverlayTests
             var header = window.FindControl<Grid>("Header")!;
             var ring = window.FindControl<UsageRing>("ChatUsageRing")!.GetVisualDescendants().OfType<Border>().First(b => b.Classes.Contains("usage"));
             var lost = window.FindControl<TextBlock>("Disconnected")!;
+            var agent = window.FindControl<Button>("AgentButton")!;
+            Assert.Equal(0, On(agent, header).X);
+            Assert.NotNull(agent.Flyout);
+            Assert.DoesNotContain(header.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Ellipse>(), e => e.Classes.Contains("connection"));
             Assert.False(ring.IsEffectivelyVisible || lost.IsEffectivelyVisible);
             Look(window, $"ui-header-unknown-{width}-{language}");
             vm.ShowMadeUpUsage([new("codex", [new("", 300, 40, DateTime.UtcNow.AddHours(2))], DateTime.UtcNow)]);
@@ -583,7 +587,7 @@ public partial class CompanionOverlayTests
             await Drawn();
             Assert.True(ring.IsEffectivelyVisible && lost.IsEffectivelyVisible);
             Assert.Equal(Say(language, "未连接", "Offline"), lost.Text);
-            var agent = window.FindControl<Button>("AgentButton")!;
+            Assert.Equal(0, On(lost, header).X);
             var name = window.FindControl<TextBlock>("AgentName")!;
             string[] toggles = ["PinButton", "AutoHideButton", "LockButton"];
             Visual[] parts = [lost, agent, ring, .. toggles.Concat(["SettingsButton", "MinimizeButton", "CloseButton"]).Select(n => window.FindControl<Button>(n)!)];
@@ -595,6 +599,7 @@ public partial class CompanionOverlayTests
                 for (var i = 1; i < shown.Length; i++) Assert.True(On(shown[i - 1], header).Right <= On(shown[i], header).X + 0.5, $"{shown[i].Name}: {On(shown[i - 1], header)} {On(shown[i], header)}");
                 Assert.True(On(shown[^1], header).Right <= header.Bounds.Width + 0.5);
                 Assert.Equal(vm.ChatHeading, name.Text);
+                if (vm.IsConnected) Assert.Equal(0, On(agent, header).X);
                 Assert.True(name.TextLayout.TextLines[0].Length >= 5 && name.Bounds.Width >= 36, $"{name.Text}: {name.Bounds.Width} in {agent.Bounds.Width}");
                 Assert.Equal(agent.Bounds.Width, parts[1].Bounds.Width);
             }

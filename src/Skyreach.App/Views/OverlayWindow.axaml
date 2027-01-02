@@ -845,12 +845,6 @@
         </Animation>
       </Style.Animations>
     </Style>
-    <Style Selector="Ellipse.connection">
-      <Setter Property="Fill" Value="{StaticResource DangerBrush}" />
-    </Style>
-    <Style Selector="Ellipse.connection.connected">
-      <Setter Property="Fill" Value="{StaticResource SuccessBrush}" />
-    </Style>
     <Style Selector="TextBlock.status">
       <Setter Property="FontSize" Value="12" />
       <Setter Property="Foreground" Value="{StaticResource MutedTextBrush}" />
@@ -1007,14 +1001,9 @@
       <c:OverlayContent x:Name="PanelContent" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto" ClipToBounds="True">
 
         <Grid x:Name="Header" Grid.Row="0" Height="34" Background="Transparent"
-              IsVisible="{Binding IsExpanded}" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
-            <!-- A red dot alone does not tell what is wrong. -->
-            <StackPanel x:Name="Connection" Orientation="Horizontal" Spacing="6" Margin="4,0,0,0" Background="Transparent" VerticalAlignment="Center" ToolTip.Tip="{Binding ConnectionStatus}">
-              <Ellipse Classes="connection" Classes.connected="{Binding IsConnected}" Width="8" Height="8" VerticalAlignment="Center"
-                       AutomationProperties.Name="{Binding ConnectionLabel}" />
-              <TextBlock x:Name="Disconnected" Text="{Binding ConnectionLabel}" FontSize="12" Foreground="{StaticResource DangerBrush}" VerticalAlignment="Center"
-                         AutomationProperties.LiveSetting="Polite" IsVisible="{Binding !IsConnected}" />
-            </StackPanel>
+              IsVisible="{Binding IsExpanded}" ColumnDefinitions="Auto,*,Auto">
+            <TextBlock x:Name="Disconnected" Text="{Binding ConnectionLabel}" FontSize="12" Foreground="{StaticResource DangerBrush}" VerticalAlignment="Center"
+                       Margin="0,0,6,0" ToolTip.Tip="{Binding ConnectionStatus}" AutomationProperties.LiveSetting="Polite" IsVisible="{Binding !IsConnected}" />
             <!-- The conversation goes on when the agent changes, so there is nothing else to choose here. -->
             <Button Grid.Column="1" x:Name="AgentButton" Classes="chip" IsEnabled="{Binding CanNavigate}"
                     HorizontalAlignment="Left" HorizontalContentAlignment="Stretch"
@@ -1025,7 +1014,7 @@
                 <PathIcon Grid.Column="2" Data="{StaticResource IconChevronDown}" Width="10" Height="10" Margin="6,0,0,0" Foreground="{StaticResource MutedTextBrush}" />
               </Grid>
             </Button>
-            <StackPanel x:Name="HeaderButtons" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+            <StackPanel x:Name="HeaderButtons" Grid.Column="2" Margin="6,0,0,0" Orientation="Horizontal" VerticalAlignment="Center">
               <!-- The ring is about the agent of the chat, and its tip about the conversation and all agents. -->
               <c:UsageRing x:Name="ChatUsageRing" Agent="{Binding ChatUsage}" All="{Binding UsageAgents}" Facts="{Binding ChatFacts}" Looking="{Binding LookAtUsageCommand}"
                             TakeOver="{Binding TakeOverCommand}" Problem="{Binding TakeOverError}" IsVisible="{Binding ShowChatUsage}" />
