@@ -54,6 +54,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IVoiceCorrections
 
     internal CodexMcpHost? TaskTools { get; init; }
     internal Action<CodexCommandReview>? ReviewCommand { get; init; }
+    internal string? ReviewTaskId { get; init; }
+    internal const string ApprovalTimeout = "Command approval timed out after five minutes.";
     internal Func<TemporaryBuilds?>? TrackBuilds { get; init; }
     private long _mainInputs;
 
@@ -1880,6 +1882,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IVoiceCorrections
         var order = new List<string>();
         var withheld = new HashSet<string>();
         var micIgnoreAttempt = false;
+        var approvalCancelledTurn = false;
         using var builds = TrackBuilds?.Invoke();
         var working = new HashSet<string>();
         var delegated = false;
@@ -1895,6 +1898,12 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IVoiceCorrections
                     if (review.Thread == threadId && review.Turn == turnId && ReviewCommand != null && !timeout.IsCancellationRequested)
                     {
                         if (!delegated && working.All(id => id == review.Data.Str("itemId"))) review.Builds = builds;
+                        var cancels = review.CancelsTurn;
+                        review.OnTimeout = () =>
+                        {
+                            if (cancels) Volatile.Write(ref approvalCancelledTurn, true);
+                            Log.Warning($"Task {ReviewTaskId} Codex command review: timed out after five minutes ({(cancels ? "cancel turn" : "decline command")}).");
+                        };
                         ReviewCommand(review);
                     }
                     else review.Decide(false);
@@ -2033,11 +2042,14 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IVoiceCorrections
                         _ownTurn = null;
                         _steps.Finish();
                         var failure = CodexThreads.Failure(data.Prop("turn"), working.Count == 0 && !delegated, !begun && replies.Count == 0);
+                        var turnError = CodexThreads.TurnError(data.Prop("turn"));
+                        if (data.Prop("turn").Str("status") == "interrupted" && Volatile.Read(ref approvalCancelledTurn) && !token.IsCancellationRequested)
+                            turnError = ApprovalTimeout;
                         // An answer that was ready before a message was added is a response of its own.
                         if (_taskSteered && order.Where(finals.Contains).ToList() is { Count: > 1 } several)
-                            return new TurnResult(true, CodexThreads.TurnError(data.Prop("turn")), string.Join("\n\n", several.Select(id => replies[id])), Failure: failure);
+                            return new TurnResult(true, turnError, string.Join("\n\n", several.Select(id => replies[id])), Failure: failure);
                         var answer = order.LastOrDefault(id => !withheld.Contains(id) && !commentary.Contains(id) && !string.IsNullOrWhiteSpace(replies[id]));
-                        return new TurnResult(true, CodexThreads.TurnError(data.Prop("turn")), answer == null ? "" : replies[answer], Failure: failure);
+                        return new TurnResult(true, turnError, answer == null ? "" : replies[answer], Failure: failure);
                 }
             }
         }

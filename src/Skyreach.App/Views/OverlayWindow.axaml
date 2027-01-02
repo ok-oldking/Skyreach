@@ -102,6 +102,8 @@
                 Click="OnCombineTask" />
         <Button Classes="chip" Content="{Binding ResumeLabel}" IsVisible="{Binding CanResumeProject}"
                 Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).ResumeProjectCommand}" CommandParameter="{Binding}" />
+        <Button Classes="chip" Content="{l:Tr 'Continue task'}" IsVisible="{Binding ContinueAfterTimeout}" IsEnabled="{Binding CanContinue}"
+                Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).ContinueTaskCommand}" CommandParameter="{Binding}" />
         <Button Classes="chip" Content="{l:Tr 'Retry'}" IsVisible="{Binding CanRetry}" ToolTip.Tip="{l:Tr 'It never arrived, so it can be sent again'}"
                 Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).RetryTaskCommand}" CommandParameter="{Binding}" />
         <Button Classes="chip stopTask" Content="{Binding StopLabel}" IsVisible="{Binding StopsNow}"

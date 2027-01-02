@@ -18,6 +18,7 @@ internal sealed class CodexCommandReview(JsonElement id, JsonElement data)
         JsonSerializer.SerializeToUtf8Bytes(new[] { Thread, Turn, data.Str("cwd"), data.Str("command") })));
     private readonly TaskCompletionSource<string?> _answer = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public Task<string?> Answer => _answer.Task;
+    public Action? OnTimeout { get; set; }
     public bool Decide(bool allow) => _answer.TrySetResult(allow ? "accept" : CancelsTurn ? "cancel" : "decline");
     public void Withdraw() => _answer.TrySetResult(null);
 
@@ -41,7 +42,7 @@ internal sealed class CodexCommandReview(JsonElement id, JsonElement data)
 }
 
 /// <summary>Per connection. The reader must keep handling replies, withdrawals and other requests while the user decides.</summary>
-internal sealed class CodexCommandReviews
+internal sealed class CodexCommandReviews(TimeProvider? clock = null)
 {
     private readonly ConcurrentDictionary<string, CodexCommandReview> _pending = new();
     // One decision per RPC on this connection, including delayed duplicates after a refusal.
@@ -69,8 +70,12 @@ internal sealed class CodexCommandReviews
             if (Requested is not { } ask || !review.CanAsk)
                 return new { jsonrpc = "2.0", id, error = new { code = -32601, message = "Skyreach cannot review this command." } };
             ask(review);
-            using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(5));
-            using var registration = timeout.Token.Register(() => review.Decide(false));
+            using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(5), clock ?? TimeProvider.System);
+            // Only the winning decision counts. Finish recording it before sending the reply to Codex.
+            using var registration = timeout.Token.Register(() =>
+            {
+                if (review.Decide(false)) review.OnTimeout?.Invoke();
+            });
             var decision = await review.Answer;
             return decision == null ? null : new { jsonrpc = "2.0", id, result = new { decision } };
         }

@@ -88,7 +88,7 @@ public sealed partial class AgentTasksTests : IDisposable
             return new { thread = thread ?? new { }, model = Model, reasoningEffort = Effort };
         }
         public event Action<string, JsonElement>? Notified;
-        public CodexCommandReviews Reviews { get; } = new();
+        public CodexCommandReviews Reviews { get; init; } = new();
         public void Notify(string method, object data) => Notified?.Invoke(method, Json(data));
         public void Say(string id, string text) => Notify("item/completed", new { threadId = ChatId, turnId = "own", item = new { type = "agentMessage", id, text, phase = "final_answer" } });
         public JsonElement? Called(string method) => Calls.Where(c => c.Method == method).Select(c => (JsonElement?)c.Params).LastOrDefault();

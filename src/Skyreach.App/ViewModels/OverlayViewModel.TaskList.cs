@@ -254,6 +254,7 @@ public sealed partial class TaskItem(string id) : ObservableObject
     partial void OnHasBegunChanged(bool value) { if (!value) AskingStop = false; }
     [ObservableProperty] private bool _canRetry;
     [ObservableProperty] private bool _canContinue;
+    [ObservableProperty] private bool _continueAfterTimeout;
     [ObservableProperty] private string _question = "";
     [ObservableProperty] private string _answer = "";
     [ObservableProperty] private bool _movable;
@@ -402,7 +403,7 @@ public sealed partial class OverlayViewModel
     // Submission order supplies each project's slots. Scheduler order fills only those slots.
     private void Arrange()
     {
-        var active = Tasks.Where(t => !t.IsEnded || t.MergeActions.Length > 0 || t == OpenTask && _reported == null)
+        var active = Tasks.Where(t => !t.IsEnded || t.ContinueAfterTimeout || t.MergeActions.Length > 0 || t == OpenTask && _reported == null)
             .OrderBy(t => t.QueuedOnDesktop).ThenBy(t => t.Submitted).ToList();
         if (_searchCard != null) active.Insert(active.TakeWhile(t => !t.QueuedOnDesktop).Count(), _searchCard);
         var lines = active.Where(t => t.QueuedOnDesktop && t.Movable)
@@ -562,6 +563,7 @@ public sealed partial class OverlayViewModel
                 : "{0} reached its usage limit. Will resume automatically at {1} unless you cancel.",
                 task.AppName, When(new DateTimeOffset(resetAt, TimeSpan.Zero), now)));
         if (task.Ended == null && task.Note.Length > 0) details.Add(UserErrors.Explain(task.Note, task.AppName));
+        if (task.ApprovalTimedOut) details.Add(T(task.Problem));
         if (task.Stage is AgentTaskStage.Failed or AgentTaskStage.Unconfirmed or AgentTaskStage.Unverified && task.Problem.Length > 0) details.Add(UserErrors.Explain(task.Problem, task.AppName));
         if (task.Work is { } work) details.Add(WorkDetails(work));
         else if (task.Attention.Length > 0) details.Add(T("The agent reports: {0}", task.Attention));
@@ -581,8 +583,9 @@ public sealed partial class OverlayViewModel
         var uncertainChange = task.Ended == null && task.Changes.Any(c => c.State is Delivery.NotSent or Delivery.Unconfirmed);
         var asks = item.Tracked && (task.RequiresAttention || !task.Waiting && task.Work?.Owner is null or "user");
         item.NeedsUser = quotaBlock || task.CanRetry || task.Stage is AgentTaskStage.NeedsUser or AgentTaskStage.Missed or AgentTaskStage.Draft or AgentTaskStage.Quiet or AgentTaskStage.Unconfirmed or AgentTaskStage.Unverified || asks || uncertainChange;
-        item.NeedsUser |= task.MergeActions.Length > 0;
-        item.IsAttention = task.MergeActions.Length > 0 || quotaBlock || task.PausedProject || task.Stage is AgentTaskStage.NeedsUser or AgentTaskStage.Missed or AgentTaskStage.Draft or AgentTaskStage.PendingDispatch or AgentTaskStage.Failed or AgentTaskStage.Unverified
+        item.ContinueAfterTimeout = task.ApprovalTimedOut && task.CanContinue;
+        item.NeedsUser |= task.MergeActions.Length > 0 || item.ContinueAfterTimeout;
+        item.IsAttention = item.ContinueAfterTimeout || task.MergeActions.Length > 0 || quotaBlock || task.PausedProject || task.Stage is AgentTaskStage.NeedsUser or AgentTaskStage.Missed or AgentTaskStage.Draft or AgentTaskStage.PendingDispatch or AgentTaskStage.Failed or AgentTaskStage.Unverified
             || task is { Stage: AgentTaskStage.Unconfirmed, Ended: not null } || asks || uncertainChange;
         item.IsWaiting = task.Stage is AgentTaskStage.WaitsForTask or AgentTaskStage.WaitsForReset or AgentTaskStage.Queued;
         item.WaitsForOutside = item.Tracked && task.Waiting && task.Work?.Handling == null;
@@ -644,7 +647,7 @@ public sealed partial class OverlayViewModel
             ? task.Project : "";
         item.MetadataWithoutAgent = isDraftStage || item.Tab == TaskTab.Queue ? Metadata("") : item.Metadata;
         item.CardReason = reason.ReplaceLineEndings(" ");
-        item.ExtraReason = task.Stage is AgentTaskStage.WaitsForReset or AgentTaskStage.NeedsUser || task.Blocked.Length > 0
+        item.ExtraReason = task.Stage is AgentTaskStage.WaitsForReset or AgentTaskStage.NeedsUser || task.Blocked.Length > 0 || task.ApprovalTimedOut
             ? item.CardReason : "";
         item.IsWaitingForReset = task.Stage == AgentTaskStage.WaitsForReset;
         item.IsDraft = task.Stage == AgentTaskStage.Draft;
@@ -676,6 +679,7 @@ public sealed partial class OverlayViewModel
         string With(string text) => text.Length == 0 ? state : state + " · " + text;
         string Alone(string text) => text.Length == 0 ? state : task.PausedProject ? T("Queue paused") + " · " + text : text;
         if (task.MergeActions.Length > 0) return Alone(T("A merge needs your decision"));
+        if (task.ApprovalTimedOut) return With(T(task.Problem));
         if (task.Work is { Criteria.Length: > 0 } work)
         {
             var open = work.Criteria.Where(c => c.Text.Length > 0).OrderBy(c => c.Owner != "user").ToList();

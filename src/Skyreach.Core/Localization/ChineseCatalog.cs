@@ -454,6 +454,7 @@ public static class ChineseCatalog
         ["Approved one command for task {0}. Codex still enforces its policies."] = "已批准任务 {0} 的这一次命令，Codex 仍会执行其策略。",
         ["You declined the command for task {0}."] = "你已拒绝任务 {0} 的这条命令。",
         ["For this request, refusing or timing out stops the entire turn."] = "此次拒绝或超时会停止整个轮次。",
+        ["Command approval timed out after five minutes."] = "命令审批等待了五分钟，已超时。",
         ["You declined the command and requested cancellation of the turn for task {0}."] = "你已拒绝命令并请求取消任务 {0} 的当前轮次。",
         ["No matching pending command. Check the request in the task list."] = "没有匹配的待审批命令，请在任务列表中核对请求。",
         ["Codex blocked the action by policy. There is no pending approval. Ask the Codex administrator to review the policy."] = "Codex 的执行策略已阻止该操作，没有待审批请求。请联系 Codex 管理员核查策略。",

@@ -67,6 +67,7 @@ public sealed record AgentTaskView(string Id, string App, string AppName, string
     public bool PausedProject { get; init; }
     public bool LookingUp { get; init; }
     public bool CanContinue { get; init; }
+    public bool ApprovalTimedOut => Stage == AgentTaskStage.Stopped && Problem == CodexAppServerBackend.ApprovalTimeout;
     public string Question { get; init; } = "";
     public DateTime Submitted { get; init; }
     public bool CanResumeProject { get; init; }
@@ -181,7 +182,7 @@ public sealed partial class AgentTasks
                 // A bare legacy reminder is history only. Keep real unresolved results
                 // available to the paired board and prerequisites without reporting them again.
                 (!t.Past || t.IsOpen && !string.IsNullOrWhiteSpace(t.Written) || NeededByQueue(t) || Carries(t) ||
-                    t.Problem != ClosedEarly && (t.Ended is "failed" or Unverified || t.Delivery == Delivery.Unconfirmed) ||
+                    t.Problem != ClosedEarly && (InterruptedForContinuation(t) || t.Delivery == Delivery.Unconfirmed) ||
                     t is { Ended: "completed", Done: true, SettledAt: null, Delivery: Delivery.Active } && !HasArchive(t)) && t.Problem != BecameBusy &&
                 (!(t.Unfinished || t.Represented) || t.IsOpen || NeededByQueue(t) || Carries(t)) &&
                 (t is { IsDraft: true, Ended: null } || !IsShownElsewhere(t))).ToList();
@@ -191,7 +192,7 @@ public sealed partial class AgentTasks
             // displace a finished card nor push an older decision out of view.
             var finished = 0;
             var ended = shown.Where(t => t.Ended != null).OrderByDescending(t => t.EndedAt)
-                .Where(t => t.IsOpen || NeededByQueue(t) || HasProposal(t) || Carries(t) || t.Ended is "failed" or Unverified || t.Delivery == Delivery.Unconfirmed || finished++ < ShownEnded);
+                .Where(t => t.IsOpen || NeededByQueue(t) || HasProposal(t) || Carries(t) || InterruptedForContinuation(t) || t.Delivery == Delivery.Unconfirmed || finished++ < ShownEnded);
             return scheduled.Concat(MergeRows()).Concat(live.Concat(ended).Select(View)).ToList();
         }
     }
@@ -444,8 +445,11 @@ public sealed partial class AgentTasks
     }
 
     private readonly HashSet<string> _continuing = [];
-    private bool CanContinueFailed(AgentTask task) => !_closing && !_denied && task is
-        { Ended: "failed" or Unverified, Delivery: Delivery.Active, Chat.Length: > 0, Followed: false, Scheduled: null, Pc: false }
+    private static bool InterruptedForContinuation(AgentTask task) => task.Ended is "failed" or Unverified ||
+        task is { Ended: "stopped", Problem: CodexAppServerBackend.ApprovalTimeout };
+
+    private bool CanContinueFailed(AgentTask task) => !_closing && !_denied && InterruptedForContinuation(task) && task is
+        { Delivery: Delivery.Active, Chat.Length: > 0, Followed: false, Scheduled: null, Pc: false }
         && !_continuing.Contains(task.Id) && Continuation(task) == null && Front(task.Id) == null;
 
     public async Task<bool> ContinueFailedAsync(string id)

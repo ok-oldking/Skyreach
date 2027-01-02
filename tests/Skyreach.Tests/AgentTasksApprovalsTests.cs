@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Skyreach.Core.Chat;
+using Skyreach.Core.Diagnostics;
 
 namespace Skyreach.Tests;
 
@@ -143,7 +144,98 @@ public sealed partial class AgentTasksTests
         codex.Notify("turn/completed", new { threadId = ChatId, turn = new { id = "own", status = "interrupted" } });
         Assert.Null((await ReportAsync(tasks)).CommandReview);
         Assert.Equal(AgentTaskStage.Stopped, tasks.Snapshot().Single().Stage);
+        Assert.False(tasks.Snapshot().Single().CanContinue);
         Assert.Single(codex.Calls, c => c.Method == "thread/queue/add");
+    }
+
+    [Fact]
+    public async Task ApprovalTimeoutContinuesOnceInTheSameChatBeforeBothDependents()
+    {
+        var clock = new HandClock(DateTimeOffset.UtcNow);
+        var connections = new System.Collections.Concurrent.ConcurrentQueue<Codex>();
+        await using var tasks = new AgentTasks(_ =>
+        {
+            var server = new Codex(_wow) { Picked = false, RunsHere = true, Reviews = new(clock) };
+            connections.Enqueue(server);
+            return Task.FromResult<ICodexAppServer>(server);
+        }, _state);
+        Codex[] Started() => connections.Where(c => c.Called("thread/queue/start") != null).ToArray();
+        async Task<Codex> Run(int count)
+        {
+            await UntilAsync(() => Started().Length == count);
+            return Started()[count - 1];
+        }
+        static void End(Codex server, string status = "completed")
+        {
+            if (status == "completed")
+                server.Notify("item/completed", new { threadId = NewId, turnId = "own",
+                    item = new { type = "agentMessage", id = "a", text = "Checked.\nSKYREACH: done | Verified.", phase = "final_answer" } });
+            server.Notify("turn/completed", new { threadId = NewId, turn = new { id = "own", status } });
+        }
+
+        var first = Id(await Call(tasks, "send_task", new { project = _wow, message = "Desktop", when = "now" }));
+        var original = await Run(1);
+        var second = Id(await Call(tasks, "send_task", NextIn(_wow, first)));
+        var third = Id(await Call(tasks, "send_task", new { project = _wow, message = "Publish", after = second, when = "now" }));
+        var reply = original.Reviews.ReplyAsync(Command(42, NewId, choices: ["accept", "cancel"]));
+        var prompt = await ReportAsync(tasks);
+        tasks.Reported(prompt.Id);
+        clock.Advance(TimeSpan.FromSeconds(299));
+        Assert.False(reply.IsCompleted);
+        var logged = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        void Record(LogLevel level, string message)
+        {
+            if (message.Contains(first)) logged.Enqueue(message);
+        }
+        Log.Written += Record;
+        try
+        {
+            clock.Advance(TimeSpan.FromSeconds(1));
+            Assert.Equal("cancel", Json((await reply.WaitAsync(Timeout))!).Prop("result").Str("decision"));
+        }
+        finally { Log.Written -= Record; }
+        Assert.Contains(logged, line => line.Contains("timed out after five minutes (cancel turn)") && !line.Contains("Write-Output"));
+        End(original, "interrupted");
+        var report = await ReportAsync(tasks);
+        tasks.Reported(report.Id);
+        var stopped = tasks.Snapshot().Single(t => t.Id == first);
+        Assert.True(stopped.ApprovalTimedOut && stopped.CanContinue);
+        Assert.False(stopped.CanRetry);
+        Assert.Equal(2, tasks.Snapshot().Count(t => t.Stage == AgentTaskStage.WaitsForTask));
+        Assert.True(await tasks.ContinueFailedAsync(first));
+        var resumed = await Run(2);
+        Assert.Equal(NewId, resumed.Called("thread/resume")!.Value.Str("threadId"));
+        Assert.False(await tasks.ContinueFailedAsync(first));
+        Assert.Equal(2, tasks.Snapshot().Count(t => t.Stage == AgentTaskStage.WaitsForTask));
+        End(resumed);
+        var review = await Run(3);
+        Assert.Equal("Review the fix in git", review.Sent);
+        Assert.Equal(AgentTaskStage.WaitsForTask, tasks.Snapshot().Single(t => t.Id == third).Stage);
+        End(review);
+        var publish = await Run(4);
+        Assert.Equal("Publish", publish.Sent);
+        End(publish);
+        await UntilAsync(() => tasks.Snapshot().Count(t => (t.Id == second || t.Id == third) && t.Stage == AgentTaskStage.Completed) == 2);
+        Assert.Equal(4, Started().Length);
+    }
+
+    [Fact]
+    public async Task ApprovalTimeoutThatOnlyDeclinesDoesNotExplainALaterStop()
+    {
+        var clock = new HandClock(DateTimeOffset.UtcNow);
+        var codex = new Codex(_wow) { Picked = false, RunsHere = true, Reviews = new(clock) };
+        await using var tasks = Tasks(codex);
+        await Call(tasks, "send_task", new { chat = ChatId, message = "Check" });
+        await UntilAsync(() => codex.Called("thread/queue/start") != null);
+        var reply = codex.Reviews.ReplyAsync(Command(42, choices: ["accept", "decline", "cancel"]));
+        tasks.Reported((await ReportAsync(tasks)).Id);
+        clock.Advance(TimeSpan.FromMinutes(5));
+        Assert.Equal("decline", Json((await reply.WaitAsync(Timeout))!).Prop("result").Str("decision"));
+        codex.Notify("turn/completed", new { threadId = ChatId, turn = new { id = "own", status = "interrupted" } });
+        await ReportAsync(tasks);
+        var stopped = Assert.Single(tasks.Snapshot());
+        Assert.Equal("Stopped", stopped.Problem);
+        Assert.False(stopped.CanContinue);
     }
 
     [Fact]

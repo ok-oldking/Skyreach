@@ -410,6 +410,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             TaskTools = host,
             TrackBuilds = () => InspectBuild == null || !_approveSafe || task.Read || task.Followed
                 ? null : new TemporaryBuilds(FolderOf(task), InspectBuild),
+            ReviewTaskId = task.Id,
             ReviewCommand = task.Followed ? null : request => _ = AskCommandAsync(task, request)
         };
     }
@@ -1048,7 +1049,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             Sent: string.Join(' ', turn.Items("items").Select(i => i.Str("clientId")).Where(i => i.Length > 0)));
     }
 
-    private static string Ending(string? problem) => problem switch { null => "completed", "Stopped" => "stopped", NoAnswer => Unverified, _ => "failed" };
+    private static string Ending(string? problem) => problem switch { null => "completed", "Stopped" or CodexAppServerBackend.ApprovalTimeout => "stopped", NoAnswer => Unverified, _ => "failed" };
     /// <summary>A long command looks the same as a request that Skyreach cannot see, so this is no reason to say that the user is needed.</summary>
     private static string Waiting(string note) => note == CodexAppServerBackend.NoProgress ? "working, but no progress for a while" : "may be waiting for the user";
     private static string? NeedsUserNow(string note) => note == CodexAppServerBackend.NoProgress ? null : Optional(note);
