@@ -727,7 +727,11 @@ The agent is asked to check and locally commit each finished change separately u
   at that moment, both stay as they were.
 - **Change a waiting task.** Until a task starts, you can change its request, checks, agent or model by voice or text.
   On the queued card, **Edit** opens the agent or account, model and thinking level selectors. **Save** applies the selection
-  to this task and **Cancel** discards it. Use chat to change the request. The task keeps its position. A countdown comes before a task is sent, also when its project is busy. After that it waits in the
+  to this task and **Cancel** discards it. Use chat to change the request. The task keeps its position, its prerequisites and
+  its files, also when it waits for another task or for a usage limit. A model chosen for one account does not carry over to
+  another. A task for an existing chat starts a new session with the other agent and takes along a summary of the last
+  Skyreach task there. Switching back before the start returns it to its chat. Scheduled runs, tasks with access to a window
+  and work that an agent has already begun stay with their agent. A countdown comes before a task is sent, also when its project is busy. After that it waits in the
   queue without one.
 - **Read a waiting row.** It shows the position, the account, a model or thinking level that was chosen, and a branch only
   when it is not the usual one of the project. The details name the branch, or say that it is selected at the start.

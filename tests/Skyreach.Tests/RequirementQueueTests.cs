@@ -25,11 +25,9 @@ public sealed class RequirementQueueTests : ParallelWork
             Assert.Equal(id, Details(await Request(tasks, "Second", id)).Str("id"));
             Assert.NotNull(tasks.SaveQueuedRequests(id, stale, stale));
             dependent = Details(await Request(tasks, "After", after: id)).Str("id");
-            foreach (var blocked in tasks.Snapshot().Where(row => row.Id == id || row.Id == dependent))
-            {
-                Assert.Empty(tasks.Targets(blocked.Id, queued: true)!.Choices);
-                Assert.NotNull(tasks.SaveAssignment(blocked, "codex", new()));
-            }
+            // A prerequisite or a task that waits for this one does not bind it to its agent.
+            foreach (var waiting in tasks.Snapshot().Where(row => row.Id == id || row.Id == dependent))
+                Assert.Contains(tasks.Targets(waiting.Id, queued: true)!.Choices, c => c is { App: "codex", Reason: "" });
             var before = tasks.QueuedRequests(id)!;
             Assert.Equal(2, before.Length);
             edited = [before[0] with { Message = "First edited" }, before[1] with { Message = "Second edited", Acceptance = "Check both" }];

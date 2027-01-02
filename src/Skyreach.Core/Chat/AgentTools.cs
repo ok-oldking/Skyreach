@@ -129,7 +129,7 @@ public static class AgentTools
             [Steer] = ("When can_steer, send only the change to running work. Edit what has not started in place. It keeps its id and position. dispatch=\"immediate\" launches a draft.", new
             {
                 id = new { type = "string", description = "The task's id, from send_task or task_status." },
-                app = new { type = "string", description = "Only for a new project draft when the user explicitly changes agent. Values as in send_task." },
+                app = new { type = "string", description = "Before the start, also while it waits, when the user explicitly changes agent or account. Values as in send_task." },
                 message = new { type = "string", minLength = 1, maxLength = MessageLimit, description = "For a running task: only what changes. Before the start: the updated complete prompt." },
                 summary = new { type = "string", minLength = 1, maxLength = TaskSummaryLimit, description = "As in send_task." },
                 notes = new { type = "string", maxLength = NotesLimit, description = "As in send_task, for a draft." },
@@ -187,12 +187,12 @@ public static class AgentTools
         For new project tasks and schedules omit app unless the user explicitly chose an agent. Never infer it from history,
         your own provider, project defaults or preferences guessed from the task. Keep agent guesses out of notes and summaries.
         For a task model or thinking level that the user asks for, pass model and/or effort on send_task, or on steer_task before the start. They apply to this task only: never edit settings for it. Omit
-        unspecified fields, which come from the selected account. Workload and app routing stay independent. Changing a draft's account clears overrides, so include any still requested.
+        unspecified fields, which come from the selected account. Workload and app routing stay independent. Changing a task's account clears overrides, so include any still requested.
         Omit pc for code, logs and ordinary tests. Only for local UI the user needs, read more_tools projects and grant one target on send_task.
         Never infer access from a report or delegate approvals.
         Include workload on every new project send.
         Tell the user the returned app and selection_reason when present. For a draft describe it as proposed,
-        say they can change it, and use steer_task with app for their override.
+        say they can change it until it starts, and use steer_task with app for their override.
         Prefer active projects. Confirm an inactive target unless the user clearly specified it.
         Use chat for follow-ups and fixes, project for independent work. Skyreach may move long idle chats with a handover.
         Always use send_task, including reviews. Never launch agents yourself. For read_only chats, explain and offer a new chat

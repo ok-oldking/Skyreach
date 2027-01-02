@@ -161,8 +161,8 @@ public sealed class TaskDraftTests : IDisposable
             project = _project, app = "claude", message = "Review draft one", when = "now", summary = "审查", after = d1
         }));
         Assert.Equal(2, tasks.Snapshot().Count);
-        Assert.Empty(tasks.TargetsForDraft(d1)!.Choices);
-        Assert.False(tasks.ChangeDraftAgent(d1, "codex"));
+        // What waits for it does not bind it to its agent.
+        Assert.NotEmpty(tasks.TargetsForDraft(d1)!.Choices);
 
         var stop = await Call(tasks, AgentTools.Stop, new { id = d1 });
         Assert.False(stop.Error);
@@ -218,7 +218,9 @@ public sealed class TaskDraftTests : IDisposable
             Assert.True((await Call(tasks, AgentTools.Steer, new { id, message = "Overwrite" })).Error);
             Assert.NotNull(tasks.SaveQueuedRequests(id, requests, [requests[0] with { Message = " " }]));
             Assert.Null(tasks.SaveQueuedRequests(id, requests, [requests[0] with { Message = "Check playback" }]));
-            Assert.True((await Call(tasks, AgentTools.Steer, new { id, app = work.App })).Error);
+            // The agent cannot take back what the user has just chosen on the card.
+            Assert.True(tasks.ChangeDraftAgent(id, work.App) && tasks.ChangeDraftAgent(id, chosen.App));
+            Assert.True((await tasks.CallAsync(AgentTools.Steer, JsonSerializer.SerializeToElement(new { id, app = work.App }), true, default)).Error);
         }
         await using var after = Open();
         after.Start();

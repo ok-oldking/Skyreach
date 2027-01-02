@@ -325,18 +325,24 @@ public sealed partial class AgentTasks
         if (refresh) Changed?.Invoke();
     }
 
-    private string? LockedTarget(AgentTask task, bool queued = false)
+    /// <summary>
+    /// Why this task has to stay with its agent, or null. Prerequisites, shared files and worktrees belong to the task, so they stay whoever does it.
+    /// Only what a provider has seen already, or what was granted to it, binds the task. Call it inside the lock.
+    /// </summary>
+    private string? LockedTarget(AgentTask task)
     {
-        if ((queued ? !EditableInQueue(task) || task.Scheduled != null || task.ResumeAt != null : !EditableDraft(task)) || IsOwn(task.Folder) || !Directory.Exists(task.Folder))
-            return "This draft needs its original project or account.";
-        if (task.InvestigationId != null || task.Earlier != null || task.ResumesAction != null || task.Repairs.Length > 0 ||
-            task.Shares.Length > 0 || task.After != null || task.Awaited.Length > 0 || task.Place?.IsOwn == true ||
-            task.Prepared != null || task.ResumeDelivered || task.RanHere || task.OldChat != null ||
-            _tasks.Any(t => t != task && t.Ended == null && (t.Shares == task.Id || t.After == task.Id ||
-                task.Chat.Length > 0 && t.App == task.App && t.Chat == task.Chat && !t.IsDraft)))
-            return "This draft depends on its original task, chat, worktree or access grant.";
-        return null;
+        if (!(task.IsDraft ? EditableDraft(task) : EditableInQueue(task)) || task.Scheduled != null || IsOwn(task.Folder) || !Directory.Exists(task.Folder))
+            return "This task needs its original project or account.";
+        if (task.IsDraft && task.InvestigationId != null || task.ResumesAction != null || task.Pc || task.Prepared != null ||
+            task.ResumeDelivered || task.RanHere || task.OldChat != null)
+            return "This task depends on its original chat or access grant.";
+        return task.Chat.Length > 0 && _tasks.Any(t => t != task && t is { Ended: null, IsDraft: false, Followed: false } &&
+            t.App == task.App && t.Chat == task.Chat && ComesAfter(t, task)) ? "Later queued work continues in the same chat. Change that work first." : null;
     }
+
+    private static bool ComesAfter(AgentTask later, AgentTask task) => later.After == task.Id ||
+        (Pending(later) && Pending(task) && SameProject(later.Development!, task.Development!)
+            ? later.Development!.Order > task.Development!.Order : task.After != later.Id && later.Created > task.Created);
 
     private string? Unavailable(AgentTask task, string app)
     {
@@ -353,16 +359,30 @@ public sealed partial class AgentTasks
         lock (_gate)
         {
             if (_tasks.FirstOrDefault(t => t.Id == id && t.IsDraft != queued) is not { } task) return null;
-            if (LockedTarget(task, queued) is { } why) return new([], Localizer.T(why));
+            if (LockedTarget(task) is { } why) return new([], Localizer.T(why));
             var choices = CodexAccounts.All.Select(a => a.App).Concat(_others.Select(o => o.App))
                 .Where(app => queued || app != task.App).Distinct().Select(app => new DraftTarget(app, AppName(app),
                     Unavailable(task, app) is { } problem ? Localizer.T(problem) : "")).ToArray();
-            var note = task.NewSession ? "New session in the same project. Only the draft and task requirements go with it."
-                : task.Chat.Length > 0 ? "Switching starts a new session in this project without the previous chat history."
-                : "";
-            return new(choices, choices.Length == 0 ? Localizer.T("No other agent is configured.") : note.Length == 0 ? "" : Localizer.T(note));
+            return new(choices, choices.Length == 0 ? Localizer.T("No other agent is configured.") : SessionNote(task));
         }
     }
+
+    /// <summary>What a change of the agent does to the chat of the task. Call it inside the lock.</summary>
+    private string SessionNote(AgentTask task)
+    {
+        if (task.Left is { } left)
+            return Localizer.T(LastWork(task, left.App, left.Chat) != null
+                ? "New session in the same project. A summary of the last Skyreach task in the earlier chat goes with it. Switching back to {0} returns to that chat."
+                : "New session in the same project without the earlier chat history. Switching back to {0} returns to that chat.", AppName(left.App));
+        return task.NewSession ? Localizer.T("New session in the same project. Only the draft and task requirements go with it.")
+            : task.Chat.Length == 0 ? ""
+            : !task.IsDraft && LastWork(task, task.App, task.Chat) != null ? Localizer.T("Switching starts a new session in this project. A summary of the last Skyreach task in the current chat goes with it, not the chat history.")
+            : Localizer.T("Switching starts a new session in this project without the previous chat history.");
+    }
+
+    /// <summary>The latest work that Skyreach itself sent to a chat. Other turns there may have nothing to do with the task. Call it inside the lock.</summary>
+    private AgentTask? LastWork(AgentTask task, string app, string chat) => _tasks.LastOrDefault(t => t != task && t is { Followed: false, IsDraft: false, Delivery: Delivery.Active } &&
+        t.App == app && (t.Chat == chat || t.OldChat == chat) && t.Folder.Equals(task.Folder, StringComparison.OrdinalIgnoreCase));
 
     public bool ChangeDraftAgent(string id, string app) => SelectDraftAgent(id, app) == null;
 
@@ -397,7 +417,7 @@ public sealed partial class AgentTasks
                 return Localizer.T("It has already started or ended.");
             if (task.App != original.App || task.Chat != original.ChatId || task.Overrides != original.Overrides)
                 return Localizer.T("The queue changed. Reopen the editor to see the current request.");
-            if ((picked || app != task.App) && LockedTarget(task, queued: true) is { } locked) return Localizer.T(locked);
+            if ((picked || app != task.App) && LockedTarget(task) is { } locked) return Localizer.T(locked);
             if (Unavailable(task, app) is { } problem) return Localizer.T(problem);
             if (!StoreAssignment(task, app, overrides, picked)) return Localizer.T("Could not save this. The task stays in the queue.");
         }
@@ -407,25 +427,52 @@ public sealed partial class AgentTasks
 
     private bool StoreAssignment(AgentTask task, string app, ModelChoice overrides, bool picked = false)
     {
-        var before = (task.App, task.Chat, task.ClientId, task.Title, task.Overrides, task.Selection,
-            task.PickedAgent, task.NewSession, task.Actual, task.Run);
+        var before = Assignment.Of(task);
+        if (picked || app != task.App)
+        {
+            Assign(task, app);
+            task.PickedTurn = _userTurn;
+        }
+        (task.Run, task.Actual, task.Overrides) = (null, null, overrides);
+        if (Save()) return true;
+        before.Restore(task);
+        return false;
+    }
+
+    /// <summary>The chat that a queued task was for before the user gave it to another agent.</summary>
+    internal sealed record LeftSession(string App, string Chat, string Title);
+
+    /// <summary>Who does a task and in which chat, to take a change back that could not be saved.</summary>
+    private sealed record Assignment(string App, string Chat, string ClientId, string Title, ModelChoice Overrides, string Selection, bool Picked, int Turn, bool NewSession, LeftSession? Left,
+        ModelUse? Actual, ModelRun? Run, DateTime? ResumeAt, bool Retry, int Retries)
+    {
+        public static Assignment Of(AgentTask task) => new(task.App, task.Chat, task.ClientId, task.Title, task.Overrides, task.Selection, task.PickedAgent, task.PickedTurn, task.NewSession, task.Left,
+            task.Actual, task.Run, task.ResumeAt, task.IsPostResetRetry, task.ImmediateLimitRetries);
+        public void Restore(AgentTask task) => (task.App, task.Chat, task.ClientId, task.Title, task.Overrides, task.Selection, task.PickedAgent, task.PickedTurn, task.NewSession, task.Left,
+            task.Actual, task.Run, task.ResumeAt, task.IsPostResetRetry, task.ImmediateLimitRetries) = (App, Chat, ClientId, Title, Overrides, Selection, Picked, Turn, NewSession, Left, Actual, Run, ResumeAt, Retry, Retries);
+    }
+
+    /// <summary>The user's choice of the agent. From here on no quota changes it. Everything else about the task stays. Call it inside the lock.</summary>
+    private void Assign(AgentTask task, string app)
+    {
         if (app != task.App)
         {
-            if (task.Chat.Length > 0)
+            if (task.Left is { } left && left.App == app)
+                (task.Chat, task.Title, task.NewSession, task.Left) = (left.Chat, left.Title, false, null);
+            else if (task.Chat.Length > 0)
             {
-                task.NewSession = true;
+                // Another agent cannot open this chat. A continuation takes its note from the work before it.
+                if (!task.IsDraft) task.Left = new(task.App, task.Chat, task.Title);
+                task.NewSession = task.Earlier is not { Delivery: not Delivery.NotSent } before || before.Chat != task.Chat;
                 task.Chat = "";
                 task.Title = ClaudeSessions.Preview(task.Message);
             }
-            task.PickedAgent = true;
             SetAgent(task, app);
+            (task.Run, task.Actual) = (null, null);
+            // The limit that it waits for is the one of the other account.
+            if (task.ResumeAt != null) (task.ResumeAt, task.IsPostResetRetry, task.ImmediateLimitRetries) = (UtcNow, false, 0);
         }
-        if (picked) (task.PickedAgent, task.Selection) = (true, YourChoice);
-        (task.Run, task.Actual, task.Overrides) = (null, null, overrides);
-        if (Save()) return true;
-        (task.App, task.Chat, task.ClientId, task.Title, task.Overrides, task.Selection,
-            task.PickedAgent, task.NewSession, task.Actual, task.Run) = before;
-        return false;
+        (task.PickedAgent, task.Selection) = (true, YourChoice);
     }
 
     public bool ChangeDraftModel(string id, string app, ModelChoice overrides)
@@ -449,12 +496,36 @@ public sealed partial class AgentTasks
 
     private ToolResult? ChangeAgent(AgentTask task, string app)
     {
-        if (task.Chat.Length > 0 || IsOwn(task.Folder) || app.Length == 0)
-            return new("Only a new project draft can change agent.", true);
-        if (task.PickedAgent && task.App != app) return new("The user selected this account on the draft.", true);
+        if (task.App != app || IsOwn(task.Folder))
+        {
+            // What the user clicked only gives way to what they say after that.
+            if (task.PickedAgent && _userTurn <= task.PickedTurn) return new("The user selected this account on the card and has said nothing since. Nothing was changed.", true);
+            if (LockedTarget(task) is { } locked) return new(locked + " Nothing was changed.", true);
+        }
         if (Unavailable(task, app) is { } reason) return new(reason, true);
-        SetAgent(task, app);
+        Assign(task, app);
+        task.PickedTurn = -1;
         return null;
+    }
+
+    /// <summary>A task that no account had quota for has not started either. Null when this one has.</summary>
+    private ToolResult? Reassign(AgentTask task, string app, ModelChoice overrides)
+    {
+        lock (_gate)
+        {
+            if (_closing || _denied) return new(NotAllowed, true);
+            if (task.ResumeAt == null || !EditableInQueue(task)) return null;
+            var before = Assignment.Of(task);
+            if (ChangeAgent(task, app) is { } error) return error;
+            task.Overrides = Merge(task.Overrides, overrides);
+            if (!Save())
+            {
+                before.Restore(task);
+                return new("Could not save the change. The task is as it was.", true);
+            }
+        }
+        Changed?.Invoke();
+        return new($"Updated task {task.Id} in place. It no longer waits for the other account's limit and starts by itself. Tell the user in one sentence.\n" + Details(task));
     }
 
     private static void SetAgent(AgentTask task, string app)

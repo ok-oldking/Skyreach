@@ -270,8 +270,9 @@ public abstract class ParallelWork : IDisposable
             public async Task<RelayResult> RejoinAsync(OtherChat chat, string task, string place, bool ranHere, CancellationToken token)
             {
                 Delivered?.Invoke(Delivery.Active);
-                var problem = await owner.Last(chat.Id).Done.Task.WaitAsync(token);
-                return new(true, problem, "Done");
+                var run = owner.Last(chat.Id);
+                var problem = await run.Done.Task.WaitAsync(token);
+                return new(true, problem, run.Answer);
             }
 
             public Task<RelayResult> FollowAsync(OtherChat chat, string place, CancellationToken token) => throw new NotSupportedException();

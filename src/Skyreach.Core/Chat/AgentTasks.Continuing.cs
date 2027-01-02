@@ -70,7 +70,7 @@ public sealed partial class AgentTasks
         var started = task.Awaited.Length > 0 && task.After == null && request.After.Length == 0;
         if (!started && task.Awaited != request.After) return false;
         // A chat has its own agent and folder, and never needs the same message twice.
-        if (request.Chat.Length > 0) return task.Chat == request.Chat;
+        if (request.Chat.Length > 0) return task.Chat == request.Chat || task.Left?.Chat == request.Chat;
         return task.Folder.Equals(request.Folder, StringComparison.OrdinalIgnoreCase) && (request.App.Length == 0 || task.App == request.App) && task.Read == request.Read
             && (Files(task.Shares) == Files(request.Shares) || started && request.Shares.Length == 0 && task.Shares == task.Awaited);
 

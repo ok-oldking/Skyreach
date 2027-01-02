@@ -94,6 +94,55 @@ public sealed class AccountChoiceTests : QueuedAgents
         Assert.Single(_runs);
     }
 
+    [Theory]
+    [InlineData("card")]
+    [InlineData("words")]
+    public async Task AQueuedTaskThatWaitsForQuotaCanGoToAnotherAccountAtOnce(string way)
+    {
+        Left("claude", 90); Left(Work, 90);
+        await using var tasks = Tasks(Account("claude"), Account(Work));
+        var first = await OccupyAsync(tasks);
+        var id = await Edit(tasks, "Second");
+        Left("claude", 0, 60); Left(Work, 0, 90);
+        Later();
+        first.Finish();
+        await UntilAsync(() => View(tasks, id).Stage == AgentTaskStage.WaitsForReset);
+        var waiting = View(tasks, id);
+        Assert.Equal(("claude", true), (waiting.App, waiting.CanEditQueue));
+        if (way == "card") Assert.Null(tasks.SaveAssignment(waiting, Work, new("model-a", "high"), picked: true));
+        else
+        {
+            var changed = await Call(tasks, AgentTools.Steer, new { id, app = Work, model = "model-a", effort = "high" });
+            Assert.False(changed.Error, changed.Text);
+        }
+        _clock.Advance(TimeSpan.FromSeconds(20));
+        tasks.CheckResumes();
+        _clock.Advance(TimeSpan.FromSeconds(20));
+        tasks.CheckResumes();
+        // The user's choice counts, whatever the quota says.
+        var run = await RunAsync(2);
+        Assert.Equal((Work, true, "Second", "model-a/high"), (run.App, run.New, run.Message, run.Model));
+        tasks.CheckResumes();
+        Assert.Equal(2, _runs.Count);
+    }
+
+    [Fact]
+    public async Task AnAccountThatTheUserNamesForAQueuedTaskIsNotReplacedByQuota()
+    {
+        Left("claude", 90); Left(Work, 90);
+        await using var tasks = Tasks(Account("claude"), Account(Work));
+        var first = await OccupyAsync(tasks);
+        var id = await Edit(tasks, "Second");
+        Assert.Equal("Claude Code", View(tasks, id).AppName);
+        Assert.False((await Call(tasks, AgentTools.Steer, new { id, app = Work })).Error);
+        Assert.Equal((Work, 2), (View(tasks, id).App, View(tasks, id).Position));
+        Assert.DoesNotContain("chosen when the task starts", View(tasks, id).Selection);
+        Later();
+        Left(Work, 20); Left("claude", 95);
+        first.Finish();
+        Assert.Equal(Work, (await RunAsync(2)).App);
+    }
+
     [Fact]
     public async Task APickerChoiceSurvivesTheQueueAndUsesTheSelectedAccountsModel()
     {

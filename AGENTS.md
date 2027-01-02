@@ -83,7 +83,7 @@ Keep MirrorChyan and GitHub release checks and downloads disabled during routine
 # Desktop behavior
 
 - Keep main-chat history and on-demand lookup available across changes of model, provider or account. Do not partition the history by account.
-- Queued tasks that have not started can always be edited.
+- Queued tasks that have not started can always be edited. This includes their agent or account, also while they wait for a prerequisite.
 - Skyreach Desktop running task timers must show actual execution time, excluding time spent in the queue.
 - Skyreach Desktop task tabs are Running, Needs you, Queue and Completed. Show drafts awaiting confirmation in Needs you. Support pausing and resuming the queue without a Stop button.
 - When a new fix task takes over a blocked merge, remove the original blocked card from the active list. Keep retry status and any further errors or attention requests on the new task, even if the merge still fails.

@@ -262,7 +262,7 @@ public sealed partial class AgentTasks
         if (!edits && dispatch.Length == 0) return new("Provide updated message, summary, notes, acceptance, or dispatch for this task.", true);
 
         bool launch = false, starts = false, buffered, queued;
-        string why, fit;
+        string why, fit, session = "";
         lock (_gate)
         {
             if (_closing) return new("Skyreach is closing.", true);
@@ -277,11 +277,13 @@ public sealed partial class AgentTasks
             if (part < 0 && requirement != task.Id) return new($"Task {task.Id} has no requirement {requirement}. Nothing was changed.", true);
             part = Math.Max(0, part);
 
-            var before = (task.Pc, task.Prepared, task.Title, task.Message, task.Summary, task.DraftNotes, task.Overrides, task.App, task.ClientId, task.Selection, task.Development, task.IsDraft,
+            var assigned = Assignment.Of(task);
+            var before = (task.Pc, task.Prepared, task.Message, task.Summary, task.DraftNotes, task.Development, task.IsDraft,
                 task.Countdown, task.DispatchAt, task.CountdownBegun, task.Delivery, task.StartedAt, task.Answering);
             var recommended = FitOf(task) != null;
             var care = (task.Buffer, task.Assessment, task.AssessedTurn, task.Stale, task.Held, task.HeldTurn);
             if (app.Length > 0 && ChangeAgent(task, app) is { } error) return error;
+            if (task.Chat != assigned.Chat) session = task.Chat.Length > 0 ? "It is back in its original chat. " : SessionNote(task) + " Tell the user, and add what the new session needs to the message. ";
             task.Overrides = Merge(task.Overrides, overrides);
             if (part == 0)
             {
@@ -313,7 +315,8 @@ public sealed partial class AgentTasks
             why = _confirmationMode == TaskConfirmation.Smart ? $", because {DecisionOf(task).Why}" : "";
             if (!Save())
             {
-                (task.Pc, task.Prepared, task.Title, task.Message, task.Summary, task.DraftNotes, task.Overrides, task.App, task.ClientId, task.Selection, task.Development, task.IsDraft,
+                assigned.Restore(task);
+                (task.Pc, task.Prepared, task.Message, task.Summary, task.DraftNotes, task.Development, task.IsDraft,
                     task.Countdown, task.DispatchAt, task.CountdownBegun, task.Delivery, task.StartedAt, task.Answering) = before;
                 (task.Buffer, task.Assessment, task.AssessedTurn, task.Stale, task.Held, task.HeldTurn) = care;
                 return new("Could not save the change. The task is as it was.", true);
@@ -329,10 +332,10 @@ public sealed partial class AgentTasks
             return await LaunchAndSettleAsync(task, side: IsOwn(task.Folder), other, token);
         }
         Log.Info($"Waiting task {task.Id} updated in place buffered={buffered}");
-        if (queued) return new($"Updated task {task.Id} in place. It has not started, kept its position and starts by itself when its turn comes. Tell the user in one sentence.\n" + Details(task));
+        if (queued) return new($"Updated task {task.Id} in place. It has not started, kept its position and starts by itself when its turn comes. {session}Tell the user in one sentence.\n" + Details(task));
         if (buffered)
-            return new($"Updated pending draft {task.Id}. Countdown reset to {task.Buffer.TotalSeconds:0}s{why}. {CountdownRule}Skyreach will launch it automatically unless cancelled or updated again.\n" + fit + Details(task));
-        return new($"Updated draft {task.Id}. It is awaiting the user's confirmation{why}. They can click Send on the task card or confirm in chat.\n" + fit + Details(task));
+            return new($"Updated pending draft {task.Id}. Countdown reset to {task.Buffer.TotalSeconds:0}s{why}. {CountdownRule}Skyreach will launch it automatically unless cancelled or updated again. {session}\n" + fit + Details(task));
+        return new($"Updated draft {task.Id}. It is awaiting the user's confirmation{why}. They can click Send on the task card or confirm in chat. {session}\n" + fit + Details(task));
     }
 
     /// <summary>The draft goes on its way. The caller starts it after this is saved. Call it inside the lock.</summary>
