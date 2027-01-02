@@ -75,7 +75,8 @@ public static partial class UserErrors
             return message.Contains("the key was refused", StringComparison.Ordinal) ? Localizer.T("The voice server refused the API key. Check it in Settings → Reading aloud.")
                 : Localizer.T("The voice server could not read this. Check it in Settings → Reading aloud. It said: {0}", message[(at + RemoteVoice.Length)..]);
         // What Git said stays as it is. It can name a network or a sign-in that has nothing to do with the agent.
-        if (message.StartsWith(Chat.AgentTasks.SyncHold, StringComparison.Ordinal)) return Localizer.T(Chat.AgentTasks.SyncHold) + message[Chat.AgentTasks.SyncHold.Length..];
+        foreach (var opening in new[] { Chat.AgentTasks.SyncHold, Chat.AgentTasks.SyncOpen })
+            if (message.StartsWith(opening, StringComparison.Ordinal)) return Localizer.T(opening) + message[opening.Length..];
         foreach (var opening in Openings)
             if (message.StartsWith(opening, StringComparison.Ordinal))
                 return (Localizer.T(opening) + " " + Explain(message[opening.Length..], agent)).Trim();

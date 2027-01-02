@@ -2,6 +2,23 @@ using Skyreach.Core.Diagnostics;
 
 namespace Skyreach.Core.Chat;
 
+/// <summary>
+/// What an agent has to solve before its task, because the main branch and its upstream have diverged or files that are not committed are in the way. It is saved with the task.
+/// </summary>
+/// <param name="Top">The project's checkout.</param>
+/// <param name="Ours">The local commit, and <paramref name="Theirs"/> the one of the upstream, which <paramref name="Ref"/> keeps.</param>
+/// <param name="Commits">The first of those that are only local.</param>
+/// <param name="Files">What was not committed in the checkout.</param>
+/// <param name="Clash">The ones of them that the upstream changes too.</param>
+/// <param name="Backup">A commit with the checkout as it was, or "".</param>
+/// <param name="Open">The task has ended without solving it.</param>
+internal sealed record SyncWork(string Top, string Branch, string Ours, string Theirs, string Upstream, string Ref, int Ahead, int Behind, string[] Commits, string[] Files, string[] Clash,
+    string Backup = "", bool Open = false)
+{
+    /// <summary>Nothing has changed since, so another try meets the same.</summary>
+    public bool IsSame(SyncWork other) => Top.Equals(other.Top, StringComparison.OrdinalIgnoreCase) && (Branch, Ours, Theirs) == (other.Branch, other.Ours, other.Theirs) && Files.SequenceEqual(other.Files);
+}
+
 internal sealed partial class RepoWorktrees
 {
     /// <summary>How a local main branch stands to its upstream.</summary>
@@ -9,7 +26,9 @@ internal sealed partial class RepoWorktrees
     /// <param name="NeedsCheckout">It is only behind, and the caller does not hold its checkout yet, which the update would change.</param>
     /// <param name="Problem">Why work must not start from it, with the facts to solve that, or "".</param>
     /// <param name="LocalChanges">Only what is not committed stands in the way.</param>
-    internal sealed record BaseSync(string Upstream = "", bool NeedsCheckout = false, string Problem = "", bool LocalChanges = false);
+    /// <param name="Work">What an agent can try to solve, or null when the problem is not of that kind.</param>
+    /// <param name="InFolder">The task solves it in the project's folder, so it gets no worktree.</param>
+    internal sealed record BaseSync(string Upstream = "", bool NeedsCheckout = false, string Problem = "", bool LocalChanges = false, SyncWork? Work = null, bool InFolder = false);
 
     private sealed record Upstream(string Remote, string Ref, string SshCommand)
     {
@@ -26,6 +45,7 @@ internal sealed partial class RepoWorktrees
 
     /// <summary>
     /// Fetches the upstream of a main branch and moves the branch there when nothing can get lost. It never merges, resets, stashes or pushes, and tries nothing twice.
+    /// What an agent can solve is in <see cref="BaseSync.Work"/>.
     /// Call it inside the <see cref="Gate"/>.
     /// </summary>
     /// <param name="top">The checkout that is on this branch.</param>
@@ -47,21 +67,26 @@ internal sealed partial class RepoWorktrees
         // Commits that are only local stay there. Whether and when they are pushed is the user's decision.
         if (behind == 0) return new(theirs);
         var state = $"{branch} in {top} is at {ours[..10]} and {upstream.Name} at {theirs[..10]}.";
-        if (ahead > 0)
-            return Held($"{state} They have diverged. Commits only local: {ahead}, only upstream: {behind}. Somebody has to decide how to bring both together.");
-        if (use == null) return new(NeedsCheckout: true);
+        if (ahead > 0) state += $" They have diverged. Commits only local: {ahead}, only upstream: {behind}.";
+        // A worktree can bring both together without the checkout.
+        if (use == null) return ahead > 0 ? await ForAgentAsync(state) : new(NeedsCheckout: true);
 
-        state += $" It has no commits of its own and lacks these from upstream: {behind}. It could not be updated safely.";
+        if (ahead == 0) state += $" It has no commits of its own and lacks these from upstream: {behind}. It could not be updated safely.";
         if (await use() is { } busy) return Held($"{state} {busy}");
         var changed = (await MustAsync(top, token, "-c", "core.fsmonitor=false", "status", "--porcelain", "-z", "--no-renames", "--untracked-files=no"))
             .Split('\0', StringSplitOptions.RemoveEmptyEntries).Where(l => l.Length > 3).Select(l => l[3..]).ToList();
-        if (changed.Count > 0) return Held($"{state} These files have uncommitted changes: {BranchMerges.List(changed)}. Commit or move them.", local: true);
         // The same careful move as for a checked merge: Git refuses to overwrite anything, and a move that stops halfway is taken back.
         var move = new BranchMerge
         {
             ProjectTop = top, Repo = (await MustAsync(top, token, "rev-parse", "--absolute-git-dir")).Trim(), Target = branch, On = ours, Candidate = theirs, Commit = theirs
         };
-        if (await BranchMerges.NotReadyAsync(move, token) is { } not) return Held($"{state} {not.Text}");
+        var not = await BranchMerges.NotReadyAsync(move, token);
+        if (ahead > 0 || changed.Count > 0 || not != null)
+        {
+            // An unfinished Git operation is somebody's, and no copy is made of a file that Git ignores. Nobody replaces those.
+            if (await BranchMerges.NotReadyAsync(move, token, despiteChanges: true) is { } unsafely) return Held($"{state} {unsafely.Text}");
+            return await ForAgentAsync(changed.Count > 0 ? $"{state} These files have uncommitted changes: {BranchMerges.List(changed)}. Commit or move them." : $"{state} {not?.Text}".TrimEnd(), ahead == 0 && changed.Count > 0);
+        }
         using (var only = BranchMerges.LockFile(common, "skyreach-integrate.lock"))
         {
             if (only == null) return Held($"{state} Another Skyreach is integrating into this repository.");
@@ -74,7 +99,15 @@ internal sealed partial class RepoWorktrees
         Log.Info($"Updated {branch} by {behind} commits before a task");
         return new(theirs);
 
-        static BaseSync Held(string problem, bool local = false) => new(Problem: problem, LocalChanges: local);
+        static BaseSync Held(string problem) => new(Problem: problem);
+
+        async Task<BaseSync> ForAgentAsync(string problem, bool local = false)
+        {
+            var commits = (await MustAsync(top, token, "log", "--max-count=10", "--format=%h %s", theirs + ".." + ours, "--")).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            var files = (await BranchMerges.DirtyAsync(top, token)).Order(StringComparer.Ordinal).ToArray();
+            var changes = (await MustAsync(top, token, "diff", "--name-only", "-z", "--no-renames", ours + "..." + theirs, "--")).Split('\0', StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            return new(Problem: problem, LocalChanges: local, Work: new(top, branch, ours, theirs, upstream.Name, kept, ahead, behind, commits, files, [.. files.Where(changes.Contains)]));
+        }
     }
 
     /// <summary>What the branch is configured to follow on a remote. Without that, the branch of the same name on the only remote, when it was there before. Null for a project that is only local.</summary>

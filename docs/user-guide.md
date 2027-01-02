@@ -747,9 +747,14 @@ The agent is asked to check and locally commit each finished change separately u
 - **Start from the latest main branch.** Before new work starts from a project's main branch, Skyreach itself fetches the
   branch that it follows on the remote. If yours is only behind, Skyreach moves it forward first. Local commits stay as
   they are and are never pushed. A task for a worktree of its own waits while another task uses the project's folder, when
-  the branch has to move. If both sides have new commits, uncommitted or other local files are in the way, or the remote
-  cannot be reached, the task does not start, and the chat tells you why. Skyreach merges, resets and stashes nothing for
-  this and does not try again by itself. Ask for a repair, or solve it and continue the task. This does not apply to
+  the branch has to move. If both sides have new commits or uncommitted files are in the way, the task still starts once,
+  with the agent and account that it has. Its agent first brings both sides together, keeps your commits and uncommitted
+  files, checks that, and then does the task in the same turn. Before that, Skyreach keeps a copy of the project's folder in
+  the repository. If the agent cannot decide a conflict, it does not begin the task and tells you what to decide. Skyreach
+  also checks the branch when the task ends. If it is still not up to date, the queue pauses and no other task tries the
+  same. The task does not start at all when the remote cannot be reached, a Git operation is unfinished, another chat uses
+  the folder, or a file that Git ignores would be replaced. The chat tells you why, and Skyreach does not try again by
+  itself. Ask for a repair, or solve it and continue the task. This does not apply to
   read-only and scheduled tasks, another branch that you name, work that has already begun, and projects without a remote.
 - **Repair blocked work.** Ask for a fix of a failed task or a blocked merge, in the same chat or a new one. The agent links
   the two. While the fix waits, the blocked card stays in the list. Once the fix has started, its card replaces the blocked

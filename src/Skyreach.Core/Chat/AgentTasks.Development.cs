@@ -33,7 +33,7 @@ public sealed partial class AgentTasks
         && (task.Delivery == Delivery.Unconfirmed || task.Development.Git && !Verified(task)
             && (task.Delivery != Delivery.NotSent || task.ResumeDelivered));
 
-    private bool Paused(AgentTask task) => task.Development is { Released: false, Parallel: false } && WasHeld(task.Problem) || NeedsInspection(task) &&
+    private bool Paused(AgentTask task) => task.Development is { Released: false, Parallel: false } && (WasHeld(task.Problem) || LeftUnsynced(task)) || NeedsInspection(task) &&
         (task.Delivery == Delivery.Unconfirmed || Memory.Left.GetValueOrDefault(task.Id) is not { Length: 0 });
 
     // Resuming independent work does not discharge an unsatisfied dependency. Keep even

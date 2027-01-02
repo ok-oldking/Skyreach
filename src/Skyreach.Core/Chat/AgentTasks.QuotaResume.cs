@@ -222,6 +222,7 @@ public sealed partial class AgentTasks
             ResumeCount = task.ResumeCount + 1,
             ImmediateLimitRetries = task.ImmediateLimitRetries,
             ResumeDelivered = task.ResumeDelivered,
+            Sync = task.Sync,
             MovedFrom = task.MovedFrom,
             OldChat = task.OldChat,
             MoveTold = task.MoveTold

@@ -98,16 +98,21 @@ public sealed partial class AgentTasks
                     }
                     else if (place == null && repo is { HasCommits: true } && task.Chat.Length == 0 && (apart ??= task.Development?.Isolated == true || task.HoldMerge || await IsOccupiedAsync(task, repo.Top, token)))
                     {
-                        var synced = await SyncBaseAsync(task, repo.Common, repo.Top, holds: updating != null, token);
+                        var synced = await SyncBaseAsync(task, repo.Common, repo.Top, holds: updating != null, apart: true, token);
                         behind = synced.NeedsCheckout;
-                        if (!behind)
+                        if (!behind && !synced.InFolder)
                             try { place = await CreateCommittedAsync(task, repo, synced.Upstream, token) ?? (await _worktrees.CreateAsync(repo, task.Id, task.Folder, StartOf(task, repo.Top), token, upstream: synced.Upstream)).Place; }
                             catch (AgentError error)
                             {
                                 if (task.HoldMerge || task.Development?.Isolated == true) throw;
                                 // Taking turns in the project's folder is safe as well.
                                 Log.Warning($"Task {task.Id} gets no worktree and waits for the project's folder instead. {error.Message}");
+                                // That is looked at again there.
+                                task.Sync = null;
                             }
+                        // Otherwise the upstream's commits would look like those of another task when the worktree is merged.
+                        if (synced.Work is { } first && place is { IsOwn: true } && _merges.Update(task.Id, m => m with { Upstream = first.Theirs }) == null)
+                            throw new AgentError("Skyreach could not save its merge queue, so the task was not started.");
                     }
                     if (!behind)
                     {
@@ -120,6 +125,7 @@ public sealed partial class AgentTasks
                     }
                 }
                 finally { gate.Release(); }
+                if (place is { IsOwn: true }) task.Sync ??= LeftSync(task);
                 if (behind) updating = await WaitAsync(task, _queue.Enter(task, new WorkQueue<AgentTask>.Claim(repo!.Top, Path: RepoWorktrees.RealPath(repo.Top))), token);
             }
         }
@@ -138,7 +144,7 @@ public sealed partial class AgentTasks
             if (place is { IsOwn: false, Plain: false })
             {
                 await gate.WaitAsync(token);
-                try { await SyncBaseAsync(task, place.Repo, place.Top, holds: true, token); }
+                try { await SyncBaseAsync(task, place.Repo, place.Top, holds: true, apart: false, token); }
                 finally { gate.Release(); }
             }
             if (place is { IsOwn: false, Plain: false } && !task.Read && (place.Base == null || task.ResumeCount == 0)) await RememberStartAsync(task, place, token);
@@ -228,7 +234,7 @@ public sealed partial class AgentTasks
     }
 
     /// <summary>What the agent has to know about where it works, for its first message there.</summary>
-    private string PlaceNote(AgentTask task) => task.SyncNote + task switch
+    private string PlaceNote(AgentTask task) => task.SyncNote + SyncFirst(task) + task switch
     {
         { Read: true } => "This task only reads. Do not change, create or delete files of the project, and do not change its Git state. Other tasks may be changing files at the same time.\n\n",
         _ when MergeOf(task) is { } merge && IsAuto(merge) => MergeNote(merge),

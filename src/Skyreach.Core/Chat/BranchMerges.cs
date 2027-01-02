@@ -61,6 +61,8 @@ internal sealed record BranchMerge
     public string Target { get; init; } = "";
     /// <summary>The commit that the worktree began with.</summary>
     public string Start { get; init; } = "";
+    /// <summary>The commit of the main branch's own upstream that the task was asked to merge into its branch first, or "". See <see cref="SyncWork"/>.</summary>
+    public string Upstream { get; init; } = "";
     /// <summary>What was not committed in the project then, so the worktree does not have it.</summary>
     public List<string> Missing { get; init; } = [];
     public string Label { get; init; } = "";
@@ -322,8 +324,10 @@ internal sealed class BranchMerges
         if (!await HasAsync(merge.Top, merge.Start, commit, token) || !await HasAsync(merge.Top, merge.Start, target, token))
             return Block(merge, MergeNeed.Manual, "The history of {0} or {1} was rewritten since the task began, so its commits cannot be told apart. Merge it by hand.", merge.Branch, merge.Target);
         // What came in from the main branch is there already. Everything else has to be in the branch's own line and in no other branch.
-        var own = (await MustAsync(merge.Top, token, "rev-list", "--first-parent", "--reverse", commit, "--not", target)).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        var all = (await MustAsync(merge.Top, token, "rev-list", commit, "--not", target)).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        // So is what belongs to the main branch's upstream, when the task had to bring that in.
+        string[] there = merge.Upstream.Length > 0 && await HasAsync(merge.Top, merge.Upstream, commit, token) ? [target, merge.Upstream] : [target];
+        var own = (await MustAsync(merge.Top, token, ["rev-list", "--first-parent", "--reverse", commit, "--not", .. there])).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var all = (await MustAsync(merge.Top, token, ["rev-list", commit, "--not", .. there])).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         var others = own.Length == 0 ? [] : (await MustAsync(merge.Top, token, "for-each-ref", "--format=%(refname:short)", "--contains", own[0], "refs/heads"))
             .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Where(b => b != merge.Branch).ToList();
         if (own.Length != all.Length || others.Count > 0)
@@ -482,19 +486,24 @@ internal sealed class BranchMerges
 
     private static readonly string[] Unfinished = ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "BISECT_LOG", "index.lock"];
 
+    /// <summary>The sign of a Git operation that somebody has begun and not finished, or null.</summary>
+    /// <param name="directory">The Git directory of this one checkout.</param>
+    internal static string? UnfinishedIn(string directory) => Unfinished.FirstOrDefault(f => Path.Exists(Path.Combine(directory, f)));
+
     /// <summary>Why the project's folder cannot take the checked commit now, or null.</summary>
-    public static async Task<BranchMerge?> NotReadyAsync(BranchMerge merge, CancellationToken token)
+    /// <param name="despiteChanges">Leave out what is not committed but known to Git as changed or new. What Git ignores still counts.</param>
+    public static async Task<BranchMerge?> NotReadyAsync(BranchMerge merge, CancellationToken token, bool despiteChanges = false)
     {
         var top = merge.ProjectTop;
         if (await BranchOf(top, token) is var branch && branch != merge.Target) return Wait("The project's folder is on {0} and not on {1}. Switch back when you are done there.", branch ?? "HEAD", merge.Target);
-        if (Unfinished.FirstOrDefault(f => Path.Exists(Path.Combine(merge.Repo, f))) is { } open) return Wait("A Git operation is not finished in the project's folder ({0}). Finish or cancel it there.", open);
+        if (UnfinishedIn(merge.Repo) is { } open) return Wait("A Git operation is not finished in the project's folder ({0}). Finish or cancel it there.", open);
         var changes = await ChangesAsync(top, merge.On, merge.Candidate, token);
         var dirty = (await DirtyAsync(top, token)).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var overlap = changes.Where(c => dirty.Contains(c.File)).Select(c => c.File).ToList();
-        if (overlap.Count > 0) return Wait("The project's folder has uncommitted changes in files that this merge changes too: {0}. Commit or move them.", List(overlap));
+        if (overlap.Count > 0 && !despiteChanges) return Wait("The project's folder has uncommitted changes in files that this merge changes too: {0}. Commit or move them.", List(overlap));
         // Also what Git ignores. It would be replaced without a word.
         var gone = changes.Where(c => c.IsGone).Select(c => c.File).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var hidden = changes.Where(c => c.IsNew && File.Exists(Path.Combine(top, c.File)) && !gone.Contains(c.File)).Select(c => c.File).ToList();
+        var hidden = changes.Where(c => c.IsNew && File.Exists(Path.Combine(top, c.File)) && !gone.Contains(c.File) && !dirty.Contains(c.File)).Select(c => c.File).ToList();
         return hidden.Count > 0 ? Wait("The project's folder already has files that this merge would create: {0}. Move them away.", List(hidden)) : null;
 
         BranchMerge Wait(string reason, params string[] parts) => merge.At(MergeState.Waiting, MergeNeed.Folder, reason, parts);
