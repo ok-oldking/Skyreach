@@ -3,6 +3,16 @@
 The in-app updater shows the sections below for every version newer than the one installed, so each
 release needs a `## vX.Y.Z` heading here before it is tagged.
 
+## v0.8.1
+
+- Approvals, drafts (including countdowns), questions and unsettled tasks that hold up queued work stay pinned at the top of one unified task list, followed by completed tasks with unread results until opened.
+- Compact two-line task and draft cards show remaining quota per account in quota-ranking order, apply agent and account picks immediately, hide redundant controls when only one account is available and let you reorder queued cards directly. Raw delegated task output stays out of the main chat timeline.
+- Read-only tasks now run immediately in a detached copy of the last commit alongside active edits. Queued tasks can change their agent or account at any time before starting, tasks interrupted by usage limits can be handed off from the usage limit card, and followers proceed when a predecessor ends with open points.
+- Tasks can bring a diverged or blocked main branch up to date before starting, preserve staged and working edits across safe landings and free folders held by paused tasks so waiting merges can proceed. Dispatched agents launch with ordinary desktop rights and leave UAC prompts to the target program.
+- Long free-mic turns are checked in overlapping parts against speaker playback, and unclear short turns stay in the draft box instead of sending automatically. Single-modifier hold-to-talk on Windows allows holding `Shift` during recording, user voice messages show a microphone indicator, and Chinese reading aloud uses “两” for task counts and durations.
+- Paired phones sync with the desktop task list, unread reports, quota handoffs, project queues, draft assignments, single audio devices and recording meter, with improved virtual microphone recovery during stalls.
+- Installed updates stay ready for restart and stale update offers clear on check failure, Codex main chat tools stay bound while an active reply makes progress, and public release waits count uploaded assets toward the requested minimum. Thanks to @zhbhub for [#6](https://github.com/ok-oldking/Skyreach/pull/6), [#7](https://github.com/ok-oldking/Skyreach/pull/7) and [#8](https://github.com/ok-oldking/Skyreach/pull/8).
+
 ## v0.8.0
 
 - Edit and reorder queued tasks, pause a project's queue or run independent tasks in parallel. Follow each task's latest steps and see which tests failed when Skyreach checks a merge into your local main branch.
