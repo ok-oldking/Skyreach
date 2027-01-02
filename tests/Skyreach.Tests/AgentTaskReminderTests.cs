@@ -252,16 +252,24 @@ public sealed partial class AgentTasksTests
     [InlineData("all", true)]
     [InlineData("no release", false)]
     [InlineData("draft", false)]
-    [InlineData("file missing", false)]
-    [InlineData("file uploading", false)]
+    [InlineData("file missing", false, 4, 3)]
+    [InlineData("file uploading", false, 4, 3, 1)]
+    [InlineData("extra unfinished file", true, 4, 4, 1)]
+    [InlineData("extra uploaded files", true, 1, 2, 1)]
+    [InlineData("none uploaded", false, 1, 0, 1)]
+    [InlineData("largest minimum", true, 99, 99, 1)]
+    [InlineData("no minimum, still uploading", false, null, 4, 1)]
+    [InlineData("no minimum, all uploaded", true, null, 4)]
+    [InlineData("no minimum, no assets", true, null, 0)]
     [InlineData("not merged", false)]
     [InlineData("run cancelled", false)]
     [InlineData("other target", false)]
     [InlineData("in the text", false)]
-    public async Task AWaitEndsWhenEveryNamedPublicResultIsThere(string state, bool settled)
+    public async Task AWaitEndsWhenEveryNamedPublicResultIsThere(string state, bool settled, int? minimum = 4, int uploaded = 4, int unfinished = 0)
     {
         const string repo = "https://github.com/example/app", api = "https://api.github.com/repos/example/app";
-        var files = Enumerable.Range(0, state == "file missing" ? 3 : 4).Select(i => new { name = "f" + i, state = i == 0 && state == "file uploading" ? "starter" : "uploaded" });
+        var files = Enumerable.Range(0, uploaded + unfinished).Select(i => new { name = "f" + i, state = i < unfinished ? "starter" : "uploaded" });
+        var release = "/releases/tag/v0.6.1" + (minimum == null ? "" : $" | {minimum}");
         var pages = new Dictionary<string, object>
         {
             [api + "/actions/runs/42"] = new { id = 42, status = "completed", conclusion = "success", html_url = repo + "/actions/runs/42" },
@@ -271,7 +279,7 @@ public sealed partial class AgentTasksTests
         };
         if (state == "no release") pages.Remove(api + "/releases/tags/v0.6.1");
         using var client = new HttpClient(new PublicGitHub(pages));
-        var targets = $"SKYREACH-WAIT {repo}/actions/runs/42\nSKYREACH-WAIT {repo}/actions/runs/43\nSKYREACH-WAIT {repo}/pull/7\nSKYREACH-WAIT {repo}/releases/tag/v0.6.1 | 4\n";
+        var targets = $"SKYREACH-WAIT {repo}/actions/runs/42\nSKYREACH-WAIT {repo}/actions/runs/43\nSKYREACH-WAIT {repo}/pull/7\nSKYREACH-WAIT {repo}{release}\n";
         // One that cannot be checked leaves the whole wait open, and so does a line that is no part of the footer.
         if (state == "other target") targets += "SKYREACH-WAIT https://example.com/mirror\n";
         if (state == "in the text") targets = $"SKYREACH-WAIT {repo}/actions/runs/42\nThen check the files.\n" + targets;
@@ -297,7 +305,7 @@ public sealed partial class AgentTasksTests
         Assert.Empty(again.Snapshot());
         var row = Row(await Call(again, "task_status", new { id }), id);
         Assert.False(row.TryGetProperty("settled", out _));
-        Assert.Equal(settled, row.Items("audit").Any(h => h.Str("Kind") == "observed" && h.Str("Evidence").Contains("/releases/tag/v0.6.1 | 4")));
+        Assert.Equal(settled, row.Items("audit").Any(h => h.Str("Kind") == "observed" && h.Str("Evidence").Contains(release)));
     }
 
     /// <summary>It is older than all that is kept of finished work. Forgotten, its report in the conversation would look unresolved again.</summary>
