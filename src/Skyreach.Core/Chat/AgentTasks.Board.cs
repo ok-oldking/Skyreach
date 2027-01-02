@@ -71,6 +71,8 @@ public sealed record AgentTaskView(string Id, string App, string AppName, string
     public string Question { get; init; } = "";
     public DateTime Submitted { get; init; }
     public bool CanResumeProject { get; init; }
+    /// <summary>Resuming lets a merge have the folder that a paused task still holds.</summary>
+    public bool FreesFolder { get; init; }
     public bool CanDetach { get; init; }
     /// <summary>Where it works, or "" while nobody knows yet.</summary>
     public string Branch { get; init; } = "";
@@ -326,7 +328,8 @@ public sealed partial class AgentTasks
             : blocker is { } first
             ? Paused(first) && Front(first.Id) is not { Ended: null } ? Localization.Localizer.T("Queue paused by {0} · {1}", (Front(first.Id) ?? first).Label, PauseReason(first))
                 : Localization.Localizer.T("Waiting for {0}", (Front(first.Id) ?? first).Label)
-            : task.Ticket?.Blocker is { } owner ? Localization.Localizer.T("Waiting for {0}", owner.Label) : "",
+            : task.Ticket?.Blocker is { } owner ? Localization.Localizer.T("Waiting for {0}", owner.Label)
+            : Paused(task) && Memory.Left.GetValueOrDefault(task.Id) is { Length: > 0 } left ? Localization.Localizer.T("Unfinished changes: {0}", BranchMerges.List(left)) : "",
         Usage = task.Usage, Tokens = Tokens(task), OwnTokens = task.Used, NeverSent = task.Delivery == Delivery.NotSent, Ran = Ran(task), Clock = ClockOf(task), InQueue = InQueue(task),
         Schedule = task.Scheduled?.Schedule ?? "", Here = task.Here != null, Unread = IsUnread(task), Step = StepOf(task), LookingUp = task.Lookup?.Active == true,
         MergeActions = task.Ended == null ? [] : _merges.All.Where(m => m.NeedsUser && !m.Dismissed && IsAuto(m)

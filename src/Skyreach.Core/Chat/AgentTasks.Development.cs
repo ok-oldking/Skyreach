@@ -213,12 +213,15 @@ public sealed partial class AgentTasks
         return true;
     }
 
+    /// <param name="id">The paused task, a card that stands for it, or a merge that waits for its folder.</param>
     public bool ResumeProject(string id, bool verifiedIdle = false)
     {
         if (LetGo(id) || Detach(id)) return true;
         lock (_gate)
         {
-            if (_closing || _denied || _tasks.FirstOrDefault(t => t.Id == id) is not { } card || (PausedBy(card) ?? HiddenPause(card) ?? card) is not { Development: { } entry } task
+            var found = id.StartsWith(MergePrefix, StringComparison.Ordinal) ? _merges.Find(id[MergePrefix.Length..]) is { } merge ? PausedHolder(merge) : null
+                : _tasks.FirstOrDefault(t => t.Id == id) is { } card ? PausedBy(card) ?? HiddenPause(card) ?? Owned(card).Merges.Select(PausedHolder).FirstOrDefault(t => t != null) ?? card : null;
+            if (_closing || _denied || found is not { Development: { } entry } task
                 || !Paused(task) || task.Delivery == Delivery.Unconfirmed && !verifiedIdle) return false;
             task.Development = entry with { Released = true };
             if (!Save())
@@ -226,6 +229,8 @@ public sealed partial class AgentTasks
                 task.Development = entry;
                 return false;
             }
+            // A merge that waits for the folder gets its ticket before the next writer can claim it.
+            PumpMerges();
         }
         Changed?.Invoke();
         return true;

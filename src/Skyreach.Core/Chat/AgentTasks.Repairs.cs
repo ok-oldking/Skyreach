@@ -120,7 +120,9 @@ public sealed partial class AgentTasks
         }
         if (view.Stage != AgentTaskStage.Completed || merges.FirstOrDefault(IsUnderWay) is not { } going) return view;
         var (stage, blocker, step) = Progress(going);
-        return view with { Stage = stage, WaitsFor = blocker ?? "", Step = step, Ended = null };
+        var frees = ReleasableHolder(going) != null;
+        return view with { Stage = stage, WaitsFor = blocker ?? "", Step = step, Ended = null, Blocked = PausedFolderWait(going, localized: true) ?? view.Blocked,
+            CanResumeProject = view.CanResumeProject || frees, FreesFolder = frees && !view.CanResumeProject };
     }
 
     private string LabelOf(string id) => id.StartsWith(MergePrefix, StringComparison.Ordinal)

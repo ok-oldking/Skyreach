@@ -281,6 +281,9 @@ public sealed partial class TaskItem(string id) : ObservableObject
     [ObservableProperty] private bool _movable;
     [ObservableProperty] private bool _canResumeProject;
     [ObservableProperty] private string _resumeLabel = "";
+    [ObservableProperty] private string? _resumeTip;
+    /// <summary>It is over, and its project or a merge waits until the user decides about it.</summary>
+    public bool HoldsOthers { get; set; }
     internal string Requirements = "";
     [ObservableProperty] private bool _canDismiss;
     [ObservableProperty] private string _dismissTip = "";
@@ -425,7 +428,7 @@ public sealed partial class OverlayViewModel
     // Submission order supplies each project's slots. Scheduler order fills only those slots.
     private void Arrange()
     {
-        var active = Tasks.Where(t => t.Unread || !t.IsEnded || t.ContinueAfterTimeout || t.MergeActions.Length > 0 || t == OpenTask && _reported == null && t != _justRead)
+        var active = Tasks.Where(t => t.Unread || !t.IsEnded || t.ContinueAfterTimeout || t.MergeActions.Length > 0 || t.HoldsOthers || t == OpenTask && _reported == null && t != _justRead)
             // What waits for the user comes first, and of that the drafts, because a countdown ends by itself.
             .OrderBy(t => t.IsPinned ? t.CanSend ? 0 : 1 : t.Unread ? 2 : 3).ThenByDescending(t => t.Unread ? t.Finished?.Ended : null)
             .ThenBy(t => !t.IsPinned && t.QueuedOnDesktop).ThenBy(t => t.Submitted).ToList();
@@ -553,7 +556,9 @@ public sealed partial class OverlayViewModel
         item.Position = task.Position;
         item.Movable = task.Movable;
         item.CanResumeProject = task.CanResumeProject;
-        item.ResumeLabel = T(task.CanDetach ? "Remove prerequisite" : "Resume queue");
+        item.ResumeLabel = T(task.FreesFolder ? "Free the folder" : task.CanDetach ? "Remove prerequisite" : "Resume queue");
+        item.ResumeTip = task.FreesFolder ? T("The paused task gives up the folder, so that this merge can go on and queued tasks can start. Its unfinished files stay as they are. A merge that changes the same files still waits.") : null;
+        item.HoldsOthers = task.PausedProject && task.Ended != null;
         if (task.PausedProject) state = T("Queue paused") + " · " + state;
         if (task.Position > 0) state = $"#{task.Position} · " + state;
         if (task.Schedule.Length > 0) state = T("Scheduled") + " · " + state;

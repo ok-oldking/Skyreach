@@ -78,7 +78,7 @@
                 Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).RunParallelCommand}" CommandParameter="{Binding}" />
         <Button Classes="chip combineTask" Content="{l:Tr 'Combine'}" IsVisible="{Binding ShowCombine}" ToolTip.Tip="{l:Tr 'Do this in the same turn as another waiting task. That one keeps its place, and all requirements are kept.'}"
                 Click="OnCombineTask" />
-        <Button Classes="chip" Content="{Binding ResumeLabel}" IsVisible="{Binding CanResumeProject}"
+        <Button Classes="chip" Content="{Binding ResumeLabel}" IsVisible="{Binding CanResumeProject}" ToolTip.Tip="{Binding ResumeTip}"
                 Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).ResumeProjectCommand}" CommandParameter="{Binding}" />
         <Button Classes="chip" Content="{l:Tr 'Continue task'}" IsVisible="{Binding ContinueAfterTimeout}" IsEnabled="{Binding CanContinue}"
                 Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).ContinueTaskCommand}" CommandParameter="{Binding}" />
@@ -1111,7 +1111,7 @@
                 </StackPanel>
                 <Button Classes="chip" Content="{l:Tr 'Continue task'}" IsVisible="{Binding OpenTask.CanContinue}"
                         Command="{Binding ContinueTaskCommand}" CommandParameter="{Binding OpenTask}" />
-                <Button Classes="chip" Content="{Binding OpenTask.ResumeLabel}" IsVisible="{Binding OpenTask.CanResumeProject}"
+                <Button Classes="chip" Content="{Binding OpenTask.ResumeLabel}" IsVisible="{Binding OpenTask.CanResumeProject}" ToolTip.Tip="{Binding OpenTask.ResumeTip}"
                         Command="{Binding ResumeProjectCommand}" CommandParameter="{Binding OpenTask}" />
                 <Button Classes="chip" Content="{l:Tr 'Retry'}" IsVisible="{Binding OpenTask.CanRetry}"
                         Command="{Binding RetryTaskCommand}" CommandParameter="{Binding OpenTask}" />

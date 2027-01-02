@@ -371,6 +371,8 @@ public static class ChineseCatalog
         ["Pause queue"] = "暂停队列",
         ["Could not change the project queue."] = "无法更改项目队列。",
         ["Resume queue"] = "恢复队列",
+        ["Free the folder"] = "解除占用",
+        ["The paused task gives up the folder, so that this merge can go on and queued tasks can start. Its unfinished files stay as they are. A merge that changes the same files still waits."] = "已暂停的任务不再占用文件夹，此合并可以继续，排队任务也可以开始。未完成的文件保持原样。若合并会改动相同文件，仍会继续等待。",
         ["Combine"] = "合并",
         ["Combine with #{0}"] = "并入 #{0}",
         ["Recommended: combine with #{0} · {1}"] = "建议并入 #{0} · {1}",

@@ -296,6 +296,7 @@ public sealed partial class AgentTasks
             merge = reviewed;
         }
         var ticket = EnterFolder(merge);
+        if (ticket.Granted) await RecheckPausedAsync(merge.ProjectTop, token);
         if (!ticket.Granted || HeldWriter(merge.ProjectTop) != null)
         {
             if (!ticket.Granted) lock (_pumps) _pumps[merge.Repo].Waiting.Add(ticket.Turn.Task);
@@ -650,13 +651,51 @@ public sealed partial class AgentTasks
         (WorkerOf(merge) is { Ended: not null, Dismissed: false, Hidden: false } task &&
             (task.IsOpen || Paused(task) || task.Ended is "failed" or Unverified) ? task : null);
 
+    /// <summary>The ended task whose unfinished work keeps this merge waiting for the folder.</summary>
+    private AgentTask? PausedHolder(BranchMerge merge)
+    {
+        if (merge is not { State: MergeState.Waiting, Need: MergeNeed.None, Reason: FolderBusy } || !IsAuto(merge)) return null;
+        lock (_gate) return HeldWriter(merge.ProjectTop) is { } writer && Paused(writer) ? writer : null;
+    }
+
+    /// <summary>The ended task that the user can let go of the folder, so that this merge goes on.</summary>
+    private AgentTask? ReleasableHolder(BranchMerge merge) => PausedHolder(merge) is { } writer && writer.Delivery != Delivery.Unconfirmed ? writer : null;
+
+    /// <summary>
+    /// The user may have committed or undone what a paused writer left since it ended, and nothing else tells about that. Call it with the ticket of the folder.
+    /// A folder that cannot be checked stays held, like one with changes of that work.
+    /// </summary>
+    private async Task RecheckPausedAsync(string top, CancellationToken token)
+    {
+        HashSet<string> seen = [];
+        while (true)
+        {
+            AgentTask? writer;
+            lock (_gate)
+                if ((writer = HeldWriter(top)) is not { Settling: false } || !Paused(writer) || WasHeld(writer.Problem) || writer.Delivery == Delivery.Unconfirmed || !seen.Add(writer.Id)) return;
+            var (left, _) = await LeftAsync(writer, token);
+            lock (_gate)
+            {
+                if (left == null || !Paused(writer) || Memory.Left.GetValueOrDefault(writer.Id)?.SequenceEqual(left) == true) return;
+                Keep(writer, left);
+                Remember();
+                if (left.Count == 0)
+                {
+                    Log.Info($"Task {writer.Id} no longer has unfinished files, so it holds the folder no more.");
+                    WakeDevelopment();
+                }
+            }
+            Changed?.Invoke();
+            if (left.Count > 0) return;
+        }
+    }
+
     // The owner and the inspection result can change while the saved wait stays the same.
     private string? PausedFolderWait(BranchMerge merge, bool localized)
     {
-        if (merge is not { State: MergeState.Waiting, Need: MergeNeed.None, Reason: FolderBusy }) return null;
         lock (_gate)
         {
-            if (HeldWriter(merge.ProjectTop) is not { } writer || !Paused(writer)) return null;
+            if (PausedHolder(merge) is not { } writer) return null;
             var count = Memory.Left.GetValueOrDefault(writer.Id)?.Length;
             var format = count switch
             {
@@ -742,6 +781,7 @@ public sealed partial class AgentTasks
                 MergeActions = needs ? [ActionFor(merge)] : [],
                 Here = true, NeverSent = true, ProjectFolder = merge.Repo, Attention = needs ? Told(merge) : "",
                 Blocked = PausedFolderWait(merge, localized: true) ?? "",
+                CanResumeProject = ReleasableHolder(merge) != null, FreesFolder = ReleasableHolder(merge) != null,
                 Work = needs ? new("user", 0, [new(1, "user", Told(merge))], null) : null,
                 Step = step, Clock = stage == AgentTaskStage.Working ? new(TimeSpan.Zero, merge.Changed) : null
             };
@@ -758,10 +798,18 @@ public sealed partial class AgentTasks
             blocker, StepOf(merge));
     }
 
+    /// <summary>Which files the user would have to look at before the folder is free.</summary>
+    private string HolderOf(BranchMerge merge)
+    {
+        lock (_gate)
+            return PausedHolder(merge) is not { } writer ? "" : Memory.Left.GetValueOrDefault(writer.Id) is { Length: > 0 } left
+                ? writer.Label + "\n\n" + Localization.Localizer.T("Unfinished changes: {0}", BranchMerges.List(left)) : writer.Label;
+    }
+
     private AgentTaskContent? ReadMerge(string id) => !id.StartsWith(MergePrefix, StringComparison.Ordinal) || _merges.Find(id[MergePrefix.Length..]) is not { } merge ? null
         : new("", string.Join("\n\n", new[]
         {
-            Explain(merge), $"`{merge.Branch}` → `{merge.Target}`" + (merge.Commit.Length > 0 ? $" · `{merge.Commit[..7]}`" : "") + (merge is { State: MergeState.Merged, Candidate.Length: > 0 } ? $" · `{merge.Candidate[..7]}`" : ""),
+            Explain(merge), HolderOf(merge), $"`{merge.Branch}` → `{merge.Target}`" + (merge.Commit.Length > 0 ? $" · `{merge.Commit[..7]}`" : "") + (merge is { State: MergeState.Merged, Candidate.Length: > 0 } ? $" · `{merge.Candidate[..7]}`" : ""),
             merge.Output.Length > 0 ? CheckOutput.Block(CheckOutput.Hide(merge.Output)) : ProgressOf(merge)?.Text ?? ""
         }.Where(t => t.Length > 0)), merge.State == MergeState.Merged || merge.NeedsUser, false) { Folder = merge.Project, Steps = ProgressOf(merge)?.Steps ?? [], Output = ProgressOf(merge)?.Output };
 

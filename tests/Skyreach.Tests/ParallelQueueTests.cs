@@ -389,6 +389,116 @@ public sealed class ParallelQueueTests : ParallelWork
         Assert.Equal("draft\n", ReadFile(_project, "draft.txt"));
     }
 
+    /// <summary>A stopped writer left two files, and only the merge of another task waits. Nothing else is in the queue.</summary>
+    private async Task<(string Writer, string Merge, string Commit)> HeldMergeAsync(AgentTasks tasks, string file = "apart.txt", string text = "apart\n")
+    {
+        tasks.Start();
+        var writer = await Edit(tasks, "Serial");
+        var serial = await StartedAsync("Serial");
+        var id = await Edit(tasks, "Apart");
+        var run = await ApartAsync(tasks, id, "Apart");
+        var commit = CommitFile(run, file, text);
+        Change(_project, "two", "unfinished");
+        Write(_project, "draft.txt", "draft\n");
+        serial.Finish("Stopped");
+        End(run);
+        var card = AgentTasks.MergePrefix + id;
+        await UntilAsync(() => tasks.Snapshot().Any(t => t.Id == card && t.Blocked.Contains("(2 unfinished files)")), "the merge names what holds its folder");
+        Assert.DoesNotContain(tasks.Snapshot(), t => t.Movable);
+        return (writer, id, commit);
+    }
+
+    [Theory]
+    [InlineData("merge")]
+    [InlineData("writer")]
+    [InlineData("removed")]
+    public async Task AMergeGoesOnAsSoonAsTheUserFreesTheFolder(string from)
+    {
+        // No check comes by itself, so only the user's decision can wake it.
+        await using var tasks = Merging(retry: TimeSpan.FromHours(1));
+        var (writer, id, commit) = await HeldMergeAsync(tasks);
+        var card = AgentTasks.MergePrefix + id;
+        Assert.Equal((true, true), (View(tasks, card).CanResumeProject, View(tasks, card).FreesFolder));
+        Assert.Equal((true, true, false), (View(tasks, writer).PausedProject, View(tasks, writer).CanResumeProject, View(tasks, writer).FreesFolder));
+        Assert.Contains("draft.txt", View(tasks, writer).Blocked);
+        Assert.Contains("draft.txt", tasks.Read(card)!.Text);
+        if (from == "removed")
+        {
+            tasks.Dismiss(writer);
+            Assert.Equal(card, Assert.Single(tasks.Snapshot(), t => !t.Unread).Id);
+        }
+        Assert.False(InMain(commit));
+
+        Assert.True(tasks.ResumeProject(from == "writer" ? writer : card));
+        await MergeAsync(tasks, id, MergeState.Merged);
+        Assert.True(InMain(commit));
+        Assert.Contains("unfinished", ReadFile(_project, "shared.txt"));
+        Assert.Equal("draft\n", ReadFile(_project, "draft.txt"));
+        Assert.Equal((false, false, ""), (View(tasks, card).CanResumeProject, View(tasks, card).FreesFolder, View(tasks, card).Blocked));
+        Assert.False(tasks.ResumeProject(card));
+        // Nothing was sent again or accepted for it.
+        Assert.Equal(2, _runs.Count);
+    }
+
+    [Fact]
+    public async Task AFreeFolderStillProtectsUnfinishedFilesThatTheMergeChanges()
+    {
+        await using var tasks = Merging();
+        var (_, id, commit) = await HeldMergeAsync(tasks, "shared.txt", "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nend\n");
+        var before = Main;
+        Assert.True(tasks.ResumeProject(AgentTasks.MergePrefix + id));
+        await MergeAsync(tasks, id, MergeState.Waiting, MergeNeed.Folder);
+        Assert.Contains("shared.txt", tasks.Read(AgentTasks.MergePrefix + id)!.Text);
+        Assert.False(View(tasks, AgentTasks.MergePrefix + id).CanResumeProject);
+        Assert.Equal(before, Main);
+        Assert.Contains("unfinished", ReadFile(_project, "shared.txt"));
+        Commit(_project, "Mine", "shared.txt");
+        await MergeAsync(tasks, id, MergeState.Merged);
+        Assert.True(InMain(commit));
+        Assert.Contains("unfinished", ReadFile(_project, "shared.txt"));
+        Assert.Contains("end\n", ReadFile(_project, "shared.txt"));
+    }
+
+    [Fact]
+    public async Task AFolderThatTheUserCleanedUpHoldsNoMergeAnyMore()
+    {
+        await using var tasks = Merging();
+        var (writer, id, commit) = await HeldMergeAsync(tasks);
+        var card = AgentTasks.MergePrefix + id;
+        // It is checked again and again, and real changes keep it.
+        await Task.Delay(Soon * 3);
+        Assert.Equal((MergeState.Waiting, true), (tasks.Merges.Find(id)!.State, View(tasks, writer).PausedProject));
+        Commit(_project, "Mine", "shared.txt");
+        await UntilAsync(() => View(tasks, card).Blocked.Contains("(1 unfinished file)"), "what is left is counted again");
+        Assert.False(InMain(commit));
+        File.Delete(Path.Combine(_project, "draft.txt"));
+        await MergeAsync(tasks, id, MergeState.Merged);
+        Assert.True(InMain(commit));
+        Assert.False(View(tasks, writer).PausedProject);
+    }
+
+    [Fact]
+    public async Task AWriterThatMayStillRunCannotBeLetGoFromTheMerge()
+    {
+        var repo = await RepoWorktrees.FindAsync(_project, default);
+        var slot = new AgentTasks.Development(RepoWorktrees.RealPath(repo!.Common), 1, "", true, Claimed: true, Sending: true);
+        var now = DateTime.UtcNow;
+        SavedFile.Write(Path.Combine(_state, "interrupted-tasks.json"), new[] { new AgentTasks.Interrupted("uncertain", "claude", "chat", now.AddHours(-2), now.AddHours(-1), "failed", "Lost", "Uncertain", "", _project,
+            "Request", "", null, Delivery: Delivery.Unconfirmed, Development: slot, Place: new(BranchMerges.RepoOf(_project)!, _project, _project, Base: Main)) });
+        var old = OldMerge("01dea222", "land.txt", MergeState.Queued, MergeNeed.None);
+        SaveOld(true, old with { ApprovedTip = old.Commit });
+        await using var tasks = Merging();
+        tasks.Start();
+        var card = AgentTasks.MergePrefix + old.Id;
+        await UntilAsync(() => tasks.Snapshot().Any(t => t.Id == card && t.Blocked.Contains("uncertain")), "the merge waits for it");
+        await Task.Delay(Soon * 3);
+        Assert.False(View(tasks, card).CanResumeProject || tasks.ResumeProject(card));
+        Assert.False(InMain(old.Commit));
+        // Only after somebody has looked that nothing runs.
+        Assert.True(tasks.ResumeProject(card, verifiedIdle: true));
+        await MergeAsync(tasks, old.Id, MergeState.Merged);
+    }
+
     [Fact]
     public async Task AWriterThatWaitsForItsUsageLimitKeepsTheFolder()
     {
