@@ -84,6 +84,7 @@ Keep MirrorChyan and GitHub release checks and downloads disabled during routine
 
 # Desktop behavior
 
+- In pinned expanded mode, keep the outer window size unchanged until the user resizes it manually. Let the layout inside adapt. Restore the pinned, hidden and locked states across restarts.
 - Keep main-chat history and on-demand lookup available across changes of model, provider or account. Do not partition the history by account.
 - Queued tasks that have not started can always be edited. This includes their agent or account, also while they wait for a prerequisite.
 - Skyreach Desktop running task timers must show actual execution time, excluding time spent in the queue.
