@@ -113,8 +113,14 @@ public partial class CodexAppServerTests
     [InlineData("", "", false)]
     [InlineData("t1", "mine", false, true)]
     [InlineData("t1", "mine", true, false, true)]
+    [InlineData("t1", "mine", true, false, false, "item/agentMessage/delta")]
+    [InlineData("t1", "other", false, false, false, "item/agentMessage/delta")]
+    [InlineData("t1", "mine", false, true, false, "item/agentMessage/delta")]
+    [InlineData("t1", "mine", false, false, false, "item/agentMessage/delta", "before")]
+    [InlineData("t1", "mine", false, false, false, "item/completed", "before")]
+    [InlineData("t1", "mine", true, false, false, "item/agentMessage/delta", "after")]
     public async Task OnlyProgressOnTheActiveTurnKeepsMainChatToolsBound(string threadId, string turnId, bool active,
-        bool fixedLimit = false, bool reachCap = false)
+        bool fixedLimit = false, bool reachCap = false, string method = "item/started", string? steeredItem = null)
     {
         var server = new Server((method, data) => method switch
         {
@@ -124,6 +130,7 @@ public partial class CodexAppServerTests
             "thread/queue/add" => Queued(data.Str("clientUserMessageId"), data),
             "thread/queue/list" => new { data = new[] { new { id = "q1" } } },
             "thread/queue/start" => new { turn = new { id = "mine" } },
+            "turn/steer" => new { turnId = "mine" },
             _ => null
         });
         var clock = new HandClock(DateTimeOffset.UnixEpoch);
@@ -150,15 +157,32 @@ public partial class CodexAppServerTests
         async Task<bool> CanSpeak() => (await CallTool(http, host, key, "speak")).Accepted;
         Assert.True(await CanSpeak());
         // The non-item marker runs on the same reader, after even an ignored notification.
+        async Task Processed()
+        {
+            server.Notify("thread/compacted", new { threadId = "t1", turnId = "mine" });
+            Assert.True(await processed.WaitAsync(Timeout));
+        }
+        if (steeredItem != null)
+        {
+            // An item from before an added message belongs to the earlier answer, so its late output is no progress.
+            server.Notify("item/started", new { threadId = "t1", turnId = "mine", item = new { id = "before", type = "agentMessage" } });
+            await Processed();
+            Assert.True(await chat.SteerAsync(new(session.Id, "More", [])));
+            await Processed();
+        }
         var step = TimeSpan.FromMinutes(15);
         var progress = reachCap ? (int)(TimeSpan.FromHours(12) / step) - 1 : 1;
         for (var i = 0; i < progress; i++)
         {
             clock.Advance(step);
             if (threadId.Length > 0)
-                server.Notify("item/started", new { threadId, turnId, item = new { id = $"i{i}", type = "commandExecution" } });
-            server.Notify("thread/compacted", new { threadId = "t1", turnId = "mine" });
-            Assert.True(await processed.WaitAsync(Timeout));
+            {
+                var id = steeredItem ?? $"i{i}";
+                server.Notify(method, method == "item/agentMessage/delta"
+                    ? new { threadId, turnId, itemId = id, delta = "Word" }
+                    : new { threadId, turnId, item = new { id, type = "commandExecution" } });
+            }
+            await Processed();
             Assert.Equal(active, clock.WaitsFor(limit));
         }
         clock.Advance((reachCap ? step : limit - step) - TimeSpan.FromTicks(1));
