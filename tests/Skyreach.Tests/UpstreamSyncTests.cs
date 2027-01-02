@@ -337,6 +337,8 @@ public sealed class UpstreamSyncTests : ParallelWork
         Assert.Equal(apart, run.Folder != _project);
         End(run);
         await ReportAsync(tasks, id);
+        // The report can be read while Git still checks the unchanged worktree. Finish that check before teardown.
+        if (apart) await MergeAsync(tasks, id, MergeState.Nothing);
         Assert.Equal(2, _runs.Count);
     }
 
