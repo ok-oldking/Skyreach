@@ -610,7 +610,8 @@ reminder, such as a test on a real device that nobody else can do, after its ans
 
 - It can go on with the same work in its chat, or in a new one, also on another account of the same provider. It does so at most twice for a piece of work, and restarting Skyreach does not start the count again. After that it needs you. Your own “go on” is always possible.
 - It can set a failed task aside, so that the tasks that do not need it go on. The ones that need it wait. When the task left unfinished changes in the project, or Skyreach cannot tell, the queue stays paused, because the next task could
-  mix them into its commit. The task list then names the files. Skyreach never removes or moves such changes. In a project without Git, a failed task always pauses the queue.
+  mix them into its commit. The task list then names the files. Only what
+  the task itself changed before it ended counts, so later changes by you or another task never make it pause the queue again. Skyreach never removes or moves such changes. In a project without Git, a failed task always pauses the queue.
 - What you stopped stays stopped, and a message whose arrival nobody confirmed is not sent again.
 - Approvals, refused actions, publishing, deleting, spending money, another provider and anything new wait for you.
 

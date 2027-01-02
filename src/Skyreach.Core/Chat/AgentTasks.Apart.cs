@@ -140,6 +140,8 @@ public sealed partial class AgentTasks
     {
         lock (_gate) _lookups = _lookups.IsCompleted ? lookup : Task.WhenAll(_lookups, lookup);
     }
+    /// <summary>For tests: what is looked up now.</summary>
+    internal Task Lookups { get { lock (_gate) return _lookups; } }
 
     /// <summary>Looks again at what the project has and what is changed there. Only the advice needs it, so nothing waits for it.</summary>
     private void LookAtFiles(AgentTask task, bool again = true)

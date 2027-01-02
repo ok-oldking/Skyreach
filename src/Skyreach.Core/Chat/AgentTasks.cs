@@ -486,7 +486,8 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             if (RestoreActions(past, links)) SaveHistory();
             foreach (var task in past.Concat(tasks).Where(NeedsInspection))
             {
-                Memory.Left.Remove(task.Id);
+                // It left nothing, and later changes in the project cannot be its own.
+                if (Memory.Left.GetValueOrDefault(task.Id) is { Length: 0 }) continue;
                 task.Settling = true;
                 Track(Task.Run(() => LookAtRestAsync(task)));
             }

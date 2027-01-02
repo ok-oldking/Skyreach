@@ -21,7 +21,8 @@ public sealed partial class AgentTasks
             var (left, _) = await LeftAsync(task, _shutdown.Token);
             lock (_gate)
             {
-                Keep(task, left);
+                // When Git cannot tell now, what was found before still holds.
+                if (left != null || !Memory.Left.ContainsKey(task.Id)) Keep(task, left);
                 Remember();
                 // Give a waiting merge its ticket before waking the next writer.
                 PumpMerges();
@@ -45,46 +46,99 @@ public sealed partial class AgentTasks
     /// <summary>Why the queue waits, for the user.</summary>
     private string PauseReason(AgentTask task) => (task.Attention ?? task.Problem ?? "") + (Memory.Left.GetValueOrDefault(task.Id) is { Length: > 0 } left ? " " + Localizer.T("Unfinished changes: {0}", BranchMerges.List(left)) : "");
 
-    /// <summary>The files with changes of this work that are not committed. Null with the reason when nobody can tell them from others.</summary>
+    /// <summary>
+    /// The files with changes of this work that are not committed. Null with the reason when nobody can tell them from others.
+    /// Each attempt only answers for what changed between its own start and end, because others change the same checkout after it.
+    /// </summary>
     private async Task<(IReadOnlyList<string>? Files, string Why)> LeftAsync(AgentTask task, CancellationToken token)
     {
         // Attempts before this one may have left something too.
-        AgentTask? first = null;
+        List<(AgentTask Task, string? End)> parts = [];
+        string[]? known;
         lock (_gate)
+        {
+            known = Memory.Left.GetValueOrDefault(task.Id);
             foreach (var part in Chain(task))
             {
-                if (part != task && Memory.Left.GetValueOrDefault(part.Id) is { Length: 0 }) break;
-                if (part.Delivery != Delivery.NotSent || part.ResumeDelivered) first = part;
+                if (Memory.Left.GetValueOrDefault(part.Id) is { Length: 0 }) break;
+                if ((part == task || !part.Read) && (part.Delivery != Delivery.NotSent || part.ResumeDelivered)) parts.Add((part, Memory.Ends.GetValueOrDefault(part.Id)));
             }
-        if (first == null) return ([], "");
-        if (first.Place is not { } place) return (null, "Skyreach does not know where the task worked.");
-        if (place.IsOwn) return ([], "");
-        if (place.Plain) return (null, "The project has no Git repository, so nobody can tell what the task left unfinished.");
+        }
+        HashSet<string> left = [];
+        Dictionary<string, (List<string> Dirty, string Now)> tops = new(StringComparer.OrdinalIgnoreCase);
         try
         {
-            var dirty = await BranchMerges.DirtyAsync(place.Top, token);
-            if (dirty.Count == 0) return ([], "");
-            if (place.Base is not { } start) return (null, "The project has uncommitted changes, and nobody can tell whose they are.");
-            string now;
-            var gate = _worktrees.Gate(place.Repo);
-            await gate.WaitAsync(token);
-            try { now = (await RepoWorktrees.SnapshotAsync(place.Top, "left/" + HashOf(place.Top.ToUpperInvariant()), token)).Commit; }
-            finally { gate.Release(); }
-            var changed = (await RepoWorktrees.MustAsync(place.Top, token, "diff", "--name-only", "-z", "--no-renames", start, now)).Split('\0', StringSplitOptions.RemoveEmptyEntries).ToHashSet();
-            List<string> left = [];
-            foreach (var file in dirty.Where(changed.Contains))
-                // The task may have committed only its own part of a file that had other changes before.
-                if (left.Count >= 20 || await LinesAsync(start, file) != await LinesAsync(now, file)) left.Add(file);
-            return (left, "");
+            foreach (var (part, saved) in parts)
+            {
+                if (part.Place is not { } place) return (null, "Skyreach does not know where the task worked.");
+                if (place.IsOwn) continue;
+                if (place.Plain) return (null, "The project has no Git repository, so nobody can tell what the task left unfinished.");
+                if (!tops.TryGetValue(place.Top, out var top))
+                {
+                    var dirty = await BranchMerges.DirtyAsync(place.Top, token);
+                    tops[place.Top] = top = (dirty, dirty.Count == 0 ? "" : await NowAsync(place));
+                }
+                if (top.Dirty.Count == 0) continue;
+                if (place.Base is not { } start) return (null, "The project has uncommitted changes, and nobody can tell whose they are.");
+                var end = saved ?? await NextStartAsync(part, place.Top, token) ?? top.Now;
+                if (part == task && saved == null)
+                    lock (_gate) Memory.Ends[task.Id] = end;
+                var changed = (await RepoWorktrees.MustAsync(place.Top, token, "diff", "--name-only", "-z", "--no-renames", start, end)).Split('\0', StringSplitOptions.RemoveEmptyEntries).ToHashSet();
+                foreach (var file in top.Dirty.Where(f => changed.Contains(f) && !left.Contains(f) && known?.Contains(f) != false))
+                    if (end == top.Now && left.Count >= 20 || await IsLeftAsync(place.Top, file, start, end, top.Now, token)) left.Add(file);
+            }
+            return ([.. left.Order(StringComparer.Ordinal)], "");
         }
         catch (Exception error) when (error is AgentError or IOException or System.ComponentModel.Win32Exception) { return (null, "Skyreach could not check the project for unfinished changes. " + (error is AgentError ? error.Message : "")); }
 
-        // What was not committed then, without the places, which move.
-        async Task<string> LinesAsync(string snapshot, string file)
+        async Task<string> NowAsync(WorkPlace place)
         {
-            var diff = await RepoWorktrees.MustAsync(place.Top, token, "diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames", "--binary", snapshot + "^", snapshot, "--", ":(top,literal)" + file);
+            var gate = _worktrees.Gate(place.Repo);
+            await gate.WaitAsync(token);
+            try { return (await RepoWorktrees.SnapshotAsync(place.Top, "left/" + HashOf(place.Top.ToUpperInvariant()), token)).Commit; }
+            finally { gate.Release(); }
+        }
+    }
+
+    /// <summary>The checkout as the next task found it. That bounds the work of one that ended before Skyreach kept such a snapshot itself.</summary>
+    private async Task<string?> NextStartAsync(AgentTask task, string top, CancellationToken token)
+    {
+        if (task.EndedAt is not { } ended) return null;
+        string[] starts;
+        lock (_gate)
+            starts = [.. _tasks.Where(t => t != task && t.Place is { IsOwn: false, Base: not null } at && at.Top.Equals(top, StringComparison.OrdinalIgnoreCase)).Select(t => t.Place!.Base!).Distinct()];
+        if (starts.Length == 0) return null;
+        // Git keeps whole seconds, and may have removed old ones.
+        var from = new DateTimeOffset(ended).ToUnixTimeSeconds();
+        return (await RepoWorktrees.MustAsync(top, token, ["log", "--no-walk", "--ignore-missing", "--format=%ct %H", .. starts])).Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Select(l => l.Trim().Split(' ')).Where(l => long.Parse(l[0]) >= from).MinBy(l => long.Parse(l[0]))?[1];
+    }
+
+    /// <summary>The task changed what was not committed in this file, and some of that is still not committed.</summary>
+    private static async Task<bool> IsLeftAsync(string top, string file, string start, string end, string now, CancellationToken token)
+    {
+        var (before, after) = (await LinesAsync(start), await LinesAsync(end));
+        // The task may have committed only its own part of a file that had other changes before.
+        if (before.SequenceEqual(after)) return false;
+        if (end == now) return true;
+        var current = await LinesAsync(now);
+        if (current.SequenceEqual(after)) return true;
+        // Without lines to compare, such as in a picture, only a commit tells that it is no longer open.
+        if (!HasLines(after) || !HasLines(current)) return (await RepoWorktrees.MustAsync(top, token, "diff", "--name-only", "--no-renames", end + "^", now + "^", "--", ":(top,literal)" + file)).Length == 0;
+        // Others may have changed more in the same file since then, or the work was committed and the file changed again.
+        var own = after.Except(before).ToList();
+        if (own.Where(l => l.Any(char.IsLetterOrDigit)).ToList() is { Count: > 0 } telling) own = telling;
+        return own.Intersect(current).Any();
+
+        // A diff without hunks keeps its header.
+        static bool HasLines(string[] lines) => lines.Length > 0 && !lines[0].StartsWith("diff ", StringComparison.Ordinal);
+
+        // What was not committed then, without the places, which move.
+        async Task<string[]> LinesAsync(string snapshot)
+        {
+            var diff = await RepoWorktrees.MustAsync(top, token, "diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames", "--binary", snapshot + "^", snapshot, "--", ":(top,literal)" + file);
             var from = diff.IndexOf("\n@@", StringComparison.Ordinal);
-            return from < 0 ? diff : string.Join('\n', diff[from..].Split('\n').Where(l => !l.StartsWith("@@", StringComparison.Ordinal)));
+            return from < 0 ? diff.Split('\n', StringSplitOptions.RemoveEmptyEntries) : [.. diff[(from + 1)..].Split('\n').Where(l => !l.StartsWith("@@", StringComparison.Ordinal))];
         }
     }
 
