@@ -618,7 +618,7 @@ public partial class CompanionOverlayTests
         var chat = new LongChat { IsConnecting = false };
         return Run(async (_, vm, _) =>
         {
-            AgentReport Result(string id) => AgentReport.Create(id, "completed", "Task " + id, @"D:\website", "Request", "Proof " + id, "", app: "Codex") with { Body = "Proof " + id };
+            AgentReport Result(string id) => AgentReport.Create(id, "completed", "Task " + id, @"D:\website", "Request", "Proof " + id, "", app: "Codex", say: "Summary " + id) with { Body = "Proof " + id };
             string[] All() => [.. vm.History.Select(m => m.Task?.Id ?? m.Text), vm.PromptTask?.Id ?? vm.Prompt, vm.ReplyText];
             ChatMessage[] second = [new("user", "Second"), new("assistant", "Two.")], third = [new("user", "Third"), new("assistant", "Three.")];
             async Task Reopen(params ChatMessage[] messages)
@@ -636,11 +636,11 @@ public partial class CompanionOverlayTests
             await Opened(vm, chat, Talk);
             vm.Deliver(Result("t1"));
             vm.Deliver(Result("t2"));
-            Assert.Equal(["Hello", "Hi.", "t1", "Proof t1", "t2", "Proof t2"], All());
+            Assert.Equal(["Hello", "Hi.", "t1", "Summary t1", "t2", "Summary t2"], All());
 
             // Nothing came after them, so the last one is the latest exchange again.
             await Reopen(Talk);
-            Assert.Equal(["Hello", "Hi.", "t1", "Proof t1", "t2", "Proof t2"], All());
+            Assert.Equal(["Hello", "Hi.", "t1", "Summary t1", "t2", "Summary t2"], All());
             Assert.True(vm.PromptIsReport);
 
             await Reopen([.. Talk, .. second, .. third]);
@@ -659,9 +659,130 @@ public partial class CompanionOverlayTests
             await Until(() => vm.Session?.Id == "d");
             chat.Name("chat-a");
             Dispatcher.UIThread.RunJobs();
-            Assert.Equal(["Hello", "Hi.", "t1", "t2", "Second", "Two.", "t3", "Proof t3"], All());
+            Assert.Equal(["Hello", "Hi.", "t1", "t2", "Second", "Two.", "t3", "Summary t3"], All());
             await Reopen([.. Talk, .. second, .. third]);
             Assert.Equal(["Hello", "Hi.", "t1", "t2", "Second", "Two.", "t3", "Third", "Three."], All());
+        }, provider: Fake(chat));
+    }
+
+    [Fact]
+    public Task RawDelegatedReportsStayOutOfTheMainTimelineWhileDetailsAndOrdinaryChatStayIntact()
+    {
+        var chat = new LongChat { IsConnecting = false };
+        return Run(async (_, vm, _) =>
+        {
+            const string markdownTableReport = """
+                ## Remote and local
+
+                | Worktree | Branch | Status | Link |
+                | --- | --- | --- | --- |
+                | desktop | master | f3e0cf2 | https://github.com/example/skyreach-desktop/pull/8 |
+
+                **Your call:** merge or leave open?
+                """;
+            const string rawLogReport = """
+                [18:20:01] Building Skyreach.slnx...
+                [18:20:14] Passed! - Failed: 0, Passed: 42, Skipped: 0
+                [18:20:15] Stack trace details omitted
+                """;
+            const string ordinaryMarkdown = """
+                ## Summary table
+
+                | Item | Result |
+                | --- | --- |
+                | Chat | Preserved |
+
+                See https://github.com/example/skyreach-desktop/pull/8 for context.
+                """;
+
+            await Opened(vm, chat, [new("user", "Show me a Markdown table"), new("assistant", ordinaryMarkdown)]);
+            Assert.Equal(ordinaryMarkdown, vm.ReplyText);
+
+            // 1. Live completion without short summary (e.g. raw Markdown table & "**Your call:**").
+            var tableReport = AgentReport.Create("8730dbcb", "completed", "Desktop post-PR report", @"E:\projects\skyreach-desktop",
+                "Check remote and local branches", markdownTableReport, null, app: "Claude Code", label: "Desktop post-PR report", say: null) with { Body = markdownTableReport };
+            vm.Deliver(tableReport);
+            Assert.True(vm.PromptIsReport);
+            Assert.Equal("8730dbcb", vm.PromptTask?.Id);
+            Assert.DoesNotContain("## Remote and local", vm.ReplyText);
+            Assert.DoesNotContain("**Your call:**", vm.ReplyText);
+            Assert.DoesNotContain("| Worktree |", vm.ReplyText);
+            Assert.Equal(AgentReport.Visible(tableReport.Text), vm.ReplyText);
+
+            // Full untruncated report opens on demand in task details.
+            vm.ShowReportCommand.Execute(vm.PromptTask!);
+            Assert.Equal(markdownTableReport, vm.TaskMarkdown);
+            vm.CloseTaskCommand.Execute(null);
+
+            // 2. Live completion with raw multi-line log and empty attention (pending/unresolved report with no short line).
+            var openLogReport = AgentReport.Create("open-log", "completed", "Verify build logs", @"E:\projects\skyreach-desktop",
+                "Run build and collect logs", rawLogReport, null, app: "Codex", label: "Verify build logs", say: null, attention: "") with { Body = rawLogReport };
+            vm.Deliver(openLogReport);
+            Assert.DoesNotContain("[18:20:01]", vm.ReplyText);
+            Assert.Equal(AgentReport.Visible(openLogReport.Text), vm.ReplyText);
+
+            // 3. Actionable question on an unresolved report is preserved, without leaking raw body.
+            var actionableReport = AgentReport.Create("ask-1", "completed", "Merge check", @"E:\projects\skyreach-desktop",
+                "Check PR #8", markdownTableReport, null, app: "Codex", label: "Merge check", say: null, attention: "Should I merge PR #8 now?") with { Body = markdownTableReport };
+            vm.Deliver(actionableReport);
+            Assert.Equal("Should I merge PR #8 now?", vm.ReplyText);
+            Assert.DoesNotContain("## Remote and local", vm.ReplyText);
+
+            // 4. Short spoken summary is preserved alongside the compact card.
+            var shortReport = AgentReport.Create("9c448731", "completed", "iPhone sync check", @"E:\projects\skyreach-client",
+                "Check iPhone build", rawLogReport, null, app: "Codex", label: "iPhone sync check", say: "iPhone checks passed.") with { Body = rawLogReport };
+            vm.Deliver(shortReport);
+            Assert.Equal("iPhone checks passed.", vm.ReplyText);
+            Assert.DoesNotContain("[18:20:01]", vm.ReplyText);
+
+            // Ordinary long Markdown assistant reply in History stays completely untouched.
+            Assert.Contains(vm.History, m => m.IsReply && m.Text == ordinaryMarkdown);
+            Assert.DoesNotContain(vm.History, m => m.IsReply && (m.Text.Contains("## Remote and local") || m.Text.Contains("[18:20:01]")));
+
+            // 5. History replay / restart: persisted ConversationLedger results never leak raw Result.
+            var line = vm.Lines.Open(null, "codex", "chat-a", "start", true);
+            var legacyWithoutSay = AgentReport.Message(tableReport.Text) with
+            {
+                Task = AgentReport.Task(tableReport.Text)! with { Id = "legacy-1", Result = markdownTableReport, Say = null, Cut = false }
+            };
+            Assert.True(vm.Lines.Deliver(line, legacyWithoutSay, out _));
+            chat.Show(new ChatSession("other", "plain", [new("user", "Other"), new("assistant", "Ok.")]));
+            await Until(() => vm.Session?.Id == "other");
+            chat.Name("chat-other");
+            Dispatcher.UIThread.RunJobs();
+
+            chat.Show(new ChatSession("reopened", "plain", [new("user", "Show me a Markdown table"), new("assistant", ordinaryMarkdown)]));
+            await Until(() => vm.Session?.Id == "reopened");
+            chat.Name("chat-a");
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.Contains(vm.History, m => m.IsReply && m.Text == ordinaryMarkdown);
+            Assert.DoesNotContain("## Remote and local", vm.ReplyText);
+            Assert.DoesNotContain(vm.History, m => m.IsReply && (m.Text.Contains("## Remote and local") || m.Text.Contains("[18:20:01]")));
+            var restoredLegacy = vm.History.Select(m => m.Task).Append(vm.PromptTask).Single(t => t?.Id == "legacy-1")!;
+            vm.ShowReportCommand.Execute(restoredLegacy);
+            Assert.Equal(markdownTableReport, vm.TaskMarkdown);
+            vm.CloseTaskCommand.Execute(null);
+
+            // 6. Previously saved buggy conversation history (raw report dumped as assistant reply right after report card)
+            // is compacted on display without deleting the report record or truncating Task.Result, while ordinary Markdown stays intact.
+            var legacyReportCard = new ChatMessage(ChatMessage.ReportRole, AgentReport.Visible(tableReport.Text))
+            {
+                Task = restoredLegacy
+            };
+            chat.Show(new ChatSession("legacy-saved", "plain", [
+                new("user", "Show me a Markdown table"),
+                new("assistant", ordinaryMarkdown),
+                legacyReportCard,
+                new("assistant", markdownTableReport),
+                new("assistant", "Approved command output") { IsApproval = true }
+            ]));
+            await Until(() => vm.Session?.Id == "legacy-saved");
+            Assert.Contains(vm.History, m => m.IsReply && m.Text == ordinaryMarkdown);
+            Assert.DoesNotContain(vm.History, m => m.IsReply && m.Text.Contains("## Remote and local"));
+            Assert.Contains(vm.History, m => m.IsReply && m.Text == AgentReport.Visible(tableReport.Text));
+            Assert.Equal("Approved command output", vm.ReplyText);
+            Assert.Equal(markdownTableReport, vm.History.Single(m => m.Task?.Id == "legacy-1").Task!.Result);
         }, provider: Fake(chat));
     }
 

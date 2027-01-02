@@ -312,7 +312,7 @@ public sealed record AgentReport(string Id, string Text)
         var cut = result.Length > ResultLimit;
         var details = JsonSerializer.Serialize(new
         {
-            task_id = id, followed = followed ? true : (bool?)null, interrupted = interrupted.Length > 0 ? interrupted : null, app = app.Length > 0 ? app : null, state, ended, problem, attention, work, waits_for_outside = waiting ? true : (bool?)null, model = used?.Model, effort = used?.Effort, model_note = modelNote, moved, worktree, chat = title, project = folder, request = label.Length > 0 ? label : null, task = message, schedule, follow_up = next, result = cut ? result[..ResultLimit] : result, result_was_cut = cut
+            task_id = id, followed = followed ? true : (bool?)null, interrupted = interrupted.Length > 0 ? interrupted : null, app = app.Length > 0 ? app : null, state, ended, problem, attention, work, waits_for_outside = waiting ? true : (bool?)null, model = used?.Model, effort = used?.Effort, model_note = modelNote, moved, worktree, chat = title, project = folder, request = label.Length > 0 ? label : null, task = message, schedule, follow_up = next, say = string.IsNullOrWhiteSpace(say) ? null : say, result = cut ? result[..ResultLimit] : result, result_was_cut = cut
         }, Readable);
         return new(id, heading + Open + details.Replace("</skyreach_report", "<\\/skyreach_report") + Close)
             { Say = say, Body = result };
@@ -383,7 +383,7 @@ public sealed record AgentReport(string Id, string Text)
             var project = LocalProjects.IsManaged(new ChatProject(folder, "", "")) ? "" : Path.GetFileName(Path.TrimEndingDirectorySeparator(folder));
             var title = new[] { details.Str("request"), details.Str("chat") }.FirstOrDefault(t => t.Length > 0) ?? "";
             return new(details.Str("task_id"), details.Str("state"), title.ReplaceLineEndings(" "), details.Str("app"), project, details.Str("task"),
-                details.Str("result"), details.Str("problem"), details.Bool("result_was_cut")) { Ended = details.Prop("ended") is { ValueKind: JsonValueKind.String } time && time.TryGetDateTime(out var atTime) ? atTime : null, Folder = folder, Model = details.Str("model"), Effort = details.Str("effort"), ModelNote = details.Str("model_note"), Attention = details.Prop("attention").ValueKind == JsonValueKind.String ? details.Str("attention") : null, Waiting = details.Bool("waits_for_outside"), Work = details.Prop("work").ValueKind == JsonValueKind.Object ? details.Prop("work").Deserialize<PendingWork>() : null, IsScheduled = details.Prop("schedule").ValueKind == JsonValueKind.Object };
+                details.Str("result"), details.Str("problem"), details.Bool("result_was_cut")) { Ended = details.Prop("ended") is { ValueKind: JsonValueKind.String } time && time.TryGetDateTime(out var atTime) ? atTime : null, Folder = folder, Model = details.Str("model"), Effort = details.Str("effort"), ModelNote = details.Str("model_note"), Say = details.Prop("say").ValueKind == JsonValueKind.String ? details.Str("say") : null, Attention = details.Prop("attention").ValueKind == JsonValueKind.String ? details.Str("attention") : null, Waiting = details.Bool("waits_for_outside"), Work = details.Prop("work").ValueKind == JsonValueKind.Object ? details.Prop("work").Deserialize<PendingWork>() : null, IsScheduled = details.Prop("schedule").ValueKind == JsonValueKind.Object };
         }
         catch (JsonException) { return null; }
     }
@@ -405,6 +405,9 @@ public sealed record TaskReport(string Id, string State, string Title, string Ap
     public string Model { get; init; } = "";
     public string Effort { get; init; } = "";
     public string ModelNote { get; init; } = "";
+    /// <summary>Short spoken summary for the main timeline. Full output stays in <see cref="Result"/> for task details only.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Say { get; init; }
     /// <summary>What its agent left open. "" when it did not say what, and null when it named nothing.</summary>
     public string? Attention { get; init; }
     /// <summary>What is open is only something outside that still runs. False for a report from before agents could say so.</summary>

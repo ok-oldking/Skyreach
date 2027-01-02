@@ -439,7 +439,8 @@ public sealed partial class OverlayViewModel
     {
         if (_handover != null || !HasConversation || History.Any(m => m.IsDivider) || SavedConversation.Read() is not { IsPending: false } saved
             || saved.Provider != _host.Provider.Id || saved.Chat != _chatId) return;
-        for (var i = 0; i < saved.Messages.Count; i++) History.Insert(i, saved.Messages[i]);
+        var earlier = CompactRestoredReportReplies(saved.Messages);
+        for (var i = 0; i < earlier.Count; i++) History.Insert(i, earlier[i]);
         HistoryChanged?.Invoke();
     }
 }

@@ -596,4 +596,65 @@ public partial class CompanionOverlayTests
         Assert.Equal("phone", Devices().Item1);
         phone.Peer = null;
     }, provider: Fake(new SkilledChat()));
+
+    [Fact]
+    public Task PhoneHistoryKeepsTaskReportsCompactWhileTaskGetReturnsFullMarkdownAndMarksRead() => Run(async (host, vm, _) =>
+    {
+        await using var board = new BoardFixture(host, vm, action => action());
+        const string fullMarkdown = """
+            ## Remote and local
+
+            | Worktree | Commit | Status |
+            | --- | --- | --- |
+            | desktop | f3e0cf2 | Clean |
+
+            **Your call:** keep or remove?
+            """;
+        const string ordinaryAssistantMarkdown = """
+            ## Normal reply
+
+            | Column | Value |
+            | --- | --- |
+            | Ordinary | Kept |
+            """;
+
+        vm.History.Add(new("user", "Normal question"));
+        vm.History.Add(new("assistant", ordinaryAssistantMarkdown));
+
+        await board.SendAsync(board.Claude, "Desktop post-PR report", "immediate", "read");
+        await Until(() => board.Claude.Starts == 1);
+        var id = board.Agents.Snapshot().Single(t => t.Summary == "Desktop post-PR report").Id;
+        // Finish WITHOUT a SKYREACH: done | <say> footer so there is no short spoken summary.
+        board.Claude.Active!.SetResult(new(true, null, fullMarkdown));
+        await Until(() => board.Agents.Read(id)?.IsResult == true);
+        var report = Assert.IsType<AgentReport>(board.Agents.NextReport());
+        vm.Deliver(report);
+        vm.RefreshTasks();
+
+        var peer = new BoardPeer();
+        board.Session.Attach(peer);
+        peer.Hello();
+
+        var snapshot = peer.Last("snapshot");
+        var messages = snapshot["messages"]!.AsArray().Select(m => m!.AsObject()).ToList();
+
+        // Ordinary long Markdown assistant message is preserved verbatim on the phone.
+        Assert.Contains(messages, m => (string?)m["role"] == "assistant" && (string?)m["text"] == ordinaryAssistantMarkdown);
+        // Delegated task report appears as compact report + brief status with stable eventId, never leaking fullMarkdown.
+        var reportMsg = Assert.Single(messages, m => (string?)m["role"] == "report" && (string?)m["report"]?["id"] == id);
+        Assert.False(string.IsNullOrWhiteSpace((string?)reportMsg["eventId"]));
+        Assert.DoesNotContain("## Remote and local", (string?)reportMsg["text"] ?? "");
+        Assert.DoesNotContain("## Remote and local", (string?)reportMsg["report"]?["detail"] ?? "");
+        Assert.DoesNotContain(messages, m => (string?)m["role"] == "assistant" && ((string?)m["text"])!.Contains("## Remote and local"));
+
+        // Task details via task.get return the full untruncated Markdown report, and markRead clears topReport.
+        var state = new BoardState();
+        Assert.True((bool)state.Read(peer).Tasks[id]["topReport"]!);
+        var detail = peer.Fetch("task.get", new() { ["taskId"] = id }, "task.detail");
+        Assert.True((bool)detail["isResult"]!);
+        Assert.Equal(fullMarkdown, (string?)detail["text"]);
+        Assert.Equal("ack", peer.Ask("task.action", new() { ["taskId"] = id, ["action"] = "markRead" }));
+        board.Session.Tick();
+        Assert.False((bool)state.Read(peer).Tasks[id]["topReport"]!);
+    });
 }

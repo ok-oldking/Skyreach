@@ -164,15 +164,71 @@ public sealed partial class OverlayViewModel
     private static ChatMessage Message(AgentReport report)
     {
         var message = AgentReport.Message(report.Text);
-        return message.Task is { } task && report.Body is { } body
-            ? message with { Task = task with { Result = body, Cut = false } } : message;
+        return message.Task is { } task
+            ? message with
+            {
+                Task = task with
+                {
+                    Result = report.Body ?? task.Result,
+                    Cut = report.Body == null && task.Cut,
+                    Say = task.Say ?? report.Say
+                }
+            }
+            : message;
     }
 
-    private static string Conclusion(AgentReport report)
+    private static string Conclusion(AgentReport report) =>
+        BriefReportReply(AgentReport.Task(report.Text), report.Say, report.Text);
+
+    /// <summary>
+    /// Brief status shown in the main timeline for a delegated task report.
+    /// Never falls back to raw task output (Body/Result), which belongs in task details only.
+    /// </summary>
+    internal static string BriefReportReply(TaskReport? task, string? say, string text)
     {
-        var task = AgentReport.Task(report.Text);
-        return new[] { task?.Problem, task?.Attention, report.Say, report.Body, AgentReport.Visible(report.Text) }
-            .First(s => !string.IsNullOrWhiteSpace(s))!;
+        static string? Brief(string? value)
+        {
+            if (string.IsNullOrWhiteSpace(value)) return null;
+            var trimmed = value.Trim();
+            return trimmed.IndexOfAny(['\r', '\n']) < 0 && trimmed.Length <= 300 ? trimmed : null;
+        }
+        return new[] { task?.Problem, task?.VisibleAttention, task?.Attention, Brief(say), Brief(task?.Say), AgentReport.Visible(text) }
+            .FirstOrDefault(s => !string.IsNullOrWhiteSpace(s)) ?? "";
+    }
+
+    /// <summary>
+    /// Keeps previously persisted raw task-output dumps out of the main timeline when replaying saved history,
+    /// without deleting records, altering ordinary user/assistant messages, or truncating <see cref="TaskReport.Result"/>.
+    /// </summary>
+    internal static IReadOnlyList<ChatMessage> CompactRestoredReportReplies(IReadOnlyList<ChatMessage> messages)
+    {
+        if (messages.Count < 2) return messages;
+        List<ChatMessage>? compacted = null;
+        for (var i = 0; i < messages.Count; i++)
+        {
+            var current = messages[i];
+            if (i > 0 && current is { IsReply: true, IsApproval: false }
+                && messages[i - 1] is { IsReport: true, Task: { Result.Length: > 0 } task } report
+                && IsRawReportDump(current.Text, task))
+            {
+                compacted ??= [.. messages];
+                compacted[i] = current with { Text = BriefReportReply(task, task.Say, report.Text), Html = "" };
+            }
+        }
+        return compacted ?? messages;
+    }
+
+    private static bool IsRawReportDump(string replyText, TaskReport task)
+    {
+        static string Normalize(string s) => s.ReplaceLineEndings("\n").Trim();
+        var reply = Normalize(replyText);
+        if (reply.Length == 0) return false;
+        if (!string.IsNullOrWhiteSpace(task.Problem) && reply == Normalize(task.Problem)) return false;
+        if (!string.IsNullOrWhiteSpace(task.VisibleAttention) && reply == Normalize(task.VisibleAttention)) return false;
+        if (!string.IsNullOrWhiteSpace(task.Attention) && reply == Normalize(task.Attention)) return false;
+        if (!string.IsNullOrWhiteSpace(task.Say) && reply == Normalize(task.Say)) return false;
+        var raw = Normalize(task.Result);
+        return reply == raw || reply == Normalize(Core.Localization.ProductName.Assistant(task.Result));
     }
 
     /// <param name="show">It belongs to the open conversation, which does not have it yet.</param>
@@ -218,7 +274,7 @@ public sealed partial class OverlayViewModel
         PromptIsReport = true;
         PromptTask = message.Task;
         PromptAttachments = [];
-        ReplyText = new[] { message.Task!.Problem, message.Task.Attention, message.Task.Result, AgentReport.Visible(message.Text) }.FirstOrDefault(s => !string.IsNullOrWhiteSpace(s)) ?? "";
+        ReplyText = BriefReportReply(message.Task, message.Task?.Say, message.Text);
         ReplyHtml = "";
     }
 

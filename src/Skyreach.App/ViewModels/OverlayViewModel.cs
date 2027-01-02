@@ -702,6 +702,7 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     private void ShowMessages(IReadOnlyList<ChatMessage> messages)
     {
+        messages = CompactRestoredReportReplies(messages);
         var end = messages.Count;
         if (messages[end - 1].IsReply)
         {
