@@ -14,11 +14,14 @@ public enum QuotaLevel { Unknown, Plenty, Low, Critical, UsedUp }
 public sealed partial class AgentOption(Choice account) : ObservableObject
 {
     public Choice Account { get; } = account;
+    /// <summary>The account's own usage rows, for the hover tooltip.</summary>
+    public UsageAgent Usage { get; } = new(account.Value, account.Label);
     [ObservableProperty] private bool _selected;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(IsPlenty), nameof(IsLow), nameof(IsCritical))] private QuotaLevel _level;
-    /// <summary>In words, because a color alone tells nothing to everybody.</summary>
-    [ObservableProperty] private string _quota = T("Quota unknown");
+    /// <summary>Remaining percentage or exhausted notice; empty when unknown.</summary>
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasQuota))] private string _quota = "";
     [ObservableProperty] private string _tip = account.Label;
+    public bool HasQuota => Quota.Length > 0;
     public bool IsPlenty => Level == QuotaLevel.Plenty;
     public bool IsLow => Level == QuotaLevel.Low;
     public bool IsCritical => Level is QuotaLevel.Critical or QuotaLevel.UsedUp;
@@ -29,10 +32,26 @@ public sealed partial class AgentOption(Choice account) : ObservableObject
             : UsageAgent.Critical(100 - left) ? QuotaLevel.Critical : UsageAgent.High(100 - left) ? QuotaLevel.Low : QuotaLevel.Plenty;
         Quota = Level switch
         {
-            QuotaLevel.Unknown => T("Quota unknown"), QuotaLevel.UsedUp => T("Quota used up"), _ => T("{0}% left", OverlayViewModel.Percent(quota.Left!.Value))
+            QuotaLevel.Unknown => "",
+            QuotaLevel.UsedUp => T("Quota used up"),
+            _ => $"{OverlayViewModel.Percent(quota.Left!.Value)}%"
         };
-        Tip = Account.Label + "\n" + string.Join(" · ", new[] { quota.Window is { } window ? OverlayViewModel.Window(window.Minutes) : "", Quota,
-            quota.Window?.Resets is { } at ? OverlayViewModel.ResetsIn(at - now) : "" }.Where(t => t.Length > 0));
+        Usage.Announced = quota.Announced;
+        OverlayViewModel.ShowUsage(Usage, quota.Limits ?? new(Account.Value, [], default), now);
+        var lines = new List<string> { Account.Label };
+        if (Usage.Rows.Count > 0)
+            foreach (var row in Usage.Rows)
+                lines.Add(string.Join(" · ", new[] { row.Group, row.Window, row.Text, row.Resets }.Where(t => t.Length > 0)));
+        else if (Usage.Note.Length > 0)
+            lines.Add(Usage.Note);
+        else
+            lines.Add(Level switch
+            {
+                QuotaLevel.Unknown => T("Quota unknown"),
+                QuotaLevel.UsedUp => T("Quota used up"),
+                _ => T("{0}% left", OverlayViewModel.Percent(quota.Left!.Value))
+            });
+        Tip = string.Join("\n", lines);
     }
 }
 
@@ -57,8 +76,6 @@ public sealed partial class TaskItem(string id) : ObservableObject
 
     internal AgentTaskView? Editable;
     private AgentTaskView? _original;
-    private string _selected = "";
-    private bool _picked;
     /// <summary>Who can take over a task that waits for its usage limit. Nothing happens without a click.</summary>
     public ObservableCollection<AgentOption> SwitchChoices { get; } = [];
     [ObservableProperty] private bool _offersSwitch;
@@ -71,7 +88,7 @@ public sealed partial class TaskItem(string id) : ObservableObject
             {
                 var account = new Choice(quota.App, offers.First(o => o.App == quota.App).Name);
                 var option = SwitchChoices.FirstOrDefault(c => c.Account == account) ?? new(account);
-                option.Show(quota, now);
+                option.Show(quota, agents.UsageLimits?.Now() ?? now);
                 shown.Add(option);
             }
         OverlayViewModel.Arrange(SwitchChoices, shown);
@@ -88,6 +105,7 @@ public sealed partial class TaskItem(string id) : ObservableObject
     /// <param name="own">The accounts that stay, whatever they have left: nobody but the user takes a task from the one it has.</param>
     private void Options(AgentTasks agents, DraftTargets? targets, string app, Choice[] own, DateTime now)
     {
+        var quotaNow = agents.UsageLimits?.Now() ?? now;
         var choices = targets?.Choices ?? [];
         var accounts = choices.Where(a => a.Reason.Length == 0).Select(a => new Choice(a.App, a.Name)).ToList();
         accounts.AddRange(own.Where(o => o.Value.Length > 0 && o.Label.Length > 0 && accounts.All(a => a.Value != o.Value)));
@@ -99,11 +117,11 @@ public sealed partial class TaskItem(string id) : ObservableObject
             var account = accounts.First(a => a.Value == quota.App);
             if (quota.IsUsedUp && own.All(o => o.Value != quota.App))
             {
-                hidden.Add(account.Label + (quota.Window?.Resets is { } at ? $" ({OverlayViewModel.ResetsIn(at - now)})" : ""));
+                hidden.Add(account.Label + (quota.Window?.Resets is { } at ? $" ({OverlayViewModel.ResetsIn(at - quotaNow)})" : ""));
                 continue;
             }
             var option = AgentChoices.FirstOrDefault(c => c.Account == account) ?? new(account);
-            option.Show(quota, now);
+            option.Show(quota, quotaNow);
             option.Selected = quota.App == app;
             shown.Add(option);
         }
@@ -118,7 +136,6 @@ public sealed partial class TaskItem(string id) : ObservableObject
     {
         if (!CanEdit || Editable == null) return;
         _original = Editable;
-        (_selected, _picked) = (_original.App, false);
         EditingAssignment = true;
         ShowEditor(agents, DateTime.UtcNow);
     }
@@ -126,29 +143,32 @@ public sealed partial class TaskItem(string id) : ObservableObject
     private void ShowEditor(AgentTasks agents, DateTime now)
     {
         if (_original is not { } original) return;
-        var own = new List<Choice> { new(original.App, agents.AppName(original.App)) };
-        if (_selected != original.App) own.Add(new(_selected, agents.AppName(_selected)));
-        Options(agents, agents.Targets(Id, queued: true), _selected, [.. own], now);
+        Options(agents, agents.Targets(Id, queued: true), original.App, [new(original.App, agents.AppName(original.App))], now);
         if (original.Schedule.Length > 0) AgentNotice = T("The schedule sets the agent for this run.");
     }
 
-    internal void SelectAssignment(AgentTasks agents, string app)
+    internal string? ApplyAssignment(AgentTasks agents, string app)
     {
-        if (_original is not { } original || app != original.App && !AgentChoices.Any(c => c.Account.Value == app)) return;
-        (_selected, _picked) = (app, true);
-        ShowEditor(agents, DateTime.UtcNow);
+        if (_original is not { } original) return null;
+        if (app == original.App)
+        {
+            CloseAssignment();
+            return null;
+        }
+        if (!AgentChoices.Any(c => c.Account.Value == app)) return null;
+        // The model that the task asked for belongs to the account that it had.
+        if (agents.SaveAssignment(original, app, new(), picked: true) is { } error)
+            return error;
+        CloseAssignment();
+        return null;
     }
 
-    internal string? FinishAssignment(AgentTasks agents, bool save)
+    internal void CloseAssignment()
     {
-        // The model that the task asked for belongs to the account that it had.
-        if (save && _original is { } original && agents.SaveAssignment(original, _selected, _selected == original.App ? original.Overrides : new(), _picked) is { } error)
-            return error;
         _original = null;
         EditingAssignment = false;
         AgentChoices.Clear();
         (Assigned, CanChooseAgent, AgentNotice, QuotaApps) = (null, false, "", []);
-        return null;
     }
 
     internal void UpdateAssignment(AgentTasks agents, AgentTaskView task, DateTime now)
@@ -161,10 +181,10 @@ public sealed partial class TaskItem(string id) : ObservableObject
                 ShowEditor(agents, now);
                 return;
             }
-            FinishAssignment(agents, false);
+            CloseAssignment();
         }
         if (task.CanSend) Options(agents, agents.TargetsForDraft(task.Id), task.App, [new(task.App, task.AppName)], now);
-        else if (AgentChoices.Count > 0) FinishAssignment(agents, false);
+        else if (AgentChoices.Count > 0) CloseAssignment();
         AssignmentTip = Assigned == null ? "" : string.Join("\n", new[] { Assigned.Tip, task.Selection, CanChooseAgent ? T("Change the agent") : AgentNotice }.Where(t => t.Length > 0));
     }
     internal Action<string>? ChooseAgent;
@@ -172,7 +192,11 @@ public sealed partial class TaskItem(string id) : ObservableObject
     private void PickAgent(string app)
     {
         // To choose the one that it has already is an answer as well.
-        if (app == SelectedAgent?.Value) ChoosingAgent = false;
+        if (app == SelectedAgent?.Value)
+        {
+            if (EditingAssignment) CloseAssignment();
+            else ChoosingAgent = false;
+        }
         else if (CanChooseAgent && AgentChoices.Any(c => c.Account.Value == app))
             ChooseAgent?.Invoke(app);
     }
@@ -542,6 +566,28 @@ public sealed partial class OverlayViewModel
         }
     }
 
+    /// <summary>The hover tooltip of an account choice opens. Refresh its limits unless recent.</summary>
+    internal void LookAtOptionUsage(AgentOption option)
+    {
+        if (_usageIsMadeUp || _host.Agents.UsageLimits is not { } limits) return;
+        _ = ReadOptionUsageAsync(option, limits);
+    }
+
+    private async Task ReadOptionUsageAsync(AgentOption option, UsageLimits limits)
+    {
+        var app = option.Account.Value;
+        var before = option.Usage.Limits;
+        var reading = limits.RefreshAsync(app);
+        if (!reading.IsCompleted)
+        {
+            if (limits.Known(app) is { } known) ShowUsage(option.Usage, known, limits.Now());
+            option.Usage.Note = T("Reading…");
+        }
+        var fresh = await reading;
+        if (fresh != before || option.Usage.Note == T("Reading…"))
+            RefreshTasks();
+    }
+
     private void Fill(TaskItem item, AgentTaskView task, DateTime now)
     {
         (item.App, item.AppName, item.ChatId, item.Summary) = (task.App, task.AppName, task.ChatId, task.Summary);
@@ -630,7 +676,8 @@ public sealed partial class OverlayViewModel
         {
             if (item.EditingAssignment)
             {
-                item.SelectAssignment(_host.Agents, app);
+                if (item.ApplyAssignment(_host.Agents, app) is { } saveError) ShowError(saveError);
+                RefreshTasks();
                 return;
             }
             if (_host.Agents.SelectDraftAgent(item.Id, app) is { } error) ShowError(error);

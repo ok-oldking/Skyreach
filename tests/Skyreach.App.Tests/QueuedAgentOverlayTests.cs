@@ -54,9 +54,10 @@ public partial class CompanionOverlayTests
             }
             await Press(Chip(b => b.Content as string == S("编辑", "Edit")));
             Assert.True(row is { EditingAssignment: true, CanChooseAgent: true }, row.AgentNotice);
-            await Press(Chip(b => b.Classes.Contains("draftAgent") && b.CommandParameter as string == work.App));
+            Assert.DoesNotContain(list.ContainerFromItem(row)!.GetVisualDescendants().OfType<Button>(),
+                b => b.Classes.Contains("cancelAssignment") || b.Classes.Contains("saveAssignment"));
             Look(window, $"queued-agent-{width}-{language}");
-            await Press(Chip(b => b.Classes.Contains("saveAssignment")));
+            await Press(Chip(b => b.Classes.Contains("draftAgent") && b.CommandParameter as string == work.App));
             var after = Row(id);
             Assert.Equal((work.App, before.Position, before.WaitsFor, AgentTaskStage.WaitsForTask), (after.App, after.Position, after.WaitsFor, after.Stage));
             Assert.Equal((false, work.App), (row.EditingAssignment, row.App));

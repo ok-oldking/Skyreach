@@ -68,8 +68,8 @@ public partial class CompanionOverlayTests
                 Click(window, button, new Rect(button.Bounds.Size).Center);
                 await Drawn();
             }
-            // Only the account with quota is there, with what it has left in words.
-            Assert.Equal((name, S("剩 62%", "62% left")), (row.SwitchChoices.Single().Account.Label, row.SwitchChoices.Single().Quota));
+            // Only the account with quota is there, with what it has left.
+            Assert.Equal((name, "62%"), (row.SwitchChoices.Single().Account.Label, row.SwitchChoices.Single().Quota));
             Look(window, $"limit-offer-{width}-{language}");
             await Press(switches ? Chips("switchAtLimit").Single() : Chips("keepWaiting").Single());
             await Until(() => { vm.RefreshTasks(); return !row.OffersSwitch; });
@@ -137,9 +137,9 @@ public partial class CompanionOverlayTests
             }
             await Press(b => b.Content as string == "Edit");
             Assert.True(row is { EditingAssignment: true, CanChooseAgent: true }, row.AgentNotice);
-            await Press(b => b.Classes.Contains("draftAgent") && b.CommandParameter as string == work.App);
             Look(window, "handed-action-390-en");
-            await Press(b => b.Classes.Contains("saveAssignment"));
+            await Press(b => b.Classes.Contains("draftAgent") && b.CommandParameter as string == work.App);
+            Assert.Equal((false, work.App), (row.EditingAssignment, row.App));
             var after = agents.Snapshot().Single(t => t.Id == id);
             Assert.Equal((work.App, before.Position, before.WaitsFor, AgentTaskStage.WaitsForTask), (after.App, after.Position, after.WaitsFor, after.Stage));
             Assert.Equal(before.Requirements, after.Requirements);

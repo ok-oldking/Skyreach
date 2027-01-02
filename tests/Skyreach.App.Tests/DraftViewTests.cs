@@ -189,7 +189,6 @@ public partial class CompanionOverlayTests
             Assert.Equal([running, second, third], queue);
             var edited = vm.VisibleTasks.Single(t => t.Id == second);
             edited.BeginAssignment(agents);
-            edited.SelectAssignment(agents, work.App);
             await Drawn();
             agents.Changed += Refresh;
             using var seen = new ListRecorder(window);
@@ -213,7 +212,7 @@ public partial class CompanionOverlayTests
             await Drawn();
             Assert.Equal(string.Join(",", queue), Assert.Single(seen.Take()));
             Assert.Same(edited, vm.VisibleTasks.Single(t => t.Id == second));
-            Assert.Equal((true, work.App), (edited.EditingAssignment, edited.SelectedAgent?.Value));
+            Assert.Equal((true, other.App), (edited.EditingAssignment, edited.SelectedAgent?.Value));
             Assert.Equal((1, 0), (other.Starts, work.Starts));
         }
         finally

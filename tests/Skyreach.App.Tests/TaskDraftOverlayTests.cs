@@ -113,7 +113,10 @@ public partial class CompanionOverlayTests
                 var selected = button.Classes.Contains("assigned");
                 Assert.Equal(selected, button.CommandParameter as string == free.App);
                 Assert.Equal(selected, button.GetVisualDescendants().OfType<PathIcon>().Single(i => i.Classes.Contains("agentCheck")).IsEffectivelyVisible);
-                Assert.Contains(button.GetVisualDescendants().OfType<TextBlock>(), t => t.Classes.Contains("quota") && t.IsEffectivelyVisible && t.Text == (zh ? "额度未知" : "Quota unknown"));
+                var quotaText = button.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Classes.Contains("quota"));
+                Assert.False(quotaText.IsEffectivelyVisible);
+                Assert.Equal("", quotaText.Text);
+                Assert.Contains(zh ? "额度未知" : "Quota unknown", Avalonia.Automation.AutomationProperties.GetName(button));
                 Assert.InRange(On(button, list).Right, 0, list.Bounds.Width);
             }
         }
@@ -253,7 +256,10 @@ public partial class CompanionOverlayTests
     {
         using var state = new TempState();
         var project = state.Directory.CreateSubdirectory("editor").FullName;
-        var other = new UiFakeOther(project);
+        var other = new UiFakeOther(project)
+        {
+            Catalog = ClaudeModels(Model_("sonnet", "Sonnet", "low", "high"))
+        };
         var work = new UiFakeOther(project, "claude@work")
         {
             Catalog = ClaudeModels(Model_("opus", "Opus", "low", "high")),
@@ -261,18 +267,18 @@ public partial class CompanionOverlayTests
         };
         await using var agents = new AgentTasks(_ => Task.FromResult<ICodexAppServer>(new UiDummyCodex()), state.Directory.FullName, other, work);
         host.Agents = agents;
-        async Task Draft(string name, string into = "")
+        async Task Draft(string name, string into = "", string model = "", string effort = "")
         {
             var sent = await agents.AskAsync(AgentTools.Send, JsonSerializer.SerializeToElement(new
             {
                 project, app = other.App, message = name, summary = name, dispatch = "confirm",
-                acceptance = "Check " + name, group_into = into, reason = "Same tests"
+                acceptance = "Check " + name, group_into = into, reason = "Same tests", model, effort
             }), true, default);
             Assert.False(sent.Error, sent.Text);
         }
-        await Draft("First");
+        await Draft("First", model: "sonnet", effort: "high");
         var first = Assert.Single(agents.Snapshot());
-        await Draft("Second", first.Id);
+        await Draft("Second", first.Id, model: "sonnet", effort: "high");
         Assert.True(agents.SetQueuePaused(first.ProjectKey, true));
         Assert.True(await agents.SendDraftAsync(first.Id));
         await Until(() => agents.Snapshot().Single().Stage == AgentTaskStage.Queued);
@@ -298,35 +304,61 @@ public partial class CompanionOverlayTests
                 Click(window, button, new Rect(button.Bounds.Size).Center);
                 await Drawn();
             }
-            async Task Choose()
+            async Task<Button[]> OpenEditor()
             {
                 await Press(edit);
                 Assert.True(row.EditingAssignment);
                 var editor = Field<StackPanel>("draftEditor");
                 Assert.DoesNotContain(editor.GetVisualDescendants(), b => b is TextBox or ComboBox);
-                var accounts = editor.GetVisualDescendants().OfType<Button>().Where(b => b.Classes.Contains("draftAgent")).ToArray();
-                Assert.Equal(other.App, accounts.Single(b => b.Classes.Contains("assigned")).CommandParameter);
-                var account = accounts.Single(b => b.CommandParameter as string == work.App);
-                await Press(account);
-                vm.RefreshTasks();
-                await Drawn();
-                Assert.Contains("assigned", account.Classes);
-                Assert.Equal(work.Name, row.SelectedAgent?.Label);
+                Assert.DoesNotContain(editor.GetVisualDescendants().OfType<Button>(), b => b.Classes.Contains("cancelAssignment") || b.Classes.Contains("saveAssignment"));
+                return editor.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible && b.Classes.Contains("draftAgent")).ToArray();
             }
-            await Choose();
+            var initialOverrides = agents.Snapshot().Single().Overrides;
+            Assert.Equal(new ModelChoice("sonnet", "high"), initialOverrides);
+
+            // Clicking the already selected agent closes the editor and retains agent + model/effort.
+            var accounts = await OpenEditor();
+            Assert.Equal(other.App, accounts.Single(b => b.Classes.Contains("assigned")).CommandParameter);
             Picture(window, "queue-editor-dark");
-            await Press(Field<Button>("cancelAssignment"));
+            await Press(accounts.Single(b => b.CommandParameter as string == other.App));
             Assert.False(row.EditingAssignment);
-            Assert.Equal(other.App, agents.Snapshot().Single().App);
+            Assert.Same(edit, window.FocusManager!.GetFocusedElement());
+            var kept = agents.Snapshot().Single();
+            Assert.Equal((other.App, position, initialOverrides), (kept.App, kept.Position, kept.Overrides));
+            Assert.Equal(0, other.Starts + work.Starts);
+
+            // Clicking a different eligible agent applies and persists immediately, then collapses.
             window.RequestedThemeVariant = ThemeVariant.Light;
-            await Choose();
+            accounts = await OpenEditor();
             Picture(window, "queue-editor-light");
-            await Press(Field<Button>("saveAssignment"));
+            await Press(accounts.Single(b => b.CommandParameter as string == work.App));
+            Assert.False(row.EditingAssignment);
+            Assert.Same(edit, window.FocusManager!.GetFocusedElement());
             var saved = agents.Snapshot().Single();
             Assert.Equal((work.App, position, new ModelChoice()), (saved.App, saved.Position, saved.Overrides));
             Assert.Contains(work.Name, row.Caption);
             Assert.Equal(before, agents.QueuedRequests(first.Id));
             Assert.Equal(0, other.Starts + work.Starts);
+
+            // Reopening shows the persisted choice; keyboard Enter switches and collapses cleanly.
+            accounts = await OpenEditor();
+            Assert.Equal(work.App, accounts.Single(b => b.Classes.Contains("assigned")).CommandParameter);
+            var backToOther = accounts.Single(b => b.CommandParameter as string == other.App);
+            Assert.True(backToOther.Focus(NavigationMethod.Tab));
+            window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+            window.KeyRelease(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+            await Drawn();
+            Assert.False(row.EditingAssignment);
+            Assert.Same(edit, window.FocusManager!.GetFocusedElement());
+            Assert.Equal(other.App, agents.Snapshot().Single().App);
+
+            // Switch back to work before unpausing so we also verify late-save rejection after start.
+            accounts = await OpenEditor();
+            await Press(accounts.Single(b => b.CommandParameter as string == work.App));
+            Assert.False(row.EditingAssignment);
+            saved = agents.Snapshot().Single();
+            Assert.Equal(work.App, saved.App);
+
             await Press(edit);
             Assert.True(agents.SetQueuePaused(first.ProjectKey, false));
             await Until(() => work.Starts == 1);

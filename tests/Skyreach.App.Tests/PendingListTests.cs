@@ -290,8 +290,8 @@ public partial class CompanionOverlayTests
             await Read();
             var row = Assert.Single(vm.VisibleTasks);
             (string, string)[] Shown() => [.. row.AgentChoices.Select(c => (c.Account.Value, c.Quota))];
-            string Left(int percent) => S($"剩 {percent}%", $"{percent}% left");
-            var unknown = ("dsh", S("额度未知", "Quota unknown"));
+            string Left(int percent) => $"{percent}%";
+            var unknown = ("dsh", "");
             Assert.Equal([("codex", Left(64)), ("claude", Left(22)), ("claude@work", Left(6)), unknown], Shown());
             Assert.Equal([QuotaLevel.Plenty, QuotaLevel.Low, QuotaLevel.Critical, QuotaLevel.Unknown], row.AgentChoices.Select(c => c.Level));
             Look(window, $"quota-closed-{width}-{language}");
@@ -304,8 +304,15 @@ public partial class CompanionOverlayTests
             string[] Order() => [.. Buttons().Select(b => (string)b.CommandParameter!)];
             Assert.Equal(["codex", "claude", "claude@work", "dsh"], Order());
             Assert.All(Buttons(), b => Assert.InRange(On(b, list).Right, 0, list.Bounds.Width));
-            var words = Buttons().Select(b => b.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Classes.Contains("quota"))).ToArray();
-            Assert.Equal(4, words.Select(t => ((ISolidColorBrush)t.Foreground!).Color).Distinct().Count());
+            var unknownButton = Buttons().Single(b => b.CommandParameter as string == "dsh");
+            var unknownQuota = unknownButton.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Classes.Contains("quota"));
+            Assert.False(unknownQuota.IsEffectivelyVisible);
+            var unknownAccount = unknownButton.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Classes.Contains("account"));
+            var unknownGrid = (Grid)unknownAccount.Parent!;
+            Assert.Equal(unknownAccount.Bounds.Width, unknownGrid.Bounds.Width, 0.5);
+            Assert.Contains(S("额度未知", "Quota unknown"), Avalonia.Automation.AutomationProperties.GetName(unknownButton));
+            var words = Buttons().Where(b => b != unknownButton).Select(b => b.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Classes.Contains("quota"))).ToArray();
+            Assert.Equal(3, words.Select(t => ((ISolidColorBrush)t.Foreground!).Color).Distinct().Count());
             // On the chips over the dark panel, all of them have at least the contrast for small text.
             Assert.All(words, t => Assert.True(Contrast(((ISolidColorBrush)t.Foreground!).Color, Color.Parse("#204968")) >= 4.5));
 
@@ -377,14 +384,137 @@ public partial class CompanionOverlayTests
         await Read();
         Assert.Equal(["claude@work", "claude"], row.AgentChoices.Select(c => c.Account.Value));
         row.PickAgentCommand.Execute("claude@work");
+        Assert.False(row.EditingAssignment);
+        Assert.Equal("claude@work", agents.Snapshot().Single().App);
         (left["claude@work"], now) = (0, now.AddMinutes(6));
+        row.BeginAssignment(agents);
         await Read();
         Assert.Equal(("claude@work", QuotaLevel.UsedUp), (row.Assigned!.Account.Value, row.Assigned.Level));
         Assert.Equal(["claude", "claude@work"], row.AgentChoices.Select(c => c.Account.Value));
-        Assert.Equal("claude", agents.Snapshot().Single().App);
-        Assert.Null(row.FinishAssignment(agents, save: true));
+        row.PickAgentCommand.Execute("claude@work");
+        Assert.False(row.EditingAssignment);
         Assert.Equal("claude@work", agents.Snapshot().Single().App);
         Assert.Equal(0, claude.Starts + work.Starts);
+    });
+
+    [Theory]
+    [InlineData(390, "zh")]
+    [InlineData(520, "en")]
+    public Task AgentPickerHoverShowsAccountUsageBarsWithoutBorrowingOrFabricating(int width, string language) => Run(async (host, vm, _) =>
+    {
+        string S(string zh, string en) => Say(language, zh, en);
+        using var state = new TempState();
+        var project = state.Directory.CreateSubdirectory("skyreach-desktop").FullName;
+        var (claude, work, harness) = (new UiFakeOther(project), new UiFakeOther(project, "claude@work"), new UiFakeOther(project, "dsh"));
+        var now = new DateTime(2027, 1, 2, 12, 0, 0, DateTimeKind.Utc);
+        var windows = new Dictionary<string, IReadOnlyList<UsageLimit>>
+        {
+            ["codex"] = [new("", 300, 72, now.AddHours(2)), new("", 10080, 60, now.AddDays(3))],
+            ["claude"] = [new("", 300, 0, now.AddMinutes(45)), new("", 10080, 15, now.AddDays(2))],
+            ["claude@work"] = [new("", 10080, 8.7, now.AddDays(4))]
+        };
+        await using var limits = new UsageLimits(windows.Keys.ToDictionary(app => app, app => (Func<CancellationToken, Task<IReadOnlyList<UsageLimit>>>)(_ =>
+            Task.FromResult(windows[app])))) { Now = () => now };
+        await using var agents = new AgentTasks(_ => Task.FromResult<ICodexAppServer>(new UiDummyCodex()), state.Directory.CreateSubdirectory("state").FullName, claude, work, harness) { UsageLimits = limits };
+        host.Agents = agents;
+        var window = Overlay(host, vm, width, language);
+        try
+        {
+            window.Show();
+            vm.IsExpanded = true;
+            await Drawn();
+            var sent = await agents.AskAsync(AgentTools.Send, JsonSerializer.SerializeToElement(new
+            {
+                project, app = claude.App, message = "Work", dispatch = "confirm", summary = "Check hover bars"
+            }), true, default);
+            Assert.False(sent.Error, sent.Text);
+            async Task Read()
+            {
+                vm.RefreshTasks();
+                await Until(() => windows.Keys.All(app => limits.Known(app)?.Read == now));
+                vm.RefreshTasks();
+                await Drawn();
+            }
+            await Read();
+            var row = Assert.Single(vm.VisibleTasks);
+            Assert.Equal([("codex", "60%"), ("claude@work", "8%"), ("dsh", ""), ("claude", S("额度已用尽", "Quota used up"))],
+                row.AgentChoices.Select(c => (c.Account.Value, c.Quota)).ToArray());
+
+            var chip = InRow(window, 0, b => b.Classes.Contains("assignment"));
+            Click(window, chip, new Rect(chip.Bounds.Size).Center);
+            await Drawn();
+
+            var list = window.FindControl<ItemsControl>("ActiveTaskItems")!;
+            Button OptionButton(string app) => list.GetVisualDescendants().OfType<Button>()
+                .Single(b => b.IsEffectivelyVisible && b.Classes.Contains("draftAgent") && b.CommandParameter as string == app);
+
+            // Hovering codex shows both 5-hour and weekly UsageRows with exact used/left semantics and resets.
+            var codexBtn = OptionButton("codex");
+            var codexTip = Assert.IsType<ToolTip>(ToolTip.GetTip(codexBtn));
+            var codexOpt = Assert.IsType<AgentOption>(codexBtn.DataContext);
+            ToolTip.SetIsOpen(codexBtn, true);
+            await Drawn();
+            Assert.Equal("claude", agents.Snapshot().Single().App); // Hover alone does not commit.
+            Assert.True(row.ShowChoices);
+            Assert.Equal(2, codexOpt.Usage.Rows.Count);
+            Assert.Equal((S("5 小时", "5 hours"), 28d, false, false), (codexOpt.Usage.Rows[0].Window, codexOpt.Usage.Rows[0].Used, codexOpt.Usage.Rows[0].IsHigh, codexOpt.Usage.Rows[0].IsCritical));
+            Assert.Equal((S("每周", "Week"), 40d, false, false), (codexOpt.Usage.Rows[1].Window, codexOpt.Usage.Rows[1].Used, codexOpt.Usage.Rows[1].IsHigh, codexOpt.Usage.Rows[1].IsCritical));
+            Assert.Contains("72%", codexOpt.Usage.Rows[0].Text);
+            Assert.Contains("28%", codexOpt.Usage.Rows[0].Text);
+            Assert.NotEmpty(codexOpt.Usage.Rows[0].Resets);
+            Assert.NotEmpty(codexOpt.Usage.Rows[1].Resets);
+            Assert.Single(codexTip.GetVisualDescendants().OfType<Controls.UsageRows>());
+            var codexBars = codexTip.GetVisualDescendants().OfType<Controls.UsageMeter>().Where(m => m.IsBar).ToArray();
+            Assert.Equal([28d, 40d], codexBars.Select(b => b.Used).ToArray());
+            ToolTip.SetIsOpen(codexBtn, false);
+
+            // Single-window account (claude@work) shows ONLY its weekly window and never borrows claude's 5-hour window.
+            var workBtn = OptionButton("claude@work");
+            var workTip = Assert.IsType<ToolTip>(ToolTip.GetTip(workBtn));
+            var workOpt = Assert.IsType<AgentOption>(workBtn.DataContext);
+            ToolTip.SetIsOpen(workBtn, true);
+            await Drawn();
+            var workRow = Assert.Single(workOpt.Usage.Rows);
+            Assert.Equal((S("每周", "Week"), 91.3d, true), (workRow.Window, Math.Round(workRow.Used, 1), workRow.IsCritical));
+            Assert.Contains("8%", workRow.Text);
+            Assert.Contains("92%", workRow.Text);
+            Assert.Single(workTip.GetVisualDescendants().OfType<Controls.UsageMeter>(), m => m.IsBar);
+            ToolTip.SetIsOpen(workBtn, false);
+
+            // Exhausted account (claude) shows 100% used / 0% left on its 5-hour window and 85% used on weekly.
+            var claudeBtn = OptionButton("claude");
+            var claudeOpt = Assert.IsType<AgentOption>(claudeBtn.DataContext);
+            Assert.Equal(2, claudeOpt.Usage.Rows.Count);
+            Assert.Equal((100d, true), (claudeOpt.Usage.Rows[0].Used, claudeOpt.Usage.Rows[0].IsCritical));
+            Assert.Equal((85d, true), (claudeOpt.Usage.Rows[1].Used, claudeOpt.Usage.Rows[1].IsHigh));
+
+            // Unknown account (dsh) shows no bars, explains unknown quota (never treated as 0%), and retains accessible name.
+            var dshBtn = OptionButton("dsh");
+            var dshTip = Assert.IsType<ToolTip>(ToolTip.GetTip(dshBtn));
+            var dshOpt = Assert.IsType<AgentOption>(dshBtn.DataContext);
+            ToolTip.SetIsOpen(dshBtn, true);
+            await Drawn();
+            Assert.Empty(dshOpt.Usage.Rows);
+            Assert.Equal(S("额度未知", "Quota unknown"), dshOpt.Usage.Note);
+            Assert.True(double.IsNaN(dshOpt.Usage.RingUsed));
+            Assert.DoesNotContain(dshTip.GetVisualDescendants().OfType<Controls.UsageMeter>(), m => m.IsBar);
+            Assert.Contains(S("额度未知", "Quota unknown"), Avalonia.Automation.AutomationProperties.GetName(dshBtn));
+            ToolTip.SetIsOpen(dshBtn, false);
+
+            // Refreshed data updates the hovered option's bars and remaining percentage in place.
+            windows["codex"] = [new("", 300, 18, now.AddHours(1)), new("", 10080, 50, now.AddDays(2))];
+            now = now.AddMinutes(6);
+            await Read();
+            Assert.Equal("18%", codexOpt.Quota);
+            Assert.Equal((82d, true, false), (codexOpt.Usage.Rows[0].Used, codexOpt.Usage.Rows[0].IsHigh, codexOpt.Usage.Rows[0].IsCritical));
+            Assert.Equal("claude", agents.Snapshot().Single().App);
+            Assert.Equal(0, claude.Starts + work.Starts + harness.Starts);
+        }
+        finally
+        {
+            window.Close();
+            Skyreach.Core.Localization.Localizer.Instance.SetLanguage("en");
+        }
     });
 
     private static double Contrast(Color a, Color b)
