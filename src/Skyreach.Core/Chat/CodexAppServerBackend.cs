@@ -2401,7 +2401,7 @@ internal static class CodexThreads
 
     internal static string UserWords(IEnumerable<JsonElement> content) => Input(content).Text;
 
-    private static (string Text, string? Id, bool Spoken, string? Original) Input(IEnumerable<JsonElement> content)
+    private static (string Text, string? Id, bool Spoken, bool Voice, string? Original) Input(IEnumerable<JsonElement> content)
     {
         var raw = HandoverNote.Remove(string.Join("\n", content.Where(c => c.Str("type") == "text").Select(c => c.Str("text"))).Trim());
         var id = MessageStamp.ReadVoiceId(raw);
@@ -2409,16 +2409,17 @@ internal static class CodexThreads
         // A relay may retain the recognition but drop the audio. A typed example of a note is user text.
         var original = audio || id != null ? RecordingNote.Original(raw) : null;
         var spoken = audio || original != null;
-        return (MessageStamp.Remove(spoken ? RecordingNote.Remove(raw) : raw), id, spoken, original);
+        var voice = spoken || MessageStamp.ReadInput(raw) is MessageInput.Voice or MessageInput.Mic;
+        return (MessageStamp.Remove(spoken ? RecordingNote.Remove(raw) : raw), id, spoken, voice, original);
     }
 
     internal static (ChatMessage Message, string Text) Question(IEnumerable<JsonElement> content,
         IReadOnlyList<(string Id, string Words)>? edits = null, IEnumerable<JsonElement>? following = null, bool captions = true)
     {
-        var (text, id, spoken, original) = Input(content);
+        var (text, id, spoken, voice, original) = Input(content);
         var message = AgentReport.Message(text);
         var edit = id == null ? null : edits?.FirstOrDefault(e => e.Id == id && e.Words != (spoken ? original : message.Text)).Words;
-        if (!spoken) return (message.Correct(edit), text);
+        if (!spoken) return ((message.IsUser && voice ? message with { IsVoice = true } : message).Correct(edit), text);
         // Unaddressed tool output is only a first transcript for audio without recognized words.
         var transcript = edit ?? original ?? CodexPresentation.SavedTranscript(following ?? []);
         var audio = content.FirstOrDefault(c => c.Str("type") == "audio");

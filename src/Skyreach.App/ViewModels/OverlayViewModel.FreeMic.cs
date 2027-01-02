@@ -552,6 +552,7 @@ public sealed partial class OverlayViewModel
             _restoredCorrection = archived?.WasCorrected == true;
             _voiceId = before.VoiceId;
             PromptIsReport = before.IsReport;
+            PromptIsVoice = archived?.IsVoice ?? before.IsVoice;
             if (!changed) LocalCaption = before.Caption;
             _typedWithAudio = before.TypedWithAudio;
             PromptAttachments = before.Attachments;

@@ -162,7 +162,15 @@ internal sealed partial class AntigravityStore(string root, string data)
     public IReadOnlyList<ChatMessage> History(string id)
     {
         var rows = SystemSqlite.Query(Conversation(id), "select step_type, step_payload from steps where step_type in (14, 15) order by idx desc limit 60",
-            row => row.Number(0) == UserInput ? new ChatMessage("user", MessageStamp.Remove(Text(row.Bytes(1), 19, 2))) : new ChatMessage("assistant", Text(row.Bytes(1), 20, 1)));
+            row =>
+            {
+                if (row.Number(0) != UserInput) return new ChatMessage("assistant", Text(row.Bytes(1), 20, 1));
+                var raw = Text(row.Bytes(1), 19, 2);
+                return new ChatMessage("user", MessageStamp.Remove(raw))
+                {
+                    IsVoice = MessageStamp.ReadInput(raw) is MessageInput.Voice or MessageInput.Mic
+                };
+            });
         rows.Reverse();
         var messages = new List<ChatMessage>();
         foreach (var message in rows.Where(m => m.Text.Length > 0 && !AntigravityQueue.IsWake(m.Text)))

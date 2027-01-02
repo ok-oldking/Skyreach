@@ -28,6 +28,7 @@ public sealed partial class OverlayViewModel
                 OriginalPrompt = question.OriginalText;
                 _restoredCorrection = question.WasCorrected;
                 PromptIsReport = question.IsReport;
+                PromptIsVoice = question.IsVoice;
                 PromptAttachments = question.Attachments;
                 PromptTask = question.Task;
             }

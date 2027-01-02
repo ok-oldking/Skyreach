@@ -782,4 +782,111 @@ public partial class CompanionOverlayTests
             settings.Detach();
         }
     });
+
+    [Theory]
+    [InlineData(700, "zh")]
+    [InlineData(700, "en")]
+    [InlineData(520, "zh")]
+    [InlineData(520, "en")]
+    [InlineData(390, "zh")]
+    [InlineData(390, "en")]
+    [InlineData(360, "zh")]
+    [InlineData(360, "en")]
+    public Task VoiceMessagesShowMicrophoneIndicatorWithoutClippingOrCopyingIt(int width, string language) => Run(async (host, vm, _) =>
+    {
+        var window = Overlay(host, vm, width, language);
+        try
+        {
+            window.Show();
+            (vm.IsContentVisible, vm.IsExpanded) = (true, true);
+            var typedShort = Say(language, "你好", "Hello");
+            var voiceShort = Say(language, "现在几点了？", "What time is it?");
+            var voiceLong = Say(language,
+                "帮我看一下这个桌面悬浮窗的语音消息气泡在中文长句换行和窄窗口以及高缩放下有没有被遮挡或者错位，并且确认复制文本时不会把图标带进去。",
+                "Check whether this voice message bubble wraps cleanly across multiple lines in narrow windows and high DPI scaling without clipping or copying the icon.");
+            var corrected = Say(language, "刚才 Skyreach 做的图标", "The icon Skyreach made");
+            var original = Say(language, "刚才 scary 做的图标", "The icon scary made");
+            var reply = Say(language, "好的，我来看看。", "Sure, let me check.");
+
+            vm.History.Add(new ChatMessage("user", typedShort));
+            vm.History.Add(new ChatMessage("assistant", reply));
+            vm.History.Add(new ChatMessage("user", voiceShort) { IsVoice = true });
+            vm.History.Add(new ChatMessage("assistant", reply));
+            vm.History.Add(new ChatMessage("user", voiceLong) { IsVoice = true });
+            vm.History.Add(new ChatMessage("assistant", reply));
+            vm.Prompt = corrected;
+            vm.OriginalPrompt = original;
+            vm.PromptIsVoice = true;
+            vm.ReplyText = reply;
+            await Drawn();
+
+            var scroller = window.FindControl<ScrollViewer>("ReplyScroller")!;
+            var transcript = window.FindControl<ChatTranscript>("Transcript")!;
+            var sent = transcript.GetVisualDescendants().OfType<SentMessage>().Where(s => s.IsEffectivelyVisible).ToArray();
+            Assert.Equal(4, sent.Length);
+
+            // 1. Typed message: no microphone icon.
+            Assert.DoesNotContain(sent[0].GetVisualDescendants().OfType<PathIcon>(), i => i.Classes.Contains("voice"));
+            var typedBubble = sent[0].GetVisualDescendants().OfType<Border>().First(b => b.Classes.Contains("message"));
+
+            // 2. Short voice message: single icon to the left, same single-line height as typed.
+            var shortIcon = Assert.Single(sent[1].GetVisualDescendants().OfType<PathIcon>(), i => i.Classes.Contains("voice") && i.IsEffectivelyVisible);
+            Assert.NotNull(shortIcon.Data);
+            Assert.False(shortIcon.IsHitTestVisible);
+            Assert.False(shortIcon.Focusable);
+            Assert.Null(shortIcon.FindAncestorOfType<Button>());
+            var shortBubble = sent[1].GetVisualDescendants().OfType<Border>().First(b => b.Classes.Contains("message"));
+            var shortText = sent[1].GetVisualDescendants().OfType<SelectableTextBlock>().Single(b => b.IsEffectivelyVisible);
+            var shortIconRect = On(shortIcon, shortBubble);
+            var shortTextRect = On(shortText, shortBubble);
+            Assert.True(shortIconRect.Right <= shortTextRect.Left + 0.5, $"icon overlaps text: {shortIconRect} vs {shortTextRect}");
+            Assert.InRange(shortIconRect.Top, shortTextRect.Top - 1, shortTextRect.Top + 10);
+            Assert.InRange(shortIconRect.Bottom, shortTextRect.Top, shortTextRect.Bottom + 1);
+            Assert.InRange(Math.Abs(shortBubble.Bounds.Height - typedBubble.Bounds.Height), 0, 1.5);
+
+            // 3. Long multi-line voice message: single icon aligned with first line, wrapped text aligned with first line, no clipping.
+            var longIcon = Assert.Single(sent[2].GetVisualDescendants().OfType<PathIcon>(), i => i.Classes.Contains("voice") && i.IsEffectivelyVisible);
+            var longBubble = sent[2].GetVisualDescendants().OfType<Border>().First(b => b.Classes.Contains("message"));
+            var longText = sent[2].GetVisualDescendants().OfType<SelectableTextBlock>().Single(b => b.IsEffectivelyVisible);
+            var longIconRect = On(longIcon, longBubble);
+            var longTextRect = On(longText, longBubble);
+            Assert.True(longTextRect.Height > 35, $"expected multi-line wrap, got height {longTextRect.Height}");
+            Assert.True(longIconRect.Right <= longTextRect.Left + 0.5, $"icon overlaps wrapped text: {longIconRect} vs {longTextRect}");
+            Assert.InRange(longIconRect.Top, longTextRect.Top - 1, longTextRect.Top + 10);
+            Assert.True(longIconRect.Bottom <= longTextRect.Top + 22, $"icon not aligned with first line: {longIconRect} vs {longTextRect}");
+            var longBubbleInScroller = On(longBubble, scroller);
+            Assert.True(longBubbleInScroller.Left >= -0.5, $"bubble clipped on left: {longBubbleInScroller}");
+            Assert.True(longBubbleInScroller.Right <= scroller.Bounds.Width + 1, $"bubble clipped on right: {longBubbleInScroller} > {scroller.Bounds.Width}");
+
+            // 4. Corrected voice message: single icon on main bubble, original transcript toggles cleanly without duplicate icon.
+            Assert.Single(sent[3].GetVisualDescendants().OfType<PathIcon>(), i => i.Classes.Contains("voice") && i.IsEffectivelyVisible);
+            var mark = Assert.Single(sent[3].Children.OfType<Button>());
+            var originalBubble = Assert.IsType<Border>(sent[3].Children.Last());
+            Assert.False(originalBubble.IsVisible);
+            mark.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            await Drawn();
+            Assert.True(originalBubble.IsVisible);
+            Assert.Equal(original, Assert.IsType<SelectableTextBlock>(originalBubble.Child).Text);
+            Assert.Empty(originalBubble.GetVisualDescendants().OfType<PathIcon>());
+
+            // 5. Assistant messages never show the voice icon.
+            foreach (var assistant in transcript.GetVisualDescendants().OfType<ReplyView>())
+                Assert.DoesNotContain(assistant.GetVisualDescendants().OfType<PathIcon>(), i => i.Classes.Contains("voice"));
+
+            // 6. Selecting and copying text never includes the icon.
+            foreach (var block in sent[1].GetVisualDescendants().OfType<SelectableTextBlock>().Where(b => b.IsEffectivelyVisible))
+            {
+                block.SelectionStart = 0;
+                block.SelectionEnd = block.Text!.Length;
+            }
+            var copied = ChatClipboard.Create(sent[1].GetVisualDescendants().OfType<SelectableTextBlock>().Where(b => b.IsEffectivelyVisible), plainOnly: true);
+            Assert.NotNull(copied);
+            Assert.Equal(voiceShort, copied!.Items.Single().TryGetRaw(DataFormat.Text));
+
+            scroller.ScrollToEnd();
+            await Drawn();
+            Look(window, $"voice-indicator-{width}-{language}");
+        }
+        finally { window.Close(); }
+    });
 }

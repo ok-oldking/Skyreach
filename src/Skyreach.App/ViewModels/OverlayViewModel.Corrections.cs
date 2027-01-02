@@ -29,6 +29,7 @@ public sealed partial class OverlayViewModel
             LocalCaption = null;
             Prompt = updated.Text;
             OriginalPrompt = updated.OriginalText;
+            PromptIsVoice = updated.IsVoice;
             return;
         }
         for (var before = _steeredFrom; before != null; before = before.Before)

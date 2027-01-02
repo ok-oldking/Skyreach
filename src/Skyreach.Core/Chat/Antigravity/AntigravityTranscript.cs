@@ -19,7 +19,7 @@ internal sealed partial class AntigravityTranscript
     internal const string Compact = "/compact";
 
     /// <summary>A message to Antigravity and what came after it.</summary>
-    private sealed class Part(string id, string text, bool spoken, bool joined, bool freeMic, DateTime? at)
+    private sealed class Part(string id, string text, bool spoken, bool joined, bool freeMic, DateTime? at, bool isVoice = false)
     {
         /// <summary>Only known from the database.</summary>
         public readonly DateTime? At = at;
@@ -28,13 +28,14 @@ internal sealed partial class AntigravityTranscript
         public readonly bool Spoken = spoken;
         /// <summary>It was added to a reply that was running.</summary>
         public readonly bool Joined = joined;
+        public readonly bool IsVoice = isVoice;
         public readonly List<(string Id, string Text)> Texts = [];
         public readonly List<string> Speech = [];
         public string? Display, Transcript, VoiceId, Original;
         public ChatMessage Question()
         {
             var message = AgentReport.Message(Text);
-            if (!Spoken) return message.Correct(Transcript);
+            if (!Spoken) return (message.IsUser && IsVoice ? message with { IsVoice = true } : message).Correct(Transcript);
             return message.Spoken(Transcript, Original);
         }
         public readonly bool FreeMic = freeMic;
@@ -44,6 +45,7 @@ internal sealed partial class AntigravityTranscript
     private readonly List<Part> _parts = [];
     private readonly List<string> _asked = [];
     private bool _freeMic;
+    private bool _isVoice;
     private string? _voiceId;
     private DateTime? _now;
     /// <summary>What comes next is about the shortening, until the next message.</summary>
@@ -83,6 +85,7 @@ internal sealed partial class AntigravityTranscript
         else if (!IsHidden(text.TrimStart()))
         {
             _voiceId ??= MessageStamp.ReadVoiceId(text);
+            _isVoice |= MessageStamp.ReadInput(text) is MessageInput.Voice or MessageInput.Mic;
             _asked.Add(MessageStamp.Remove(text));
         }
     }
@@ -122,11 +125,12 @@ internal sealed partial class AntigravityTranscript
     private void Ask(string id, bool spoken, bool joined)
     {
         var text = string.Join("\n", _asked).Trim();
-        _parts.Add(new(id, spoken ? RecordingNote.Remove(text) : text, spoken, joined, _freeMic, _now)
+        _parts.Add(new(id, spoken ? RecordingNote.Remove(text) : text, spoken, joined, _freeMic, _now, spoken || _freeMic || _isVoice)
             { VoiceId = _voiceId, Original = spoken ? RecordingNote.Original(text) : null });
         _voiceId = null;
         _asked.Clear();
         _freeMic = false;
+        _isVoice = false;
     }
 
     private void Told(Part part, string tool, string output)

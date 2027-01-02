@@ -218,6 +218,7 @@ internal sealed class DshBackend(DshStore store, string folder, DshCli.Connect c
         var entry = new DshStore.Entry(Guid.NewGuid().ToString("N"), "", DateTime.UtcNow,
             new(request.Report ? ChatMessage.ReportRole : "user", request.OggOpus != null ? ChatRequest.VoicePrompt(request.Text, original) : request.DisplayText)
             {
+                IsVoice = request.IsVoice,
                 Attachments = request.Attachments.Select(a => a.ForStorage()).ToList()
             });
         string? correction = null;

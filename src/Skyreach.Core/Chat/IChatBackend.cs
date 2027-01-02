@@ -29,6 +29,8 @@ public sealed record ChatRequest(string SessionId, string Text, IReadOnlyList<by
     /// <summary>What the agent gets: the words of the user, and a note about the attachments.</summary>
     internal string Message => AttachmentNote.Add(Text, Attachments);
     internal MessageStamp? Stamp { get; init; }
+    internal bool IsVoice => !Report && !Continues &&
+        (Stamp?.Input is MessageInput.Voice or MessageInput.Mic || OggOpus != null || FreeMic || Origin?.Input == "voice");
     /// <summary>Only for the provider input. Delivery matching, drafts and display use the original words.</summary>
     internal string AgentMessage => Stamp?.Add(Message) ?? Message;
     /// <summary>One line that names the message, also when it only consists of attachments.</summary>

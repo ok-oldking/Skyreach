@@ -75,6 +75,7 @@ public sealed class ConversationHistoryTests : IDisposable
         } });
         var history = CodexThreads.History([turn]);
         Assert.Equal([fixedText, "嗯好", original, "好的。"], history.Select(m => m.Text));
+        Assert.Equal([true, true, false, false], history.Select(m => m.IsVoice));
         Assert.Equal(original, history[0].OriginalText);
         Assert.All(history.Skip(1), m => Assert.Null(m.OriginalText));
         Assert.Equal(original, CodexThreads.UserText(turn.Items("items").First()));
@@ -101,6 +102,7 @@ public sealed class ConversationHistoryTests : IDisposable
         var corrected = Reload(PresentationTests.Output("f", "show_transcript", $"#{request.Stamp.VoiceId} App Store"));
         Assert.Equal("App Store\nTyped", corrected.Text);
         Assert.Equal("AB store\nTyped", corrected.OriginalText);
+        Assert.True(corrected.IsVoice);
         var withoutAudio = Json(new { type = "userMessage", content = new[] { new { type = "text", text = input } } });
         var edit = PresentationTests.Output("f", "show_transcript", $"#{request.Stamp.VoiceId} App Store");
         Assert.Equal(corrected, Assert.Single(CodexThreads.History([Json(new { items = new object[] { withoutAudio, edit } })])));
@@ -114,7 +116,52 @@ public sealed class ConversationHistoryTests : IDisposable
         var typed = new MessageStamp(Start, MessageInput.Typed);
         var user = new { type = "userMessage", content = new[] { new { type = "text", text = typed.Add(text) } } };
         Assert.Equal(text, CodexThreads.UserText(Json(user)));
-        Assert.Equal(text, Assert.Single(CodexThreads.History([Json(new { items = new[] { user } })])).Text);
+        var restored = Assert.Single(CodexThreads.History([Json(new { items = new[] { user } })]));
+        Assert.Equal(text, restored.Text);
+        Assert.False(restored.IsVoice);
+    }
+
+    [Fact]
+    public void RestoredHistoryPreservesVoiceOriginAcrossBackendsAndStorage()
+    {
+        var voice = new MessageStamp(Start, MessageInput.Voice);
+        var mic = new MessageStamp(Start, MessageInput.Mic);
+        var typed = new MessageStamp(Start, MessageInput.Typed);
+
+        // Storage JSON round-trip preserves IsVoice and omits it for typed/assistant.
+        var storedVoice = new ChatMessage("user", "语音消息") { IsVoice = true }.ForStorage();
+        var storedTyped = new ChatMessage("user", "文字消息").ForStorage();
+        var jsonVoice = JsonSerializer.Serialize(storedVoice);
+        var jsonTyped = JsonSerializer.Serialize(storedTyped);
+        Assert.Contains("\"IsVoice\":true", jsonVoice);
+        Assert.DoesNotContain("IsVoice", jsonTyped);
+        Assert.True(JsonSerializer.Deserialize<ChatMessage>(jsonVoice)!.IsVoice);
+        Assert.False(JsonSerializer.Deserialize<ChatMessage>(jsonTyped)!.IsVoice);
+
+        // Antigravity transcript preserves voice/mic vs typed.
+        var ag = new AntigravityTranscript();
+        ag.AcceptSaved(Start, [voice.Add("查一下天气"), AntigravityTranscript.Mark("1", spoken: false, joined: false)]);
+        ag.AcceptSaved(Start.AddSeconds(1), "晴天。", []);
+        ag.AcceptSaved(Start.AddSeconds(2), [typed.Add("谢谢"), AntigravityTranscript.Mark("2", spoken: false, joined: false)]);
+        ag.AcceptSaved(Start.AddSeconds(3), "不客气。", []);
+        var agHistory = ag.History();
+        Assert.Equal([true, false, false, false], agHistory.Select(m => m.IsVoice));
+
+        // Claude transcript and ClaudeSessions preserve voice/mic vs typed.
+        var claudeFile = Path.Combine(_folder, "claude.jsonl");
+        File.WriteAllLines(claudeFile,
+        [
+            JsonSerializer.Serialize(new { sessionId = "s1", uuid = "u1", parentUuid = "", type = "user", message = new { content = voice.Add("打开设置") } }),
+            JsonSerializer.Serialize(new { sessionId = "s1", uuid = "a1", parentUuid = "u1", type = "assistant", message = new { stop_reason = "end_turn", content = new[] { new { type = "text", text = "好的。" } } } }),
+            JsonSerializer.Serialize(new { sessionId = "s1", uuid = "u2", parentUuid = "a1", type = "user", message = new { content = typed.Add("文字输入") } }),
+            JsonSerializer.Serialize(new { sessionId = "s1", uuid = "a2", parentUuid = "u2", type = "assistant", message = new { stop_reason = "end_turn", content = new[] { new { type = "text", text = "收到。" } } } }),
+            JsonSerializer.Serialize(new { sessionId = "s1", uuid = "u3", parentUuid = "a2", type = "user", message = new { content = mic.Add("自由麦说话") } }),
+            JsonSerializer.Serialize(new { sessionId = "s1", uuid = "a3", parentUuid = "u3", type = "assistant", message = new { stop_reason = "end_turn", content = new[] { new { type = "text", text = "明白。" } } } })
+        ]);
+        var claudeHistory = ClaudeTranscript.Read(claudeFile, CancellationToken.None).History();
+        Assert.Equal([true, false, false, false, true, false], claudeHistory.Select(m => m.IsVoice));
+        var claudeSessionsHistory = ClaudeSessions.History(new("s1", "", new("p", "p", "claude"), claudeFile, Start), CancellationToken.None);
+        Assert.Equal([true, false, false, false, true, false], claudeSessionsHistory.Select(m => m.IsVoice));
     }
 
     [Fact]

@@ -19,6 +19,8 @@ public sealed class SentMessage : StackPanel
 {
     public static readonly StyledProperty<string?> OriginalTextProperty = AvaloniaProperty.Register<SentMessage, string?>(nameof(OriginalText));
     public string? OriginalText { get => GetValue(OriginalTextProperty); set => SetValue(OriginalTextProperty, value); }
+    public static readonly StyledProperty<bool> IsVoiceProperty = AvaloniaProperty.Register<SentMessage, bool>(nameof(IsVoice));
+    public bool IsVoice { get => GetValue(IsVoiceProperty); set => SetValue(IsVoiceProperty, value); }
     public static readonly StyledProperty<string?> TextProperty = AvaloniaProperty.Register<SentMessage, string?>(nameof(Text));
     public static readonly StyledProperty<IReadOnlyList<Attachment>?> AttachmentsProperty = AvaloniaProperty.Register<SentMessage, IReadOnlyList<Attachment>?>(nameof(Attachments));
     public string? Text { get => GetValue(TextProperty); set => SetValue(TextProperty, value); }
@@ -41,7 +43,7 @@ public sealed class SentMessage : StackPanel
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
-        if (change.Property == TextProperty || change.Property == AttachmentsProperty || change.Property == OriginalTextProperty) Build();
+        if (change.Property == TextProperty || change.Property == AttachmentsProperty || change.Property == OriginalTextProperty || change.Property == IsVoiceProperty) Build();
     }
 
     private void Build()
@@ -49,12 +51,12 @@ public sealed class SentMessage : StackPanel
         Children.Clear();
         var attachments = Attachments ?? [];
         if (attachments.Count > 0) AddAttachments(attachments);
-        if (Text is { Length: > 0 } text) Children.Add(Bubble(text));
+        if (Text is { Length: > 0 } text) Children.Add(Bubble(text, IsVoice));
         if (OriginalText is { Length: > 0 } original)
         {
             var mark = new Button { Classes = { "more" }, Content = T("Corrected"), HorizontalAlignment = HorizontalAlignment.Right };
             ToolTip.SetTip(mark, T("Show original transcript"));
-            var source = Bubble(original);
+            var source = Bubble(original, false);
             source.IsVisible = false;
             mark.Click += (_, _) =>
             {
@@ -110,23 +112,43 @@ public sealed class SentMessage : StackPanel
         };
     }
 
-    private static Border Bubble(string text)
+    private static Border Bubble(string text, bool voice)
     {
         var block = new SelectableTextBlock { Text = text, TextWrapping = TextWrapping.Wrap };
-        var bubble = new Border { Classes = { "message" }, HorizontalAlignment = HorizontalAlignment.Right, Child = block };
-        if (Lines(text) <= LongLines) return bubble;
-        block.MaxLines = FoldedLines;
-        block.TextTrimming = TextTrimming.CharacterEllipsis;
-        var more = new Button { Classes = { "more" }, Content = T("Show all") };
-        more.Click += (_, _) =>
+        Control content = block;
+        if (Lines(text) > LongLines)
         {
-            var fold = block.MaxLines == 0;
-            block.MaxLines = fold ? FoldedLines : 0;
-            more.Content = T(fold ? "Show all" : "Show less");
-        };
-        bubble.Child = null;
-        bubble.Child = new StackPanel { Spacing = 4, Children = { block, more } };
-        return bubble;
+            block.MaxLines = FoldedLines;
+            block.TextTrimming = TextTrimming.CharacterEllipsis;
+            var more = new Button { Classes = { "more" }, Content = T("Show all") };
+            more.Click += (_, _) =>
+            {
+                var fold = block.MaxLines == 0;
+                block.MaxLines = fold ? FoldedLines : 0;
+                more.Content = T(fold ? "Show all" : "Show less");
+            };
+            content = new StackPanel { Spacing = 4, Children = { block, more } };
+        }
+        if (voice)
+        {
+            var icon = new PathIcon
+            {
+                Classes = { "voice" },
+                Data = Application.Current?.FindResource("IconMic") as Geometry,
+                Width = 12,
+                Height = 12,
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(0, 4.5, 0, 0),
+                IsHitTestVisible = false,
+                Focusable = false
+            };
+            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = 6 };
+            row.Children.Add(icon);
+            Grid.SetColumn(content, 1);
+            row.Children.Add(content);
+            content = row;
+        }
+        return new Border { Classes = { "message" }, HorizontalAlignment = HorizontalAlignment.Right, Child = content };
     }
 
     /// <summary>About how many lines the text takes. Chinese characters are twice as wide as Latin ones.</summary>

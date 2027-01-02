@@ -210,11 +210,12 @@ public sealed partial class OverlayViewModel : ObservableObject
     public string DisplayPrompt => LocalCaption ?? Prompt;
 
     [ObservableProperty] private string? _originalPrompt;
+    [ObservableProperty] private bool _promptIsVoice;
     private string? _voiceId;
     private bool _restoredCorrection;
     private ChatMessage CurrentQuestion() => new(PromptIsReport ? ChatMessage.ReportRole : "user", DisplayPrompt)
     {
-        Attachments = PromptAttachments, Task = PromptTask, OriginalText = OriginalPrompt, WasCorrected = _restoredCorrection
+        Attachments = PromptAttachments, Task = PromptTask, OriginalText = OriginalPrompt, WasCorrected = _restoredCorrection, IsVoice = !PromptIsReport && PromptIsVoice
     };
     /// <summary>The small view has no room for the card of a report, so its text says who wrote it.</summary>
     public string SubtitlePrompt => PromptIsReport ? T("Skyreach task notification") + "\n" + Prompt : DisplayPrompt.Length > 0 ? DisplayPrompt : Attachment.Names(PromptAttachments);
@@ -223,6 +224,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         LocalCaption = OriginalPrompt = null;
         _restoredCorrection = false;
         _voiceId = null;
+        PromptIsVoice = false;
     }
     private CancellationTokenSource? _captions;
     /// <summary>What the user pasted into <see cref="Prompt"/>.</summary>
@@ -714,6 +716,7 @@ public sealed partial class OverlayViewModel : ObservableObject
             OriginalPrompt = question.OriginalText;
             _restoredCorrection = question.WasCorrected;
             PromptIsReport = question.IsReport;
+            PromptIsVoice = question.IsVoice;
             PromptTask = question.Task;
             PromptAttachments = question.Attachments;
         }
@@ -1269,6 +1272,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         _restoredCorrection = false;
         _voiceId = request.Stamp?.VoiceId;
         PromptIsReport = request.Report;
+        PromptIsVoice = request.IsVoice;
         _typedWithAudio = request.OggOpus == null ? null : request.Text;
         _freeMicQuestion = request.FreeMic;
         _humanWords = HumanInput(request);
@@ -1327,7 +1331,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     private readonly Queue<ChatRequest> _afterReply = new();
     internal IEnumerable<ChatRequest> WaitingMessages => _afterReply;
     private sealed record Exchange(int HistoryCount, string? VoiceId, string Prompt, string? Caption, string? TypedWithAudio, IReadOnlyList<Attachment> Attachments, TaskReport? Task, string Text, string Html,
-        bool FreeMic, bool IsReport, Interim Interim, Exchange? Before, string? HumanWords);
+        bool FreeMic, bool IsVoice, bool IsReport, Interim Interim, Exchange? Before, string? HumanWords);
     // What was on the screen before the last added message, in case Codex ignores that message.
     private Exchange? _steeredFrom;
     // The question on the screen came from the open microphone.
@@ -1383,7 +1387,7 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     private void ShowJoined(ChatRequest request, string? early)
     {
-        _steeredFrom = new Exchange(History.Count, _voiceId, Prompt, LocalCaption, _typedWithAudio, PromptAttachments, PromptTask, ReplyText, ReplyHtml, _freeMicQuestion, PromptIsReport, TakeInterim(), _steeredFrom, _humanWords);
+        _steeredFrom = new Exchange(History.Count, _voiceId, Prompt, LocalCaption, _typedWithAudio, PromptAttachments, PromptTask, ReplyText, ReplyHtml, _freeMicQuestion, PromptIsVoice, PromptIsReport, TakeInterim(), _steeredFrom, _humanWords);
         ShowQuestion(request, joined: true);
         KeepInterim(_steeredFrom.Interim);
         if (IsReplyPending) ReplyActivity = T("Added to the current task…");

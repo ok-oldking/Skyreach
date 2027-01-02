@@ -248,6 +248,15 @@ internal sealed class ClaudeSessions(string config, PromptHistory? prompts = nul
         return HandoverNote.Remove(string.Join("\n", parts.Where(p => !p.TrimStart().StartsWith("<system-reminder>", StringComparison.Ordinal))).Trim());
     }
 
+    private static bool IsVoiceInput(JsonElement row)
+    {
+        if (row.Str("type") != "user" || row.Bool("isMeta") || row.Bool("isCompactSummary")) return false;
+        var content = row.Prop("message").Prop("content");
+        IEnumerable<string> parts = content.ValueKind == JsonValueKind.String ? [content.GetString()!]
+            : content.Items().Where(p => p.Str("type") == "text").Select(p => p.Str("text"));
+        return parts.Any(p => MessageStamp.ReadInput(p) is MessageInput.Voice or MessageInput.Mic);
+    }
+
     // Follow the current branch, ignoring abandoned responses, tool results and private thinking.
     public static IReadOnlyList<ChatMessage> History(ClaudeSession session, CancellationToken token)
     {
@@ -258,7 +267,7 @@ internal sealed class ClaudeSessions(string config, PromptHistory? prompts = nul
             if (row.Str("sessionId") != session.Id || row.Bool("isSidechain") || row.Str("uuid") is not { Length: > 0 } id) continue;
             var role = row.Str("type");
             var text = role is "assistant" or "user" ? VisibleText(row) : "";
-            nodes[id] = (row.Str("parentUuid"), text.Length == 0 ? null : new ChatMessage(role, text));
+            nodes[id] = (row.Str("parentUuid"), text.Length == 0 ? null : new ChatMessage(role, text) { IsVoice = role == "user" && IsVoiceInput(row) });
             if (text.Length > 0) last = id;
         }
         var messages = new List<ChatMessage>();

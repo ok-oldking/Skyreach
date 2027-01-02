@@ -289,6 +289,9 @@
       <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
       <Setter Property="LineHeight" Value="21" />
     </Style>
+    <Style Selector="Border.message PathIcon.voice">
+      <Setter Property="Foreground" Value="{StaticResource MutedTextBrush}" />
+    </Style>
     <Style Selector="Border.pasted">
       <Setter Property="Background" Value="#14FFFFFF" />
       <Setter Property="CornerRadius" Value="8" />
@@ -1160,7 +1163,7 @@
                     <ItemsControl.ItemTemplate>
                       <DataTemplate x:DataType="chat:ChatMessage">
                         <Panel Margin="0,0,0,10">
-                          <c:SentMessage IsVisible="{Binding IsUser}" Text="{Binding Text}" OriginalText="{Binding OriginalText}" Attachments="{Binding Attachments}" />
+                          <c:SentMessage IsVisible="{Binding IsUser}" Text="{Binding Text}" OriginalText="{Binding OriginalText}" IsVoice="{Binding IsVoice}" Attachments="{Binding Attachments}" />
                           <c:TaskReportCard Now="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).CardNow}" IsVisible="{Binding IsReport}" Heading="{Binding Text}" Task="{Binding Task}"
                                             Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).ShowReportCommand}"
                                             Agents="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).UsageAgents}"
@@ -1184,7 +1187,7 @@
                       <ItemsPanelTemplate><StackPanel Spacing="8" /></ItemsPanelTemplate>
                     </ItemsControl.ItemsPanel>
                   </ItemsControl>
-                  <c:SentMessage IsVisible="{Binding ShowPromptBubble}" Text="{Binding DisplayPrompt}" OriginalText="{Binding OriginalPrompt}" Attachments="{Binding PromptAttachments}" Margin="0,0,0,2" />
+                  <c:SentMessage IsVisible="{Binding ShowPromptBubble}" Text="{Binding DisplayPrompt}" OriginalText="{Binding OriginalPrompt}" IsVoice="{Binding PromptIsVoice}" Attachments="{Binding PromptAttachments}" Margin="0,0,0,2" />
                   <c:TaskReportCard Now="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).CardNow}" IsVisible="{Binding ShowPromptReport}" Heading="{Binding Prompt}" Task="{Binding PromptTask}" Margin="0,0,6,2"
                                     Command="{Binding ShowReportCommand}" Agents="{Binding UsageAgents}" Facts="{Binding ReportFacts}" Review="{Binding ReviewReport}" Needs="{Binding TasksWithNeeds}" UsageCommand="{Binding LookAtUsageCommand}" />
                   <ItemsControl ItemsSource="{Binding InterimReplies}" IsVisible="{Binding !!InterimReplies.Count}" ItemTemplate="{StaticResource InterimReply}">
