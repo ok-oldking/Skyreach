@@ -6,7 +6,7 @@ namespace Skyreach.App.Tests;
 /// <summary>The default shortcuts against a made-up keyboard. No real key is read or pressed.</summary>
 public class HotkeyServiceTests
 {
-    private const int LeftCtrl = 0xA2, RightCtrl = 0xA3, LeftAlt = 0xA4, RightAlt = 0xA5, RightShift = 0xA1, MouseLeft = 0x01;
+    private const int LeftShift = 0xA0, RightShift = 0xA1, LeftCtrl = 0xA2, RightCtrl = 0xA3, LeftAlt = 0xA4, RightAlt = 0xA5, MouseLeft = 0x01;
     private readonly WindowsHotkeyService _service = new();
     private readonly HashSet<int> _keys = [];
     private readonly List<string> _events = [];
@@ -25,7 +25,7 @@ public class HotkeyServiceTests
     // Windows also reports the general code of each sided key.
     private bool IsDown(int key) => key switch
     {
-        0x10 => _keys.Contains(0xA0) || _keys.Contains(RightShift),
+        0x10 => _keys.Contains(LeftShift) || _keys.Contains(RightShift),
         0x11 => _keys.Contains(LeftCtrl) || _keys.Contains(RightCtrl),
         0x12 => _keys.Contains(LeftAlt) || _keys.Contains(RightAlt),
         _ => _keys.Contains(key)
@@ -52,6 +52,52 @@ public class HotkeyServiceTests
         Wait(400);
         Assert.Equal(["+HoldToTalk"], _events);
         Up(keys);
+        Assert.Equal(["+HoldToTalk", "-HoldToTalk"], _events);
+    }
+
+    [Fact]
+    public void HoldingShiftBeforeRightAltStillTalksUntilAltIsReleased()
+    {
+        Down(LeftShift);
+        Down(RightAlt);
+        Wait(100);
+        Assert.Empty(_events);
+        Wait(300);
+        Assert.Equal(["+HoldToTalk"], _events);
+        Up(RightAlt);
+        Assert.Equal(["+HoldToTalk", "-HoldToTalk"], _events);
+        Up(LeftShift);
+    }
+
+    [Theory]
+    [InlineData("Right Alt", RightAlt)]
+    [InlineData("Right Ctrl", RightCtrl)]
+    public void PressingAndReleasingShiftWhileTalkingKeepsOneUtterance(string talk, int key)
+    {
+        Bind(talk, "ScrollLock");
+        Down(key);
+        Wait(400);
+        Assert.Equal(["+HoldToTalk"], _events);
+        Down(RightShift);
+        Up(RightShift);
+        Wait(400);
+        Assert.Equal(["+HoldToTalk"], _events);
+        Up(key);
+        Assert.Equal(["+HoldToTalk", "-HoldToTalk"], _events);
+    }
+
+    [Theory]
+    [InlineData("Ctrl+Right Alt")]
+    [InlineData("Left Ctrl+Right Alt")]
+    public void ExtraShiftStillBlocksModifierCombinations(string talk)
+    {
+        Bind(talk, "ScrollLock");
+        Down(LeftCtrl, RightAlt, RightShift);
+        Wait(400);
+        Assert.Empty(_events);
+        Up(RightShift);
+        Wait(400);
+        Up(RightAlt, LeftCtrl);
         Assert.Equal(["+HoldToTalk", "-HoldToTalk"], _events);
     }
 

@@ -100,8 +100,9 @@ public sealed class WindowsHotkeyService : IHotkeyService
         foreach (var (action, binding) in _bindings)
         {
             var tap = action is HotkeyAction.ToggleFreeMic && binding.IsModifier;
+            var allowExtraShift = action == HotkeyAction.HoldToTalk && binding.IsSingleModifier;
             // A tap lasts as long as its own keys are down, also while others join. Otherwise the rest of Ctrl+Shift+T would count as a new one.
-            var down = tap ? binding.IsHeld(isDown) : binding.IsPressed(isDown);
+            var down = tap ? binding.IsHeld(isDown) : binding.IsPressed(isDown, allowExtraShift);
             if (action == HotkeyAction.HoldToTalk && (_talkBlocked || _waitForTalkRelease))
             {
                 _waitForTalkRelease = binding.IsHeld(isDown);
@@ -174,8 +175,9 @@ public sealed record KeyCombination(int VirtualKey, bool Control, bool Shift, bo
         ["Shift"] = VK_SHIFT, ["Ctrl"] = VK_CONTROL, ["Alt"] = VK_MENU,
     };
 
-    /// <summary>A modifier on its own, which other shortcuts also use.</summary>
+    /// <summary>The main key is a modifier, possibly with other required modifiers.</summary>
     public bool IsModifier => VirtualKey is VK_SHIFT or VK_CONTROL or VK_MENU or VK_LWIN or VK_RWIN or (>= 0xA0 and <= 0xA5);
+    internal bool IsSingleModifier => IsModifier && !Control && !Shift && !Alt && !Win && SidedModifiers.Length == 0;
 
     public static bool TryParse(string? text, out KeyCombination combination)
     {
@@ -220,14 +222,16 @@ public sealed record KeyCombination(int VirtualKey, bool Control, bool Shift, bo
 
     private IEnumerable<int> Required => SidedModifiers.Append(VirtualKey);
 
-    public bool IsPressed(Func<int, bool> isDown)
+    public bool IsPressed(Func<int, bool> isDown) => IsPressed(isDown, allowExtraShift: false);
+
+    internal bool IsPressed(Func<int, bool> isDown, bool allowExtraShift)
     {
         if (!isDown(VirtualKey) || !SidedModifiers.All(isDown)) return false;
         var required = Required.ToList();
         // AltGr reports a synthetic Ctrl on Windows.
         var altGr = required.Contains(0xA5) && isDown(0xA5);
         var ctrlOk = required.Any(k => k is VK_CONTROL or 0xA2 or 0xA3) || altGr || isDown(VK_CONTROL) == Control;
-        var shiftOk = required.Any(k => k is VK_SHIFT or 0xA0 or 0xA1) || isDown(VK_SHIFT) == Shift;
+        var shiftOk = allowExtraShift || required.Any(k => k is VK_SHIFT or 0xA0 or 0xA1) || isDown(VK_SHIFT) == Shift;
         var altOk = required.Any(k => k is VK_MENU or 0xA4 or 0xA5) || isDown(VK_MENU) == Alt;
         var winOk = (isDown(VK_LWIN) || isDown(VK_RWIN)) == Win;
         return ctrlOk && shiftOk && altOk && winOk;
