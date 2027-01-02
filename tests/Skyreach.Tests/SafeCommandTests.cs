@@ -7,7 +7,7 @@ namespace Skyreach.Tests;
 /// <summary>The local half of the automatic approval. See "Automatic approval of task commands" in docs/development.md.</summary>
 public sealed class SafeCommandTests : IDisposable
 {
-    private readonly string _root = Directory.CreateTempSubdirectory("skyreach-safe-").FullName;
+    private readonly string _root = TestFolders.Create("skyreach-safe-").FullName;
     private readonly string _project;
 
     public SafeCommandTests()

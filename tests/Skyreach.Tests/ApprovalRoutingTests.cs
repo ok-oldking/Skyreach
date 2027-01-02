@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Skyreach.Core.Chat;
 
 namespace Skyreach.Tests;
@@ -82,6 +83,22 @@ public sealed partial class AgentTasksTests
         Assert.Equal("cancel", await SafeRun.Decision(pending));
         Assert.Equal(1, run.Guardian.Count);
         Assert.Null(run.Tasks.NextReport());
+    }
+
+    /// <summary>A test folder with such a random name once made every approval test in it wait for a review that rightly never came.</summary>
+    [Theory]
+    [InlineData("store.pfx")]
+    [InlineData("vd0kejv1.key")]
+    public async Task AFolderNamedLikeAKeyFileIsLeftToTheUserWithoutAReview(string name)
+    {
+        Assert.DoesNotContain('.', _root.Name);
+        await using var run = await new SafeRun(this).StartAsync();
+        var request = LocalCommand(1, SafeCommandTests.Shown("Get-Content notes.txt"));
+        Assert.False(SafeCommand.Sensitive(new(request.Prop("id"), request.Prop("params"))));
+        var data = request.Prop("params").Deserialize<Dictionary<string, JsonElement>>()!;
+        data["cwd"] = Json(Directory.CreateDirectory(Path.Combine(_wow, name)).FullName);
+        await run.LeftToUser(run.Codex.Reviews.ReplyAsync(Json(new { id = 1, method = CodexCommandReview.Method, @params = data })), CommandConcern.Secrets);
+        Assert.Equal(0, run.Guardian.Count);
     }
 
     [Theory]

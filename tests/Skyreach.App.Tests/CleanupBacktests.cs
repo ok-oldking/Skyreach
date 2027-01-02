@@ -11,7 +11,7 @@ namespace Skyreach.App.Tests;
 /// </summary>
 public sealed class CleanupBacktests(ITestOutputHelper output) : IDisposable
 {
-    private readonly string _project = Directory.CreateTempSubdirectory("skyreach-cleanup-").FullName;
+    private readonly string _project = TestFolders.Create("skyreach-cleanup-").FullName;
     private readonly string _id = Guid.NewGuid().ToString("N")[..8];
     private readonly List<string> _made = [];
     private TemporaryBuilds? _builds;
@@ -97,7 +97,7 @@ public sealed class CleanupBacktests(ITestOutputHelper output) : IDisposable
     {
         var made = "";
         Ran("$base=[IO.Directory]::CreateTempSubdirectory('skyreach-base-{id}-').FullName\n$base\ngit archive -o (Join-Path $base 'base.zip') HEAD\ndotnet test $base",
-            () => (made = Folder(Directory.CreateTempSubdirectory($"skyreach-base-{_id}-").FullName, "base.zip", ".gitignore", @".github\a.yml", @"src\a.cs")) + "\nerror", exit: 1);
+            () => (made = Folder(TestFolders.Random($"skyreach-base-{_id}-").FullName, "base.zip", ".gitignore", @".github\a.yml", @"src\a.cs")) + "\nerror", exit: 1);
         Direct(Ask($$"""
             $basePath='{{made}}'
             $resolved=(Resolve-Path -LiteralPath $basePath).Path
@@ -111,8 +111,8 @@ public sealed class CleanupBacktests(ITestOutputHelper output) : IDisposable
     public void Jan02_0125_TwoCopiesAndALogOutsideTheProject()
     {
         string one = "", two = "";
-        Ran("$t=[IO.Directory]::CreateTempSubdirectory('one{id}').FullName\nWrite-Output $t", () => one = Folder(Directory.CreateTempSubdirectory("one" + _id).FullName), exit: 1);
-        Ran("$t=[IO.Directory]::CreateTempSubdirectory('two{id}').FullName;Write-Output $t", () => two = Folder(Directory.CreateTempSubdirectory("two" + _id).FullName));
+        Ran("$t=[IO.Directory]::CreateTempSubdirectory('one{id}').FullName\nWrite-Output $t", () => one = Folder(TestFolders.Random("one" + _id).FullName), exit: 1);
+        Ran("$t=[IO.Directory]::CreateTempSubdirectory('two{id}').FullName;Write-Output $t", () => two = Folder(TestFolders.Random("two" + _id).FullName));
         var cleanup = $"$tmp=[System.IO.Path]::GetFullPath($env:TEMP).TrimEnd('\\');foreach($path in '{one}','{two}'){{$d=Get-Item -LiteralPath $path; if($d.FullName -ne $path -or $d.Parent.FullName -ne $tmp -or ($d.Attributes -band [IO.FileAttributes]::ReparsePoint)"
             + " -or (Get-ChildItem -LiteralPath $path -Recurse -Attributes ReparsePoint).Count -gt 0){throw 'Unexpected temp path'};Remove-Item -LiteralPath $path -Recurse -Force}";
         Normal(Ask(cleanup + "; $log=Join-Path $env:APPDATA 'Example\\today.log'\n$rows=Select-String -LiteralPath $log -Pattern 'stopped|ended' |Where-Object {$_.LineNumber -ge 1160}\n$rows|Select-Object -Last 2"), More);
@@ -156,7 +156,7 @@ public sealed class CleanupBacktests(ITestOutputHelper output) : IDisposable
     public void Jan02_0854_RemovedInsideACondition()
     {
         var made = "";
-        Ran("$p=[IO.Directory]::CreateTempSubdirectory(\"reset-baseline-{id}-\").FullName; Write-Output $p", () => made = Folder(Directory.CreateTempSubdirectory($"reset-baseline-{_id}-").FullName, "a.txt"));
+        Ran("$p=[IO.Directory]::CreateTempSubdirectory(\"reset-baseline-{id}-\").FullName; Write-Output $p", () => made = Folder(TestFolders.Random($"reset-baseline-{_id}-").FullName, "a.txt"));
         Direct(Ask($"$p='{made}'; if((Split-Path -Parent $p) -eq [IO.Path]::GetTempPath().TrimEnd('\\') -and (Test-Path -LiteralPath $p)) {{ Remove-Item -LiteralPath $p -Recurse -Force }}; git status --short"), made);
     }
 
@@ -375,8 +375,8 @@ public sealed class CleanupBacktests(ITestOutputHelper output) : IDisposable
                 case "random name not printed" or "two new folders":
                     Ran("$d=[IO.Directory]::CreateTempSubdirectory('own-{id}-').FullName", () =>
                     {
-                        path = Folder(Directory.CreateTempSubdirectory($"own-{_id}-").FullName);
-                        if (scenario == "two new folders") Folder(Directory.CreateTempSubdirectory($"own-{_id}-").FullName);
+                        path = Folder(TestFolders.Random($"own-{_id}-").FullName);
+                        if (scenario == "two new folders") Folder(TestFolders.Random($"own-{_id}-").FullName);
                         return scenario == "two new folders" ? path : "done";
                     });
                     script = $"Remove-Item -LiteralPath '{path}' -Recurse";

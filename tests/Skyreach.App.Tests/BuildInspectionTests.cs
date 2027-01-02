@@ -6,7 +6,7 @@ namespace Skyreach.App.Tests;
 
 public sealed class BuildInspectionTests : IDisposable
 {
-    private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("skyreach-inspection-");
+    private readonly DirectoryInfo _root = TestFolders.Create("skyreach-inspection-");
     public void Dispose() => _root.Delete(true);
 
     [Theory]
