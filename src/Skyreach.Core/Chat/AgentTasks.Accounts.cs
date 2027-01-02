@@ -43,11 +43,11 @@ public sealed partial class AgentTasks
     /// <summary>Its account is not chosen yet, so the list must not name one as if it were.</summary>
     private bool AccountIsOpen(AgentTask task) => task is { IsDraft: false, Composed: false, ResumeAt: null } && ChoosesAccount(task);
 
-    private string ShownApp(AgentTask task) => AccountIsOpen(task) ? ClaudeCodeBackend.Name :
+    private string ShownApp(AgentTask task) => task.PendingApp is { } app ? AppName(app) : AccountIsOpen(task) ? ClaudeCodeBackend.Name :
         IsCodex(task.App) || IsClaude(task.App) || _others.Any(o => o.App == task.App) ? AppName(task.App) : "";
     private string ShownSelection(AgentTask task)
     {
-        var reason = AccountIsOpen(task) ? Localizer.T("The Claude account is chosen when the task starts, by the quota left then")
+        var reason = task.PendingApp != null ? Localizer.T(YourChoice) : AccountIsOpen(task) ? Localizer.T("The Claude account is chosen when the task starts, by the quota left then")
             : task.Selection == YourChoice ? Localizer.T(YourChoice) : task.Selection;
         if (task.Development?.Requests is not { Length: > 1 }) return reason;
         var inherited = Localizer.T("Added requirements inherit the group's provider without a separate quota ranking");

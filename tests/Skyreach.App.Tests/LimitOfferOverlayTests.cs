@@ -89,6 +89,83 @@ public partial class CompanionOverlayTests
         }
     });
 
+    [Theory]
+    [InlineData(390, "zh")]
+    [InlineData(390, "en")]
+    [InlineData(360, "zh")]
+    [InlineData(360, "en")]
+    [InlineData(780, "zh")]
+    [InlineData(780, "en")]
+    public Task EditAtFiveHourLimitOpensAndClosesTheQuotaPicker(int width, string language) => Run(async (host, vm, _) =>
+    {
+        using var state = new TempState();
+        using var profile = CodexAccounts.UseForTest(state.Directory.CreateSubdirectory("profile").FullName, Path.Combine(state.Directory.FullName, "profile", ".codex"));
+        var project = state.Directory.CreateSubdirectory("export").FullName;
+        UiFakeOther Agent(string app) => new(project, app) { Active = new(TaskCreationOptions.RunContinuationsAsynchronously) };
+        var (work, other) = (Agent("claude@work"), Agent("claude"));
+        var left = new Dictionary<string, double> { [work.App] = 90, [other.App] = 62, ["codex"] = 0 };
+        await using var agents = new AgentTasks(_ => Task.FromResult<ICodexAppServer>(new UiDummyCodex()), state.Directory.CreateSubdirectory("state").FullName, work, other)
+        {
+            PreferQuota = false,
+            UsageLimits = new(left.Keys.ToDictionary(app => app, app => (Func<CancellationToken, Task<IReadOnlyList<UsageLimit>>>)(_ =>
+                Task.FromResult<IReadOnlyList<UsageLimit>>([new("", 300, left[app], DateTime.UtcNow.AddHours(1))]))))
+        };
+        host.Agents = agents;
+        var sent = await agents.AskAsync(AgentTools.Send, JsonSerializer.SerializeToElement(new { project, app = work.App, message = "Finish the export",
+            summary = Say(language, "完成导出并验证输出", "Finish and verify the export"), dispatch = "immediate" }), true, default);
+        Assert.False(sent.Error, sent.Text);
+        await Until(() => work.Starts == 1);
+        left[work.App] = 0;
+        work.Active!.SetResult(new(true, "You've hit your 5-hour limit. Resets in 1h.", ""));
+        await Until(() => agents.Snapshot().Single().Stage == AgentTaskStage.WaitsForReset);
+        foreach (var app in left.Keys) await agents.UsageLimits.ReadAsync(app, again: true);
+        var held = agents.Snapshot().Single();
+        var window = Overlay(host, vm, width, language);
+        try
+        {
+            window.Show();
+            vm.IsExpanded = true;
+            vm.RefreshTasks();
+            await Drawn();
+            var row = vm.VisibleTasks.Single(t => t.Id == held.Id);
+            var list = window.FindControl<ItemsControl>("ActiveTaskItems")!;
+            async Task Press(string? app = null)
+            {
+                var button = list.ContainerFromItem(row)!.GetVisualDescendants().OfType<Button>().Single(b => b.IsEffectivelyVisible &&
+                    (app == null ? b.Classes.Contains("editAssignment") : b.Classes.Contains("draftAgent") && b.CommandParameter as string == app));
+                button.BringIntoView();
+                await Drawn();
+                var at = On(button, window);
+                Assert.True(at.Left >= 0 && at.Right <= window.Bounds.Width && at.Top >= 0 && at.Bottom <= window.Bounds.Height, at.ToString());
+                Click(window, button, new Rect(button.Bounds.Size).Center);
+                await Drawn();
+            }
+            Assert.True(row.CanEdit && !row.OffersSwitch);
+            Look(window, $"five-hour-{width}-{language}");
+            await Press();
+            Assert.True(row.EditingAssignment);
+            Assert.Equal([other.App, work.App], row.AgentChoices.Select(c => c.Account.Value));
+            Assert.Equal("62%", row.AgentChoices.First().Quota);
+            Look(window, $"five-hour-picker-{width}-{language}");
+            await Press();
+            Assert.False(row.EditingAssignment);
+            await Press();
+            await Press(work.App);
+            Assert.False(row.EditingAssignment);
+            Assert.Equal(held.ResumeAt, agents.Snapshot().Single().ResumeAt);
+            await Press();
+            await Press(other.App);
+            Assert.False(row.EditingAssignment);
+            Assert.Equal(other.App, agents.Snapshot().Single().App);
+            Assert.Equal((1, 0), (work.Starts, other.Starts));
+        }
+        finally
+        {
+            window.Close();
+            Skyreach.Core.Localization.Localizer.Instance.SetLanguage("en");
+        }
+    });
+
     [Fact]
     public Task EditGivesAContinuationOfOpenWorkToAnotherAccountAndOnlyItsVerifiedResultSettlesIt() => Run(async (host, vm, _) =>
     {

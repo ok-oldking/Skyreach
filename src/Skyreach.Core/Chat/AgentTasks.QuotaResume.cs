@@ -109,6 +109,9 @@ public sealed partial class AgentTasks
             task.Delivery = result.Sent ? Delivery.Active : Delivery.NotSent;
             task.ResumeDelivered = task.ResumeDelivered || result.Sent;
             task.ResumeAt = plan.ResumeAtUtc;
+            task.OfferTurn = _userTurn;
+            task.LimitLocked = result.Failure is { Settled: false } || task.PendingCommand != null || task.AccessRequest != null;
+            task.Written = Written(task.Written ?? "", task.Result);
             task.IsPostResetRetry = plan.IsPostResetRetry;
             task.ImmediateLimitRetries = plan.IsPostResetRetry ? task.ImmediateLimitRetries + 1 : 0;
             task.Rejoined = false;
@@ -125,7 +128,7 @@ public sealed partial class AgentTasks
         Log.Info($"Task {task.Id} hit usage limit; auto-resume scheduled at {plan.ResumeAtUtc:O} retry={plan.IsPostResetRetry} attempt={task.ResumeCount + 1}");
         Changed?.Invoke();
         if (relay != null) await relay.DisposeAsync();
-        if (!answering)
+        if (!answering && task.Ended == null && task.LimitChange == null)
             TaskNotice?.Invoke(new(task.Id, task.App, AppName(task.App), task.Label, TaskNoticeKind.WaitingForReset, plan.ResumeAtUtc, retry) { Alternatives = [.. offered.Select(AppName)] });
         ReportReady?.Invoke();
         return true;
@@ -165,6 +168,7 @@ public sealed partial class AgentTasks
                 {
                     var resumeAt = task.ResumeAt!.Value;
                     if (now.UtcDateTime < resumeAt) continue;
+                    if (task.LimitChange != null && ManuallyPaused(task)) continue;
                     if (now.UtcDateTime - resumeAt > MaxLateResume)
                     {
                         FailWaitingResumeLocked(task, ResumeExpired, now.UtcDateTime);
@@ -216,6 +220,8 @@ public sealed partial class AgentTasks
     /// <summary>Call inside <see cref="_gate"/>.</summary>
     private AgentTask ClaimResumeLocked(AgentTask task, DateTime nowUtc)
     {
+        var change = task.LimitChange;
+        task.LimitChange = null;
         task.ResumeAt = null;
         task.IsPostResetRetry = false;
         task.Ended = "failed";
@@ -242,8 +248,31 @@ public sealed partial class AgentTasks
             Sync = task.Sync,
             MovedFrom = task.MovedFrom,
             OldChat = task.OldChat,
-            MoveTold = task.MoveTold
-        };
+            MoveTold = task.MoveTold,
+            Repairs = task.Repairs,
+            InvestigationId = task.InvestigationId,
+            OptimizationKey = task.OptimizationKey
+        }.With(task.Added, task.Decisions);
+        if (change != null)
+        {
+            // Leave the original attempt and its permissions with the original provider.
+            next.LimitChange = change;
+            next.Handed = task.Handed ?? ActionOf(task);
+            next.ResumesAction = null;
+            next.Message = LimitRequest(task);
+            next.Chat = "";
+            next.Title = ClaudeSessions.Preview(next.Message);
+            next.OldChat = next.MovedFrom = null;
+            next.Left = null;
+            next.NewSession = next.Now = next.PickedAgent = next.Switched = true;
+            next.Rechecking = true;
+            next.PickedTurn = _userTurn;
+            next.ResumeDelivered = false;
+            next.ImmediateLimitRetries = 0;
+            next.Run = null;
+            SetAgent(next, change.App);
+            next.Overrides = change.Overrides;
+        }
         TransferSlot(task, next);
         Add(next);
         return next;

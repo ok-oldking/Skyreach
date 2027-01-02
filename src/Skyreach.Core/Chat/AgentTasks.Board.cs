@@ -58,6 +58,7 @@ public sealed record AgentTaskView(string Id, string App, string AppName, string
     public int Position { get; init; }
     public bool Movable { get; init; }
     public bool CanEditQueue { get; init; }
+    public bool CanSwitchAtLimit { get; init; }
     public string? InvestigationId { get; init; }
     public bool RequiresAttention { get; init; }
     /// <summary>Display names can coincide. The overlay groups by the actual project.</summary>
@@ -328,7 +329,7 @@ public sealed partial class AgentTasks
             task is { Ended: null, Integrates.Length: > 0 } ? task.Ticket?.Blocker?.Label : null, Blocker(task)));
     }
 
-    private AgentTaskView View(AgentTask task, string? waitsFor, AgentTask? blocker) => new(task.Id, task.App, ShownApp(task), task.Chat, task.Title, IsOwn(task.Folder) ? Localization.Localizer.T("Side chat") : Path.GetFileName(task.Folder), task.Label,
+    private AgentTaskView View(AgentTask task, string? waitsFor, AgentTask? blocker) => new(task.Id, task.PendingApp ?? task.App, ShownApp(task), task.PendingApp == null ? task.Chat : "", task.Title, IsOwn(task.Folder) ? Localization.Localizer.T("Side chat") : Path.GetFileName(task.Folder), task.Label,
         Stage(task, waitsFor), task.Note, task.Problem ?? "", waitsFor ?? "",
         task.StartedAt ?? task.Created, task.EndedAt, task.Followed, task.CanStop, CanRetry(task),
         task.Added.Select(a => new AgentTaskChange(FirstText(a.Summary, ClaudeSessions.Preview(a.Text)), a.State)).ToList())
@@ -340,6 +341,7 @@ public sealed partial class AgentTasks
         ProjectKey = task.ProjectKey, ProjectFolder = IsOwn(task.Folder) ? "" : task.Place?.Repo ?? task.Folder,
         BlockedByPause = blocker != null && Paused(blocker) && Front(blocker.Id) is not { Ended: null },
         CanDetach = Needed(task) != null || CanDetach(task),
+        CanSwitchAtLimit = !_closing && !_denied && CanHandOff(task) && LockedTarget(task) == null,
         Movable = Pending(task), CanEditQueue = EditableInQueue(task), PausedProject = Paused(task), CanResumeProject = Needed(task) != null || CanDetach(task) || (Paused(task) ? task : HiddenPause(task)) is { } pause && pause.Delivery != Delivery.Unconfirmed,
         Branch = BranchOf(task), IsUsualBranch = IsUsual(task), ChoosesBranch = task is { Ended: null, Development.Git: true } && BranchOf(task).Length == 0,
         Joins = JoinsOf(task), Fit = ShownFit(task), Parallel = AdviceOf(task),

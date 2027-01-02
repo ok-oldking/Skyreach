@@ -24,8 +24,8 @@ public sealed partial class AgentTasks
     // A quota wait before delivery still has the original prompt. A retry of a
     // delivered turn resumes that turn instead and must never be edited as new work.
     private static bool EditableInQueue(AgentTask task) =>
-        task is { IsDraft: false, Ended: null, ResumeDelivered: false, JoinedTo.Length: 0 } && !task.Stop.IsCancellationRequested &&
-        (BeforeComposition(task) || task is { ResumeAt: not null, Delivery: Delivery.NotSent, Followed: false, Here: null, Integrates: "" });
+        task is { IsDraft: false, Ended: null, ResumeDelivered: false, LimitChange: null, LimitLocked: false, JoinedTo.Length: 0 } && !task.Stop.IsCancellationRequested &&
+        (BeforeComposition(task) || task is { ResumeAt: not null, RanHere: false, Delivery: Delivery.NotSent, Followed: false, Here: null, Integrates: "" });
 
     private static QueuedRequest[] RequestsOf(AgentTask task) => task.Development?.Requests is { Length: > 0 } requests
         ? [.. requests.Select((r, i) => new QueuedRequest(r.Id, r.Summary, i == 0 ? task.Message : r.Message, r.Acceptance, task.IsDraft))]

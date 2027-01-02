@@ -157,10 +157,9 @@ public sealed partial class TaskItem(string id) : ObservableObject
         }
         if (!AgentChoices.Any(c => c.Account.Value == app)) return null;
         // The model that the task asked for belongs to the account that it had.
-        if (agents.SaveAssignment(original, app, new(), picked: true) is { } error)
-            return error;
-        CloseAssignment();
-        return null;
+        var error = agents.SaveAssignment(original, app, new(), picked: true);
+        if (error == null || original.CanSwitchAtLimit) CloseAssignment();
+        return error;
     }
 
     internal void CloseAssignment()
@@ -173,7 +172,7 @@ public sealed partial class TaskItem(string id) : ObservableObject
 
     internal void UpdateAssignment(AgentTasks agents, AgentTaskView task, DateTime now)
     {
-        Editable = task.CanEditQueue ? task : null;
+        Editable = task.CanEditQueue || task.CanSwitchAtLimit ? task : null;
         if (_original != null)
         {
             if (Editable?.Id == _original.Id && !task.CanSend)
@@ -841,7 +840,7 @@ public sealed partial class OverlayViewModel
         item.IsPendingDispatch = task.Stage == AgentTaskStage.PendingDispatch;
         item.IsCountdownHeld = task.CountdownLeft != null;
         item.CanSend = task.CanSend;
-        item.CanEdit = (item.Tab == TaskTab.Queue || quotaBlock) && task.CanEditQueue;
+        item.CanEdit = task.CanSwitchAtLimit || (item.Tab == TaskTab.Queue || quotaBlock) && task.CanEditQueue;
         item.SendLabel = fit != null ? T("Send separately") : task.Stage == AgentTaskStage.PendingDispatch ? T("Send now") : T("Send");
         item.QueuedOnDesktop = isDraftStage || item.IsWaiting || item.Movable || task.Stage == AgentTaskStage.Missed;
         item.AccessibleName = string.Join(" · ", new[] { item.IsBlocker && item.IsEnded ? "" : T(item.Unread ? "Completed" : item.QueuedOnDesktop ? "Queued" : "Running"), item.Project, item.Summary, reason }.Where(s => s.Length > 0));

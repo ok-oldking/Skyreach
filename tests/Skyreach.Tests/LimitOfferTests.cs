@@ -19,6 +19,10 @@ public sealed class LimitOfferTests : QueuedAgents
     public override void Dispose()
     {
         _noOtherCodex.Dispose();
+        // The writer fixture creates read-only Git objects on Windows.
+        var objects = new DirectoryInfo(Path.Combine(_project, ".git", "objects"));
+        if (objects.Exists)
+            foreach (var file in objects.EnumerateFiles("*", SearchOption.AllDirectories)) file.IsReadOnly = false;
         base.Dispose();
     }
 
@@ -212,7 +216,7 @@ public sealed class LimitOfferTests : QueuedAgents
     }
 
     [Fact]
-    public async Task WorkThatArrivedStaysAndOffersNothing()
+    public async Task WorkThatArrivedOffersNothingAndCannotSwitchWithoutANewUserTurn()
     {
         await using var tasks = Watched(Account("claude"), Account(Other));
         var id = await Edit(tasks, "First");
@@ -220,9 +224,217 @@ public sealed class LimitOfferTests : QueuedAgents
         await UntilAsync(() => View(tasks, id).Stage == AgentTaskStage.WaitsForReset);
         Assert.Empty(Offers(tasks, id));
         Assert.NotNull(await tasks.SwitchAtLimitAsync(id, Other));
-        Assert.True((await Call(tasks, AgentTools.Steer, new { id, app = Other })).Error);
+        Assert.True((await tasks.CallAsync(AgentTools.Steer, Json(new { id, app = Other }), true, default)).Error);
         Assert.Equal("claude", View(tasks, id).App);
         Assert.DoesNotContain(_notices, n => n.Alternatives.Count > 0);
+    }
+
+    private async Task<AgentTaskView> InterruptedAsync(AgentTasks tasks)
+    {
+        var id = await SendAsync(tasks, new { project = _project, app = Work, message = "Finish the export", summary = "Export", acceptance = "Check the output", dispatch = "immediate" });
+        var run = await RunAsync(1);
+        Assert.Equal(Work, run.App);
+        Assert.False(View(tasks, id).CanSwitchAtLimit);
+        Assert.NotNull(tasks.SaveAssignment(View(tasks, id), "claude", new(), picked: true));
+        Assert.True((await Call(tasks, AgentTools.Steer, new { id, app = "claude" })).Error);
+        Left(Work, 0, 60);
+        run.Fail("You've hit your 5-hour limit. Resets in 1h.");
+        await UntilAsync(() => View(tasks, id).Stage == AgentTaskStage.WaitsForReset);
+        var held = View(tasks, id);
+        Assert.True(held.CanSwitchAtLimit && !held.CanEditQueue);
+        Assert.Null(tasks.QueuedRequests(id));
+        Assert.Empty(held.SwitchOffers);
+        return held;
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task InterruptedWorkResumesOnTheChosenAccountOnceAfterRestart(bool card)
+    {
+        Left(Work, 90);
+        string after;
+        AgentTaskView held;
+        await using (var tasks = Watched(Account(Work), Account("claude")))
+        {
+            held = await InterruptedAsync(tasks);
+            after = await SendAsync(tasks, new { project = _project, app = "claude", message = "Publish", after = held.Id, dispatch = "immediate" });
+            Assert.True(View(tasks, after).CanEditQueue);
+            if (card) Assert.Null(tasks.SaveAssignment(held, "claude", new(), picked: true));
+            else
+            {
+                var result = await Call(tasks, AgentTools.Steer, new { id = held.Id, app = "claude" });
+                Assert.False(result.Error, result.Text);
+            }
+            Assert.NotNull(tasks.SaveAssignment(held, "claude", new(), picked: true));
+            Assert.Equal("claude", View(tasks, held.Id).App);
+        }
+        await using var later = Watched(Account(Work), Account("claude"));
+        later.Start();
+        Assert.Equal("claude", View(later, held.Id).App);
+        Tick(later);
+        var next = await RunAsync(2);
+        Assert.Equal(("claude", true, "Finish the export"), (next.App, next.New, next.Message));
+        Assert.NotEqual(held.ChatId, next.Chat);
+        Assert.Contains("Wrote 1", next.FullMessage);
+        Assert.Contains("Check the output", next.FullMessage);
+        Assert.DoesNotContain(AgentTasks.ResumePrompt, next.FullMessage);
+        Assert.Equal(AgentTaskStage.WaitsForTask, View(later, after).Stage);
+        var current = later.Snapshot().Single(t => t.ChatId == next.Chat);
+        Assert.Equal(held.Requirements, current.Requirements);
+        Assert.Equal((held.Branch, held.ProjectFolder), (current.Branch, current.ProjectFolder));
+        Reset(later);
+        Assert.Equal(2, _runs.Count);
+        next.Finish($"Done.\nSKYREACH-CHECK {held.Id} | pass | abc123 | Debug | Verified export\nSKYREACH: done | Done.");
+        Assert.Equal("Publish", (await RunAsync(3)).Message);
+    }
+
+    [Fact]
+    public async Task SameAccountUnavailableAndRefusedHandoffPreserveOriginalReset()
+    {
+        Left(Work, 90);
+        var target = Account("claude");
+        await using var tasks = Watched(Account(Work), target);
+        var held = await InterruptedAsync(tasks);
+        Assert.Null(tasks.SaveAssignment(held, Work, new(), picked: true));
+        target.Problem = "Signed out";
+        Assert.NotNull(tasks.SaveAssignment(held, "claude", new(), picked: true));
+        Assert.Equal(held.ResumeAt, View(tasks, held.Id).ResumeAt);
+        target.Problem = null;
+        using (new FileStream(Path.Combine(_state, "agent-tasks.json"), FileMode.Open, FileAccess.Read, FileShare.None))
+            Assert.NotNull(tasks.SaveAssignment(held, "claude", new(), picked: true));
+        Assert.Equal((Work, held.ResumeAt, held.ChatId), (View(tasks, held.Id).App, View(tasks, held.Id).ResumeAt, View(tasks, held.Id).ChatId));
+        Assert.Null(tasks.SaveAssignment(held, "claude", new(), picked: true));
+        target.Problem = "Signed out";
+        Tick(tasks);
+        await UntilAsync(() => tasks.Snapshot().Any(t => t.Id == held.Id && t.ResumeAt == held.ResumeAt && t.App == Work));
+        Left(Work, 90);
+        Reset(tasks);
+        var retry = await RunAsync(2);
+        Assert.Equal((Work, held.ChatId, AgentTasks.ResumePrompt), (retry.App, retry.Chat, retry.Message));
+        Assert.Equal(2, _runs.Count);
+    }
+
+    [Fact]
+    public async Task NoRetryOnEitherAccountWhenDeliveryIsUncertain()
+    {
+        Left(Work, 90);
+        await using var tasks = Watched(Account(Work), Account("claude"));
+        var held = await InterruptedAsync(tasks);
+        Assert.Null(tasks.SaveAssignment(held, "claude", new(), picked: true));
+        Tick(tasks);
+        var run = await RunAsync(2);
+        run.Result.SetResult(new(false, "Lost connection", "", Unsure: true));
+        await UntilAsync(() => tasks.Snapshot().Any(t => t.Stage == AgentTaskStage.Unconfirmed));
+        Assert.DoesNotContain(tasks.Snapshot(), t => t.CanSwitchAtLimit || t.ResumeAt != null);
+        Reset(tasks);
+        Assert.Equal(2, _runs.Count);
+    }
+
+    [Fact]
+    public async Task InterruptedWorkHasOneWinnerBetweenTheEditorAndTheReset()
+    {
+        Left(Work, 90);
+        await using var tasks = Watched(Account(Work), Account("claude"));
+        var held = await InterruptedAsync(tasks);
+        _clock.Advance(TimeSpan.FromMinutes(63));
+        tasks.CheckResumes();
+        _clock.Advance(TimeSpan.FromSeconds(20));
+        using var both = new Barrier(2);
+        var change = Task.Run(() => { both.SignalAndWait(); return tasks.SaveAssignment(held, "claude", new(), picked: true); });
+        var resume = Task.Run(() => { both.SignalAndWait(); tasks.CheckResumes(); });
+        await resume;
+        var error = await change;
+        Tick(tasks);
+        Assert.Equal(error == null ? "claude" : Work, (await RunAsync(2)).App);
+        Assert.NotNull(tasks.SaveAssignment(held, "claude", new(), picked: true));
+        Reset(tasks);
+        Assert.Equal(2, _runs.Count);
+    }
+
+    [Theory]
+    [InlineData("queued")]
+    [InlineData("uncertain")]
+    [InlineData("private")]
+    [InlineData("unsettled")]
+    public async Task AStoredWaitKeepsItsAdditionsAndApprovalHistoryButNeverTransfersAccess(string scenario)
+    {
+        Left(Work, 0);
+        const string id = "held1234";
+        var now = _clock.Utc;
+        var saved = new AgentTasks.Saved(id, Work + "-0", "place", now, true, Work, Summary: "Export", Folder: _project,
+            Message: "Finish the export", Written: "First file ready", ResumeDelivered: true, ResumeAt: now.AddHours(1),
+            Added: [new("Also CSV", scenario == "uncertain" ? Delivery.Unconfirmed : Delivery.Queued, "Include a CSV file")],
+            Decisions: [new("approval", "Allowed once in old session", null, now, false)],
+            Pc: scenario == "private", LimitLocked: scenario == "unsettled");
+        File.WriteAllText(Path.Combine(_state, "agent-tasks.json"), System.Text.Json.JsonSerializer.Serialize(new[] { saved }));
+        await using var tasks = Watched(Account(Work), Account("claude"));
+        tasks.Start();
+        var held = View(tasks, id);
+        if (scenario != "queued")
+        {
+            Assert.False(held.CanSwitchAtLimit);
+            Assert.NotNull(tasks.SaveAssignment(held, "claude", new(), picked: true));
+            Assert.True((await Call(tasks, AgentTools.Steer, new { id, app = "claude" })).Error);
+            Assert.Equal(saved.ResumeAt, View(tasks, id).ResumeAt);
+            Assert.Empty(_runs);
+            return;
+        }
+        Assert.Null(tasks.SaveAssignment(held, "claude", new(), picked: true));
+        Tick(tasks);
+        var run = await RunAsync(1);
+        Assert.Contains("Include a CSV file", run.FullMessage);
+        Assert.Contains("First file ready", run.FullMessage);
+        Assert.DoesNotContain("Allowed once", run.FullMessage);
+        var current = tasks.Snapshot().Single(t => t.ChatId == run.Chat);
+        Assert.Equal(held.Changes, current.Changes);
+        Assert.Contains(tasks.Read(current.Id)!.Steps, s => s.Id == "approval");
+        Assert.Empty(current.PendingActions);
+    }
+
+    [Fact]
+    public async Task APausedSwitchWaitsForTheQueueAndCannotBeSubmittedAgainAfterDelivery()
+    {
+        Left(Work, 90);
+        await using (var tasks = Watched(Account(Work), Account("claude")))
+        {
+            var held = await InterruptedAsync(tasks);
+            Assert.True(tasks.SetQueuePaused(held.ProjectKey, true));
+            Assert.Null(tasks.SaveAssignment(held, "claude", new(), picked: true));
+            Reset(tasks);
+            Assert.Single(_runs);
+            Assert.Equal("claude", View(tasks, held.Id).App);
+            Assert.True(tasks.SetQueuePaused(held.ProjectKey, false));
+            Tick(tasks);
+            var run = await RunAsync(2);
+            await UntilAsync(() => tasks.Snapshot().Any(t => t.ChatId == run.Chat && t.Stage == AgentTaskStage.Working));
+        }
+        await using var later = Watched(Account(Work), Account("claude"));
+        later.Start();
+        Reset(later);
+        await UntilAsync(() => later.Snapshot().All(t => t.Ended != null));
+        Assert.Equal(2, _runs.Count);
+    }
+
+    [Fact]
+    public async Task InterruptedWriterKeepsItsBranchAndUncommittedProgress()
+    {
+        Task<string> Git(params string[] args) => RepoWorktrees.MustAsync(_project, default, args);
+        await Git("init", "-q", "-b", "main");
+        await Git("-c", "user.name=Test", "-c", "user.email=test@localhost", "commit", "--no-gpg-sign", "--allow-empty", "-m", "Start");
+        Left(Work, 90);
+        await using var tasks = Watched(Account(Work), Account("claude"));
+        var held = await InterruptedAsync(tasks);
+        var path = Path.Combine(_project, "export.txt");
+        File.WriteAllText(path, "progress");
+        Assert.Null(tasks.SaveAssignment(held, "claude", new(), picked: true));
+        Tick(tasks);
+        var next = await RunAsync(2);
+        var row = tasks.Snapshot().Single(t => t.ChatId == next.Chat);
+        Assert.Equal("main", (await Git("branch", "--show-current")).Trim());
+        Assert.Equal(held.Branch, row.Branch);
+        Assert.Equal(_project, tasks.Read(row.Id)!.Folder, ignoreCase: true);
+        Assert.Equal("progress", File.ReadAllText(path));
     }
 
     [Fact]

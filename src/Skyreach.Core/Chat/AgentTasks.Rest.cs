@@ -55,6 +55,7 @@ public sealed partial class AgentTasks
                     "Use the request, acceptance criteria and project files. If an essential detail from the previous conversation is missing, ask for it." +
                     (carried.Length > 0 ? "\n\n" + carried : "");
             }
+            if (task.LimitChange != null) note = LimitNote(task) + "\n\n" + note;
             var rules = PlaceNote(task) + RequirementNote(task) + (task.Read || IsOwn(task.Folder) ? "" : CommitNote.Text) + review
                 + TaskOutcome.Request(task.Label, task.Read && task.Scheduled == null ? task.Id : null);
             var message = HandoverNote.Add(task.Message, (note.Length > 0 ? note + "\n\n" : "") + rules);

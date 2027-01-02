@@ -63,7 +63,7 @@ public sealed partial class AgentTasks
             while (place == null && with is { Ended: null, Place: null, Read: false }) await Task.Delay(50, token);
             place ??= with?.Place;
         }
-        if (task.Development is { Git: true, Isolated: false }) place = null; // Resolve again after every wait or restart.
+        if (task.LimitChange == null && task.Development is { Git: true, Isolated: false }) place = null; // Resolve again after every wait or restart.
         // Skyreach ended right after it made the worktree.
         if (task.Development is { Isolated: true }) place ??= _worktrees.MadeFor(task.Id);
         if (task.Read)
@@ -105,6 +105,9 @@ public sealed partial class AgentTasks
                 {
                     if (task.Development is { Isolated: true } && place == null && repo is not { HasCommits: true })
                         throw new AgentError("A separate worktree requires a local commit.");
+                    if (task.LimitChange != null && place is { IsOwn: true } &&
+                        await RepoWorktrees.BranchAsync(place.Top, token) != place.Branch)
+                        throw new AgentError("The checkout changed branch. Check it before retrying.");
                     if (task.Development is { Isolated: false } dev && repo != null)
                     {
                         var branch = FirstText(dev.Target, dev.Branch);

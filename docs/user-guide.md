@@ -620,7 +620,7 @@ reminder, such as a test on a real device that nobody else can do, after its ans
 When you are back, the reply to your next message sums up what went wrong, what was done and what still needs you.
 
 A long chat (more than 100,000 tokens) that has rested as long as described in [One conversation](#one-conversation) gets no more tasks, because its agent would have to read all of it again.
-Skyreach starts a new chat with a note about the latest work and says so. A task that a usage limit interrupted goes on in its own chat.
+Skyreach starts a new chat with a note about the latest work and says so. A task interrupted by a usage limit resumes in its own chat unless you switch accounts or agents.
 Claude Code and Codex repeat a request themselves when the API of the provider fails for a moment, and the task list shows that. If such a turn still ends with an error that the provider calls temporary, Skyreach goes on in the same chat
 after 30 seconds, 2 minutes and 4 minutes, at most three times for a task. The task keeps its account and its place in the queue. Skyreach does not go on by itself when it is not certain how far a command or background work got, and then says so.
 
@@ -732,19 +732,21 @@ The agent is asked to check and locally commit each finished change separately u
   different agents, models, branches or prerequisites stay separate, and the agent tells you why. If one of them starts
   at that moment, both stay as they were.
 - **Change a waiting task.** Until a task starts, you can change its request, checks, agent or model by voice or text.
-  On the queued card, **Edit** opens the agents and accounts with what each one has left. **Save** applies the selection
-  to this task and **Cancel** discards it. Use chat to change the request or the model. The task keeps its position, its prerequisites and
+  On the queued card, **Edit** opens the agents and accounts with what each one has left. Choosing one applies it and closes the picker.
+  Click **Edit** again to dismiss it. Use chat to change the request or the model. The task keeps its position, its prerequisites and
   its files, also when it waits for another task or for a usage limit. A model chosen for one account does not carry over to
   another. A task for an existing chat starts a new session with the other agent and takes along a summary of the last
   Skyreach task there. Switching back before the start returns it to its chat. Scheduled runs, tasks with access to a window
-  and work that an agent has already begun stay with their agent. A task that finishes what an earlier one left open can change
+  and tasks still running stay with their agent. A task that finishes what an earlier one left open can change
   its agent too. The new session gets the earlier request, its open points, evidence and limits, and only a verified result
   settles the earlier task. A countdown comes before a task is sent, also when its project is busy. After that it waits in the
   queue without one.
 - **Switch at a usage limit.** When an account has no quota left before a task has reached it, Skyreach names the agents and accounts
   that have enough, once for each limit. Choose one on the card or say so, or choose **Keep waiting**. Without an answer the
-  task waits and resumes by itself. Skyreach reads the quota again before it switches, and never switches by itself. Work
-  that an agent has already received waits for its own account.
+  task waits and resumes by itself. Skyreach reads the quota again before using a suggested account. If the limit
+  interrupted work already in progress, use **Edit** on the waiting card to choose another agent or account.
+  A new session receives the request, progress and acceptance criteria in the same workspace. Access grants stay
+  with the original account. Dismissing the picker or choosing the current account keeps the scheduled retry.
 - **Read a waiting row.** It shows the position, the account, a model or thinking level that was chosen, and a branch only
   when it is not the usual one of the project. The details name the branch, or say that it is selected at the start.
 - **Run in parallel.** Work in a project is serial by default. Each queued card says whether it could run beside the
@@ -1000,7 +1002,7 @@ and work in your other chats. A message sent by voice joins a running reply, and
   another local voice. Your choice for Codex comes back with Codex, unless you pick another voice.
 - **Model.** The button in the overlay and **Settings → Chat** change the same choice, which also counts for tasks in Claude Code and is apart from the one for Codex. With
   **Default**, Claude Code's own settings decide.
-- **Multiple accounts.** Each folder `%USERPROFILE%\.claude-<name>` (for example `.claude-work`) appears automatically as **Claude Code (`<name>`)** (`claude@<name>`) alongside your default **Claude Code** (`claude`). Sign in once for that folder in a terminal—for example `$env:CLAUDE_CONFIG_DIR="$HOME\.claude-work"; claude auth login` in PowerShell—so its sign-in, chats, model choice and usage limits stay completely separate from your default `.claude` folder. Skyreach starts each account's processes using only that account's configuration folder, without passing ambient Claude or Anthropic credentials across accounts. You can choose an account explicitly for the main chat, for a project task or for a scheduled task. Work that has begun keeps its account across follow-ups, usage-limit resumes and restarts. New project tasks use all accounts, each by its own quota. A Claude task that waits in the queue gets its account when its turn comes: the one that was set if it has enough quota, and otherwise another Claude Code account that has. If the limit only shows right after the start, before any work was done, the task starts on another Claude Code account in the same place. If no account has enough, it waits for the first reset. The task list says that the account is still open, and later which one was used and why. Turn off **Prefer quota likely to go unused before reset** to keep the account that was set. The main chat never switches to an additional Claude Code account by itself, and Skyreach shows an error without falling back if the folder of a chosen account is missing or not signed in.
+- **Multiple accounts.** Each folder `%USERPROFILE%\.claude-<name>` (for example `.claude-work`) appears automatically as **Claude Code (`<name>`)** (`claude@<name>`) alongside your default **Claude Code** (`claude`). Sign in once for that folder in a terminal—for example `$env:CLAUDE_CONFIG_DIR="$HOME\.claude-work"; claude auth login` in PowerShell—so its sign-in, chats, model choice and usage limits stay completely separate from your default `.claude` folder. Skyreach starts each account's processes using only that account's configuration folder, without passing ambient Claude or Anthropic credentials across accounts. You can choose an account explicitly for the main chat, for a project task or for a scheduled task. Work that has begun keeps its account across follow-ups, usage-limit resumes and restarts unless you explicitly change it. New project tasks use all accounts, each by its own quota. A Claude task that waits in the queue gets its account when its turn comes: the one that was set if it has enough quota, and otherwise another Claude Code account that has. If the limit only shows right after the start, before any work was done, the task starts on another Claude Code account in the same place. If no account has enough, it waits for the first reset. The task list says that the account is still open, and later which one was used and why. Turn off **Prefer quota likely to go unused before reset** to keep the account that was set. The main chat never switches to an additional Claude Code account by itself, and Skyreach shows an error without falling back if the folder of a chosen account is missing or not signed in.
 - **Chats that are open elsewhere.** If a chat is also open in a terminal, Skyreach continues in a copy with the same history. If it is
   still replying there, wait for it to finish.
 - **Each message starts Claude Code anew**, which takes a second or two. Skyreach sets no time limit for a reply. A new message interrupts it.

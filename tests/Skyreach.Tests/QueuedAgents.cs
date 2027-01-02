@@ -115,6 +115,7 @@ public abstract class QueuedAgents : IDisposable
 
     internal sealed record Run(string App, bool New, string Chat, string Message, string Model, CancellationToken Stopped)
     {
+        public string FullMessage { get; init; } = "";
         public readonly TaskCompletionSource<RelayResult> Result = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public void Finish(string answer = "Done.") => Result.SetResult(new(true, null, answer));
         public void Fail(string error, TurnFailure? failure = null, bool sent = true) => Result.SetResult(new(sent, error, "", Failure: failure));
@@ -156,7 +157,7 @@ public abstract class QueuedAgents : IDisposable
 
             private async Task<RelayResult> WorkAsync(OtherChat chat, bool isNew, string message, CancellationToken token)
             {
-                var run = new Run(agent.App, isNew, chat.Id, HandoverNote.Remove(message), Run is { } model ? $"{model.Model}/{model.Effort}" : "", token);
+                var run = new Run(agent.App, isNew, chat.Id, HandoverNote.Remove(message), Run is { } model ? $"{model.Model}/{model.Effort}" : "", token) { FullMessage = message };
                 OwnsRunningTask = true;
                 RunsHere?.Invoke();
                 Tokens = agent.Usage;

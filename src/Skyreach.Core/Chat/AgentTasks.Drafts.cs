@@ -336,11 +336,12 @@ public sealed partial class AgentTasks
         var side = IsOwn(task.Folder);
         var validProject = side ? Clean(task.Folder).Equals(ManagedFolder(task.App), StringComparison.OrdinalIgnoreCase)
             : Directory.Exists(task.Folder);
-        if (!validProject || task.Scheduled != null || !(task.IsDraft ? EditableDraft(task) : EditableInQueue(task)))
+        var handoff = CanHandOff(task);
+        if (!validProject || task.Scheduled != null || !(task.IsDraft ? EditableDraft(task) : EditableInQueue(task) || handoff))
             return "This task needs its original project or account.";
         if (side && !AllowSideChats) return SideDisabled;
         if (task.Pc || task.Prepared != null || task.AccessRequest != null ||
-            task.ResumeDelivered || task.RanHere || task.OldChat != null)
+            !handoff && (task.ResumeDelivered || task.RanHere || task.OldChat != null))
             return "This task depends on its original chat or access grant.";
         return task.Chat.Length > 0 && _tasks.Any(t => t != task && t is { Ended: null, IsDraft: false, Followed: false } &&
             t.App == task.App && t.Chat == task.Chat && ComesAfter(t, task)) ? "Later queued work continues in the same chat. Change that work first." : null;
@@ -381,6 +382,8 @@ public sealed partial class AgentTasks
     /// <summary>What a change of the agent does to the chat of the task. Call it inside the lock.</summary>
     private string SessionNote(AgentTask task)
     {
+        if (CanHandOff(task))
+            return Localizer.T("The new session receives the request and progress in this project. Access grants stay with the old account.");
         if (task.InvestigationId != null)
             return Localizer.T("A new session in this project receives the proposal and an excerpt from the investigation, without the chat history.");
         if ((task.Handed ?? ActionOf(task)) is { } action)
@@ -406,7 +409,7 @@ public sealed partial class AgentTasks
     {
         lock (_gate)
         {
-            if (_closing || _denied || _tasks.FirstOrDefault(t => t.Id == id) is not { } task) return NotAllowed;
+            if (_closing || _denied || _tasks.FirstOrDefault(t => t.Id == id) is not { IsDraft: true } task) return NotAllowed;
             if ((LockedTarget(task) ?? Unavailable(task, app)) is { } reason) return Localizer.T(reason);
             if (task.App == app) return null;
             HoldForReview(task);
@@ -429,13 +432,20 @@ public sealed partial class AgentTasks
                     return Schedules.AssignQueuedRun(original.Schedule, original.Id, original.Overrides, overrides);
                 return Localizer.T("It has already started or ended.");
             }
-            if (!EditableInQueue(task) || task.Composed && task.ResumeAt == null)
+            var handoff = CanHandOff(task);
+            if (!handoff && !EditableInQueue(task))
                 return Localizer.T("It has already started or ended.");
-            if (task.App != original.App || task.Chat != original.ChatId || task.Overrides != original.Overrides)
+            if (task.App != original.App || task.Chat != original.ChatId || task.Overrides != original.Overrides || task.ResumeAt != original.ResumeAt)
                 return Localizer.T("The queue changed. Reopen the editor to see the current request.");
+            if (task.ResumeAt != null && task.App == app) return null;
             if ((picked || app != task.App) && LockedTarget(task) is { } locked) return Localizer.T(locked);
             if (Unavailable(task, app) is { } problem) return Localizer.T(problem);
-            if (!StoreAssignment(task, app, overrides, picked)) return Localizer.T("Could not save this. The task stays in the queue.");
+            if (handoff)
+            {
+                if (!original.CanSwitchAtLimit) return Localizer.T("It has already started or ended.");
+                if (ChooseAtLimit(task, app, overrides) is { } error) return error;
+            }
+            else if (!StoreAssignment(task, app, overrides, picked)) return Localizer.T("Could not save this. The task stays in the queue.");
         }
         Changed?.Invoke();
         return null;
@@ -536,20 +546,32 @@ public sealed partial class AgentTasks
         return null;
     }
 
-    /// <summary>A task that no account had quota for has not started either. Null when this one has.</summary>
+    /// <summary>Change only the assignment during a confirmed quota wait. Null outside such a wait.</summary>
     private ToolResult? Reassign(AgentTask task, string app, ModelChoice overrides)
     {
         lock (_gate)
         {
             if (_closing || _denied) return new(NotAllowed, true);
-            if (task.ResumeAt == null || !EditableInQueue(task)) return null;
-            var before = Assignment.Of(task);
-            if (ChangeAgent(task, app) is { } error) return error;
-            task.Overrides = Merge(task.Overrides, overrides);
-            if (!Save())
+            if (task.ResumeAt == null) return null;
+            if (task.PendingApp != null) return new("The handoff is already queued. Nothing was changed.", true);
+            if (task.App == app) return new("This task already uses that account. Its automatic retry is unchanged.");
+            if (CanHandOff(task))
             {
-                before.Restore(task);
-                return new("Could not save the change. The task is as it was.", true);
+                if (_userTurn <= task.OfferTurn || task.PickedAgent && _userTurn <= task.PickedTurn)
+                    return new("Wait for the user to choose another account. Nothing was changed.", true);
+                if ((LockedTarget(task) ?? Unavailable(task, app) ?? ChooseAtLimit(task, app, overrides)) is { } reason) return new(reason, true);
+            }
+            else
+            {
+                if (!EditableInQueue(task)) return null;
+                var before = Assignment.Of(task);
+                if (ChangeAgent(task, app) is { } error) return error;
+                task.Overrides = Merge(task.Overrides, overrides);
+                if (!Save())
+                {
+                    before.Restore(task);
+                    return new("Could not save the change. The task is as it was.", true);
+                }
             }
         }
         Changed?.Invoke();

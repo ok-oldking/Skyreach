@@ -14,7 +14,7 @@ public sealed partial class AgentTasks
     /// <summary>
     /// Only new development from the main branch. Work that has begun keeps the state that it began with. What a schedule starts, such as a daily review, stays as the user set it up.
     /// </summary>
-    private static bool NeedsSync(AgentTask task) => task is { Read: false, Scheduled: null, Reached: false, ResumeDelivered: false };
+    private static bool NeedsSync(AgentTask task) => task is { Read: false, Scheduled: null, Reached: false, ResumeDelivered: false, LimitChange: null };
 
     /// <summary>Call it inside the repository's gate. It throws when the task must not start from what is there.</summary>
     /// <param name="holds">The task has the checkout for itself, so its files may change.</param>

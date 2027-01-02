@@ -982,6 +982,7 @@ public static class ChineseCatalog
         ["A new session in this project receives the proposal and an excerpt from the investigation, without the chat history."] = "将在同一项目新建会话，只带入提案和调查报告摘录，不带入聊天记录。",
         ["This task depends on its original chat or access grant."] = "此任务依赖原会话或授权，无法切换。",
         ["Later queued work continues in the same chat. Change that work first."] = "后面的排队任务还要在同一会话中继续，请先更改那些任务。",
+        ["The new session receives the request and progress in this project. Access grants stay with the old account."] = "新会话会接收本项目的任务要求和进展。原账号的访问授权不会转移。",
         ["Switching starts a new session in this project. A summary of the last Skyreach task in the current chat goes with it, not the chat history."] = "切换后将在同一项目新建会话，只带入当前会话中上一个 Skyreach 任务的摘要，不带入聊天记录。",
         ["New session in the same project. A summary of the last Skyreach task in the earlier chat goes with it. Switching back to {0} returns to that chat."] = "将在同一项目新建会话，并带入原会话中上一个 Skyreach 任务的摘要。切换回 {0} 即可回到原会话。",
         ["New session in the same project without the earlier chat history. Switching back to {0} returns to that chat."] = "将在同一项目新建会话，不带入原聊天记录。切换回 {0} 即可回到原会话。",

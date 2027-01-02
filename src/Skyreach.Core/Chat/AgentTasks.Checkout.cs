@@ -65,7 +65,7 @@ public sealed partial class AgentTasks
     private async Task CheckProjectAsync(AgentTask task, CancellationToken token)
     {
         // Rejoining or recovering a delivered turn must not classify its own edits as a new request.
-        if (task.Reached || task.ResumeDelivered || task.Followed || IsOwn(task.Folder)) return;
+        if (task.Reached || task.ResumeDelivered || task.LimitChange != null || task.Followed || IsOwn(task.Folder)) return;
         var project = RepoWorktrees.TopOf(task.Folder);
         if (project == null && (task.Development?.Git == true || task.Place is { Plain: false })) throw new AgentError("The project repository is missing.");
         if (project != null) await RequireCleanAsync(task, project, token);

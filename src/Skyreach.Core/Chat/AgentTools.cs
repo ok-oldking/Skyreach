@@ -129,7 +129,7 @@ public static class AgentTools
             [Steer] = ("When can_steer, send only the change to running work. Edit what has not started in place. It keeps its id and position. dispatch=\"immediate\" launches a draft.", new
             {
                 id = new { type = "string", description = "The task's id, from send_task or task_status." },
-                app = new { type = "string", description = "Before the start, also while it waits, when the user explicitly changes agent or account. Values as in send_task." },
+                app = new { type = "string", description = "Only by explicit user choice, before starting or at a usage limit reset wait. Values as in send_task." },
                 message = new { type = "string", minLength = 1, maxLength = MessageLimit, description = "For a running task: only what changes. Before the start: the updated complete prompt." },
                 summary = new { type = "string", minLength = 1, maxLength = TaskSummaryLimit, description = "As in send_task." },
                 notes = new { type = "string", maxLength = NotesLimit, description = "As in send_task, for a draft." },
