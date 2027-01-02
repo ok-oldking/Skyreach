@@ -49,6 +49,10 @@ public sealed record ChatMessage(string Role, string Text, string Html = "")
     /// <summary>The task of a report. Null when only its heading is known.</summary>
     public TaskReport? Task { get; init; }
 
+    /// <summary>Where a result that Skyreach keeps itself belongs in the conversation.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ResultPlace? Place { get; init; }
+
     /// <summary>The role of a task report that Skyreach wrote. It opens a turn like a message from the user, but the user did not send it.</summary>
     public const string ReportRole = "report";
 

@@ -28,4 +28,26 @@ public sealed partial class AgentTasksTests
         Assert.Equal(line, ledger.Open(line, "claude", "next", "switched", true));
         Assert.Equal("proof", Assert.Single(ledger.Results(line)).Task?.Result);
     }
+
+    [Fact]
+    public void AResultFindsItsPlaceInAConversationAgain()
+    {
+        ChatMessage User(string text) => new("user", text);
+        ChatMessage Agent(string text) => new("assistant", text);
+        ChatMessage[] then = [User("Go on"), Agent("One."), User("Go on"), Agent("Two.")];
+        var place = ResultPlace.After(then, "a");
+        ChatMessage[] now = [.. then, User("Go  on"), Agent("Three.")];
+        // The second of three equal questions, although the spaces are different.
+        Assert.Equal(4, ResultPlace.Find(now, place, "a"));
+        Assert.Equal(2, ResultPlace.Find(now, ResultPlace.After(then[..2], "a"), "a"));
+        // Another result is there already, and a line for a new session comes after both.
+        Assert.Equal(5, ResultPlace.Find([.. then, new(ChatMessage.ReportRole, "Report"), new(ChatMessage.DividerRole, "-"), .. now[4..]], place, "a"));
+        // Other words than then, such as of a recording.
+        Assert.Equal(4, ResultPlace.Find([User("A"), Agent("1"), User("B"), Agent("2"), User("C"), Agent("3")], place, "a"));
+        // The question was in an earlier session that is not shown.
+        Assert.Equal(0, ResultPlace.Find([User("A"), Agent("1"), User("B"), Agent("2"), User("C")], place, "b"));
+        Assert.Equal(6, ResultPlace.Find(now, null, "a"));
+        Assert.Equal(0, ResultPlace.Find(now, ResultPlace.After([], "a"), "a"));
+        Assert.DoesNotContain("Go on", place.ToString());
+    }
 }

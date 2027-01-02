@@ -24,6 +24,38 @@ public sealed record ConversationLine(string Id, IReadOnlyList<ConversationPart>
     [JsonIgnore] public DateTimeOffset? LastHuman => Parts.Max(p => p.LastHuman);
 }
 
+/// <summary>Behind which question of a conversation a result came. The agent keeps the messages, so this only holds what finds the question again.</summary>
+/// <param name="Chat">The session that was open. "" while it had no ID.</param>
+/// <param name="Question">A digest of the question. "" when there was none yet.</param>
+/// <param name="Turn">How many questions of the user there were.</param>
+public sealed record ResultPlace(string Chat, string Question, int Turn)
+{
+    /// <summary>At the end of these messages.</summary>
+    public static ResultPlace After(IEnumerable<ChatMessage> messages, string chat)
+    {
+        var questions = messages.Where(m => m.IsUser).ToList();
+        return new(chat, questions.Count == 0 ? "" : Digest(questions[^1].Text), questions.Count);
+    }
+
+    /// <summary>Where a result belongs in these messages: behind its question, the reply and the results that are there already.</summary>
+    public static int Find(IReadOnlyList<ChatMessage> messages, ResultPlace? place, string chat)
+    {
+        if (place == null) return messages.Count;
+        var questions = Enumerable.Range(0, messages.Count).Where(i => messages[i].IsUser).ToList();
+        // The same words can be there more than once, and a recording can have other words now.
+        var turn = Enumerable.Range(0, questions.Count).Where(i => Digest(messages[questions[i]].Text) == place.Question).OrderBy(i => Math.Abs(i + 1 - place.Turn)).FirstOrDefault(-1);
+        if (turn < 0 && (place.Chat.Length == 0 || chat.Length == 0 || place.Chat == chat)) turn = Math.Min(place.Turn, questions.Count) - 1;
+        var end = turn + 1 < questions.Count ? questions[turn + 1] : messages.Count;
+        for (var i = turn < 0 ? 0 : questions[turn] + 1; i < end; i++)
+            if (messages[i].IsDivider) return i;
+        // It is from an earlier session, whose messages are not here.
+        return turn < 0 && place.Question.Length > 0 ? Enumerable.Range(0, end).FirstOrDefault(i => !messages[i].IsReport, end) : end;
+    }
+
+    private static string Digest(string text) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+        System.Text.Encoding.UTF8.GetBytes(string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)))))[..16];
+}
+
 /// <summary>
 /// Which sessions belong to one conversation of the user, across agents, models and accounts. All of it is the history of one user, so an account is only
 /// the place where a session is found. No text or title is written to disk. The messages stay with the agents that have them.
@@ -70,6 +102,20 @@ public sealed class ConversationLedger
             results.Add(message);
             if (!SavedFile.Write(ResultsPath(id), results)) return false;
             return added = true;
+        }
+    }
+
+    /// <summary>A result that came while its conversation was closed gets its place when that is opened.</summary>
+    public void Place(string id, IReadOnlyDictionary<string, ResultPlace> places)
+    {
+        lock (_gate)
+        {
+            var results = Results(id).ToList();
+            var changed = false;
+            for (var i = 0; i < results.Count; i++)
+                if (results[i] is { Place: null, Task: { } task } && places.TryGetValue(task.Id, out var place))
+                    (results[i], changed) = (results[i] with { Place = place }, true);
+            if (changed) SavedFile.Write(ResultsPath(id), results);
         }
     }
 

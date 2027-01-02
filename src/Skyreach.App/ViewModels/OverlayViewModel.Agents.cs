@@ -1,6 +1,7 @@
 using Avalonia.Threading;
 using Skyreach.Core.Chat;
 using Skyreach.Core.Diagnostics;
+using Skyreach.Core.Localization;
 using static Skyreach.Core.Localization.Localizer;
 
 namespace Skyreach.App.ViewModels;
@@ -26,7 +27,7 @@ public sealed partial class OverlayViewModel
 
     private string? _taskNoticeId;
     private string? _taskNoticeText;
-    private TaskNoticeKind _taskNoticeKind;
+    private TaskNoticeKind? _taskNoticeKind;
     private DateTime _taskNoticeUntil;
     /// <summary>In the full view the entry of the task already says the same, for as long as it is true.</summary>
     public bool ShowChatNotice => ChatNotice.Length > 0 && !(IsExpanded && ChatNotice == _taskNoticeText && Tasks.Any(t => t.Id == _taskNoticeId));
@@ -39,7 +40,12 @@ public sealed partial class OverlayViewModel
         var message = FormatTaskNotice(notice, now);
         if ((_taskNoticeId, _taskNoticeKind, _taskNoticeText) == (notice.TaskId, notice.Kind, message)) return;
         RefreshTasks();
-        (_taskNoticeId, _taskNoticeText, _taskNoticeKind, _taskNoticeUntil) = (notice.TaskId, message, notice.Kind, now + NoticeTime);
+        ShowTaskNotice(notice.TaskId, message, notice.Kind, now);
+    }
+
+    private void ShowTaskNotice(string id, string message, TaskNoticeKind? kind, DateTime now)
+    {
+        (_taskNoticeId, _taskNoticeText, _taskNoticeKind, _taskNoticeUntil) = (id, message, kind, now + NoticeTime);
         if (!CanContinue) ChatNotice = message;
         else SetStatus(message);
         _announceUntil = now + NoticeTime;
@@ -114,11 +120,12 @@ public sealed partial class OverlayViewModel
             Deliver(report);
             return;
         }
-        var results = new List<AgentReport>();
-        while (report?.Body != null && results.Count < 5)
+        var (results, elsewhere) = (new List<AgentReport>(), new List<AgentReport>());
+        while (report?.Body != null && results.Count + elsewhere.Count < 5)
         {
-            if (!Record(report, out var show)) break;
+            if (!Record(report, out var show, out var other)) break;
             if (show) results.Add(report);
+            if (other) elsewhere.Add(report);
             _host.Agents.Reported(report.Id);
             report = _host.Agents.NextReport();
         }
@@ -126,9 +133,29 @@ public sealed partial class OverlayViewModel
         {
             var last = results[^1];
             Tell(last, results.Count == 1 ? Conclusion(last) :
-                T("{0} task updates: {1}", results.Count, string.Join(", ", results.Select(r => AgentReport.Task(r.Text)?.Title))), results.SkipLast(1));
+                Updates(results, "{0} task updates: {1}", "{0} task updates, {1} failed: {2}"), results.SkipLast(1));
         }
+        TellElsewhere(elsewhere);
         if (report != null) TryReportLater(ReportRetry);
+    }
+
+    private static string Updates(IReadOnlyList<AgentReport> reports, string all, string some)
+    {
+        var tasks = reports.Select(r => AgentReport.Task(r.Text)).OfType<TaskReport>().ToList();
+        var titles = string.Join(", ", tasks.Select(t => t.Title));
+        return tasks.Count(t => t.HasFailed) is > 0 and var failed ? T(some, reports.Count, failed, titles) : T(all, reports.Count, titles);
+    }
+
+    /// <summary>Results that belong to other conversations wait there. This one only tells that they came.</summary>
+    private void TellElsewhere(IReadOnlyList<AgentReport> reports)
+    {
+        if (reports.Count == 0) return;
+        var message = reports.Count > 1 ? Updates(reports, "{0} task updates in other conversations: {1}", "{0} task updates in other conversations, {1} failed: {2}")
+            : AgentReport.Task(reports[0].Text) is not { } task ? T("There is a task result in another conversation.")
+            : task.HasFailed ? T("“{0}” failed in another conversation. {1}", Shorten(task.Title), UserErrors.Explain(task.Problem, task.App)).TrimEnd()
+            : T(task.IsDone ? "“{0}” is done in another conversation." : "“{0}” ended in another conversation. Look at its result there.", Shorten(task.Title));
+        // The list has no entry that says the same, so this has an ID of its own.
+        ShowTaskNotice("result:" + reports[^1].Id, message, null, DateTime.UtcNow);
     }
 
     private static ChatMessage Message(AgentReport report)
@@ -145,12 +172,16 @@ public sealed partial class OverlayViewModel
             .First(s => !string.IsNullOrWhiteSpace(s))!;
     }
 
-    private bool Record(AgentReport report, out bool show)
+    /// <param name="show">It belongs to the open conversation, which does not have it yet.</param>
+    /// <param name="elsewhere">It is new in another conversation.</param>
+    private bool Record(AgentReport report, out bool show, out bool elsewhere)
     {
         var line = report.Conversation ?? _line;
         show = line == _line;
+        elsewhere = false;
         if (line == null) return true;
-        if (!Lines.Deliver(line, Message(report), out var added)) return false;
+        if (!Lines.Deliver(line, Message(report) with { Place = show ? ResultPlace.After(Conversation(), _chatId) : null }, out var added)) return false;
+        elsewhere = !show && added;
         show &= added && (PromptTask?.IsPrompt == true || PromptTask?.Id != report.Id)
             && !History.Any(m => m.Task is { IsPrompt: false } task && task.Id == report.Id);
         return true;
@@ -159,11 +190,43 @@ public sealed partial class OverlayViewModel
     private void RestoreResults()
     {
         if (_line == null) return;
-        var seen = History.Select(m => m.Task).Append(PromptTask).OfType<TaskReport>().Where(t => !t.IsPrompt).Select(t => t.Id).ToHashSet();
-        foreach (var message in Lines.Results(_line))
-            if (message.Task is { } task && seen.Add(task.Id)) History.Add(message);
+        var results = Lines.Results(_line).Where(m => m.Task != null).ToList();
+        var seen = Conversation().Select(m => m.Task).OfType<TaskReport>().Where(t => !t.IsPrompt).Select(t => t.Id).ToHashSet();
+        foreach (var message in results)
+        {
+            if (!seen.Add(message.Task!.Id)) continue;
+            var at = ResultPlace.Find(Conversation(), message.Place, _chatId);
+            // A question that is still open stays the last one.
+            if (at <= History.Count || IsReplyPending) History.Insert(Math.Min(at, History.Count), message);
+            else ShowRestored(message);
+        }
+        PlaceResults(results);
         OnPropertyChanged(nameof(HasConversation));
         HistoryChanged?.Invoke();
+    }
+
+    /// <summary>It came after everything else, so it is the latest exchange again.</summary>
+    private void ShowRestored(ChatMessage message)
+    {
+        ArchiveCurrentExchange();
+        Prompt = message.Text;
+        OriginalPrompt = null;
+        _restoredCorrection = false;
+        PromptIsReport = true;
+        PromptTask = message.Task;
+        PromptAttachments = [];
+        ReplyText = new[] { message.Task!.Problem, message.Task.Attention, message.Task.Result, AgentReport.Visible(message.Text) }.FirstOrDefault(s => !string.IsNullOrWhiteSpace(s)) ?? "";
+        ReplyHtml = "";
+    }
+
+    // Results that came while the conversation was closed are at its end now, and have to stay there when it goes on.
+    private void PlaceResults(List<ChatMessage> results)
+    {
+        if (_chatId.Length == 0 || results.All(m => m.Place != null) || Lines.Get(_line)?.Parts.Any(p => p.App == _host.Provider.App && p.Chat == _chatId) != true) return;
+        var (messages, places) = (Conversation(), new Dictionary<string, ResultPlace>());
+        for (var i = 0; i < messages.Count; i++)
+            if (messages[i].Task is { } task && results.Any(r => r.Place == null && r.Task!.Id == task.Id)) places[task.Id] = ResultPlace.After(messages.Take(i), _chatId);
+        Lines.Place(_line!, places);
     }
 
     internal static TimeSpan GatherTime = TimeSpan.FromSeconds(2);
@@ -178,8 +241,9 @@ public sealed partial class OverlayViewModel
         }
         if (report.Body != null)
         {
-            if (!Record(report, out var show)) { TryReportLater(ReportRetry); return; }
+            if (!Record(report, out var show, out var elsewhere)) { TryReportLater(ReportRetry); return; }
             _host.Agents.Reported(report.Id);
+            if (elsewhere) TellElsewhere([report]);
             if (!show) return;
         }
         Tell(report, Conclusion(report));

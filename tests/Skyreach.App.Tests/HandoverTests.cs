@@ -509,6 +509,112 @@ public partial class CompanionOverlayTests
         }, provider: Fake(chat));
     }
 
+    [Theory]
+    [InlineData("completed", "en", "“Fix it” is done in another conversation.")]
+    [InlineData("failed", "en", "“Fix it” failed in another conversation. The build fails.")]
+    [InlineData("completed", "zh", "另一个会话中的“Fix it”已完成。")]
+    [InlineData("failed", "zh", "另一个会话中的“Fix it”失败了。出错了，请重试。原始错误：The build fails.")]
+    public Task AResultOfAnotherConversationIsToldHereAndKeptThere(string state, string language, string told)
+    {
+        var chat = new LongChat { IsConnecting = false };
+        return Run(async (_, vm, _) =>
+        {
+            await Opened(vm, chat, Talk);
+            Skyreach.Core.Localization.Localizer.Instance.SetLanguage(language);
+            vm.IsExpanded = true;
+            var other = Guid.NewGuid().ToString("N");
+            var report = AgentReport.Create("t1", state, "Fix it", @"D:\website", "Please fix it", "Proof", state == "failed" ? "The build fails." : "", app: "Codex") with { Conversation = other, Body = "Proof" };
+            vm.ShowTaskList([Task_("t1", state == "failed" ? AgentTaskStage.Failed : AgentTaskStage.Completed, "Fix it", ended: true)], Now);
+            vm.Deliver(report);
+            Assert.Equal((told, true), (vm.ChatNotice, vm.ShowChatNotice));
+            Assert.Equal(("Hello", "Hi.", 0), (vm.Prompt, vm.ReplyText, vm.History.Count));
+            Assert.Equal("t1", Assert.Single(vm.Lines.Results(other)).Task?.Id);
+            Assert.Empty(chat.Sent);
+            // The same one again is no news.
+            vm.ExpireTaskNotice(DateTime.UtcNow.AddMinutes(1));
+            Assert.Equal("", vm.ChatNotice);
+            vm.Deliver(report);
+            Assert.Equal("", vm.ChatNotice);
+        }, provider: Fake(chat));
+    }
+
+    [Theory]
+    [InlineData(false, "3 task updates, 2 failed: Fix r1, Fix r2, Fix r3")]
+    [InlineData(true, "3 task updates in other conversations, 2 failed: Fix r1, Fix r2, Fix r3")]
+    public Task OneAnnouncementOfSeveralResultsTellsHowManyFailed(bool elsewhere, string told)
+    {
+        var chat = new LongChat { IsConnecting = false };
+        return Run(async (host, vm, _) =>
+        {
+            await Opened(vm, chat, Talk);
+            var folder = Directory.CreateDirectory(Path.Combine(AppPaths.ConfigDirectory, "agents"));
+            var line = elsewhere ? Guid.NewGuid().ToString("N") : null;
+            File.WriteAllText(Path.Combine(folder.FullName, "agent-tasks.json"), JsonSerializer.Serialize(Enumerable.Range(1, 3).Select(i =>
+                new AgentTasks.Saved("r" + i, "chat-" + i, "client-" + i, DateTime.UtcNow, false, Summary: "Fix r" + i, Conversation: line,
+                    Outcome: new(i == 2 ? "completed" : "failed", DateTime.UtcNow, Delivery.Active, i == 2 ? null : "It broke.", "proof", null, false, i == 2, null, null)))));
+            host.Agents = new AgentTasks(_ => throw new InvalidOperationException(), folder.FullName);
+            host.Agents.Start();
+            vm.DeliverReport();
+            await Until(() => host.Agents.NextReport() == null);
+            Assert.Equal(told, elsewhere ? vm.ChatNotice : vm.ReplyText);
+            Assert.Equal(elsewhere ? "Hi." : told, vm.ReplyText);
+            Assert.Empty(chat.Sent);
+        }, provider: Fake(chat));
+    }
+
+    [Fact]
+    public Task RestoredResultsKeepTheirPlaceInTheConversation()
+    {
+        var chat = new LongChat { IsConnecting = false };
+        return Run(async (_, vm, _) =>
+        {
+            AgentReport Result(string id) => AgentReport.Create(id, "completed", "Task " + id, @"D:\website", "Request", "Proof " + id, "", app: "Codex") with { Body = "Proof " + id };
+            string[] All() => [.. vm.History.Select(m => m.Task?.Id ?? m.Text), vm.PromptTask?.Id ?? vm.Prompt, vm.ReplyText];
+            ChatMessage[] second = [new("user", "Second"), new("assistant", "Two.")], third = [new("user", "Third"), new("assistant", "Three.")];
+            async Task Reopen(params ChatMessage[] messages)
+            {
+                chat.Show(new ChatSession("b" + messages.Length, "plain", [new("user", "Another"), new("assistant", "Chat.")]));
+                await Until(() => vm.Session?.Id == "b" + messages.Length);
+                chat.Name("chat-b");
+                Dispatcher.UIThread.RunJobs();
+                Assert.Equal(["Another", "Chat."], All());
+                chat.Show(new ChatSession("a" + messages.Length, "plain", messages));
+                await Until(() => vm.Session?.Id == "a" + messages.Length);
+                chat.Name("chat-a");
+                Dispatcher.UIThread.RunJobs();
+            }
+            await Opened(vm, chat, Talk);
+            vm.Deliver(Result("t1"));
+            vm.Deliver(Result("t2"));
+            Assert.Equal(["Hello", "Hi.", "t1", "Proof t1", "t2", "Proof t2"], All());
+
+            // Nothing came after them, so the last one is the latest exchange again.
+            await Reopen(Talk);
+            Assert.Equal(["Hello", "Hi.", "t1", "Proof t1", "t2", "Proof t2"], All());
+            Assert.True(vm.PromptIsReport);
+
+            await Reopen([.. Talk, .. second, .. third]);
+            Assert.Equal(["Hello", "Hi.", "t1", "t2", "Second", "Two.", "Third", "Three."], All());
+            Assert.Equal(("Third", false), (vm.Prompt, vm.PromptIsReport));
+
+            // One that came while another conversation was open belongs at the end, and stays there when this one goes on.
+            var line = vm.Lines.Open(null, "codex", "chat-a", "start", true);
+            await Reopen([.. Talk, .. second]);
+            chat.Show(new ChatSession("c", "plain", [new("user", "Another"), new("assistant", "Chat.")]));
+            await Until(() => vm.Session?.Id == "c");
+            chat.Name("chat-b");
+            Dispatcher.UIThread.RunJobs();
+            vm.Deliver(Result("t3") with { Conversation = line });
+            chat.Show(new ChatSession("d", "plain", [.. Talk, .. second]));
+            await Until(() => vm.Session?.Id == "d");
+            chat.Name("chat-a");
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(["Hello", "Hi.", "t1", "t2", "Second", "Two.", "t3", "Proof t3"], All());
+            await Reopen([.. Talk, .. second, .. third]);
+            Assert.Equal(["Hello", "Hi.", "t1", "t2", "Second", "Two.", "t3", "Third", "Three."], All());
+        }, provider: Fake(chat));
+    }
+
     [Fact]
     public Task WebSearchSharesOneTransientRowAndNeverStartsAReply()
     {

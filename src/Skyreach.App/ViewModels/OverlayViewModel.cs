@@ -743,12 +743,15 @@ public sealed partial class OverlayViewModel : ObservableObject
     {
         var text = await (Transcriber ?? _host.CaptionAsync)(caption, cancel);
         if (cancel.IsCancellationRequested || string.IsNullOrWhiteSpace(text)) return;
-        // History is append-only within a session. The next send may already have
+        // Restored results only move a message further down. The next send may already have
         // archived this bubble. Never overwrite a transcript returned by Codex.
-        if (index == History.Count && Prompt == placeholder)
-            LocalCaption = text;
-        else if (index < History.Count && History[index] is { IsUser: true } message && message.Text == placeholder)
-            History[index] = message with { Text = text, PendingCaption = null };
+        var at = Enumerable.Range(0, History.Count).FirstOrDefault(i => ReferenceEquals(History[i].PendingCaption, caption), -1);
+        if (at < 0) at = Enumerable.Range(0, History.Count).FirstOrDefault(i => i >= index && History[i] is { IsUser: true, PendingCaption: null }, -1);
+        if (at >= 0)
+        {
+            if (History[at].Text == placeholder) History[at] = History[at] with { Text = text, PendingCaption = null };
+        }
+        else if (Prompt == placeholder) LocalCaption = text;
     }
 
     /// <summary>Replaces the speech recognition in tests.</summary>
