@@ -20,6 +20,7 @@ internal sealed class PhoneVoice(PhoneAudioOutput output, Action<float[]> delive
     public string EchoDiagnostics => $"rtp_late_ms={_arrivalOffset / Ms} {_voice?.Diagnostics}";
 
     public bool SpeakersOnly => _voice?.SpeakersOnly == true;
+    public long? ReferenceGapMs => _voice?.ReferenceGapMs;
 
     public Func<SpeakerCheck>? Recheck(double seconds) => _voice?.Recheck(seconds);
 

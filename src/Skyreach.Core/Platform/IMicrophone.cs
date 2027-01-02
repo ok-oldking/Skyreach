@@ -84,6 +84,12 @@ public interface IMicrophoneStream : IDisposable
     bool SpeakersOnly => false;
 
     /// <summary>
+    /// For the log, how long so far the microphone had nothing of the speakers to compare with, in ms. That is also the case
+    /// while they are silent. Null when this is not measured, and it can start again at zero.
+    /// </summary>
+    long? ReferenceGapMs => null;
+
+    /// <summary>
     /// The last seconds once more, with the sound of the speakers removed by a filter that has heard all of them before. It
     /// takes a moment, so it runs later. Null when the speakers were silent, or it is too long ago.
     /// </summary>

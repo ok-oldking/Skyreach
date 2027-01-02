@@ -355,7 +355,8 @@ internal sealed partial class PhoneSpeech : IPhoneSpeech
         mic.Failed += _ => Post(() => { SetFreeMic(false); Show("idle", "unavailable"); });
         WatchInput();
         Show("starting");
-        mic.Start(_host.FreeMicOptions() with { Device = "Phone", Headphones = false });
+        // The phone has no draft for speech, so nothing may wait in one.
+        mic.Start(_host.FreeMicOptions() with { Device = "Phone", Headphones = false, Drafts = false });
         return null;
     }
 

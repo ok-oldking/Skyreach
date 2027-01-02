@@ -72,6 +72,9 @@ writes what was said.
   `phone=unreported`.
 - `Free mic possible` and `Free mic utterance`: `playback` tells whether the PC or phone played something during the turn, `route` which way
   the sound takes (`pc`, `virtual`, `phone-pc`, `phone-phone`), and the end of the line why the turn was accepted or ignored.
+  `ref_gap_ms` is how long the echo filter had nothing from the speakers to compare with since the turn was noticed. Windows also delivers
+  nothing while they are silent, so the number alone does not prove that sound was lost. A turn over 13.5 seconds has a
+  `second pass` line for each part that was checked, up to the first one with a person.
   `Phone free mic turn` tells what became of an accepted one.
 - `Phone free mic hears nothing`: free mic is on, but the phone reports a `closed` microphone, was `denied` access, or sends nothing
   (`no_audio`). `Phone free mic hears the phone again` ends it.

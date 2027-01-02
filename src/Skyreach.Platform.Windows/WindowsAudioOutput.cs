@@ -67,7 +67,7 @@ public sealed class WindowsAudioOutput : IAudioOutput
     }
 
     // WASAPI can start returning loopback packets after capture already needed
-    // them. Retain the last half second submitted to this endpoint, after pause
+    // them. Retain the last second submitted to this endpoint, after pause
     // and gain, so the first render frame is available before the device plays it.
     private readonly Lock _renderGate = new();
     private SpeakerTimeline? _render;

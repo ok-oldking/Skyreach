@@ -7,7 +7,8 @@ namespace Skyreach.Platform.Windows;
 /// packets altogether during silence. Never replay a previous turn through a hole in the timeline.</summary>
 internal sealed class SpeakerTimeline
 {
-    private const int Capacity = LocalVoiceProcessor.Rate / 2;
+    /// <summary>The virtual microphone catches up on 450 ms after a stall, and the sound took some time to the phone and back.</summary>
+    private const int Capacity = LocalVoiceProcessor.Rate;
     private readonly float[] _samples = new float[Capacity];
     private readonly long[] _positions = new long[Capacity];
     /// <summary>In samples. Timestamps are off by up to 20 us, and a resampled packet by one sample more.</summary>
@@ -95,11 +96,14 @@ internal sealed class LocalVoiceProcessor : IDisposable
     private readonly ReferenceGain _gain = new();
     private readonly EchoReplay _replay = new();
     private bool _submitted;
+    private long _uncovered;
     private readonly NearSpeech _near;
     public string Diagnostics => _metrics.Describe();
     public bool HasReference { get; private set; }
     /// <summary>See <see cref="IMicrophoneStream.SpeakersOnly"/>. Any thread may read this.</summary>
     public bool SpeakersOnly => _near.SpeakersOnly;
+    /// <summary>See <see cref="IMicrophoneStream.ReferenceGapMs"/>. Any thread may read this.</summary>
+    public long ReferenceGapMs => Volatile.Read(ref _uncovered) * 1000 / Rate;
     public SpeakerTimeline Speakers { get; } = new();
 
     public LocalVoiceProcessor(int captureRate = Rate, bool echo = true, bool noise = true)
@@ -202,6 +206,7 @@ internal sealed class LocalVoiceProcessor : IDisposable
                 offset += Math.Max(0, lag - FilterDelayMs);
             if (offset != lookback || (!hybrid && _path.DelayMs.HasValue))
                 coverage = ReadReference(time - offset * TimeSpan.TicksPerMillisecond, playback, endpoint);
+            if (!_submitted) Volatile.Write(ref _uncovered, _uncovered + Frame - coverage);
             _replay.Add(mic, _reference[0]);
             _near.Add(mic, _reference[0]);
             gain = _gain.Apply(_reference[0]);

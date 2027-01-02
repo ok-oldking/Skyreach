@@ -423,15 +423,15 @@ public sealed partial class OverlayViewModel
             KeepSpeech(said.Text, said.OggOpus);
             return;
         }
-        if (said.Unchecked && said.OggOpus != null)
+        if (said.Unchecked)
         {
             _freeTurns.Remove(turn);
-            _ = KeepRecordingAsync(said.OggOpus);
-            ShowError("Skyreach could not check whether this was its own voice. Check the recording, then send it.", 8_000);
+            KeepSpeech(said.Text, said.OggOpus);
+            ShowError("Skyreach could not tell whether this was you or the speakers. Check the draft, then send it.", 8_000);
             _ = SendFreeTurnsAsync();
             return;
         }
-        if (!said.Unchecked && TrySpokenDecision(turn.Approval, said.OggOpus == null ? said.Text : said.Transcript))
+        if (TrySpokenDecision(turn.Approval, said.OggOpus == null ? said.Text : said.Transcript))
         {
             _freeTurns.Remove(turn);
             if (turn.Snapshots is { } snapshots) Snapshots.Discard(snapshots);

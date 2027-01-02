@@ -129,6 +129,7 @@ public sealed class WindowsMicrophone : IMicrophone
         public string? EchoDiagnostics => _direct != null ? _direct.Diagnostics : _cable?.EchoDiagnostics(DeviceId);
 
         public bool SpeakersOnly => _direct?.SpeakersOnly ?? (_cable?.SpeakersOnly(DeviceId) == true);
+        public long? ReferenceGapMs => _direct != null ? _direct.ReferenceGapMs : _cable?.ReferenceGapMs(DeviceId);
 
         public Func<SpeakerCheck>? Recheck(double seconds)
         {
@@ -350,6 +351,7 @@ public sealed class WindowsMicrophone : IMicrophone
         public string? Route => _capture.Route;
         public string? EchoDiagnostics => _capture.EchoDiagnostics;
         public bool SpeakersOnly => _capture.SpeakersOnly;
+        public long? ReferenceGapMs => _capture.ReferenceGapMs;
         public Func<SpeakerCheck>? Recheck(double seconds) => _capture.Recheck(seconds);
 
         private void OnSamples(float[] source)

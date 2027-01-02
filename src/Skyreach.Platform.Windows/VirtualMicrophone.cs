@@ -53,6 +53,9 @@ public sealed class VirtualMicrophone : IVirtualMicrophone
 
     internal bool SpeakersOnly(string id) => Processes(id) && (_processor?.SpeakersOnly == true || _phoneEcho?.SpeakersOnly == true);
 
+    /// <summary>Of the speakers of this PC. What the phone plays itself does not come through Windows.</summary>
+    internal long? ReferenceGapMs(string id) => Processes(id) ? _processor?.ReferenceGapMs : null;
+
     internal Func<SpeakerCheck>? Recheck(string id, double seconds) => Processes(id) ? _phoneEcho?.Recheck(seconds) ?? _processor?.Recheck(seconds) : null;
 
     public PhoneMicPacket StartPhone()

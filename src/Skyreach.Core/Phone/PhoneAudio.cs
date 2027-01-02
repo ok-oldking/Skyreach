@@ -54,6 +54,7 @@ internal sealed class PhoneMicrophone(Func<Action<float[]>, IPhoneVoice>? create
             get { lock (owner._gate) return owner._listener == this ? owner._voice?.EchoDiagnostics : null; }
         }
         public bool SpeakersOnly { get { lock (owner._gate) return owner._listener == this && owner._voice?.SpeakersOnly == true; } }
+        public long? ReferenceGapMs { get { lock (owner._gate) return owner._listener == this ? owner._voice?.ReferenceGapMs : null; } }
 
         public Func<SpeakerCheck>? Recheck(double seconds)
         {
@@ -168,6 +169,7 @@ internal interface IPhoneVoice : IDisposable
     string? Route => null;
     string? EchoDiagnostics => null;
     bool SpeakersOnly => false;
+    long? ReferenceGapMs => null;
     Func<SpeakerCheck>? Recheck(double seconds) => null;
     void Add(DecodedAudio block);
     void Finish();

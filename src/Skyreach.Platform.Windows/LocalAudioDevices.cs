@@ -8,6 +8,11 @@ namespace Skyreach.Platform.Windows;
 internal static class LocalAudioDevices
 {
     internal const string Cable = "VB-Audio Virtual Cable";
+    /// <summary>
+    /// Windows drops what the speakers played when nobody reads it for this long. The phone's microphone is still processed
+    /// after a stall of up to 450 ms, and without that sound its echo looks like a person.
+    /// </summary>
+    internal const int LoopbackMs = 1000;
 
     internal static bool Matches(string device, string name, string hardware, string? port) =>
         device.Equals(hardware, StringComparison.OrdinalIgnoreCase) &&
@@ -54,7 +59,7 @@ internal static class LocalAudioDevices
                 throw new IOException("Set the speaker mix format to 48000 Hz.");
             var flags = loopback ? AudioClientStreamFlags.Loopback :
                 AudioClientStreamFlags.AutoConvertPcm | AudioClientStreamFlags.SrcDefaultQuality;
-            client.Initialize(AudioClientShareMode.Shared, flags, TimeSpan.TicksPerMillisecond * 100, 0, format, Guid.Empty);
+            client.Initialize(AudioClientShareMode.Shared, flags, TimeSpan.TicksPerMillisecond * (loopback ? LoopbackMs : 100), 0, format, Guid.Empty);
             return client;
         }
         catch { client.Dispose(); throw; }

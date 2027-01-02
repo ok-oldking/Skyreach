@@ -657,6 +657,14 @@ public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop)
         Assert.True(vm.FreeMicOn);
         Assert.False(vm.IsReplyPending);
         microphone.Pause();
+        await Until(() => !vm.FreeMicHearing);
+        // As text, when a local model writes what is sent.
+        microphone.Speak(1);
+        await Until(() => vm.FreeMicHearing);
+        vm.OnUtteranceAccepted(new Utterance(3, "synthetic words", null, Unchecked: true));
+        Assert.Equal("synthetic words", vm.ComposerText);
+        Assert.False(vm.IsReplyPending);
+        microphone.Pause();
         await Until(() => !host.Platform.Audio.Paused);
     });
 
