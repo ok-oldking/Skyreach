@@ -46,13 +46,15 @@ dotnet test tests/Skyreach.App.Tests --filter FullyQualifiedName~TheAppForPhones
 
 ### Administrator rights of agents
 
-`CliProcess` gives agents a copy of Skyreach's token without administrator rights. Windows still counts that copy as a full token
-(`TokenElevationTypeFull`), so `runas` in a task reports success without elevating. Do not replace it with the user's linked token: where UAC
-asks nothing, every command of an agent could then become administrator unseen. `AdminMcp` starts a project's `launch_mcp.py` instead, after the user
-approved it. It relies on the launcher's last line, `Verified PID <pid> at http://127.0.0.1:<port>/mcp admin=True game=<pid> config=<module:attribute>`.
+Agents launched from the ordinary Daily shortcut inherit the desktop user's rights. An elevated Skyreach uses
+the same user's non-elevated desktop token. If it cannot verify that token or the suspended child, it refuses the launch.
+Only a target that needs administrator rights should ask Windows for elevation. Leave the decision to the user and
+respect cancellations and policy denials. Skyreach's command, PC and MCP approvals remain separate.
 
-The tests simulate an elevated Skyreach. Run `AdminMcpTests` and `CliProcessTests` in an elevated terminal too, because only there do they see a
-server that really has administrator rights.
+The elevated path uses `CreateProcessWithTokenW`. It requires an interactive shell under the same account
+and the Windows impersonation privilege. A different administrator account or a missing desktop stops the launch.
+Run `CliProcessTests` from a normal desktop and an already elevated terminal to check both paths.
+The tests never accept or request a UAC prompt. Check the actual Windows prompt separately with user consent.
 
 ### Reading the log of a phone microphone
 
@@ -263,7 +265,6 @@ With `ApproveSafeCommands` on, Skyreach evaluates each request before publishing
 | Entry point | Decision |
 | --- | --- |
 | Codex task `item/commandExecution/requestApproval` | Approve the cleanup of this turn's own temporary files by local proof alone, as described below. Assess everything else locally and through the idle main Codex guardian, including removal, overwrite and Git concerns. Only `allow` with low risk and high authorization can pass. An explicit `/authorize-test` also requires its exact live grant. Buttons, typed replies and voice target the same pending request. |
-| Administrator MCP launch from Codex or Claude | Assess the launch command, then require the user's button or typed approval even for low risk. Voice can refuse. |
 | Task PC or browser access from Codex, Claude or Antigravity | Local policy requires a user turn and a specific target. No access follows from a worker's description. |
 | Main chat MCP client | Discovery, HTTP connection, local process start, identity trust, each invocation and forgetting a connection require explicit local consent. The requester cannot assess itself. No targets, arguments, tokens or identity text go to the guardian. Credentials stay in the local flow. Listing tools uses only the active discovery grant. |
 | Main chat changes that return `needs_confirmation` | Require the user's own confirmation. The automatic setting cannot turn itself on. |

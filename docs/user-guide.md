@@ -300,8 +300,7 @@ that still waited in Skyreach are lost when it closes.
 for its own chats and tasks only and does not change the settings of Codex, Claude Code or Antigravity. Rules of your
 organization still apply: if they do not allow it, Skyreach does not start the work or tells you what is limited. The programs
 always run with your normal rights, also when Skyreach runs as administrator. If Windows cannot start them that way, Skyreach does
-not start them. A command that needs administrator rights therefore fails, and the agent tells you. The one exception is
-[a game's MCP server that you approve](#start-a-games-mcp-server-as-administrator).
+not start them. A target program can [ask Windows for administrator rights](#windows-elevation-requests).
 
 Free mic keeps listening during playback, even when the playback reference is unavailable. In addition to echo cancellation
 and noise suppression, Skyreach compares microphone audio with available speaker audio to filter out matching echoes.
@@ -493,21 +492,14 @@ it is using. Turning the setting off ends it at once. Turning it on applies from
 - Apps that run as administrator can only be controlled when Skyreach runs as administrator too.
 - Skyreach's own windows are off limits. To explain them, the agent has [a picture of its own](#control-skyreach-from-the-chat). A chat that another app is running does not get these tools.
 
-#### Start a game's MCP server as administrator
+#### Windows elevation requests
 
-Some game projects, such as OK-WW, have a `launch_mcp.py` that starts an MCP server for testing. When the game runs as administrator,
-the server has to as well. If Skyreach itself runs as administrator, a Codex or Claude Code task in such a project can ask for that. You
-see the exact command, folder, game and reason, and press **Approve once** or **Deny** within five minutes. Your voice can only refuse.
+If a program needs administrator rights, its own launcher can request them through Windows. This works the same way
+from either Skyreach shortcut. Windows policy determines whether you see a User Account Control (UAC) prompt.
+Check the program and publisher before deciding. Only approve software you trust with your PC.
+An elevated server can also run code on behalf of a task. Close it yourself when you finish.
 
-- While the server runs, the task can run any code as administrator through it, and it can change the code in its folder. Approve only
-  if you trust the task with the whole PC. Everything else that the task runs keeps your normal rights.
-- Each start needs its own approval. After a refusal or no answer, the task cannot ask again in the same run.
-- Skyreach starts only the launcher in the task's own folder, and only for a game that has administrator rights. It then checks
-  the rights of the server itself. If anything fails, it ends what it started.
-- Skyreach ends the server when the task ends or is stopped, when you turn off PC control, and when it closes. It leaves a server alone that already ran.
-- This needs **Let Codex control this PC** to be on. Scheduled tasks cannot ask.
-- If Skyreach does not run as administrator, the launcher asks Windows for the rights itself, as in any terminal. Your Windows
-  settings then decide whether you are asked. Skyreach does not change them.
+Skyreach does not answer UAC prompts or retry denied requests. Its command, PC control and MCP approvals are separate.
 
 #### Controls for a single task
 
@@ -801,7 +793,7 @@ unless you name another folder.
   Desktop will do, if it is the newer one. Skyreach does not control the desktop apps and installs nothing. It suggests installing the Antigravity CLI only when you choose Antigravity and it is missing.
 - **Provider permissions.** Skyreach requests full access for Codex tasks. Claude Code runs with `bypassPermissions` and Antigravity
   with `--dangerously-skip-permissions`. This applies to the process of that task only, and a continued Codex chat keeps the setting. The
-  programs run with your normal rights, never as administrator. What the settings of an app or your organization still refuse stays
+  agents start with your normal rights. A target program can request elevation through Windows. What the settings of an app or your organization still refuse stays
   refused. The result names it, and Skyreach does not look for a way around it.
 - **Commands that need your approval.** If your settings or organization make a Codex task ask before a command, the request appears in the conversation, and you have five minutes to decide with the buttons, by voice or with
   `/approve` and `/deny`. **Settings → Tasks → Approve safe task commands automatically** lets Skyreach approve harmless ones without you. It is off by default. You can also ask the chat to turn it on, and it then asks you first.

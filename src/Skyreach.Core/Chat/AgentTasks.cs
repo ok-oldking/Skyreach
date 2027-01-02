@@ -601,7 +601,6 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             else if (request && Desktop != null) host.RequestAccess = (reason, stop) => RequestAccessAsync(task, host, reason, stop);
             host.History = excerpts;
             host.RequiresDesktop = task.Pc;
-            if (request) OfferAdminMcp(task, host);
             if (lookup) host.Lookup = task.Lookup ??= NewLookup(task.App, task.Stop.Token);
             task.PcHost = host;
         }
@@ -2142,7 +2141,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         {
             // An external writer can refuse cancellation, but Skyreach still owns the grant.
             lock (_gate)
-                if (task.PcHost is { } host && (host.Desktop != null || host.RequestAccess != null || host.StartAdmin != null || task.AccessRequest != null)) host.Desktop = null;
+                if (task.PcHost is { } host && (host.Desktop != null || host.RequestAccess != null || task.AccessRequest != null)) host.Desktop = null;
             return new($"{AppName(task.App)} runs this task. Only the user can stop it, in that chat in the app.", true);
         }
         lock (_gate) task.Answering = true;

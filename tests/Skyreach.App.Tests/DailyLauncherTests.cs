@@ -1,8 +1,26 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
+using Skyreach.Core.Chat;
+using Skyreach.Platform.Windows;
 
 namespace Skyreach.App.Tests;
+
+public sealed class DailyDesktopTests
+{
+    [SkippableFact]
+    public void WindowsHostProvidesTheInteractiveShellForAgentLaunches()
+    {
+        var id = WindowsDesktop.ShellProcessId();
+        Skip.If(id == 0, "No interactive Windows shell.");
+        using var shell = Process.GetProcessById(id);
+        using var current = Process.GetCurrentProcess();
+        Assert.Equal(current.SessionId, shell.SessionId);
+        Assert.Equal(id, CliProcess.ShellProcessId?.Invoke());
+        using var token = CliProcess.DesktopToken();
+        Assert.True(CliProcess.IsDesktopToken(token));
+    }
+}
 
 /// <summary>
 /// tools/launch-daily.ps1 in a scratch repository with a stand-in for refresh-daily.ps1. Skyreach itself is never started.

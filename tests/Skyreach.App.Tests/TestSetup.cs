@@ -11,6 +11,7 @@ internal static class TestSetup
     internal static void UseTemporaryConfigFolder()
     {
         Skyreach.Tests.TestProcesses.Prepare();
+        Skyreach.Core.Chat.CliProcess.ShellProcessId = Skyreach.Platform.Windows.WindowsDesktop.ShellProcessId;
         if (!Environment.GetEnvironmentVariables().Keys.Cast<string>().Any(name => name.StartsWith("SKYREACH_TEST_", StringComparison.OrdinalIgnoreCase)))
         {
             AppPaths.ConfigDirectory = Path.Combine(Path.GetTempPath(), "skyreach-app-tests");

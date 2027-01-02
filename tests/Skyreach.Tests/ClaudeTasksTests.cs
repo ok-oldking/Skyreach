@@ -79,7 +79,7 @@ public sealed class ClaudeTasksTests : IDisposable
 
     private AgentModels _catalog = Catalog();
 
-    private AgentTasks Tasks(TimeProvider? clock = null, AdminMcp? admin = null) => new(_ => Task.FromResult<ICodexAppServer>(new NoCodex()), _state, clock ?? new AfternoonClock(), new ClaudeTasks(new ClaudeSessions(_config), () => "claude.exe",
+    private AgentTasks Tasks(TimeProvider? clock = null) => new(_ => Task.FromResult<ICodexAppServer>(new NoCodex()), _state, clock ?? new AfternoonClock(), new ClaudeTasks(new ClaudeSessions(_config), () => "claude.exe",
         async (info, request, _, sent, update, token) =>
         {
             lock (_runs) _runs.Add((info, request));
@@ -97,7 +97,7 @@ public sealed class ClaudeTasksTests : IDisposable
         })
         {
             ReadModels = (_, _) => Task.FromResult(_catalog)
-        }) { AdminMcp = admin ?? new() };
+        });
 
     [Theory]
     [InlineData("tier:economy", "medium", "claude-sonnet-5-6", "medium")]
@@ -166,17 +166,11 @@ public sealed class ClaudeTasksTests : IDisposable
         await ReportAsync(tasks);
     }
 
-    [Theory]
-    [InlineData("approve")]
-    [InlineData("deny")]
-    [InlineData("expire")]
-    [InlineData("controls off")]
-    [InlineData("stop")]
-    public async Task AClaudeTaskStartsItsServerAsAdministratorOnlyAfterTheUserApproves(string end)
+    [Fact]
+    public async Task ClaudeDoesNotOfferAnAdministratorLauncher()
     {
-        var project = new AdminProject(_folder);
-        var clock = new HandClock(DateTimeOffset.UtcNow);
-        await using var tasks = Tasks(clock, project.Host(AdminProject.Starts + AdminProject.Says(), _ => true));
+        AgentTasksTests.AddLauncher(_folder);
+        await using var tasks = Tasks();
         tasks.Desktop = new AgentTasksTests.TestDesktop();
         tasks.ChatApp = "claude";
         tasks.Choose("claude", new("tier:economy", "high"));
@@ -184,19 +178,10 @@ public sealed class ClaudeTasksTests : IDisposable
         Assert.False(sent.Error, sent.Text);
         await Until(() => _runs.Count == 1);
         var info = _runs[0].Info;
-        Assert.Contains(AdminMcp.Tool, info.ArgumentList[info.ArgumentList.IndexOf("--append-system-prompt") + 1]);
-        var url = JsonSerializer.Deserialize<JsonElement>(info.ArgumentList[info.ArgumentList.IndexOf("--mcp-config") + 1]).Prop("mcpServers").Prop("skyreach").Str("url");
-        using var http = new HttpClient(new HttpClientHandler { UseProxy = false });
-        http.DefaultRequestHeaders.Authorization = new("Bearer", info.Environment[CodexMcpHost.TokenVariable]);
-        await AdminMcpTests.VerifyAsync(end, tasks, project, call => TaskAccessTests.InvokeAsync(http, url, call), clock, async () =>
-        {
-            if (end == "stop") await Call(tasks, AgentTools.Stop, new { id = tasks.Snapshot().Single().Id });
-            else
-            {
-                _answer.SetResult("Done.");
-                await ReportAsync(tasks);
-            }
-        });
+        Assert.DoesNotContain("start_admin_mcp", info.ArgumentList[info.ArgumentList.IndexOf("--append-system-prompt") + 1]);
+        if (OperatingSystem.IsWindows()) Assert.Contains("let that program request Windows UAC", _runs[0].Request.Text);
+        _answer.SetResult("Done.");
+        await ReportAsync(tasks);
     }
 
     /// <summary>Nobody can approve anything in a task, whatever the chat's own mode is.</summary>

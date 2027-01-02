@@ -6,7 +6,7 @@ namespace Skyreach.Core.Chat;
 
 public sealed partial class AgentTasks
 {
-    private sealed record CommandPrompt(string Key, CodexCommandReview Request, AgentReport Report, bool Admin = false)
+    private sealed record CommandPrompt(string Key, CodexCommandReview Request, AgentReport Report)
     {
         public bool Shown;
     }
@@ -96,7 +96,7 @@ public sealed partial class AgentTasks
         {
             if (task.Ended != null || task.Stop.IsCancellationRequested || task.Followed) continue;
             foreach (var prompt in task.Commands)
-                if (!prompt.Request.Answer.IsCompleted && (prompt.Admin || prompt.Request.Thread == task.Chat))
+                if (!prompt.Request.Answer.IsCompleted && prompt.Request.Thread == task.Chat)
                     yield return (task, prompt);
         }
     }
@@ -133,9 +133,6 @@ public sealed partial class AgentTasks
             var now = CaptureCommand();
             if (start.Multiple || now.Multiple)
                 return T("Several commands need approval. Choose the buttons on the intended message.");
-            // A misheard word must not give administrator rights.
-            if (allow && start.Only != null && PendingCommands().Any(p => p.Prompt.Admin && ReferenceEquals(p.Prompt.Report, start.Only)))
-                return T("Administrator rights cannot be approved by voice. Use the button on the message.");
             return start.Only != null && ReferenceEquals(start.Only, now.Only) ? AnswerCommand(start.Only, allow) : NoCommand;
         }
     }
@@ -161,11 +158,6 @@ public sealed partial class AgentTasks
             foreach (var (task, prompt) in PendingCommands())
             {
                 if (!matches(prompt) || !prompt.Request.Decide(allow)) continue;
-                if (prompt.Admin)
-                {
-                    Log.Info($"Task {task.Id} administrator MCP start: user {(allow ? "approved" : "declined")}.");
-                    return allow ? T("Approved one start as administrator for task {0}.", task.Id) : T("You declined the start as administrator for task {0}.", task.Id);
-                }
                 task.Grant = null;
                 if (!allow)
                 {

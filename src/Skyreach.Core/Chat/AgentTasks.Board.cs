@@ -449,7 +449,7 @@ public sealed partial class AgentTasks
         List<(string, string)> actions = [];
         if (!task.Followed)
             foreach (var command in task.Commands)
-                if (!command.Request.Answer.IsCompleted && (command.Admin || command.Request.Thread == task.Chat))
+                if (!command.Request.Answer.IsCompleted && command.Request.Thread == task.Chat)
                     actions.Add(("approval", command.Report.Id));
         if (task.AccessRequest is { Stop.IsCancellationRequested: false, Answer.Task.IsCompleted: false } access)
             actions.Add(("access", access.Report.Id));

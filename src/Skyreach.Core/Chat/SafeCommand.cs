@@ -8,7 +8,7 @@ namespace Skyreach.Core.Chat;
 internal enum CommandConcern
 {
     None, Unclear, Unknown, Outside, Publishing, Payment, Deleting, Secrets, Administrator, System, Installing, Code, GitSetup, ReadOnlyTask,
-    Refused, RefusedBefore, MemoryLost, Risk, NotAsked, Unavailable, Changed, AdminConsent, AccessConsent, McpConsent, AppConsent
+    Refused, RefusedBefore, MemoryLost, Risk, NotAsked, Unavailable, Changed, AccessConsent, McpConsent, AppConsent
 }
 
 /// <summary>
@@ -434,7 +434,6 @@ internal sealed partial record SafeCommand(CommandConcern Concern, IReadOnlyList
 
     public static string Explain(CommandConcern concern) => concern switch
     {
-        CommandConcern.AdminConsent => T("Only you can approve administrator rights for this start."),
         CommandConcern.AccessConsent => T("Only you can grant access to a specific local target."),
         CommandConcern.McpConsent => T("This MCP action requires your explicit local consent. The main chat cannot approve its own request."),
         CommandConcern.AppConsent => T("This change requires your explicit confirmation in the main chat."),

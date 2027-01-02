@@ -3,7 +3,6 @@ using System.Diagnostics;
 using System.IO.Pipes;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
-using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
@@ -11,8 +10,8 @@ using Microsoft.Win32.SafeHandles;
 namespace Skyreach.Core.Chat;
 
 /// <summary>
-/// A command line program with redirected input and output: an agent's, or one that an agent may have installed. Agents run without asking
-/// for approval, so these programs never get administrator rights: when Skyreach has them, the program starts with the user's normal rights, or not at all.
+/// A command line program with redirected input and output. An elevated Skyreach starts these programs
+/// with the interactive user's ordinary desktop rights or refuses to start them.
 /// </summary>
 internal sealed partial class CliProcess : IDisposable
 {
@@ -110,15 +109,13 @@ internal sealed partial class CliProcess : IDisposable
     private static readonly Lock Starting = new();
 
     /// <summary>
-    /// Skyreach's own token without the administrator's groups and privileges. It still counts as a full one, so Windows never elevates what runs with it:
-    /// "runas" reports success and starts the program with the same normal rights. That is on purpose. The user's linked token could elevate, and where UAC asks
-    /// nothing, any command of an agent could then become administrator unseen. <see cref="AdminMcp"/> is the one way up. Windows starts a program with such a token without
-    /// the help of another process. The new program waits until Skyreach has checked what it really got.
+    /// Use the Windows shell's normal token, preserving Windows elevation semantics for a target
+    /// launched by the agent. Never elevate the agent or fall back to the overlay's own token.
     /// </summary>
     [SupportedOSPlatform("windows")]
-    private static CliProcess StartWithNormalRights(ProcessStartInfo info, bool keepTree)
+    internal static CliProcess StartWithNormalRights(ProcessStartInfo info, bool keepTree)
     {
-        using var token = NormalToken();
+        using var token = DesktopToken();
         var input = NewPipe(PipeDirection.Out);
         var output = NewPipe(PipeDirection.In);
         var error = NewPipe(PipeDirection.In);
@@ -164,79 +161,63 @@ internal sealed partial class CliProcess : IDisposable
         return end;
     }
 
+    // Supplied by the desktop host. Resolve on each launch because Explorer can restart.
+    internal static Func<int>? ShellProcessId { get; set; }
+
     [SupportedOSPlatform("windows")]
-    private static SafeAccessTokenHandle NormalToken()
+    internal static SafeAccessTokenHandle DesktopToken()
     {
-        if (!OpenProcessToken(GetCurrentProcess(), TokenAssignPrimary | TokenDuplicate | TokenQuery | TokenAdjustDefault, out var own)) throw Failed();
-        using (own)
+        var id = ShellProcessId?.Invoke() ?? 0;
+        if (id <= 0) throw new Win32Exception(KeepsRights);
+        using var shell = OpenProcess(QueryLimited, false, id);
+        if (shell.IsInvalid || !OpenProcessToken(shell.DangerousGetHandle(), TokenQuery | TokenDuplicate, out var token))
+            throw new Win32Exception(KeepsRights);
+        using (token)
         {
-            if (!CreateRestrictedToken(own, LuaToken, 0, 0, 0, 0, 0, 0, out var normal)) throw Failed();
-            try
-            {
-                using var identity = WindowsIdentity.GetCurrent();
-                var user = identity.User ?? throw new Win32Exception(KeepsRights);
-                // What the program creates belongs to the user. Before, it belonged to the administrators.
-                SetSid(normal, TokenOwner, user, null);
-                SetSid(normal, TokenIntegrityLevel, new SecurityIdentifier("S-1-16-8192"), GroupIntegrity);
-                var access = new RawAcl(RawAcl.AclRevision, 2);
-                foreach (var sid in new[] { user, new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null) })
-                    access.InsertAce(access.Count, new CommonAce(AceFlags.None, AceQualifier.AccessAllowed, GenericAll, sid, false, null));
-                var bytes = new byte[access.BinaryLength];
-                access.GetBinaryForm(bytes, 0);
-                SetPointer(normal, TokenDefaultDacl, bytes, null);
-                return normal;
-            }
-            catch
-            {
-                normal.Dispose();
-                throw;
-            }
+            // Never pass the overlay's environment, task credentials or pipes to another account.
+            using var current = WindowsIdentity.GetCurrent();
+            using var desktop = new WindowsIdentity(token.DangerousGetHandle());
+            if (current.User == null || current.User != desktop.User || !IsDesktopToken(token)
+                || !DuplicateTokenEx(token, TokenAssignPrimary | TokenDuplicate | TokenQuery, 0, SecurityImpersonation, TokenPrimary, out var primary))
+                throw new Win32Exception(KeepsRights);
+            return primary;
         }
     }
 
-    [SupportedOSPlatform("windows")]
-    private static void SetSid(SafeAccessTokenHandle token, int kind, SecurityIdentifier sid, int? attributes)
+    internal static unsafe bool IsDesktopToken(SafeAccessTokenHandle token)
     {
-        var bytes = new byte[sid.BinaryLength];
-        sid.GetBinaryForm(bytes, 0);
-        SetPointer(token, kind, bytes, attributes);
-    }
-
-    private static unsafe void SetPointer(SafeAccessTokenHandle token, int kind, byte[] value, int? attributes)
-    {
-        fixed (byte* start = value)
-        {
-            var data = stackalloc nint[2];
-            data[0] = (nint)start;
-            data[1] = attributes ?? 0;
-            if (!SetTokenInformation(token, kind, (nint)data, attributes == null ? sizeof(nint) : 2 * sizeof(nint))) throw Failed();
-        }
+        // The old LUA_TOKEN copy reported Elevated = 0 but retained type Full and broke runas.
+        int type;
+        return HasNormalRights(token) && GetTokenInformation(token, TokenElevationType, &type, sizeof(int), out _)
+            && type is ElevationDefault or ElevationLimited;
     }
 
     private static unsafe (Process, ProcessTree?) Create(SafeAccessTokenHandle token, ProcessStartInfo info, SafeFileHandle input, SafeFileHandle output, SafeFileHandle error, bool keepTree)
     {
-        var handles = stackalloc nint[] { input.DangerousGetHandle(), output.DangerousGetHandle(), error.DangerousGetHandle() };
-        nint size = 0;
-        InitializeProcThreadAttributeList(0, 1, 0, ref size);
-        var attributes = Marshal.AllocHGlobal(size);
         ProcessInformation created = default;
-        var listed = false;
         ProcessTree? tree = null;
         try
         {
-            if (!(listed = InitializeProcThreadAttributeList(attributes, 1, 0, ref size))
-                || !UpdateProcThreadAttribute(attributes, 0, HandleList, (nint)handles, 3 * sizeof(nint), 0, 0)) throw Failed();
+            // CreateProcessWithToken redirects just these three handles. It needs no general handle inheritance.
             var startup = new StartupInfo
             {
-                Size = sizeof(StartupInfo), Flags = UseStdHandles, Input = handles[0], Output = handles[1], Error = handles[2], Attributes = attributes
+                Size = sizeof(StartupInfo), Flags = UseStdHandles,
+                Input = input.DangerousGetHandle(), Output = output.DangerousGetHandle(), Error = error.DangerousGetHandle()
             };
             var line = (CommandLine(info) + '\0').ToCharArray();
             var environment = (string.Concat(info.Environment.Where(v => v.Value != null).OrderBy(v => v.Key, StringComparer.OrdinalIgnoreCase)
                 .Select(v => $"{v.Key}={v.Value}\0")) + '\0').ToCharArray();
             fixed (char* command = line, variables = environment)
-                if (!CreateProcessAsUserW(token, null, command, 0, 0, true, NoWindow | Suspended | UnicodeEnvironment | ExtendedStartup, variables,
-                    info.WorkingDirectory.Length > 0 ? info.WorkingDirectory : null, ref startup, out created)) throw Failed();
-            if (!HasNormalRights(created.Process)) throw new Win32Exception(KeepsRights);
+                if (!CreateProcessWithTokenW(token, 0, null, command, NoWindow | Suspended | UnicodeEnvironment, variables,
+                    info.WorkingDirectory.Length > 0 ? info.WorkingDirectory : null, ref startup, out created))
+                {
+                    var failure = Failed();
+                    if (failure.NativeErrorCode is PrivilegeNotHeld or BadTokenType) throw new Win32Exception(failure.NativeErrorCode, KeepsRights);
+                    throw failure;
+                }
+            if (!OpenProcessToken(created.Process, TokenQuery, out var child)) throw new Win32Exception(KeepsRights);
+            using (child)
+                if (!IsDesktopToken(child)) throw new Win32Exception(KeepsRights);
             var process = Process.GetProcessById(created.ProcessId);
             _ = process.SafeHandle; // Keeps the exit code readable.
             if (keepTree) tree = ProcessTree.Of(created.Process);
@@ -257,8 +238,6 @@ internal sealed partial class CliProcess : IDisposable
         {
             if (created.Process != 0) CloseHandle(created.Process);
             if (created.Thread != 0) CloseHandle(created.Thread);
-            if (listed) DeleteProcThreadAttributeList(attributes);
-            Marshal.FreeHGlobal(attributes);
         }
     }
 
@@ -266,28 +245,17 @@ internal sealed partial class CliProcess : IDisposable
     internal static unsafe bool HasNormalRights(nint process)
     {
         if (!OpenProcessToken(process, TokenQuery, out var token)) return false;
-        using (token)
-        {
-            int elevated;
-            if (!GetTokenInformation(token, TokenElevation, &elevated, sizeof(int), out _) || elevated != 0) return false;
-            var level = stackalloc byte[128];
-            if (!GetTokenInformation(token, TokenIntegrityLevel, level, 128, out _)) return false;
-            var sid = *(byte**)level;
-            return *(int*)(sid + 8 + 4 * (sid[1] - 1)) <= MediumIntegrity;
-        }
+        using (token) return HasNormalRights(token);
     }
 
-    /// <summary>Whether a process has an administrator's token. Null when there is no such process or Windows does not tell.</summary>
-    internal static unsafe bool? IsElevated(int id)
+    private static unsafe bool HasNormalRights(SafeAccessTokenHandle token)
     {
-        if (!OperatingSystem.IsWindows()) return null;
-        using var process = OpenProcess(QueryLimited, false, id);
-        if (process.IsInvalid || !OpenProcessToken(process.DangerousGetHandle(), TokenQuery, out var token)) return null;
-        using (token)
-        {
-            int elevated;
-            return GetTokenInformation(token, TokenElevation, &elevated, sizeof(int), out _) ? elevated != 0 : null;
-        }
+        int elevated;
+        if (!GetTokenInformation(token, TokenElevation, &elevated, sizeof(int), out _) || elevated != 0) return false;
+        var level = stackalloc byte[128];
+        if (!GetTokenInformation(token, TokenIntegrityLevel, level, 128, out _)) return false;
+        var sid = *(byte**)level;
+        return *(int*)(sid + 8 + 4 * (sid[1] - 1)) <= MediumIntegrity;
     }
 
     internal static string CommandLine(ProcessStartInfo info)
@@ -318,11 +286,12 @@ internal sealed partial class CliProcess : IDisposable
     private static Win32Exception Failed() => new(Marshal.GetLastPInvokeError());
 
     private const uint GenericRead = 0x80000000, GenericWrite = 0x40000000, ReadAttributes = 0x80, WriteAttributes = 0x100, OpenExisting = 3;
-    private const int PipeBuffer = 65536, GenericAll = 0x10000000, GroupIntegrity = 0x20, MediumIntegrity = 0x2000, UseStdHandles = 0x100;
-    private const uint TokenAssignPrimary = 1, TokenDuplicate = 2, TokenQuery = 8, TokenAdjustDefault = 0x80, LuaToken = 4;
-    private const int TokenOwner = 4, TokenDefaultDacl = 6, TokenElevation = 20, TokenIntegrityLevel = 25;
-    private const uint Suspended = 4, UnicodeEnvironment = 0x400, ExtendedStartup = 0x80000, NoWindow = 0x08000000;
-    private const nint HandleList = 0x20002;
+    private const int PipeBuffer = 65536, MediumIntegrity = 0x2000, UseStdHandles = 0x100;
+    private const uint TokenAssignPrimary = 1, TokenDuplicate = 2, TokenQuery = 8;
+    private const int TokenElevationType = 18, TokenElevation = 20, TokenIntegrityLevel = 25;
+    private const int ElevationDefault = 1, ElevationLimited = 3, SecurityImpersonation = 2, TokenPrimary = 1;
+    private const int PrivilegeNotHeld = 1314, BadTokenType = 1349;
+    private const uint Suspended = 4, UnicodeEnvironment = 0x400, NoWindow = 0x08000000;
     private const uint QueryLimited = 0x1000;
 
     [StructLayout(LayoutKind.Sequential)] private struct SecurityAttributes { public int Size; public nint Descriptor; public int Inherit; }
@@ -334,31 +303,22 @@ internal sealed partial class CliProcess : IDisposable
         public nint Reserved, Desktop, Title;
         public int X, Y, Width, Height, Columns, Rows, Fill, Flags;
         public short Show, ReservedSize;
-        public nint ReservedData, Input, Output, Error, Attributes;
+        public nint ReservedData, Input, Output, Error;
     }
 
-    [LibraryImport("kernel32.dll")] private static partial nint GetCurrentProcess();
     [LibraryImport("kernel32.dll")] private static partial SafeProcessHandle OpenProcess(uint access, [MarshalAs(UnmanagedType.Bool)] bool inherit, int process);
     [LibraryImport("kernel32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool CloseHandle(nint handle);
     [LibraryImport("kernel32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool TerminateProcess(nint process, uint code);
     [LibraryImport("kernel32.dll", SetLastError = true)] private static partial uint ResumeThread(nint thread);
     [LibraryImport("kernel32.dll", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
     private static partial SafeFileHandle CreateFileW(string name, uint access, uint share, ref SecurityAttributes security, uint disposition, uint flags, nint template);
-    [LibraryImport("kernel32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool InitializeProcThreadAttributeList(nint list, int count, int flags, ref nint size);
-    [LibraryImport("kernel32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool UpdateProcThreadAttribute(nint list, uint flags, nint attribute, nint value, nint size, nint previous, nint returned);
-    [LibraryImport("kernel32.dll")] private static partial void DeleteProcThreadAttributeList(nint list);
     [LibraryImport("advapi32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool OpenProcessToken(nint process, uint access, out SafeAccessTokenHandle token);
     [LibraryImport("advapi32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool CreateRestrictedToken(SafeAccessTokenHandle token, uint flags, int disabled, nint disable, int deleted, nint delete, int restricted, nint restrict,
-        out SafeAccessTokenHandle result);
-    [LibraryImport("advapi32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool SetTokenInformation(SafeAccessTokenHandle token, int kind, nint value, int length);
+    private static partial bool DuplicateTokenEx(SafeAccessTokenHandle token, uint access, nint attributes, int level, int type, out SafeAccessTokenHandle result);
     [LibraryImport("advapi32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)]
     private static unsafe partial bool GetTokenInformation(SafeAccessTokenHandle token, int kind, void* value, int length, out int returned);
     [LibraryImport("advapi32.dll", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)] [return: MarshalAs(UnmanagedType.Bool)]
-    private static unsafe partial bool CreateProcessAsUserW(SafeAccessTokenHandle token, string? application, char* command, nint process, nint thread,
-        [MarshalAs(UnmanagedType.Bool)] bool inherit, uint flags, char* environment, string? folder, ref StartupInfo startup, out ProcessInformation created);
+    private static unsafe partial bool CreateProcessWithTokenW(SafeAccessTokenHandle token, uint logon, string? application, char* command,
+        uint flags, char* environment, string? folder, ref StartupInfo startup, out ProcessInformation created);
 }

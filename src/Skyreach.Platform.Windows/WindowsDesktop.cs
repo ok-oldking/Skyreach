@@ -14,6 +14,7 @@ public sealed partial class WindowsDesktop : IDesktopIntegration
 
     public static PlatformServices CreateServices()
     {
+        Core.Chat.CliProcess.ShellProcessId = ShellProcessId;
         var audio = new WindowsAudioOutput();
         return new(new WindowsHotkeyService(), new WindowsScreenCapture(), audio, new WindowsDesktop(), new WindowsMicrophone(audio),
             WindowsVoice.Installed(), new Core.Voice.CodexReadAloud(audio), Control: new WindowsDesktopControl())
@@ -24,6 +25,12 @@ public sealed partial class WindowsDesktop : IDesktopIntegration
             InspectBuild = BuildOutputHandles.Inspect,
             OwnsMcpListener = McpListener.Owned
         };
+    }
+
+    internal static int ShellProcessId()
+    {
+        var shell = Native.GetShellWindow();
+        return shell != 0 && Native.GetWindowThreadProcessId(shell, out var id) != 0 ? (int)id : 0;
     }
 
     public void RememberForegroundWindow(IReadOnlySet<nint> ownWindows)

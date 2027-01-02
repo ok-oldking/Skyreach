@@ -56,7 +56,10 @@ public sealed partial class AgentTasks
                     (carried.Length > 0 ? "\n\n" + carried : "");
             }
             if (task.LimitChange != null) note = LimitNote(task) + "\n\n" + note;
-            var rules = PlaceNote(task) + RequirementNote(task) + (task.Read || IsOwn(task.Folder) ? "" : CommitNote.Text) + review
+            var elevation = OperatingSystem.IsWindows()
+                ? "Run normally. If a target needs elevation, let that program request Windows UAC. Leave the prompt to the user. Never answer it or bypass a denial.\n\n"
+                : "";
+            var rules = PlaceNote(task) + RequirementNote(task) + (task.Read || IsOwn(task.Folder) ? "" : CommitNote.Text) + review + elevation
                 + TaskOutcome.Request(task.Label, task.Read && task.Scheduled == null ? task.Id : null);
             var message = HandoverNote.Add(task.Message, (note.Length > 0 ? note + "\n\n" : "") + rules);
             var result = choice.Chosen ? await StartOnAccountAsync(task, message, token) : await DeliverAsync(task, message, token);

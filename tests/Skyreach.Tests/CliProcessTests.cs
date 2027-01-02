@@ -1,6 +1,8 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Principal;
+using Microsoft.Win32.SafeHandles;
 using Skyreach.Core.Chat;
 
 namespace Skyreach.Tests;
@@ -31,8 +33,88 @@ public abstract class CliProcessFixture : IDisposable
 }
 
 /// <summary>Run these as administrator too: only then does the launcher have rights to take away.</summary>
-public sealed class CliProcessTests : CliProcessFixture
+public sealed class CliProcessTests(Xunit.Abstractions.ITestOutputHelper log) : CliProcessFixture
 {
+    [DllImport("advapi32.dll")]
+    private static extern bool GetTokenInformation(SafeAccessTokenHandle token, int kind, out int value, int size, out int returned);
+
+    [DllImport("advapi32.dll")]
+    private static extern bool OpenProcessToken(nint process, uint access, out SafeAccessTokenHandle token);
+
+    private static int ElevationType(SafeAccessTokenHandle token)
+    {
+        Assert.True(GetTokenInformation(token, 18, out var type, sizeof(int), out _));
+        return type;
+    }
+
+    [SkippableFact]
+    public void DesktopLaunchTokenIsOrdinaryAndBelongsToTheInteractiveUser()
+    {
+        Skip.IfNot(OperatingSystem.IsWindows() && Environment.UserInteractive, "Needs a Windows desktop.");
+        if (!OperatingSystem.IsWindows()) return;
+        using var token = CliProcess.DesktopToken();
+        using var desktop = new WindowsIdentity(token.DangerousGetHandle());
+        using var current = WindowsIdentity.GetCurrent();
+        Assert.Equal(current.User, desktop.User);
+        Assert.True(GetTokenInformation(token, 20, out var elevated, sizeof(int), out _));
+        Assert.Equal(0, elevated);
+        Assert.Contains(ElevationType(token), new[] { 1, 3 });
+        log.WriteLine($"Desktop type {ElevationType(token)}, elevated {elevated}. Test host type {ElevationType(current.AccessToken)}.");
+        Assert.True(CliProcess.IsDesktopToken(token));
+        if (ElevationType(current.AccessToken) == 2) Assert.False(CliProcess.IsDesktopToken(current.AccessToken));
+    }
+
+    [SkippableFact]
+    public async Task DesktopLaunchPreservesOrdinaryRightsOrReportsMissingPrivilege()
+    {
+        Skip.IfNot(OperatingSystem.IsWindows() && Environment.UserInteractive, "Needs a Windows desktop.");
+        if (!OperatingSystem.IsWindows()) return;
+        var info = PowerShell("[Console]::Out.WriteLine($env:SKYREACH_PROBE); [Console]::In.ReadLine() | Out-Null");
+        info.Environment["SKYREACH_PROBE"] = "desktop";
+        CliProcess process;
+        try { process = CliProcess.StartWithNormalRights(info, keepTree: true); }
+        catch (System.ComponentModel.Win32Exception error) when (!Environment.IsPrivilegedProcess && error.NativeErrorCode == 1314)
+        {
+            // Windows can require SeImpersonatePrivilege. A normal Skyreach uses Process.Start instead.
+            Assert.Equal(CliProcess.KeepsRights, error.Message);
+            log.WriteLine("Denied with 1314. No fallback.");
+            return;
+        }
+        using (process)
+        {
+            try
+            {
+                Assert.Equal("desktop", await process.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(30)));
+                using var desktop = CliProcess.DesktopToken();
+                Assert.True(OpenProcessToken(process.Process.Handle, 8, out var actual));
+                using (actual)
+                {
+                    Assert.True(CliProcess.IsDesktopToken(actual));
+                    Assert.Equal(ElevationType(desktop), ElevationType(actual));
+                    log.WriteLine($"Started with desktop type {ElevationType(actual)}.");
+                }
+                process.StandardInput.Close();
+                Assert.True(process.WaitForExit(5000));
+            }
+            finally { if (!process.HasExited) process.Kill(); }
+        }
+    }
+
+    [Fact]
+    public async Task OnlyTheTargetPreparesAShellElevationRequest()
+    {
+        // Stop at constructing the target's Windows shell request. Never submit it to the OS.
+        var info = PowerShell("""
+            $target = New-Object Diagnostics.ProcessStartInfo "$env:windir\System32\cmd.exe"
+            $target.UseShellExecute = $true
+            $target.Verb = 'runas'
+            [Console]::Out.WriteLine("$($target.UseShellExecute)|$($target.Verb)|$($target.Verbs -contains 'runas')")
+            """);
+        Assert.False(info.UseShellExecute);
+        Assert.Empty(info.Verb);
+        Assert.Equal((0, "True|runas|True"), await CliProcess.RunAsync(info, TimeSpan.FromSeconds(30), default));
+    }
+
     [Fact]
     public async Task PassesInputArgumentsEnvironmentFolderAndExitCode()
     {
@@ -175,6 +257,13 @@ public sealed class CliProcessTests : CliProcessFixture
             {
                 var owner = new FileInfo(made).GetAccessControl().GetOwner(typeof(NTAccount))?.Value ?? "";
                 Assert.EndsWith("\\" + Environment.UserName, owner, StringComparison.OrdinalIgnoreCase);
+                using var current = WindowsIdentity.GetCurrent();
+                using var desktop = Environment.IsPrivilegedProcess ? CliProcess.DesktopToken() : null;
+                foreach (var program in new[] { own, child })
+                {
+                    Assert.True(OpenProcessToken(program.Handle, 8, out var actual));
+                    using (actual) Assert.Equal(ElevationType(desktop ?? current.AccessToken), ElevationType(actual));
+                }
             }
             Assert.True(CliProcess.HasNormalRights(own.Handle));
             Assert.True(CliProcess.HasNormalRights(child.Handle));
