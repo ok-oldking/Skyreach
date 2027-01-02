@@ -365,6 +365,7 @@ public static class ChineseCatalog
         ["Ended, result not confirmed"] = "已结束，结果未确认",
         ["Verification outstanding for {0}"] = "以下需求仍待验证：{0}",
         ["Queue paused"] = "队列暂停",
+        ["Reads a separate copy of commit {0}. Staged, unstaged and new files of the project are not in it."] = "读取提交 {0} 的独立副本，不包含项目中已暂存、未暂存和新建未跟踪的文件。",
         ["Unfinished changes: {0}"] = "未完成的更改：{0}",
         ["{0} task updates: {1}"] = "{0} 项任务更新：{1}",
         ["{0} task updates, {1} failed: {2}"] = "{0} 项任务更新，其中 {1} 项失败：{2}",

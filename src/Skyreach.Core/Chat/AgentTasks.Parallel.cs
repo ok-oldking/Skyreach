@@ -19,7 +19,7 @@ public sealed partial class AgentTasks
     {
         var claims = new List<WorkQueue<AgentTask>.Claim>();
         if (task.Prepared is { Scope: var scope } && (scope.Interactive || scope.Tab.Length != 0)) claims.Add(new(scope.Key));
-        if (place != null) claims.Add(new(place.Top, task.Read, place.IsOwn ? "" : RepoWorktrees.RealPath(place.Top), place.Plain));
+        if (place != null) claims.Add(new(place.Top, task.Read, place.IsOwn || place.Snapshot ? "" : RepoWorktrees.RealPath(place.Top), place.Plain));
         return claims;
     }
 
@@ -28,12 +28,14 @@ public sealed partial class AgentTasks
     /// </summary>
     private async Task<IDisposable?> TakeTurnAsync(AgentTask task, CancellationToken token)
     {
+        await LeaveCopyAsync(task, token);
         if (task.Development != null)
         {
             await ClaimDevelopmentAsync(task, token);
             if (!Directory.Exists(task.Folder)) throw new AgentError("The project folder no longer exists.");
         }
         task.SyncNote = "";
+        if (await TakeCopyAsync(task, token) is { } copy) return copy;
         CheckoutHold? repair;
         WorkPlace? repairPlace;
         lock (_gate)
@@ -45,6 +47,8 @@ public sealed partial class AgentTasks
                 throw new AgentError("This checkout is no longer blocked. Nothing was sent.");
             if (repair != null) task.SyncNote = RepairOnly + repair.Reason + "\n\n";
             else if (RepairsSync(task)) task.SyncNote = RepairOnly;
+            // It reads the worktree of another task, so the project's checkout does not matter to it.
+            if (repair == null && task is { Read: true, Place: null, Chat.Length: 0 } && Inherited(task) is { IsOwn: true } there) task.Place = there;
         }
         await CheckProjectAsync(task, token);
         var claims = ClaimsOf(task, null);
@@ -56,12 +60,12 @@ public sealed partial class AgentTasks
             AgentTask? with;
             lock (_gate)
             {
-                place = Before(task).Select(t => t.Place).FirstOrDefault(p => p != null) ?? task.Handed?.Place;
+                place = Inherited(task);
                 with = task.Shares.Length == 0 ? null : _tasks.FirstOrDefault(t => t.Id == task.Shares);
             }
             // It was sent only a moment ago.
             while (place == null && with is { Ended: null, Place: null, Read: false }) await Task.Delay(50, token);
-            place ??= with?.Place;
+            if (with?.Place is { Snapshot: false } its) place ??= its;
         }
         if (task.LimitChange == null && task.Development is { Git: true, Isolated: false }) place = null; // Resolve again after every wait or restart.
         // Skyreach ended right after it made the worktree.
@@ -254,6 +258,14 @@ public sealed partial class AgentTasks
     /// <summary>What the agent has to know about where it works, for its first message there.</summary>
     private string PlaceNote(AgentTask task) => task.SyncNote + task switch
     {
+        { Read: true, Place: { Snapshot: true } copy } => $"""
+            This task only reads. Skyreach gave it a separate copy of the project at the last commit, {copy.Base}, in {copy.Folder}. Read the source files there, also when the message names paths
+            in the project's own folder {task.Folder}. Others may be changing files in that folder: its staged, unstaged and untracked changes are not in the copy. Do not take files from there
+            instead. Say in your answer that it is about commit {copy.Base?[..10]}, and what you could not see because of that. Logs and other data that the message asks for and that Git does not
+            have, such as ignored files, may be read where they are. Submodules are empty in the copy. Do not change, create or delete files, and do not change the Git state. Skyreach removes the copy after the task.
+
+
+            """,
         { Read: true } => "This task only reads. Do not change, create or delete files of the project, and do not change its Git state. Other tasks may be changing files at the same time.\n\n",
         _ when MergeOf(task) is { } merge && IsAuto(merge) => MergeNote(merge),
         { Development: { Git: true, Isolated: false } development } => $"Work in the actual local checkout {FolderOf(task)} on branch {development.Target}. Check the branch before editing. Do not switch branches or edit other checkouts. " +
@@ -274,6 +286,7 @@ public sealed partial class AgentTasks
     private static bool IsApart(AgentTask task) => task is { Read: false, Followed: false, Integrates: "", Place.IsOwn: true };
     private string? Apart(AgentTask task) => MergeOf(task) is { } merge && IsApart(task) && IsAuto(merge)
         ? $"This task worked in its own worktree {merge.Top} on branch {merge.Branch}. Skyreach merges its commits into the local {merge.Target} by itself after the main writer finishes, so do not integrate or merge them. State: {merge.State.ToString().ToLowerInvariant()}. {MergeText(merge)}".TrimEnd()
+        : task.Place is { Snapshot: true, Base: { } commit } ? $"This task read a separate copy of commit {commit[..10]}. Changes that were not committed then, staged or not, and new files were not in it. Tell the user when that matters."
         : IsApart(task)
         ? $"This task worked in its own worktree {task.Place!.Top} on branch {task.Place.Branch}. Its changes are not in the project's folder. When the user wants them there, use integrate_task with id {task.Id}." : null;
 

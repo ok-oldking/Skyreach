@@ -90,7 +90,7 @@ public sealed partial class AgentTasks
             foreach (var (part, saved) in parts)
             {
                 if (part.Place is not { } place) return (null, "Skyreach does not know where the task worked.");
-                if (place.IsOwn) continue;
+                if (place.IsOwn || place.Snapshot) continue;
                 if (place.Plain) return (null, "The project has no Git repository, so nobody can tell what the task left unfinished.");
                 if (!tops.TryGetValue(place.Top, out var top))
                 {

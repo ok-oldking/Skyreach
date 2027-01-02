@@ -198,6 +198,8 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         public string Shares = "";
         /// <summary>The task that this one was sent to follow, or "". Unlike <see cref="After"/>, it stays when that one is completed.</summary>
         public string Awaited = "";
+        /// <summary>Its copy of the last commit was made or checked since Skyreach started.</summary>
+        public bool HasCopy;
         /// <summary>Where it works in a Git repository. It stays the same for all that goes on with the task.</summary>
         public volatile WorkPlace? Place;
         /// <summary>Keep non-serial requests durable between a clean recheck and dispatch.</summary>
@@ -1525,7 +1527,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         var found = chat.Length > 0 ? await OtherChatAsync(chat, token, app) : null;
         if (found == null && chat.Length > 0 && continues.Length > 0 && NewestLocked(continues) is { } priorChat && IsClaude(priorChat.App) && WrongApp(priorChat.App) is { } missingChatAccount)
             return missingChatAccount;
-        if (found != null && !Directory.Exists(found.Value.Chat.Folder)) return new("The folder of this chat no longer exists.", true);
+        if (found != null && !Directory.Exists(found.Value.Chat.Folder) && _worktrees.Of(found.Value.Chat.Folder) is not { Snapshot: true }) return new("The folder of this chat no longer exists.", true);
         if (found?.Chat.CannotContinue is { } closed) return new(closed, true);
         var other = side ? _others.FirstOrDefault(o => o.App == app) : found?.Agent;
         var selection = asked.Length > 0 && chat.Length == 0 && !side && continues.Length == 0 ? YourChoice : "";
@@ -1740,11 +1742,14 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                 id = task.Id, pc = task.Pc ? true : (bool?)null, app = ShownApp(task), selection_reason = Optional(ShownSelection(task)), chat_id = task.PendingApp == null ? Optional(task.Chat) : null, state = task.State, delivery = Name(task.Delivery), is_draft = task.IsDraft ? true : (bool?)null,
                 dispatch_at = task.DispatchAt is { } sendAt ? Time(new DateTimeOffset(sendAt, TimeSpan.Zero)) : null, notes = Optional(task.DraftNotes),
                 can_steer = task.CanSteer, can_stop = task.CanStop,
-                limits = Limits(task), waits = WaitsFor(task), read_only = task.Read ? true : (bool?)null, worktree = task.Place is { IsOwn: true } place ? new { folder = place.Top, branch = place.Branch } : null, moved = Moved(task), resume_at = task.ResumeAt is { } at ? Time(new DateTimeOffset(at, TimeSpan.Zero)) : null,
+                limits = Limits(task), waits = WaitsFor(task), read_only = task.Read ? true : (bool?)null, worktree = task.Place is { IsOwn: true } place ? new { folder = place.Top, branch = place.Branch } : null, copy = CopyInfo(task), moved = Moved(task), resume_at = task.ResumeAt is { } at ? Time(new DateTimeOffset(at, TimeSpan.Zero)) : null,
                 model = Optional(task.Run?.Label ?? ""), requested = task.Overrides.IsDefault ? null : task.Overrides, actual = task.Actual, model_note = Optional(task.ModelNote)
             }, Compact);
         }
     }
+
+    /// <summary>What a task that only reads can see.</summary>
+    private static object? CopyInfo(AgentTask task) => task.Place is { Snapshot: true } copy ? new { commit = copy.Base, without = "staged, unstaged and untracked changes" } : null;
 
     private static string? Moved(AgentTask task) => task.MovedFrom is not { } title ? null
         : $"The chat \"{title}\" was long and had rested, so its agent would have read all of it again. Skyreach started a new chat for this instead and gave it a note about the old one.";
@@ -1908,6 +1913,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             try { if (writer) PumpMerges(); }
             finally { task.Turn?.Dispose(); }
             if (!writer && !task.Read) PumpMerges();
+            if (task is { Ended: not null, Place: { Snapshot: true } copy }) Track(CleanCopyAsync(copy.Top));
         }
     }
 
@@ -2097,7 +2103,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                 tasks = _tasks.Where(t => id.Length > 0 ? t.Id == id : t.Ended == null).Select(t => new
                 {
                     id = t.Id, queue = QueueInfo(t), access_requested = t.AccessRequest != null ? true : (bool?)null, app = t.PendingApp ?? t.App, chat = t.Title, chat_id = t.PendingApp == null ? Optional(t.Chat) : null, earlier_chat_id = t.OldChat, project = t.Folder, state = t.State, delivery = t.Followed ? null : Name(t.Delivery),
-                    read_only = t.Read ? true : (bool?)null, worktree = t.Place is { IsOwn: true } place ? new { folder = place.Top, branch = place.Branch } : null, integrates = Optional(t.Integrates),
+                    read_only = t.Read ? true : (bool?)null, worktree = t.Place is { IsOwn: true } place ? new { folder = place.Top, branch = place.Branch } : null, copy = CopyInfo(t), integrates = Optional(t.Integrates),
                     selection_reason = Optional(ShownSelection(t)), last_progress = t.Ended is null or "completed" ? null : Optional(Tail(t.Written ?? "")), is_draft = t.IsDraft ? true : (bool?)null, investigation_id = t.InvestigationId, dispatch_at = t.DispatchAt is { } sendAt ? Time(new DateTimeOffset(sendAt, TimeSpan.Zero)) : null, notes = Optional(t.DraftNotes),
                     can_steer = t.CanSteer, can_stop = t.CanStop, limits = Limits(t), sent_by_skyreach = !t.Followed, schedule = t.Scheduled?.Schedule, continues = t.ResumesAction?.Id ?? t.Earlier?.Id, repairs = Optional(CheckoutTarget(t.Repairs)?.Id ?? t.Repairs), taken_over_by = Front(t.Id)?.Id, since = Ago(t.Created), summary = Optional(t.Summary), task = Short(t.Message),
                     resume_at = t.ResumeAt is { } at ? Time(new DateTimeOffset(at, TimeSpan.Zero)) : null, auto_resumes = t.ResumeCount > 0 ? t.ResumeCount : (int?)null, can_switch_to = OffersOf(t) is { Length: > 0 } offers ? offers : null,

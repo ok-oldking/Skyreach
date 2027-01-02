@@ -124,7 +124,7 @@ public sealed class ParallelWorkTests : ParallelWork
     }
 
     [Fact]
-    public async Task ReadingStartsAtOnceInTheProject()
+    public async Task ReadingStartsAtOnceInACopyOfTheLastCommit()
     {
         await using var tasks = Tasks();
         await NewAsync(tasks, "claude", "Edit");
@@ -132,10 +132,12 @@ public sealed class ParallelWorkTests : ParallelWork
         await SendAsync(tasks, new { project = _project, app = "codex", message = "Explain", when = "now", summary = "Explain", work = "read" });
         var read = await StartedAsync("Explain");
         Assert.False(edit.Done.Task.IsCompleted);
-        Assert.Equal(_project, read.Folder);
+        Assert.Equal(_project, edit.Folder);
+        Assert.NotEqual(_project, read.Folder);
+        Assert.Equal(Main, Git(read.Folder, "rev-parse", "HEAD"));
         Assert.Contains("only reads", read.Whole);
         Assert.DoesNotContain(CommitNote.Text, read.Whole);
-        Assert.False(Directory.Exists(Path.Combine(Path.GetDirectoryName(_project)!, RepoWorktrees.Holder)));
+        Assert.Empty(Git(_project, "branch", "--list", "skyreach/*"));
         edit.Finish();
         read.Finish();
     }
@@ -564,7 +566,8 @@ public sealed class ParallelWorkTests : ParallelWork
         // Changing what it finds is other work than only reading.
         await SendAsync(tasks, Sharing(x, "edit"));
         await SendAsync(tasks, new { project = _project, app = "codex", message = Review, when = "now", summary = Review, work = "read" });
-        await UntilAsync(() => _runs.Any(r => r.Message == Review && r.Folder == _project), "review of the project");
+        await UntilAsync(() => _runs.Any(r => r.Message == Review && r.Folder != runX.Folder && r.Folder != runY.Folder), "review of the project");
+        Assert.NotEqual(_project, _runs.Single(r => r.Message == Review && r.Folder != runX.Folder && r.Folder != runY.Folder).Folder);
         runX.Finish();
         runY.Finish();
         await UntilAsync(() => _runs.Any(r => r.Message == Review && r.Folder == runY.Folder) && _runs.Any(r => r.Message == Review && r.Folder == runX.Folder), "both reviews");

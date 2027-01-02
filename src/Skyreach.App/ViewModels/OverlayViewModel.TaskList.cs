@@ -748,6 +748,7 @@ public sealed partial class OverlayViewModel
         }
         // The list above has these names already.
         if (task.Blocked.Length > 0 && (task.Blocker == null || task.Ended == null)) details.Add(task.Blocked);
+        if (task.CopyOf.Length > 0) details.Add(T("Reads a separate copy of commit {0}. Staged, unstaged and new files of the project are not in it.", task.CopyOf[..Math.Min(8, task.CopyOf.Length)]));
         if (task.Repairs.Length > 0) details.Add(T("Takes over: {0}", task.Repairs));
         if (task.StillOpen.Length > 0) details.Add(T("Open there until this is done:") + "\n" + task.StillOpen);
         if (task.Parallel is { } advice) details.Add(T(advice.Recommended ? "Parallel: recommended. {0}" : advice.Possible ? "Parallel: better wait. {0}" : "Parallel: not possible. {0}", advice.Reason));

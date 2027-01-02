@@ -11,7 +11,10 @@ public sealed partial class AgentTasks
 {
     private async Task<RelayResult> DeliverAsync(AgentTask task, CancellationToken token)
     {
-        if (task.Checkout is { } saved) await WaitForCheckoutAsync(task, saved, token);
+        // An older version held these up as well. What still matters is found out again.
+        if (task.Checkout is { } saved)
+            if (StartsElsewhere(task)) lock (_gate) (task.Checkout, task.StatePrompt, task.Rechecking) = (null, null, true);
+            else await WaitForCheckoutAsync(task, saved, token);
         while (true)
         {
             try { return await PrepareDeliveryAsync(task, token); }

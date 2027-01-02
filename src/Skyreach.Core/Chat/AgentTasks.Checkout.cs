@@ -65,10 +65,11 @@ public sealed partial class AgentTasks
     private async Task CheckProjectAsync(AgentTask task, CancellationToken token)
     {
         // Rejoining or recovering a delivered turn must not classify its own edits as a new request.
-        if (task.Reached || task.ResumeDelivered || task.LimitChange != null || task.Followed || IsOwn(task.Folder)) return;
+        if (task.Reached || task.ResumeDelivered || task.LimitChange != null || task.Followed || IsOwn(task.Folder) || task.Place is { Snapshot: true }) return;
         var project = RepoWorktrees.TopOf(task.Folder);
         if (project == null && (task.Development?.Git == true || task.Place is { Plain: false })) throw new AgentError("The project repository is missing.");
-        if (project != null) await RequireCleanAsync(task, project, token);
+        // What starts from a commit in a worktree of its own takes nothing from the project's checkout. Merging into that one has its own checks.
+        if (project != null && !StartsElsewhere(task)) await RequireCleanAsync(task, project, token);
         if (task.Place is { Plain: false } place && !place.Top.Equals(project, StringComparison.OrdinalIgnoreCase))
             await RequireCleanAsync(task, place.Top, token);
     }
@@ -91,11 +92,14 @@ public sealed partial class AgentTasks
         }
         Changed?.Invoke();
         string? told = null;
+        var direct = !StartsElsewhere(task);
         while (true)
         {
             lifetime.Token.ThrowIfCancellationRequested();
             Task changed;
             bool busy;
+            // The user has taken it out of the queue, so it no longer waits for this checkout.
+            if (direct && StartsElsewhere(task)) break;
             lock (_gate)
             {
                 if (_denied) throw new AgentError(NotAllowed);

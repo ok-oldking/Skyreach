@@ -28,7 +28,8 @@ public sealed partial class AgentTasks
         try { sync = await RepoWorktrees.SyncAsync(common, top, branch, holds ? () => UserOfAsync(task, top, token) : null, token); }
         catch (AgentError error) { sync = new(Problem: $"{branch} in {top} could not be compared with its upstream. {CheckOutput.Hide(error.Message)}"); }
         // A fetch, hook or failed update can have changed the checkout.
-        await RequireCleanAsync(task, top, token);
+        // A worktree only needs a clean one while its main branch has to move first.
+        if (!StartsElsewhere(task) || sync.NeedsCheckout || sync.Problem.Length > 0) await RequireCleanAsync(task, top, token);
         if (sync.Problem.Length > 0) throw new AgentError($"{SyncHold} {sync.Problem} {SyncNext}");
         return sync;
     }

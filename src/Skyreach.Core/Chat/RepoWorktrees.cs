@@ -12,12 +12,13 @@ namespace Skyreach.Core.Chat;
 /// <param name="Branch">The task's own branch, or "" in the project's own checkout.</param>
 /// <param name="Base">A snapshot of the checkout from before the task.</param>
 /// <param name="Plain">A folder without Git. Repo and Top are its real path then.</param>
-internal sealed record WorkPlace(string Repo, string Top, string Folder, string Branch = "", string? Base = null, bool Plain = false)
+/// <param name="Snapshot">A copy of the commit in Base for a task that only reads. It has no branch.</param>
+internal sealed record WorkPlace(string Repo, string Top, string Folder, string Branch = "", string? Base = null, bool Plain = false, bool Snapshot = false)
 {
     [System.Text.Json.Serialization.JsonIgnore] public bool IsOwn => Branch.Length > 0;
 }
 
-/// <summary>A worktree that Skyreach made for a task. It stays until the user removes it.</summary>
+/// <summary>A worktree that Skyreach made for a task. It stays until the user removes it, except for a copy that was only read.</summary>
 internal sealed class TaskWorktree
 {
     public string Id { get; set; } = "";
@@ -34,7 +35,13 @@ internal sealed class TaskWorktree
     public bool ReusedSinceIntegration { get; set; }
     /// <summary>Files in which conflicts were marked.</summary>
     public List<string> Marked { get; set; } = [];
-    public WorkPlace Place => new(Repo, Top, Folder, Branch, Base);
+    /// <summary>A copy of the commit in Base without a branch, for a task that only reads.</summary>
+    public bool Snapshot { get; set; }
+    /// <summary>It is being made or removed, so its files mean nothing.</summary>
+    public bool Removing { get; set; }
+    /// <summary>Files that Git calls changed although nobody touched them, such as because of line endings.</summary>
+    public List<string> Noise { get; set; } = [];
+    public WorkPlace Place => new(Repo, Top, Folder, Branch, Base, Snapshot: Snapshot);
 }
 
 /// <summary>
@@ -109,7 +116,7 @@ internal sealed partial class RepoWorktrees
     /// <summary>The worktree that was made for this task, if it is still there.</summary>
     public WorkPlace? MadeFor(string id)
     {
-        lock (_gate) return _known.FirstOrDefault(w => w.Id == id && Directory.Exists(w.Top))?.Place;
+        lock (_gate) return _known.FirstOrDefault(w => w.Id == id && !w.Snapshot && Directory.Exists(w.Top))?.Place;
     }
 
     /// <summary>The project of a folder. For the user, a chat in a worktree belongs to the project it was made for.</summary>
@@ -117,7 +124,11 @@ internal sealed partial class RepoWorktrees
 
     public IReadOnlyList<string> FoldersOf(string project)
     {
-        lock (_gate) return _known.Where(w => w.Project.Equals(project, StringComparison.OrdinalIgnoreCase)).Select(w => w.Folder).TakeLast(10).ToList();
+        lock (_gate)
+        {
+            var own = _known.Where(w => w.Project.Equals(project, StringComparison.OrdinalIgnoreCase)).ToLookup(w => w.Snapshot, w => w.Folder);
+            return [.. own[false].TakeLast(10), .. own[true].TakeLast(ListedCopies)];
+        }
     }
 
     private void Save()
@@ -202,20 +213,15 @@ internal sealed partial class RepoWorktrees
         var start = (await MustAsync(repo.Top, token, "rev-parse", "HEAD")).Trim();
         await MustAsync(repo.Top, token, "update-ref", "refs/skyreach/base/" + id, start);
         var branch = "skyreach/" + id;
-        var parent = Path.GetDirectoryName(repo.Top);
-        // Beside the project, so that settings in the folders above it apply to both.
-        string[] places = [.. parent == null ? Array.Empty<string>() : [Path.Combine(parent, Holder)],
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Skyreach", "worktrees")];
         var (top, problem) = ("", "");
-        foreach (var place in places)
+        foreach (var place in Places(repo))
         {
             var path = Path.Combine(place, Path.GetFileName(repo.Top), id);
             var made = await GitAsync(repo.Top, token, "-c", "core.longpaths=true", "worktree", "add", "-b", branch, path, start);
             if (made.Code == 0)
             {
                 top = path;
-                if (TopOf(place) != null) try { await File.WriteAllTextAsync(Path.Combine(place, ".gitignore"), "*\n", token); }
-                catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+                await HideAsync(place, token);
                 break;
             }
             problem = made.Error;
@@ -239,6 +245,18 @@ internal sealed partial class RepoWorktrees
             await DropNewAsync(repo.Top, top, branch);
             throw;
         }
+    }
+
+    private static string Shared => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Skyreach", "worktrees");
+
+    /// <summary>Beside the project, so that settings in the folders above it apply to both. Otherwise in a folder of Skyreach.</summary>
+    private static string[] Places(Repository repo) => [.. Path.GetDirectoryName(repo.Top) is { } parent ? [Path.Combine(parent, Holder)] : Array.Empty<string>(), Shared];
+
+    /// <summary>A repository around the project does not list the worktrees as new files.</summary>
+    private static async Task HideAsync(string place, CancellationToken token)
+    {
+        if (TopOf(place) != null) try { await File.WriteAllTextAsync(Path.Combine(place, ".gitignore"), "*\n", token); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
     }
 
     /// <summary>Takes back what was just made and nobody has worked in yet.</summary>

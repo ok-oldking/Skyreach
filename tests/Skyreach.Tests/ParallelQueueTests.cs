@@ -196,7 +196,7 @@ public sealed class ParallelQueueTests : ParallelWork
             var independent = await Edit(tasks, "Independent");
             await ApartAsync(tasks, independent, "Independent");
             await SendAsync(tasks, new { project = _project, app = "claude", message = "Read", work = "read" });
-            Assert.Equal(_project, (await StartedAsync("Read")).Folder);
+            await ReadsCopy("Read");
             await SendAsync(tasks, new { project = _project, app = "claude", message = "Review", work = "read", same_work_as = id });
             Assert.Equal(run.Folder, (await StartedAsync("Review")).Folder);
             Assert.DoesNotContain(_runs, r => r.Message == "Next");
@@ -205,7 +205,7 @@ public sealed class ParallelQueueTests : ParallelWork
             {
                 await MergeAsync(tasks, id, MergeState.Landing);
                 await SendAsync(tasks, new { project = _project, app = "claude", message = "Read main", work = "read" });
-                Assert.Equal(_project, (await StartedAsync("Read main")).Folder);
+                await ReadsCopy("Read main");
                 await SendAsync(tasks, new { project = _project, app = "claude", message = "Inspect", work = "read", same_work_as = id });
                 Assert.Equal(run.Folder, (await StartedAsync("Inspect")).Folder);
                 Assert.DoesNotContain(_runs, r => r.Message == "Next");
@@ -219,6 +219,15 @@ public sealed class ParallelQueueTests : ParallelWork
         {
             checking.TrySetResult();
             moving.TrySetResult();
+        }
+
+        // Neither the merge nor the writer behind it matters to a copy of the last commit.
+        async Task ReadsCopy(string message)
+        {
+            var read = await StartedAsync(message);
+            Assert.NotEqual(_project, read.Folder);
+            Assert.NotEqual(run.Folder, read.Folder);
+            Assert.Equal(Main, Git(read.Folder, "rev-parse", "HEAD"));
         }
     }
 

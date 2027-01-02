@@ -43,6 +43,21 @@ public partial class CompanionOverlayTests
         return Task.CompletedTask;
     });
     [Fact]
+    public Task AReadOnlyTaskNamesItsCommitAndWhatIsNotInIt() => Run(async (_, vm, _) =>
+    {
+        var read = Task_("read", AgentTaskStage.Working) with { CopyOf = "0123456789abcdef0123456789abcdef01234567" };
+        vm.ShowTaskList([read, Task_("edit", AgentTaskStage.Working)], Now);
+        Assert.Contains("Reads a separate copy of commit 01234567. Staged, unstaged and new files of the project are not in it.", vm.Tasks.Single(t => t.Id == "read").Detail);
+        Assert.DoesNotContain("separate copy", vm.Tasks.Single(t => t.Id == "edit").Detail);
+        await InChinese(() =>
+        {
+            vm.ShowTaskList([read], Now);
+            Assert.Contains("读取提交 01234567 的独立副本，不包含项目中已暂存、未暂存和新建未跟踪的文件。", vm.Tasks.Single(t => t.Id == "read").Detail);
+            return Task.CompletedTask;
+        });
+    });
+
+    [Fact]
     public Task WorkOwnersCountOnlyCurrentUserActions() => Run((_, vm, _) =>
     {
         AgentTaskView Pending(string owner) => Task_(owner, AgentTaskStage.Unresolved, ended: true) with

@@ -101,7 +101,7 @@ public static class AgentTools
                 project = new { type = "string", description = "Start a new chat in this project. " + Folder +
                     $" Or \"{Side}\" for a lookup on this chat's agent and account. Leave app out." },
                 workload = new { type = "string", @enum = new[] { "small", "medium", "large" }, description = "Small lookup, medium fix or large review/feature/refactor." },
-                work = new { type = "string", @enum = new[] { WorkEdit, WorkRead }, description = "Read for no file changes, otherwise edit. Edits queue per project." },
+                work = new { type = "string", @enum = new[] { WorkEdit, WorkRead }, description = "Read for no file changes, otherwise edit. Edits queue per project. A new read runs at once in a copy of the last commit." },
                 acceptance = new { type = "string", maxLength = NotesLimit, description = "Testable criteria in the user’s language." },
                 group_into = new { type = "string", description = "Compatible pending id to share context/checks in place, else separate. For a draft the card only recommends it." },
                 reason = new { type = "string", maxLength = 300, description = "For group_into: time or tokens saved, in user language." },
@@ -243,7 +243,7 @@ public static class AgentTools
         If permissions refused an action, tell the user. Never send it again in another way.
         Only the user or approve_safe_commands approves a task's command, never you.
         For another task's files use its chat, after or same_work_as.
-        Separate worktrees may lack uncommitted changes. Report that their changes are separate. Auto-merge is global and on by default.
+        Separate worktrees and new reads lack uncommitted changes. Report that their changes are separate. Auto-merge is global and on by default.
         Use integrate_task only on request. To resume failed, stopped, unverified or open work use its chat and continues with
         the latest task id from the report or a task_status search, even after a reply without a clear footer. Omit continues for new work.
         For only one independent part of what is open, name it and send it to the same chat without continues.

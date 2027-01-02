@@ -74,6 +74,8 @@ public sealed record AgentTaskView(string Id, string App, string AppName, string
     public bool CanResumeProject { get; init; }
     /// <summary>Resuming lets a merge have the folder that a paused task still holds.</summary>
     public bool FreesFolder { get; init; }
+    /// <summary>The commit that a task reads a separate copy of, or "". The changes in the project's checkout are not in it.</summary>
+    public string CopyOf { get; init; } = "";
     /// <summary>Where it works, or "" while nobody knows yet.</summary>
     public string Branch { get; init; } = "";
     /// <summary>That is the branch which Skyreach takes for this project by itself, so it tells nothing new.</summary>
@@ -339,6 +341,7 @@ public sealed partial class AgentTasks
         BlockedByPause = blocker != null && Paused(blocker) && Front(blocker.Id) is not { Ended: null },
         CanSwitchAtLimit = !_closing && !_denied && CanHandOff(task) && LockedTarget(task) == null,
         Movable = Pending(task), CanEditQueue = EditableInQueue(task), PausedProject = Paused(task), CanResumeProject = (Paused(task) ? task : HiddenPause(task)) is { } pause && pause.Delivery != Delivery.Unconfirmed,
+        CopyOf = task.Place is { Snapshot: true, Base: { } commit } ? commit : "",
         Branch = BranchOf(task), IsUsualBranch = IsUsual(task), ChoosesBranch = task is { Ended: null, Development.Git: true } && BranchOf(task).Length == 0,
         Joins = JoinsOf(task), Fit = ShownFit(task), Parallel = AdviceOf(task),
         Blocked = task.Checkout?.Reason ?? (blocker == task && Memory.Needs.TryGetValue(task.Id, out var lost) ? Localization.Localizer.T("Waiting for {0}", lost)
@@ -555,7 +558,7 @@ public sealed partial class AgentTasks
         {
             result = await SendAsync(isNew && !IsOwn(task.Folder) ? task.App : "", task.Chat, !isNew ? "" : IsOwn(task.Folder) ? AgentTools.Side : task.Folder,
                 task.Message, task.Pc || isNew || task.Now ? AgentTools.Now : AgentTools.Queue, task.Summary, "", continues, token, bypassDraft: true, overrides: task.Overrides,
-                branch: task.Development?.Branch ?? "", work: task.Read ? AgentTools.WorkRead : "", sameWork: !isNew ? "" : task.Place != null ? task.Id : task.Shares, holdMerge: task.HoldMerge,
+                branch: task.Development?.Branch ?? "", work: task.Read ? AgentTools.WorkRead : "", sameWork: !isNew ? "" : task.Place is { Snapshot: false } ? task.Id : task.Shares, holdMerge: task.HoldMerge,
                 // Skyreach chose the agent, so the same request may have gone to another one since.
                 asked: IsNamed(task) ? null : "");
         }

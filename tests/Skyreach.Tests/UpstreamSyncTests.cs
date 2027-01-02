@@ -232,28 +232,34 @@ public sealed class UpstreamSyncTests : ParallelWork
     }
 
     [Fact]
-    public async Task AnOrdinaryReadAlsoWaitsAndARepairCannotReleaseADependency()
+    public async Task AReadInAnOlderChatOfTheProjectWaitsAndARepairCannotReleaseADependency()
     {
-        Write(_project, "pending.cs", "pending");
         await using var tasks = Tasks();
-        var id = await SendAsync(tasks, new { project = _project, app = "claude", work = "read", message = "Read", summary = "Read" });
+        var first = await Edit(tasks, "First");
+        var chat = await StartedAsync("First");
+        End(chat);
+        await ReportAsync(tasks, first);
+        Write(_project, "pending.cs", "pending");
+        // Its agent works in the project's own folder and cannot leave it.
+        var id = await SendAsync(tasks, new { chat = chat.Chat, work = "read", message = "Read", summary = "Read" });
         await Waiting(tasks, id, "pending.cs");
         var next = await SendAsync(tasks, new { project = _project, app = "claude", message = "After", summary = "After", after = id });
         var repair = await Edit(tasks, "Resolve", repairs: id);
         var run = await StartedAsync("Resolve");
-        Assert.Single(_runs);
+        Assert.Equal(2, _runs.Count);
         Assert.True(tasks.SetQueuePaused(View(tasks, id).ProjectKey, true));
         Commit(_project, "Done", "pending.cs");
         End(run);
         await ReportAsync(tasks, repair);
-        Assert.Single(_runs);
+        Assert.Equal(2, _runs.Count);
         Assert.True(tasks.SetQueuePaused(View(tasks, id).ProjectKey, false));
         var read = await StartedAsync("Read");
+        Assert.Equal(_project, read.Folder);
         Assert.Equal(AgentTaskStage.WaitsForTask, View(tasks, next).Stage);
         End(read);
         End(await StartedAsync("After"));
         await ReportAsync(tasks, next);
-        Assert.Equal(["Resolve", "Read", "After"], _runs.Select(r => r.Message));
+        Assert.Equal(["First", "Resolve", "Read", "After"], _runs.Select(r => r.Message));
     }
 
     [Fact]
@@ -376,22 +382,28 @@ public sealed class UpstreamSyncTests : ParallelWork
     }
 
     [Fact]
-    public async Task IsolationDoesNotBypassTheProjectCheckout()
+    public async Task AWorktreeStartsBesideAnUnfinishedCheckoutAndMergesOnlyWhenThatIsClean()
     {
         Write(_project, "draft.cs", "unrelated");
         await using var tasks = Merging();
         tasks.Start();
         var id = await Edit(tasks, "Apart", dispatch: "confirm");
+        var start = Main;
         Assert.Null(await tasks.StartParallelAsync(id));
-        await Waiting(tasks, id, "draft.cs");
-        Assert.Empty(_runs);
-        Assert.Empty(Git(_project, "branch", "--list", "skyreach/*"));
-        var clean = Commit(_project, "Draft", "draft.cs");
         var run = await StartedAsync("Apart");
         Assert.NotEqual(_project, run.Folder);
-        Assert.Equal(clean, Git(run.Folder, "rev-parse", "HEAD"));
+        Assert.Equal(start, Git(run.Folder, "rev-parse", "HEAD"));
+        Assert.False(File.Exists(Path.Combine(run.Folder, "draft.cs")));
+        Write(run.Folder, "draft.cs", "apart");
+        var commit = Commit(run.Folder, "Apart", "draft.cs");
         End(run);
         await ReportAsync(tasks, id);
+        // The merge would write over the file that nobody has committed.
+        await UntilAsync(() => tasks.Merges.Find(id) is { State: MergeState.Waiting or MergeState.Blocked }, "the merge is held");
+        Assert.Equal((start, "unrelated"), (Main, ReadFile(_project, "draft.cs")));
+        File.Delete(Path.Combine(_project, "draft.cs"));
+        await MergeAsync(tasks, id, MergeState.Merged);
+        Assert.True(InMain(commit));
         Assert.Single(_runs);
     }
 
@@ -486,16 +498,14 @@ public sealed class UpstreamSyncTests : ParallelWork
         Write(_project, "half.txt", "half done\n");
         var queued = await Edit(tasks, "Beside", dispatch: "confirm");
         Assert.Null(await tasks.StartParallelAsync(queued));
-        await Waiting(tasks, queued, "half.txt");
-        Assert.Single(_runs);
-        Assert.Null(tasks.NextReport());
-        File.Delete(Path.Combine(_project, "half.txt"));
-        pulls.Finish();
         var beside = await StartedAsync("Beside");
+        Assert.False(pulls.Done.Task.IsCompleted);
+        Assert.Equal("half done\n", ReadFile(_project, "half.txt"));
         Assert.NotEqual(_project, beside.Folder);
         Assert.Equal(upstream, Git(beside.Folder, "rev-parse", "HEAD"));
         Assert.False(File.Exists(Path.Combine(beside.Folder, "half.txt")));
         beside.Finish();
+        pulls.Finish();
     }
 
     [Fact]

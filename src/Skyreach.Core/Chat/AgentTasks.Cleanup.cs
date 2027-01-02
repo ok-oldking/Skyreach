@@ -29,6 +29,7 @@ public sealed partial class AgentTasks
 
     internal async Task CleanWorktreesAsync(CancellationToken token)
     {
+        foreach (var copy in _worktrees.Copies()) await CleanCopyAsync(copy.Top);
         if (CleanBuildOutputs == null) return;
         foreach (var work in _worktrees.IntegratedWorktrees())
         {

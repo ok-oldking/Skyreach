@@ -242,7 +242,12 @@ public sealed partial class AgentTasks
             if (prior.IsOpen) Add("Still open", string.Join("\n", Criteria(prior).Where(c => c.Text.Length > 0).Select(c => $"- [{c.Owner}] {c.Text}")));
             if (prior.Ended != "completed") Add("How it ended", prior.Problem ?? "");
             Add("Files with changes that it did not commit", Memory.Left.GetValueOrDefault(prior.Id) is { Length: > 0 } left ? BranchMerges.List(left) : "");
-            Add("Where it worked", prior.Place is { IsOwn: true } place ? $"{place.Top}, branch {place.Branch}" : FolderOf(prior));
+            Add("Where it worked", prior.Place switch
+            {
+                { IsOwn: true } place => $"{place.Top}, branch {place.Branch}",
+                { Snapshot: true } copy => $"Only in a copy of commit {copy.Base} of {prior.Folder}, without what was not committed",
+                _ => FolderOf(prior)
+            });
             Add("What its agent reported", PreviousOutput(prior));
             return HandoverNote.Closed(note);
         }
