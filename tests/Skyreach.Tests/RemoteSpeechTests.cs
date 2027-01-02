@@ -1,10 +1,9 @@
-using System.Net;
-using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using Skyreach.Core.Configuration;
 using Skyreach.Core.Localization;
 using Skyreach.Core.Voice;
+using static Skyreach.Tests.FakeVoice;
 
 namespace Skyreach.Tests;
 
@@ -12,49 +11,6 @@ public sealed class RemoteSpeechTests
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
 
-    /// <summary>A voice server on this PC. <paramref name="answer"/> gets the path, the headers and the body, and writes the response.</summary>
-    private sealed class Server : IDisposable
-    {
-        private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
-        public readonly List<(string Path, string Headers, string Body)> Requests = [];
-        public string Address => $"http://127.0.0.1:{((IPEndPoint)_listener.LocalEndpoint).Port}";
-
-        public Server(Func<string, string, NetworkStream, Task> answer)
-        {
-            _listener.Start();
-            _ = Task.Run(async () =>
-            {
-                while (true)
-                {
-                    var client = await _listener.AcceptTcpClientAsync();
-                    _ = Task.Run(async () =>
-                    {
-                        using (client)
-                        {
-                            var stream = client.GetStream();
-                            var head = new List<byte>();
-                            while (head.Count < 4 || Encoding.ASCII.GetString(head.ToArray(), head.Count - 4, 4) != "\r\n\r\n") head.Add((byte)stream.ReadByte());
-                            var headers = Encoding.ASCII.GetString(head.ToArray());
-                            var length = headers.Split("\r\n").Where(l => l.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase)).Select(l => int.Parse(l[15..])).FirstOrDefault();
-                            var body = new byte[length];
-                            await stream.ReadExactlyAsync(body);
-                            var (path, text) = (headers.Split(' ')[1], Encoding.UTF8.GetString(body));
-                            lock (Requests) Requests.Add((path, headers, text));
-                            await answer(path, text, stream);
-                        }
-                    });
-                }
-            });
-        }
-
-        public void Dispose() => _listener.Dispose();
-    }
-
-    private static async Task SendAsync(Stream stream, string status, string type, byte[] body, string more = "")
-    {
-        await stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 {status}\r\nConnection: close\r\nContent-Type: {type}\r\n{more}Content-Length: {body.Length}\r\n\r\n"));
-        await stream.WriteAsync(body);
-    }
     private static byte[] Pcm(params short[] samples) => samples.SelectMany(BitConverter.GetBytes).ToArray();
 
     private static RemoteSpeech Voice(string address, string key = "", string align = "")
@@ -72,6 +28,8 @@ public sealed class RemoteSpeechTests
     }
 
     [Theory]
+    [InlineData("2 项任务更新", "两项任务更新。")]
+    [InlineData("2项任务更新", "两项任务更新。")]
     [InlineData("我会按你的要求直接处理 OK-WW 的 #1996 和 #2008，OK-Script 3.0.39 已完成 12.5%。",
         "我会按你的要求直接处理 OK WW的一九九六号和二零零八号，OK Script三点零点三九已完成百分之十二点五。")]
     [InlineData("Fix OK-WW #1996 and #2008 in OK-Script v3.0.39 at 12.5%.",
